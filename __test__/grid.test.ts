@@ -16,7 +16,7 @@ it('places eleven two-car teams in 22 unique slots with exactly two controller s
  expect(new Set(grid.map(x=>paints(x).join('/'))).size).toBe(11);
 });
 
-it.each(['monza','las-vegas'] as const)('classifies a computer winner and waits for the last finisher at %s',circuit=>{
+it.each(['monza','las-vegas','silverstone'] as const)('classifies a computer winner and waits for the last finisher at %s',circuit=>{
  const race=createRace(1,circuit),finish=getTrack(circuit).LENGTH;
  race.phase='racing';
  for(const {car} of classification(race)){car.distance=finish-.1;car.speed=70;}

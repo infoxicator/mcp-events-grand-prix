@@ -566,7 +566,7 @@ app.onhostcontextchanged=context;
 app.ontoolinput=input=>{
  if(!hosted)status.textContent='MCP connected · Preparing race setup…';
  if(!hosted&&(input.arguments?.driver==='human'||input.arguments?.driver==='autopilot')&&!document.hidden){
-  const night=input.arguments.circuit==='las-vegas';prepareEmbeddedRace(night);prepareRaceCircuit(night);
+  const circuit=isCircuit(input.arguments.circuit)?input.arguments.circuit:'monza';prepareEmbeddedRace(circuit==='las-vegas');prepareRaceCircuit(circuit);
  }
 };
 // Which parts of a tool result reached the view (key names only), shown when setup can't unlock.

@@ -23,7 +23,7 @@ export const TYRES={
 } as const;
 export const FUEL_IDLE_BURN=.004,FUEL_THROTTLE_BURN=.023,FIA_MIN_FUEL_KG=1.0;
 export const NOMINAL_FUEL_BURN_PER_SEC=FUEL_IDLE_BURN+FUEL_THROTTLE_BURN*.71;
-export function nominalRaceSpeed(circuit:CircuitId){return circuit==='las-vegas'?58:61.5;}
+export function nominalRaceSpeed(circuit:CircuitId){return circuit==='las-vegas'?58:circuit==='silverstone'?60.9:61.5;}
 export function nominalFuelPerLap(circuit:CircuitId){const track=getTrack(circuit);return (track.LENGTH/nominalRaceSpeed(circuit))*NOMINAL_FUEL_BURN_PER_SEC;}
 
 /** Scale tyre wear with race distance so 3-lap sprints retain fast degradation

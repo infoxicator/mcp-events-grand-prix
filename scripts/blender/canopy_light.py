@@ -7,10 +7,15 @@ import numpy as np
 from mathutils.kdtree import KDTree
 
 
-def bake_canopy_light(directory, samples, height):
+def bake_canopy_light(directory, samples, height, circuit="monza"):
     # One texel per metre. The view-independent mask covers the whole course.
     x_min, z_min = -128, -1536
     width, depth = 1536, 2560
+    if circuit != "monza":
+        x_min = math.floor(min(p["x"] for p in samples)-100)
+        z_min = math.floor(min(p["z"] for p in samples)-100)
+        width = math.ceil(max(p["x"] for p in samples)+100-x_min)
+        depth = math.ceil(max(p["z"] for p in samples)+100-z_min)
     light = np.ones((depth, width), dtype=np.float32)
     path = samples[::4]
     tree = KDTree(len(path))
@@ -48,4 +53,5 @@ def bake_canopy_light(directory, samples, height):
     palette = bytes(v for i in range(48) for v in [round(i/47*255)]*3)
     encoded = (b'\x89PNG\r\n\x1a\n'+chunk(b'IHDR',struct.pack('>IIBBBBB',width,depth,8,3,0,0,0))
                +chunk(b'PLTE',palette)+chunk(b'IDAT',zlib.compress(rows,9))+chunk(b'IEND',b''))
-    (directory/'monza-canopy-light.png').write_bytes(encoded)
+    (directory/f'{circuit}-canopy-light.png').write_bytes(encoded)
+    return [x_min,z_min,width,depth]

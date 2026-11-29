@@ -129,7 +129,7 @@ export function createRaceMcp(origin:string,gateway:RaceGateway){
    title:'Start ChatGPT strategy race',
    description:'Open a ChatGPT strategy seat at Monza or Las Vegas. Choose 5 or 10 laps, autopilot, manual, Jev System 1, or Luna driving (API keys for Jev System 1 or Luna are entered privately in the widget, never in chat or tool arguments), and optionally invite Team B (Mercedes) with their own ChatGPT strategist.',
    inputSchema:z.object({
-    circuit:z.enum(['monza','las-vegas']).default('monza'),
+    circuit:z.enum(['monza','las-vegas','silverstone']).default('monza'),
     laps:z.number().int().min(3).max(20).optional().describe('Race distance (default 5, or 10 laps).'),
     driver:z.enum(['autopilot','human','jev','luna']).default('autopilot').describe('Who drives your car: autopilot, human (manual controls), jev (Jev System 1 with in-memory API key), or luna (OpenAI gpt-6-luna with in-memory API key).'),
     multiplayer:z.boolean().default(false).describe('Add multiplayer to invite Team B (Mercedes) with their own ChatGPT strategist.'),
@@ -153,7 +153,7 @@ export function createRaceMcp(origin:string,gateway:RaceGateway){
    inputSchema:z.object({
     room:z.string().uuid(),
     key:z.string().regex(/^[a-f0-9]{64}$/),
-    circuit:z.enum(['monza','las-vegas']).default('monza'),
+    circuit:z.enum(['monza','las-vegas','silverstone']).default('monza'),
     laps:z.number().int().min(3).max(20).optional(),
     driver:z.enum(['autopilot','human','jev','luna']).default('autopilot'),
     multiplayer:z.boolean().default(false),
@@ -200,7 +200,7 @@ export function createRaceMcp(origin:string,gateway:RaceGateway){
   title:'Open MCP Grand Prix',
   description:'Open MCP Grand Prix in ChatGPT strategy mode at Monza or Las Vegas (5 or 10 laps, autopilot, manual, Jev System 1, or Luna driving). Pass a Team B strategy invitation to join Mercedes with your own ChatGPT strategist, or a live spectator invitation to watch.',
   inputSchema:z.object({
-   circuit:z.enum(['monza','las-vegas']).default('monza'),
+   circuit:z.enum(['monza','las-vegas','silverstone']).default('monza'),
    laps:z.number().int().min(3).max(20).optional(),
    driver:z.enum(['autopilot','human','jev','luna']).optional(),
    multiplayer:z.boolean().optional(),

@@ -1,3 +1,5 @@
+import {createRedArrows} from './red-arrows';
+import {britishSky} from './british-sky';
 import {MeshResources} from './mesh-resources';
 import {surfaceEffects} from './surface-effects';
 import {impactEffects} from './impact-effects';
@@ -32,7 +34,7 @@ import {TrackingCameraRig,AERIAL_CAMERA,SIDE_CAMERA,CHASE_CAMERA} from './tracki
 import {createSafetyCar} from './safety-car-model';
 import type {RaceControl} from './race-control';
 
-export type CameraMode='broadcast'|'side'|'cockpit-a'|'cockpit-b'|'helicopter'|'flythrough'|'detail'|'sphere'|'strip'|'showroom'|'tcam-a'|'tcam-b'|'chase'|'pits'|'trackside'|'chase-a'|'chase-b'|'nose-a'|'nose-b';
+export type CameraMode='broadcast'|'side'|'cockpit-a'|'cockpit-b'|'helicopter'|'flythrough'|'detail'|'sphere'|'strip'|'wing'|'fanzone'|'maggotts'|'showroom'|'tcam-a'|'tcam-b'|'chase'|'pits'|'trackside'|'chase-a'|'chase-b'|'nose-a'|'nose-b';
 export interface RenderCar{brake?:number;throttle?:number;lockup?:number;lastImpact?:{time:number;source:string};distance:number;offset:number;speed:number;steering?:number;pit?:string;pitTime?:number;totalStop?:number;instruction?:{tyre?:string};heading?:number;acceleration?:number;lateralG?:number;compound?:string;drs?:boolean;gear?:number;rpm?:number;ers?:number;lastLap?:number;bestLap?:number}
 export interface RenderRace{countdown?:number;field?:FieldCar[];control?:RaceControl;laps?:number;cars:Record<'a'|'b',RenderCar>;time:number;phase:string}
 const embeddedHDR=new Map<string,Promise<ReturnType<HDRLoader['parse']>>>();
@@ -53,10 +55,11 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
  const loadingAssets=new AbortController();
  const {pointAt,tangentAt}=track,night=track.night,embedded=import.meta.env.MCP_APP==='true';
  const highQuality=!embedded&&quality==='high';
- const scene=new T.Scene();scene.background=new T.Color(night?'#02040d':'#c3ccd2');scene.fog=new T.FogExp2(night?'#02040d':'#c3ccd2',night?.00024:.00083);
+ const british=track.id==='silverstone';
+ const scene=new T.Scene();scene.background=new T.Color(night?'#02040d':british?'#bcc6cf':'#c3ccd2');scene.fog=new T.FogExp2(night?'#02040d':british?'#bcc6cf':'#c3ccd2',night?.00024:british?.00050:.00083);
  const renderer=new T.WebGLRenderer({antialias:!embedded,powerPreference:'high-performance'});renderer.setPixelRatio(Math.min(devicePixelRatio,embedded?1:1.5));renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=.92;renderer.info.autoReset=false;renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFShadowMap;
  renderer.domElement.style.visibility='hidden';container.append(renderer.domElement);renderer.domElement.setAttribute('aria-label',`Live 3D ${track.name} ${night?'night ':''}circuit`);
- const camera=new T.PerspectiveCamera(45,1,.06,night?7500:5000),sun=night||embedded?new T.DirectionalLight(night?'#c9dfff':'#fff0d8',night?1.17:2.7):new SunLight('#fff0d8',2.7);sun.position.set(-80,120,-50);sun.castShadow=true;sun.shadow.mapSize.setScalar(embedded?1024:2048);sun.shadow.camera.left=-65;sun.shadow.camera.right=65;sun.shadow.camera.top=65;sun.shadow.camera.bottom=-65;sun.shadow.camera.near=1;sun.shadow.camera.far=350;sun.shadow.normalBias=.025;sun.shadow.bias=-.00005;
+ const camera=new T.PerspectiveCamera(45,1,.06,night?7500:5000),sun=night||embedded?new T.DirectionalLight(night?'#c9dfff':british?'#f6f7ff':'#fff0d8',night?1.17:2.7):new SunLight(british?'#f6f7ff':'#fff0d8',2.7);sun.position.set(-80,120,-50);sun.castShadow=true;sun.shadow.mapSize.setScalar(embedded?1024:2048);sun.shadow.camera.left=-65;sun.shadow.camera.right=65;sun.shadow.camera.top=65;sun.shadow.camera.bottom=-65;sun.shadow.camera.near=1;sun.shadow.camera.far=350;sun.shadow.normalBias=.025;sun.shadow.bias=-.00005;
  camera.name='Race camera';
  if(embedded){camera.layers.enable(1);sun.shadow.camera.layers.enable(1);sun.shadow.camera.layers.enable(2);}
  const hemisphere=new T.HemisphereLight(night?'#8a9fd0':'#dce6f0',night?'#101323':'#504c3e',night?.5:.65);scene.add(sun,hemisphere);if(sun instanceof T.DirectionalLight)scene.add(sun.target);else{sun.position.set(-80,89,-50);sun.shadow.camera.far=200;sun.shadow.mapSize.setScalar(1024);}
@@ -83,7 +86,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   map.mapping=T.EquirectangularReflectionMapping;map.magFilter=T.LinearFilter;map.minFilter=T.LinearFilter;map.flipY=true;map.needsUpdate=true;
   environment=pmrem.fromEquirectangular(map);scene.environment=environment.texture;
   scene.environmentIntensity=night?.82:.65;
-  if(night)map.dispose();
+  if(night||british)map.dispose();
   else{drySky=map;scene.background=map;scene.backgroundIntensity=.8;scene.backgroundRotation.y=1.3;scene.environmentRotation.y=1.3;}
  }).catch(error=>{reflectionError=String(error);});
  if(night){
@@ -102,10 +105,12 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   skyMap.colorSpace=T.SRGBColorSpace;skyMap.mapping=T.EquirectangularReflectionMapping;
   drySky=skyMap;scene.background=skyMap;scene.fog=new T.FogExp2('#363741',.00034);
  }
+ if(british){drySky=britishSky();scene.background=drySky;}
  const anisotropy=Math.min(embedded?4:8,renderer.capabilities.getMaxAnisotropy());
  const darkBlue=new T.Color(0x7b9bea),flagWhite=new T.Color(0xd9e1ff);
  const surfaceWater={value:0};
  const circuit=loadCircuit(scene,track,anisotropy,surfaceWater,embedded&&renderer.extensions.has('WEBGL_multi_draw')),vegas=night?circuit:null;
+ const redArrows=british?createRedArrows(scene):null;
  const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
  const dryFog=scene.fog.color.clone(),rainFog=new T.Color(night?'#232936':'#565d64');
  const dryDensity=scene.fog.density,drySun=sun.intensity;
@@ -546,6 +551,8 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    sun.shadow.radius=extent===8?2:1;
   }
   const chequered=race.phase==='finished'||(race.phase==='racing'&&race.laps!==undefined&&(Math.max(race.cars.a.distance,race.cars.b.distance)>=race.laps*track.LENGTH||!!race.field?.some(car=>car.finishTime!==null)));
+  circuit.britishShow?.update(race,track,elapsed,chequered);
+  redArrows?.update(race,elapsed,chequered,reducedMotion.matches);
   circuit.sphereShow?.update(race,track,elapsed,chequered);
   if(sphereSpill&&circuit.sphereShow){const u=circuit.sphereShow.material.uniforms;sphereSpill.color.set('#ffbd62').lerp(darkBlue,u.helmetMix.value).lerp(flagWhite,u.flagMix.value);}
   sparks.update(race,p);impacts.update(race,camera);surfaceFx.update(race,renderer.domElement.height,!embedded&&!balanced);
@@ -662,6 +669,15 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    camera.up.set(0,1,0);camera.lookAt(target);
    camera.fov=nose?68:56+T.MathUtils.clamp(v.speed/100,0,1)*13;
    cameraLabel=`${nose?'NOSE CAM':'CHASE CAM'} / ${id==='a'?'FERRARI':'MERCEDES'}`;
+  }else if(mode==='wing'&&british){
+   const q=pointAt(-136,58),sp=circuit.britanniaCentre;
+   camera.position.set(q.x,29,q.z);camera.lookAt(sp.x-12,18,sp.z+116);camera.fov=49;cameraLabel='THE WING / HAMILTON STRAIGHT';
+  }else if(mode==='fanzone'&&british){
+   const q=pointAt(160,-37),aim=pointAt(155,-70);
+   camera.position.set(q.x,circuit.heightAt(160)+5.50,q.z);camera.lookAt(aim.x,circuit.heightAt(155)+2.7,aim.z);camera.fov=54;cameraLabel='PADDOCK / THE CHEQUERED FLAG ARMS';
+  }else if(mode==='maggotts'&&british){
+   const q=pointAt(3210,-126),aim=pointAt(3695,-12);
+   camera.position.set(q.x,98,q.z);camera.lookAt(aim.x,12,aim.z);camera.fov=51;cameraLabel='MAGGOTTS / BECKETTS / CHAPEL';
   }else if(mode==='sphere'&&vegas){const sp=vegas.spherePosition;const direction=params.get('angle')==='reverse'?-1:1;camera.position.set(sp.x+direction*190,88,sp.z+direction*200);camera.lookAt(sp.x,42,sp.z);camera.fov=52;cameraLabel='SPHERE / NIGHT SESSION';
   }else if(mode==='strip'&&vegas){const q=track.project(-115.1719,36.1093),target=track.project(-115.1730,36.1145);camera.position.set(q.x,117,q.z);camera.lookAt(target.x,30,target.z);camera.fov=59;cameraLabel='THE STRIP / NIGHT AERIAL';
   }else if(mode==='trackside'){
@@ -708,7 +724,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   // The cockpit lens resolves the wheel centimetres away. From the aircraft
   // that same near plane aliases centimetre-separated road, paint and verge
   // layers into the same depth value. Set the range for the actual shot.
-  camera.near=mode==='helicopter'?8:mode==='strip'||mode==='sphere'?3:mode==='flythrough'?1:mode==='side'?.5:mode==='showroom'&&(reviewView==='steering'||params.get('angle')==='steering')?referenceCameras.steering.near:.06;
+  camera.near=mode==='helicopter'?8:mode==='strip'||mode==='sphere'||mode==='maggotts'?3:mode==='flythrough'?1:mode==='side'?.5:mode==='showroom'&&(reviewView==='steering'||params.get('angle')==='steering')?referenceCameras.steering.near:.06;
   camera.updateProjectionMatrix();camera.updateMatrixWorld();
   const signal=circuit.signals.update(race,camera.position,now);
   circuit.people.update(elapsed,cars.a.root.position,cars.b.root.position,race.phase==='racing'&&race.cars.a.distance<track.LENGTH,race.phase==='racing'&&race.cars.b.distance<track.LENGTH,chequered,signal);
@@ -739,7 +755,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    scene.backgroundIntensity=night?1:rainfall>=.9?.94:.8-rainfall*.19;
   }
   const limitDetail=balanced&&mode!=='showroom';
-  circuit.update(race.time,p,camera.position,extent,limitDetail,highQuality);
+  circuit.update(british?(reducedMotion.matches?0:elapsed):race.time,p,camera.position,extent,limitDetail,highQuality);
   renderer.shadowMap.autoUpdate=!balanced||cameraCut||mode==='showroom'||now<lastShadow||now-lastShadow>=(embedded?64+embeddedTier*12:limitDetail?(onboard?48:64):32);
   // A cut from trackside to an onboard can reuse the broader shadow map
   // for its first frame if the whole new footprint is still inside it.
@@ -820,14 +836,14 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   renderer.setSize(w,h,false);composer?.setSize(w,h);sizeBloom(w,h);camera.aspect=w/h;camera.updateProjectionMatrix();
  }
  const resize=new ResizeObserver(sizeScene);resize.observe(container);sizeScene();
- return {render,get activeCamera(){return activeMode;},get ready(){return presentationReady;},get contextLost(){return contextLost||gl.isContextLost();},get startupError(){return cars.a.error??cars.b.error??circuit.error??(contextLost||gl.isContextLost()?'WebGL context lost':null);},setMode:(next:CameraMode)=>{selectedMode=next;director.reset();aerial.reset();side.reset();chase.reset();cars[studioSeat].setFinish(next==='showroom'?finish:'colour');},setStudioSeat:(seat:'a'|'b')=>{if(seat!==studioSeat){scene.add(cars[studioSeat].root);cars[studioSeat].setFinish('colour');studioSeat=seat;cars[seat].setFinish(finish);}},setFinish:(next:Finish)=>{finish=next;cars[studioSeat].setFinish(next);studio?.setStageFinish(next);},setTurntable:(on:boolean)=>{turntable=on;},setLookBack:(on:boolean)=>{lookBack=on;},setHideCar:(team:'a'|'b'|null)=>{hiddenCar=team;if(!team){cars.a.root.visible=true;cars.b.root.visible=true;}},setRacingLine:(m:RacingLineMode,seat:'a'|'b'='a')=>{racingLineMode=m;racingLineSeat=seat;if(m!=='off'&&!racingLine){racingLine=createRacingLine(track,circuit.heightAt);scene.add(racingLine.mesh);}if(racingLine&&m==='off')racingLine.mesh.visible=false;},get label(){return cameraLabel;},get info(){return {...renderer.info.render,...(cameraDebug?{mirrorMs,mainMs,reflectionWidth:circuit.puddles.width,bloomWidth:bloom?.enabled?bloom.renderTargetBright.width:0,stormSkyActive:!!stormSky&&scene.background===stormSky,lensBeads:weather.beads,rainDrops:weather.drops,sprayPackets:weather.spray,cameraMode:activeMode,selectedCamera:selectedMode,cameraLabel,cameraFov:camera.fov,cameraPosition:camera.position.toArray(),cameraQuaternion:camera.quaternion.toArray(),cameraTarget:target.toArray()}:{}),sparks:sparks?.active??0,safetyCarReady:safetyCar?.ready??false,safetyCarOnTrack:safetyCar?.car.visible??false,circuit:track.id,modelsReady:presentationReady,modelError:reflectionError??cars.a.error??cars.b.error??circuit.error??crew?.error??safetyCar?.error??field.error,finish};},dispose:()=>{
+ return {render,get activeCamera(){return activeMode;},get ready(){return presentationReady;},get contextLost(){return contextLost||gl.isContextLost();},get startupError(){return cars.a.error??cars.b.error??circuit.error??(contextLost||gl.isContextLost()?'WebGL context lost':null);},setMode:(next:CameraMode)=>{selectedMode=next;director.reset();aerial.reset();side.reset();chase.reset();cars[studioSeat].setFinish(next==='showroom'?finish:'colour');},setStudioSeat:(seat:'a'|'b')=>{if(seat!==studioSeat){scene.add(cars[studioSeat].root);cars[studioSeat].setFinish('colour');studioSeat=seat;cars[seat].setFinish(finish);}},setFinish:(next:Finish)=>{finish=next;cars[studioSeat].setFinish(next);studio?.setStageFinish(next);},setTurntable:(on:boolean)=>{turntable=on;},setLookBack:(on:boolean)=>{lookBack=on;},setHideCar:(team:'a'|'b'|null)=>{hiddenCar=team;if(!team){cars.a.root.visible=true;cars.b.root.visible=true;}},setRacingLine:(m:RacingLineMode,seat:'a'|'b'='a')=>{racingLineMode=m;racingLineSeat=seat;if(m!=='off'&&!racingLine){racingLine=createRacingLine(track,circuit.heightAt);scene.add(racingLine.mesh);}if(racingLine&&m==='off')racingLine.mesh.visible=false;},get label(){return cameraLabel;},get info(){return {...renderer.info.render,...(cameraDebug?{mirrorMs,mainMs,flypastSeconds:redArrows?.flightSeconds,britishProgramme:circuit.britishShow?.programme,bulldogGaze:circuit.britishShow?.gaze,reflectionWidth:circuit.puddles.width,bloomWidth:bloom?.enabled?bloom.renderTargetBright.width:0,stormSkyActive:!!stormSky&&scene.background===stormSky,lensBeads:weather.beads,rainDrops:weather.drops,sprayPackets:weather.spray,cameraMode:activeMode,selectedCamera:selectedMode,cameraLabel,cameraFov:camera.fov,cameraPosition:camera.position.toArray(),cameraQuaternion:camera.quaternion.toArray(),cameraTarget:target.toArray()}:{}),sparks:sparks?.active??0,safetyCarReady:safetyCar?.ready??false,safetyCarOnTrack:safetyCar?.car.visible??false,circuit:track.id,modelsReady:presentationReady,modelError:reflectionError??cars.a.error??cars.b.error??circuit.error??crew?.error??safetyCar?.error??field.error,finish};},dispose:()=>{
   if(disposed)return;
   disposed=true;loadingAssets.abort();cancelWarmFrame();resize.disconnect();
   element.removeEventListener('pointerdown',orbitStart);element.removeEventListener('pointermove',orbitMove);
   element.removeEventListener('lostpointercapture',orbitEnd);element.removeEventListener('wheel',orbitZoom);
   element.removeEventListener('webglcontextlost',onContextLost);element.removeEventListener('webglcontextrestored',onContextRestored);
   if(warmFence)gl.deleteSync(warmFence);
-  safetyCar?.dispose();crew?.dispose();field.dispose();circuit.dispose();cars.a.dispose();cars.b.dispose();
+  redArrows?.dispose();safetyCar?.dispose();crew?.dispose();field.dispose();circuit.dispose();cars.a.dispose();cars.b.dispose();
   for(const geometry of morphGeometry.values())geometry.dispose();
   morphGeometry.clear();
   paintSheet.dispose();rearTarget?.dispose();studio?.dispose();sparks.dispose();impacts.dispose();surfaceFx.dispose();racingLine?.dispose();weather.dispose();

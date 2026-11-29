@@ -31,7 +31,7 @@ describe('continuous side and chase cameras',()=>{
    advance(10);expect(Math.abs(station-rig.target.z)).toBeLessThanOrEqual(2);
   }
  });
- it.each(['monza','las-vegas'] as const)('tracks a complete accelerated lap at %s with a fixed lens',id=>{
+ it.each(['monza','las-vegas','silverstone'] as const)('tracks a complete accelerated lap at %s with a fixed lens',id=>{
   const track=getTrack(id),rig=new TrackingCameraRig(SIDE_CAMERA);
   for(let i=0;i<2000;i++){
    const d=i*track.LENGTH/1950;rig.update(track,car(d),car(d-12),()=>0,i*1000/60);

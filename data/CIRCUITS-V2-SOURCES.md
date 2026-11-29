@@ -1,6 +1,10 @@
 # Circuit scenery and terrain sources
 
-The only selectable circuits remain **Monza** and **Las Vegas**, defined in `src/race/track.ts`. Their existing bacinger/f1-circuits GeoJSON, metre projection, race stationing, DRS zones, pit strategy and physics are preserved. `scripts/export-circuit.ts` exports that same rendered/control centreline at 2 m intervals; no rescaling or hand-drawn replacement.
+Monza, Las Vegas and Silverstone share the metre projection and stationing in `src/race/track.ts`. The Blender exporter samples that centreline every two metres.
+
+Silverstone uses 135 vertices from Tomislav Bacinger’s MIT-licensed [British Grand Prix geometry](https://github.com/bacinger/f1-circuits/blob/master/circuits/gb-1948.geojson). The projected lap measures 5,884.036 m against the published 5,891 m. The control line is 3,365 m from the first vertex. Corner stations reference vertices downstream from that line. The Britannia pavilion and heritage displays are original scenic interpretations.
+
+The 59 Silverstone samples in `silverstone-dem-source.json` range from 144 to 158 m above sea level. Sampling begins at the Hamilton Straight control line. [OpenTopoData Mapzen dataset](https://www.opentopodata.org/datasets/mapzen/)
 
 ## Elevation
 

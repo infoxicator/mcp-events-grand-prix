@@ -1,6 +1,6 @@
 # MCP Grand Prix
 
-Real-time Formula 1 strategy and racing powered by **MCP Apps** and **native MCP Events**. Monza by day. Las Vegas by night. Built for Ruben Casas ([@Infoxicador](https://x.com/Infoxicador)).
+Real-time Formula 1 strategy and racing powered by **MCP Apps** and **native MCP Events**. Monza and Silverstone by day. Las Vegas by night. Built for Ruben Casas ([@Infoxicador](https://x.com/Infoxicador)).
 
 - **Live app:** [https://f1.mcp-events.workers.dev](https://f1.mcp-events.workers.dev)
 - **MCP endpoint:** `https://f1.mcp-events.workers.dev/mcp`
@@ -46,7 +46,7 @@ Open **Race menu** at any time (floating modal overlay; dismiss with `×`, backd
 | Option | Choices | Notes |
 | --- | --- | --- |
 | **Mode** | **ChatGPT strategy** (default) | Native MCP Events webhook drives live pit-wall calls. |
-| **Circuit** | **Monza · Day** (5.793 km) / **Las Vegas · Night** (6.201 km) | Real sourced centrelines, distinct sectors, DRS zones, and pit lanes. |
+| **Circuit** | **Monza · Day** (5.793 km) / **Las Vegas · Night** (6.201 km) / **Silverstone · Day** (5.891 km) | Real sourced centrelines, distinct sectors, DRS zones, and pit lanes. |
 | **Number of laps** | **5 laps** (default) / **10 laps** | 5-lap strategy sprint or 10-lap full pit-window & fuel-sample battle (3–20 laps via MCP tool). |
 | **Who’s driving** | **Autopilot** / **Manual** | **Autopilot** drives the racing line obeying ChatGPT calls; **Manual** puts you in the cockpit with keyboard, gamepad, or touch controls while ChatGPT manages strategy. |
 | **Add Multiplayer** | **Team B (Mercedes #63)** | Generates a Team B invitation so a second player can join the same live race with their own ChatGPT strategist. |
@@ -134,7 +134,7 @@ Configurable assists include **Gearbox** (`auto` / `manual`), **Traction Control
 
 ### 6. Broadcast cameras, ChatGPT Radio & Event Log
 
-- **Cameras:** **44 Onboard**, **63 Onboard** (driver’s-eye view with physical halo, rear-view mirrors, live steering-wheel dash, and articulated gloves), **44 T-cam**, **63 T-cam**, **Broadcast** (stabilised auto-director), **Aerial**, **Side**, **Chase**, **Pits**, **Sphere / The Strip** (Las Vegas), and **Showroom** (Colour / Clay / Wireframe turntable).
+- **Cameras:** **44 Onboard**, **63 Onboard** (driver’s-eye view with physical halo, rear-view mirrors, live steering-wheel dash, and articulated gloves), **44 T-cam**, **63 T-cam**, **Broadcast** (stabilised auto-director), **Aerial**, **Side**, **Chase**, **Pits**, **Sphere / The Strip** (Las Vegas), **The Wing / Maggotts** (Silverstone), and **Showroom** (Colour / Clay / Wireframe turntable).
 - **Instant Replay:** Captures and replays the closest on-track lead change at `0.65×` speed.
 - **ChatGPT Radio:** Pinned radio banner inside the race feed with car number, team waveform, progressive transcript, and optional browser speech readout when audio is unmuted.
 - **Event Log:** Open by default below the broadcast with filter pills (**All**, **Strategist**, **Radio**), unread counter / jump-to-latest button, preserved scroll position, and expandable formatted JSON payloads with one-click copy.
@@ -257,4 +257,5 @@ Production deploys to Cloudflare Workers (`f1` via [`wrangler.jsonc`](wrangler.j
 - **Physics (120 Hz fixed step):** Power/traction-limited acceleration, 8-speed gearbox, quadratic aero drag/downforce, slipstream & dirty air, tyre load sensitivity, combined braking/cornering friction envelope, thermal & wear tyre curves, hybrid ERS (`120 kW`, `4 MJ` deploy / `2 MJ` recovery per lap), fuel mass burn, pit lane physics, and collision/barrier impulse & damage.
 - **Monza (`5,793.163 m`):** Real centreline from [`bacinger/f1-circuits`, `circuits/it-1922.geojson`](https://github.com/bacinger/f1-circuits/blob/master/circuits/it-1922.geojson) (MIT licence, [`data/LICENSE-f1-circuits.txt`](data/LICENSE-f1-circuits.txt)), with sectors and DRS zones referenced from the FIA circuit map.
 - **Las Vegas (`6,227.823 m`):** 17-turn night street circuit with animated Sphere, floodlights, Strip hotels, Bellagio fountains, and underfloor sparks ([`data/LAS-VEGAS-REFERENCES.md`](data/LAS-VEGAS-REFERENCES.md)).
+- **Silverstone (`5,884.036 m`)** follows the British Grand Prix layout through 18 turns. The Wing overlooks the Hamilton Straight pit lane, with a live Britannia screen, heritage airfield and Red Arrows flypast. Launch with `npm run demo:silverstone`. [Circuit sources](data/CIRCUITS-V2-SOURCES.md)
 - **3D Models & Textures:** Original Blender 5.2.2 LTS GLB cars (`npm run model:build`) and spatially chunked circuits (`npm run circuit:build`) with baked Cycles AO, GPU-instanced trees/spectators, and CC0 Poly Haven asphalt/sky textures ([`src/race/assets/ATTRIBUTION.md`](src/race/assets/ATTRIBUTION.md), [`data/CIRCUITS-V2-SOURCES.md`](data/CIRCUITS-V2-SOURCES.md)). All sponsor marks are fictional.

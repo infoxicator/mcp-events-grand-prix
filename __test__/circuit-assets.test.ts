@@ -4,7 +4,7 @@ import {gunzipSync} from 'node:zlib';
 import {packCircuitAtlases} from '../scripts/circuit-atlases';
 import {getTrack} from '../src/race/track';
 import {circuitHeight} from '../src/race/elevation';
-for(const id of ['monza','las-vegas'] as const)describe(id+' Blender circuit',()=>{
+for(const id of ['monza','las-vegas','silverstone'] as const)describe(id+' Blender circuit',()=>{
  it('preserves GPU instances in the decoder-free MCP asset with millimetre-scale quantization',()=>{
   const bytes=gunzipSync(readFileSync(new URL(`../src/race/assets/circuits/${id}-mcp.glb.gz`,import.meta.url))),g=JSON.parse(bytes.toString('utf8',20,20+bytes.readUInt32LE(12)));
   expect(bytes.readUInt32LE(8)).toBe(bytes.length);expect(g.extensionsRequired??[]).not.toContain('KHR_draco_mesh_compression');expect(g.extensionsUsed).toContain('EXT_mesh_gpu_instancing');
@@ -42,7 +42,7 @@ for(const id of ['monza','las-vegas'] as const)describe(id+' Blender circuit',()
   const doc=JSON.parse(glb.toString('utf8',20,20+size)),binary=glb.subarray(28+size);
   const original=structuredClone(doc),packed=await packCircuitAtlases(doc,binary);
   const atlasViews=new Set<number>();
-  for(const pattern of [/^Brake\d+$/,...(id==='monza'?[/^Canopy\d$/]:[])]){
+  for(const pattern of [/^Brake\d+$/,...(id!=='las-vegas'?[/^Canopy\d$/]:[])]){
    const indices=doc.materials.flatMap((m:{name:string},i:number)=>pattern.test(m.name)?[i]:[]);
    const textures=indices.map((i:number)=>doc.materials[i].pbrMetallicRoughness.baseColorTexture);
    expect(textures.length).toBeGreaterThan(1);
@@ -76,7 +76,11 @@ for(const id of ['monza','las-vegas'] as const)describe(id+' Blender circuit',()
   expect(b.toString('ascii',0,4)).toBe('glTF');expect(g.asset.generator).toContain('Blender');expect(g.extensionsRequired).toContain('KHR_draco_mesh_compression');
   expect(g.buffers.every((v:any)=>!v.uri)).toBe(true);expect(g.images.every((v:any)=>v.bufferView!==undefined)).toBe(true);
   const materials=g.materials.map((m:any)=>m.name);for(const m of ['Asphalt','Fence','Spectator0','Sign','Glass','Brake150','Brake200','GridNumber','BarrierPrint'])expect(materials).toContain(m);
-  expect(materials).toContain(id==='monza'?'Canopy0':'Sphere');expect(statSync(new URL(`../src/race/assets/circuits/${id}.glb.gz`,import.meta.url)).size).toBeLessThan(7_500_000);expect(g.extensionsUsed).toContain('EXT_mesh_gpu_instancing');if(id==='monza')expect(g.nodes.some((n:any)=>n.name==='LOD_Canopy0')).toBe(true);expect(g.nodes.filter((n:any)=>n.extensions?.EXT_mesh_gpu_instancing).length).toBeGreaterThan(4);
+  if(id==='silverstone'){
+   for(const name of ['BritanniaScreen','UnionJack','Windsock','WingFascia','HeritageSign','TavernSign','BusLivery','RollerRim','RollerSpoke','RollerCabin'])expect(materials).toContain(name);
+   for(let i=0;i<4;i++)expect(g.nodes.some((n:any)=>n.name==='LOD_DistantCanopy'+i)).toBe(true);
+  }
+  expect(materials).toContain(id!=='las-vegas'?'Canopy0':'Sphere');expect(statSync(new URL(`../src/race/assets/circuits/${id}.glb.gz`,import.meta.url)).size).toBeLessThan(7_500_000);expect(g.extensionsUsed).toContain('EXT_mesh_gpu_instancing');if(id!=='las-vegas')expect(g.nodes.some((n:any)=>n.name==='LOD_Canopy0')).toBe(true);expect(g.nodes.filter((n:any)=>n.extensions?.EXT_mesh_gpu_instancing).length).toBeGreaterThan(4);
  });
 });
 

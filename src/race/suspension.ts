@@ -17,9 +17,9 @@ export function kerbHeight(track:Track,station:number,offset:number){
  const d=track.wrap(station);
  if(offset<0&&track.pitOpenings.some(([a,b])=>d>=a&&d<=b))return 0;
  for(const corner of track.CORNERS){
-  if(corner.speed>78)continue;
+  if(track.id!=='silverstone'&&corner.speed>78)continue;
   const parabolica=corner.name==='Parabolica';
-  const from=corner.d-(night?18:parabolica?140:45),to=corner.d+(night?25:parabolica?180:70);
+  const from=corner.d-(night?18:parabolica?140:track.id==='silverstone'?26:45),to=corner.d+(night?25:parabolica?180:track.id==='silverstone'?38:70);
   if(d<from||d>to)continue;
   const phase=(d-from)%1.8;
   // The tyre footprint rounds off the leading edge of each raised bar.

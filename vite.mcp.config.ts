@@ -1,10 +1,10 @@
 import {circuitClusters} from './scripts/circuit-clusters';
-import {getTrack} from './src/race/track';
+import {CIRCUITS,getTrack,type CircuitId} from './src/race/track';
 import {defineConfig} from 'vite';
 
 // Ship the immutable three-metre racing line with the iframe. Solving the
 // constrained path at startup repeats the same 1,000 relaxation sweeps.
-const racingLines=Object.fromEntries((['monza','las-vegas'] as const).map(id=>{
+const racingLines=Object.fromEntries((Object.keys(CIRCUITS) as CircuitId[]).map(id=>{
  const track=getTrack(id),count=Math.ceil(track.LENGTH/3),step=track.LENGTH/count;
  return [id,Array.from({length:count},(_,i)=>track.racingLineOffset(i*step))];
 }));

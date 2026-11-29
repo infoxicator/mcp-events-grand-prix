@@ -1,0 +1,527 @@
+"""Silverstone buildings in surveyed station frames. Dimensions are metres."""
+import math
+import random
+
+
+def landmarks(pt, sample, mat, face, box, rod, blob, spectator, ground, instance_box):
+    for name, colour in [('RoyalBlue',(.025,.09,.34)), ('Crimson',(.65,.018,.04)),
+                         ('Portland',(.83,.82,.72)), ('RAFKhaki',(.19,.24,.19)),
+                         ('OxfordSlate',(.07,.09,.12)), ('Brick',(.39,.14,.09)),
+                         ('Marigold',(.93,.45,.08)), ('CanvasTeal',(.03,.41,.40)), ('PlazaStone',(.39,.38,.34)), ('PathGravel',(.43,.38,.28))]:
+        mat(name,colour,.67)
+    for name,key in [('WingFascia','wing'),('HeritageSign','raf'),('TavernSign','pub'),('BusLivery','bus')]:
+        mat(name,(1,1,1),tex='silverstone-'+key)
+    mat('UnionJack',(1,1,1),tex='union-jack')
+    mat('TelephoneSign',(1,1,1),tex='silverstone-telephone')
+    mat('InnBoard',(1,1,1),tex='silverstone-inn')
+    mat('DestinationBlind',(1,1,1),tex='silverstone-destination')
+    mat('CoachBrass',(.70,.48,.19),.46,.25)
+    mat('Windsock',(.95,.22,.025))
+    mat('WindsockIvory',(.92,.89,.80))
+    mat('BritanniaScreen',(.10,.15,.27),emission=1)
+    mat('RollerRim',(.94,.83,.64),.35,.22,emission=.35)
+    mat('RollerSpoke',(.11,.22,.41),.47,.45)
+    mat('RollerCabin',(.71,.025,.04),.27,.33)
+
+    def frame(station,offset,level=0):
+        x,y,z=pt(station,offset);t=sample(station);tx,tz=t['tx'],t['tz']
+        angle=math.atan2(tx,tz)
+        def P(s,o,h):return x+tx*s-tz*o,y+level+h,z+tz*s+tx*o
+        def B(s,o,h,length,width,height,m):
+            box(P(s,o,h),(width,height,length),m,angle)
+        def F(coords,m,uv=None):face([P(*q) for q in coords],m,uv)
+        def R(a,b,r,m):rod(P(*a),P(*b),r,m,8)
+        return P,B,F,R,angle
+
+    def banner(F,s,o,y,length,h,m):
+        F([(s-length/2,o,y),(s+length/2,o,y),(s+length/2,o,y+h),(s-length/2,o,y+h)],m,[(0,0),(1,0),(1,1),(0,1)])
+    def flag(P,R,s,o,h):
+        R((s,o,-2),(s,o,h+.2),.08,'Steel')
+        def tip(k,v):
+            t=k/12
+            return P(s+4.5*t,o+t*.40*math.sin(7*t+s),h-2.25*v-.38*t+.19*t*math.sin(10*t))
+        for k in range(12):
+            face([tip(k,1),tip(k+1,1),tip(k+1,0),tip(k,0)],'UnionJack',[(k/12,0),((k+1)/12,0),((k+1)/12,1),(k/12,1)])
+
+    rng=random.Random(1948)
+    mat('WingAluminium',(.77,.82,.85),.46,.17)
+    mat('CrownZinc',(.26,.34,.41),.44,.31)
+    mat('WingClerestory',(.12,.22,.28),.27,.31)
+    mat('CourtyardPavers',(.25,.22,.17),.88)
+    mat('SpinnerYellow',(.98,.69,.015),.32)
+    mat('HaloCrimson',(.74,.018,.044),.32,emission=.8)
+    mat('HaloBlue',(.04,.16,.74),.32,emission=.70)
+    mat('OakTimber',(.10,.063,.042))
+    mat('DarkEarth',(.27,.18,.10))
+    def tree(P,s,o,foot,h):
+        rod(P(s,o,foot),P(s+.16,o,foot+h*.70),h*.024,'Trunk',6)
+        for k in range(3):
+            a=k*math.tau/3+s
+            blob(P(s+math.cos(a)*h*.11,o+math.sin(a)*h*.11,foot+h*(.70+.035*k)),
+                 (h*.24,h*.27,h*.26),'Canopy'+str(int(abs(s))%4),seed=k)
+    # Rolled aluminium roof ribbons run continuously over all fourteen bays.
+    # The leading edge flares towards the track as each long wing rises.
+    def roof(d,t):
+        wave=.52+.48*math.cos((d+60)*math.tau/176)
+        return pt(d,-46+(29+3.3*wave)*t,15.6+.7*math.sin(d/70)+1.4*t+(2.0+4.8*wave)*t*t)
+    for d in range(-394,-2+1,4):
+        for lo,hi in [(0,.48),(.48,.78),(.78,1)]:
+            face([roof(d,lo),roof(d+4,lo),roof(d+4,hi),roof(d,hi)],'WingAluminium',top=True)
+        a,b=roof(d,1),roof(d+4,1)
+        face([a,b,(b[0],b[1]-.48,b[2]),(a[0],a[1]-.48,a[2])],'WingAluminium')
+        def clerestory(st):
+            p=roof(st,.74);return pt(st,-23.25,p[1]-pt(st)[1]-.10)
+        ca,cb=clerestory(d),clerestory(d+4)
+        face([pt(d,-23.25,16.16),pt(d+4,-23.25,16.16),cb,ca],'WingClerestory')
+        rod(ca,cb,.115,'WingAluminium')
+        rod(pt(d,-23.20,16.10),ca,.085,'Steel')
+        if (d+394)%12==0:
+            rod(roof(d,.42),roof(d,.78),.11,'Steel')
+            rod(roof(d,.78),roof(d,1),.11,'Steel')
+    for i in range(14):
+        d=-380+28*i;P,B,F,R,_=frame(d,0)
+        B(0,-36,11.2,27.98,14,6.8,'Glass')
+        B(0,-27,15.15,28,5.6,2.1,'Glass')
+        for h in [14.25,15.0,16.23]:B(0,-24.15,h,28,.16,.12,'WingAluminium')
+        for col in [-12,-6,0,6,12]:B(col,-24.1,15.25,.12,.12,2.1,'Steel')
+        for end in [-12,12]:R((0,-25,8.2),(end,-22.3,14.0),.23,'Crimson')
+        B(0,-20.6,15.44,28.0,1.35,2.66,'OxfordSlate')
+        B(0,-19.88,16.82,28,.18,.16,'WingAluminium')
+        if i in (3,7,10,12):banner(F,0,-19.88,14.20,27.3,2.48,'WingFascia')
+    # The hospitality street behind the garages turns into the open infield.
+    # Painted modules, glazing, overhanging decks and mullions share unit meshes.
+    units=[(d,-72+(i%2)*7) for i,d in enumerate(range(-355,-89,33))]
+    units += [(d,-196) for d in (-72,-39,-6,27,60)]
+    units += [(d,-234) for d in (-42,-9,24,57)]
+    for i,(d,offset) in enumerate(units):
+        P,_,_,_,angle=frame(d,offset)
+        x,y,z=P(0,0,0);base=ground(x,z)-2-y
+        trim=('Crimson','CanvasTeal','RoyalBlue','Marigold')[i%4]
+        shell='Portland' if i%3 else 'OxfordSlate'
+        def module(st,o,h,length,width,height,material):
+            instance_box(P(st,o,base+h),(width,height,length),material,angle)
+        module(0,1,-.21,32.8,19,1.0,'PlazaStone')
+        module(0,0,2.0,27,9,4.8,shell)
+        module(0,0,4.32,27.8,9.8,.42,'OxfordSlate')
+        module(-1,0,6.15,24,8.8,3.45,'Glass')
+        module(-1,0,8.05,25.5,10.1,.50,'WingAluminium')
+        module(-1,5.10,7.97,25.5,.12,.32,trim)
+        module(-1,4.53,2.44,21,.12,1.6,'Glass')
+        for st in (-12,-5,2,9):
+            module(st,4.43,6.15,.23,.14,3.35,shell)
+        module(13,0,6.05,2.2,7.5,3.4,shell)
+        module(11,4.58,1.64,1.8,.14,2.8,'Glass')
+        module(10.9,5.55,2.99,3.6,2.2,.14,trim)
+    for d,o in [(-230,-92),(-134,-94),(-16,-258),(79,-216)]:
+        P,_,_,_,_=frame(d,o)
+        for st,off,h in [(-8,-2,12),(1,-5,14),(7,3,11),(-2,5,13)]:
+            x,y,z=P(st,off,0)
+            tree(P,st,off,ground(x,z)-2-y,h)
+    P,B,F,R,_=frame(-40,-15)
+    for st in [-8,-3,2,7]:flag(P,R,st,6,12)
+    P,B,F,R,_=frame(-40,18)
+    for st in [-1.91,1.91]:
+        for o in [-1.27,1.27]:R((st,o,.1),(st,o,15.9),.095,'Steel')
+    for side in [-1,1]:
+        banner(F,0,side*1.28,14.4,3.75,1.6,'UnionJack')
+        for h in [2.25,14.28,16.05]:B(0,side*1.26,h,3.99,.23,.11,'WingAluminium')
+
+    # Broad convex LED facade, a tracked wrap of 108 degrees, slightly flared
+    # at the top. The tangent and screen centre are shared with the live show.
+    x,y,z=pt(69,-105);pedestal=4;origin=(x,y+pedestal,z)
+    bearing=math.atan2(-.10,1.0)
+    radius=53
+    def radial(theta,h,r):
+        a=bearing+theta
+        return x+r*math.sin(a),y+h,z+r*math.cos(a)
+    def screen(theta,h,r=radius):return radial(theta,h+pedestal,r)
+    for i in range(48):
+        a=(i/48-.5)*2.4;b=((i+1)/48-.5)*2.4
+        for low,high,r,m in [(-2-pedestal,6,48,'OxfordSlate'),(6,12,50,'Glass'),(12,14,53,'Portland'),(14,45,53,'BritanniaScreen'),(45,46.4,53,'Crimson'),(46.4,47.2,54,'White')]:
+            face([screen(a,low,r),screen(b,low,r),screen(b,high,r),screen(a,high,r)],m,[(i/48,0),((i+1)/48,0),((i+1)/48,1),(i/48,1)])
+        if i%4==0:rod(radial(a,-2,50.9),screen(a,13.8,50.9),.17,'WingAluminium')
+    # A shallow elliptical dome rises from the ribbon. Alternating meridian
+    # seams catch the light, converging on a small lantern and a slender mast.
+    def dome(a,t):
+        return screen(a,46.9+12.3*math.sin(t),53.7*math.cos(t))
+    for k in range(80):
+        a=k*math.tau/80;b=(k+1)*math.tau/80
+        for j in range(8):
+            lo=j*math.pi/16;hi=(j+1)*math.pi/16
+            face([dome(a,lo),dome(b,lo),dome(b,hi),dome(a,hi)],'CrownZinc',top=True)
+            if k%4==0:rod(dome(a,lo),dome(a,hi),.16,'WingAluminium',5)
+        for lo,hi,r,m in [(45.85,46.12,54.15,'HaloBlue'),(46.63,46.94,54.15,'HaloCrimson')]:
+            face([screen(a,lo,r),screen(b,lo,r),screen(b,hi,r),screen(a,hi,r)],m)
+        # Continue the enclosure around the service side of the screen.
+        if abs((a+b)/2-math.pi)<math.pi-1.17:
+            face([screen(a,12,49),screen(b,12,49),screen(b,46.9,53),screen(a,46.9,53)],'Glass')
+    blob((x,y+pedestal+59,z),(2.2,1.15,2.2),'WingAluminium')
+    rod((x,y+pedestal+59,z),(x,y+pedestal+65.5,z),.17,'Steel',8)
+    # Brick plinth, exhibition rotunda, radial paving bands and forecourt lamps.
+    for i in range(64):
+        a=i*math.tau/64;b=(i+1)*math.tau/64
+        for r0,r1,h,m in [(0,43,-.03,'PlazaStone'),(43,51,0,'OxfordSlate'),(51,57,.03,'PlazaStone'),(57,60,.04,'PathGravel')]:
+            face([radial(a,h,r0),radial(b,h,r0),radial(b,h,r1),radial(a,h,r1)],m,top=True)
+        for lo,hi,r,m in [(-3,1.3,48,'Brick'),(1.3,11+pedestal,46,'Glass'),(11+pedestal,13.3+pedestal,47,'Portland')]:
+            face([radial(a,lo,r),radial(b,lo,r),radial(b,hi,r),radial(a,hi,r)],m)
+        if i%2==0:rod(radial(a,1.2,46.2),radial(a,10.9+pedestal,46.2),.16,'White')
+        if i%7==0:
+            rod(radial(a,-2,58),radial(a,6.1,58),.12,'Steel')
+            blob(radial(a,6.2,58),(.6,.28,.6),'Portland')
+    P,B,F,R,_=frame(69,-105)
+    for k in range(24):
+        a=k*math.tau/24;st=57*math.cos(a);o=57*math.sin(a)
+        B(st,o,.35,3.5,2.7,.73,'PlazaStone')
+        if k%3:tree(P,st,o,.72,6.0+k%4)
+        else:flag(P,R,st,o,9)
+        for j in range(4):
+            t=a+rng.uniform(-.055,.055);r=rng.uniform(52,55)
+            spectator(P(r*math.cos(t),r*math.sin(t),.06),1,t,'Spectator0',(6,7,10)[(j+k)%3])
+    # Wheel rotates in world XY about its surveyed hub. Cabins remain level.
+    x,y,z=pt(3495,-98);cy=y+45;wheel=(x,cy,z);wr=36
+    def rim(a,depth):return x+wr*math.cos(a),cy+wr*math.sin(a),z+depth
+    for dz in [-2.1,2.1]:
+        for i in range(100):
+            a=i*math.tau/100;b=(i+1)*math.tau/100
+            rod(rim(a,dz),rim(b,dz),.26,'RollerRim')
+            if i%4==0:rod((x,cy,z+dz),rim(a,dz),.15,'RollerSpoke')
+            if i%4==2:rod(rim(a,dz),rim(b,-dz),.09,'RollerSpoke')
+        for sign in [-1,1]:rod((x+sign*13,y-2,z+dz*4),(x,cy,z+dz),.94,'RoyalBlue')
+    for i in range(25):
+        xx,yy,zz=rim(i*math.tau/25,0)
+        box((xx,yy-1.6,zz),(3,2,4),'RollerCabin')
+    # The observation wheel occupies a fairground terrace, with cabins, ticket
+    # booths, crowd barriers, a striped carousel canopy and a wood-chip path.
+    P,B,F,R,angle=frame(3495,-98)
+    def terrace(a,scale,h):
+        return P(48*math.cos(a)*scale,35*math.sin(a)*scale,h)
+    for k in range(32):
+        a=k*math.tau/32;b=(k+1)*math.tau/32
+        for inner,outer,h,m in [(0,.88,-.52,'PlazaStone'),(.88,.92,-.51,'Portland'),(.92,1,-.52,'OxfordSlate')]:
+            face([terrace(a,inner,h),terrace(a,outer,h),terrace(b,outer,h),terrace(b,inner,h)],m,top=True)
+        face([terrace(a,1,-.53),terrace(b,1,-.53),terrace(b,1,-2.6),terrace(a,1,-2.6)],'PlazaStone')
+        if k%4==0:
+            st=45*math.cos(a);o=32*math.sin(a)
+            if k%8==0:flag(P,R,st,o,9)
+            else:tree(P,st,o,-.53,7)
+    for k,(st,o,tint) in enumerate([(-30,13,'CanvasTeal'),(-13,23,'Crimson'),(12,24,'Marigold'),(32,9,'RoyalBlue'),(26,-18,'Crimson'),(-23,-19,'Marigold')]):
+        B(st,o,.55,7,3.7,2.2,tint)
+        B(st,o+1.9,1.45,6.2,.13,1.4,'OakTimber')
+        B(st,o+2.15,.94,7,1,.20,'Portland')
+        for j in range(8):
+            left=st-4+j
+            for side in [-1,1]:
+                F([(left,o+side*3,2.7),(left+1,o+side*3,2.7),(left+1,o,4.65),(left,o,4.65)],tint if j%2 else 'Portland')
+            blob(P(left+.4,o+3,2.59),(.10,.12,.10),'LoungeLight')
+        for j in range(12):
+            spectator(P(st+rng.uniform(-4,4),o+3.9+rng.uniform(0,3),-.51),1.,angle+rng.random()*5,'Spectator0',(6,7,10)[j%3])
+    for k in range(58):
+        a=rng.random()*math.tau;r=rng.uniform(.25,.79)
+        spectator(terrace(a,r,-.50),1,angle+a,'Spectator0',(6,7,10)[k%3])
+    for i in range(12):
+        a=i*math.tau/12;b=(i+1)*math.tau/12
+        R((44*math.cos(a),31*math.sin(a),-.6),(44*math.cos(a),31*math.sin(a),5.7),.11,'Steel')
+        for j in range(5):
+            def festoon(k):
+                t=k/5
+                return (44*((1-t)*math.cos(a)+t*math.cos(b)),31*((1-t)*math.sin(a)+t*math.sin(b)),5.65-1.2*math.sin(math.pi*t))
+            R(festoon(j),festoon(j+1),.033,'OxfordSlate')
+            blob(P(*festoon(j)),(.14,.18,.14),'LoungeLight')
+    P,B,F,R,angle=frame(3470,-155)
+    for i in range(24):
+        a=i*math.tau/24;b=(i+1)*math.tau/24
+        def carnival(t,r,h):return (r*math.cos(t),r*math.sin(t),h)
+        F([carnival(a,11,4),carnival(b,11,4),(0,0,9)],'Crimson' if i%2 else 'Portland')
+        if i%3==0:R(carnival(a,10,-2),carnival(a,10,4),.13,'RoyalBlue')
+    # Heritage apron. Riveted barrel vault and glazed double-height watch room.
+    P,B,F,R,angle=frame(4060,-64)
+    B(0,0,-.75,72,64,1.6,'Concrete')
+    for i in range(42):
+        a=i*math.pi/42;b=(i+1)*math.pi/42
+        def shell(s,t,r):return (s,r*math.cos(t),3+r*.64*math.sin(t))
+        F([shell(-21,a,17),shell(21,a,17),shell(21,b,17),shell(-21,b,17)],'RAFKhaki')
+        for st in range(-21,22,4):R(shell(st,a,17.10),shell(st,b,17.10),.14,'Steel')
+        for st in [-21,21]:
+            F([(st,17*math.cos(a),7.0),(st,17*math.cos(b),7.0),shell(st,b,17),shell(st,a,17)],'RAFKhaki')
+    for side in [-1,1]:
+        B(0,side*16.85,1.45,42,.4,3.2,'RAFKhaki')
+        for end in [-21,21]:
+            B(end,side*9.7,3.48,.32,14.5,7.1,'OxfordSlate')
+            for j in range(8):B(end+.21*(1 if end>0 else -1),side*(3.1+1.83*j),3.46,.10,.11,7.0,'Steel')
+            B(end*.79,0,3.45,.16,7.2,7.0,'OakTimber')
+            B(end*.80,0,4.3,.18,5.6,1.25,'LoungeLight')
+    for o in [-9,0,9]:R((-19,o,6.85),(-19,o+2,6.85),.12,'LoungeLight')
+    banner(F,0,17.1,1.2,28,3.7,'HeritageSign')
+    # Brass hinges, rivets and warm light spilling through the open door.
+    for end in [-1,1]:
+        for o in [-2.8,2.8]:
+            R((end*21.24,o,.1),(end*21.24,o,6.93),.10,'Steel')
+        for h in [1.35,4.8,6.55]:
+            B(end*21.28,-8,h,.12,11.0,.065,'Steel')
+            B(end*21.28,8,h,.12,11.0,.065,'Steel')
+    # Follow the crown of the corrugated vault with each concentric band.
+    for r,lift,m in [(6.4,.04,'RoyalBlue'),(4.45,.07,'White'),(2.15,.10,'Crimson')]:
+        for k in range(48):
+            a=k*math.tau/48;b=(k+1)*math.tau/48
+            def badge(t):
+                o=r*math.sin(t)
+                return (r*math.cos(t),o,3+.64*math.sqrt(17**2-o**2)+lift)
+            face([P(0,0,13.88+lift),P(*badge(a)),P(*badge(b))],m,top=True)
+    P,B,F,R,_=frame(4117,-63)
+    B(0,0,4.7,13,10,12,'Brick');B(0,0,11.1,17,14,.6,'White');B(0,0,13,12,9,3.2,'Glass')
+    B(0,0,14.9,14,11,.55,'Portland')
+    for o in [-6.8,6.8]:
+        R((-8.4,o,12.6),(8.4,o,12.6),.085,'Steel')
+        for s in range(-8,9,2):R((s,o,11.3),(s,o,12.6),.056,'Steel')
+    for s in range(-6,7,2):B(s,4.55,13,.14,.15,3.3,'White')
+    R((0,0,15),(0,0,23.3),.13,'Steel');R((-2,0,21.3),(2,0,21.3),.12,'Steel')
+    for i in range(10):
+        def sock(k,a):return (k*.60,1+.12*k+(.86-.05*k)*math.cos(a),22.7-.11*k+(.86-.05*k)*math.sin(a))
+        for j in range(16):
+            a=j*math.tau/16;b=(j+1)*math.tau/16
+            F([sock(i,a),sock(i+1,a),sock(i+1,b),sock(i,b)],'Windsock' if i//2%2==0 else 'WindsockIvory',[(i/10,0),((i+1)/10,0),((i+1)/10,1),(i/10,1)])
+    # Spitfire display: tapered monocoque, elliptical planform, tailplane and propeller.
+    P,B,F,R,angle=frame(4027,-49)
+    B(0,0,-.12,16,18,.64,'PlazaStone')
+    for side in [-1,1]:
+        flag(P,R,-6.6,side*7.8,6.6)
+        for k in range(6):spectator(P(-5+k*1.8,side*7.7,.20),1.,angle+side*1.57,'Spectator0',k)
+    stations=[(-5,.20,1.70),(-3,.45,1.65),(0,.73,1.65),(2,.70,1.70),(4.3,.55,1.74),(4.8,.08,1.74)]
+    for (s,r,h),(t,v,j) in zip(stations,stations[1:]):
+        for k in range(16):
+            a=k*math.tau/16;b=(k+1)*math.tau/16
+            F([(s,r*math.cos(a),h+r*math.sin(a)),(t,v*math.cos(a),j+v*math.sin(a)),(t,v*math.cos(b),j+v*math.sin(b)),(s,r*math.cos(b),h+r*math.sin(b))],'DarkEarth' if (s+1.4*math.cos(a))%5<2.4 else 'RAFKhaki')
+    for sign in [-1,1]:
+        for k in range(18):
+            def wing(i,edge):
+                t=i*math.pi/36
+                return (.2+edge*1.65*math.cos(t)-.55*math.sin(t),sign*6.6*math.sin(t),1.42+.26*math.sin(t))
+            F([wing(k,-1),wing(k,1),wing(k+1,1),wing(k+1,-1)],'DarkEarth' if (k+sign*2)%11<5 else 'RAFKhaki')
+        for rad,lift,m in [(.82,.024,'RoyalBlue'),(.56,.035,'White'),(.30,.046,'Crimson')]:
+            for j in range(24):
+                def mark(t):
+                    o=sign*4.1+rad*math.sin(t)
+                    return (-.18+rad*math.cos(t),o,1.42+.26*abs(o)/6.6+lift)
+                face([P(-.18,sign*4.1,1.42+.26*4.1/6.6+lift),P(*mark(j*math.tau/24)),P(*mark((j+1)*math.tau/24))],m,top=True)
+        F([(-4.3,0,1.7),(-3,0,1.7),(-4,sign*2.2,1.9),(-4.8,sign*1.9,1.8)],'RAFKhaki')
+        R((1,sign,1.45),(1.7,sign*1.3,.48),.10,'Steel')
+        blob(P(1.7,sign*1.3,.4),(.42,.43,.2),'Dark')
+    F([(-4.8,0,1.7),(-4.7,0,3.5),(-4.2,0,3.7),(-3,0,1.7)],'Crimson')
+    blob(P(-.4,0,2.27),(.66,.63,1.02),'Glass')
+    for i in range(3):
+        a=i*math.tau/3
+        R((4.7,0,1.74),(4.7,1.57*math.cos(a),1.74+1.57*math.sin(a)),.13,'OxfordSlate')
+
+    blob(P(4.8,0,1.74),(.42,.42,.46),'SpinnerYellow')
+
+    # Viewing mound and an open-platform double-decker.
+    P,B,F,R,angle=frame(155,-70)
+    # A shallow planted bank ties the raised bus stop into the surrounding lawn.
+    B(0,0,-.06,50,29,.20,'CourtyardPavers')
+    stair_half=2.7
+    for a,b in [((-25,-14.5),(25,-14.5)),((25,-14.5),(25,14.5)),((25,14.5),(stair_half,14.5)),((-stair_half,14.5),(-25,14.5)),((-25,14.5),(-25,-14.5))]:
+        bank=[]
+        for st,o in [a,b]:
+            x,_,z=P(st if abs(st)==stair_half else st*1.19,o*1.30,0);bank.append((x,ground(x,z)-2.05,z))
+        face([P(*a,.035),P(*b,.035),bank[1],bank[0]],'Grass',top=True)
+    for st in [-22,-18,-14,-10,9,13,17,21]:
+        B(st,13.6,.22,3.9,1.1,.42,'Brick')
+        for k in [-1,0,1]:
+            blob(P(st+k*1.28,13.6,.72),(.89,.57,.72),'Canopy1',seed=k)
+            for j in range(3):blob(P(st+k*1.28+j*.18,13.73,.99),(.14,.12,.14),'Marigold' if st<0 else 'Crimson')
+    x,y,z=P(0,18.85,0);lawn=ground(x,z)-2-y
+    bottom=lawn-.45
+    for j in range(9):
+        top=.04+(lawn-.04)*j/9
+        B(0,14.5+(j+.5)*4.35/9,(bottom+top)/2,2*stair_half,4.35/9,top-bottom,'PlazaStone')
+    for st in [-22,-16,0,17,22]:
+        tree(P,st,-10,0,8+abs(st)%3)
+    for st,o in [(-20.6,4.6),(-4.6,4.8),(0,1.4),(8,3.08),(17,-.23)]:
+        spectator(P(st,o,.05),1.07,st,'Spectator0',6)
+    for st in [-11,4]:flag(P,R,st,-5,7.0)
+    P,B,F,R,angle=frame(144,-69,-1.38)
+    B(0,0,3.6,10.8,2.65,3.85,'Crimson');B(0,0,4.8,10.85,2.68,.30,'Portland')
+    B(0,0,6.04,10.65,2.48,.25,'Portland')
+    for side in [-1,1]:
+        for j in range(8):B(-4.5+j*1.22,side*1.34,4.12,1.08,.04,.96,'Glass')
+        B(0,side*1.30,6.32,10.7,.12,.66,'Crimson')
+        banner(F,0,side*1.36,4.99,9.3,.91,'BusLivery')
+        for st in [-3.4,3.4]:
+            # Solid sidewalls and concentric hubcaps read from the garden lens.
+            for radius,width,m in [(.70,1.52,'Dark'),(.39,1.54,'Steel'),(.30,1.55,'Crimson'),(.12,1.57,'Steel')]:
+                for k in range(20):
+                    def rim(j):
+                        a=j*math.tau/20
+                        return P(st+radius*math.cos(a),side*width,2.06+radius*math.sin(a))
+                    vertices=[P(st,side*width,2.06),rim(k),rim(k+1)]
+                    face(vertices if side>0 else vertices[::-1],m)
+            R((st,side*1.20,2.06),(st,side*1.51,2.06),.70,'Dark')
+        for h in [2.32,3.43,4.74]:
+            B(0,side*1.352,h,10.34,.045,.038,'Portland')
+        for st in [-4,-2.66,-1.33,0,1.33,2.66,4]:
+            B(st,side*1.36,2.89,.028,.035,.99,'ServiceRed')
+        B(0,side*1.39,3.34,10.34,.04,.084,'CoachBrass')
+        B(0,side*1.39,3.23,10.34,.04,.036,'Portland')
+        for st in [-4.85,-2.55,-.25,2.05,4.75]:
+            R((st,side*1.22,6.55),(st,side*1.22,7.15),.048,'Steel')
+        R((-4.9,side*1.22,7.15),(4.9,side*1.22,7.15),.058,'Portland')
+        for j in range(7):spectator(P(-4+j*1.32,side*.75,6.19),1,angle+side*1.57,'Spectator0',(j+5)%12)
+    B(5.42,0,4.23,.08,2.3,1.1,'Glass');B(5.44,0,3.17,.095,1.45,.72,'OxfordSlate')
+    B(5.42,0,5.14,.10,2.47,.71,'CoachBrass')
+    F([(5.48,1.18,4.83),(5.48,-1.18,4.83),(5.48,-1.18,5.45),(5.48,1.18,5.45)],'DestinationBlind')
+    for o in [-.99,.99]:blob(P(5.47,o,3.3),(.13,.15,.14),'Portland')
+    # The conductor's rear platform and the half-cab bonnet project beyond the saloon.
+    B(-5.77,0,2.13,1.0,2.5,.16,'Dark')
+    for k in range(6):B(-5.87,-.86+k*.27,2.26+k*.23,.84,.30,.14,'OakTimber')
+    for o in [-1.17,1.17]:
+        R((-6.19,o,2.19),(-6.19,o,5.55),.07,'Portland')
+        R((-6.19,o,5.55),(-4.92,o,5.55),.08,'Crimson')
+    B(5.74,-.38,2.79,.63,1.65,.91,'Crimson')
+    B(6.07,-.38,2.76,.07,1.14,.65,'Steel')
+    for j in range(6):B(6.12,-.84+j*.18,2.76,.04,.075,.53,'OxfordSlate')
+    # K6 telephone kiosk, domed cap, glazing bars and GPO pillar box.
+    P,B,F,R,_=frame(153,-61)
+    B(0,0,1.31,1.18,1.18,2.64,'Crimson');blob(P(0,0,2.61),(.75,.38,.74),'Crimson')
+    for sign in [-1,1]:
+        for i in range(3):
+            for j in range(5):
+                B(-.31+i*.31,sign*.602,.55+j*.34,.26,.035,.29,'Portland')
+                B(-.31+i*.31,sign*.626,.55+j*.34,.21,.016,.24,'Glass')
+        banner(F,0,sign*.639,2.23,.96,.30,'TelephoneSign')
+        for st in [-.42,.42]:B(st,sign*.64,1.29,.07,.06,1.97,'Crimson')
+    R((2.3,0,0),(2.3,0,1.40),.34,'Crimson');blob(P(2.3,0,1.41),(.39,.17,.39),'Crimson')
+    B(2.3,.335,1.07,.32,.04,.09,'Dark')
+
+    P,B,F,R,angle=frame(165,-71)
+    B(0,0,2.5,15,8.5,7,'Portland')
+    for sign in [-1,1]:
+        F([(-8,sign*4.9,6),(8,sign*4.9,6),(8,0,9.1),(-8,0,9.1)],'OxfordSlate')
+        for s in [-6,-3,0,3,6]:
+            B(s,sign*4.29,2.95,.21,.14,6.1,'OxfordSlate')
+            if s: B(s+1.27,sign*4.32,2.55,1.21,.10,1.5,'LoungeLight')
+        R((-7.5,sign*4.30,5.8),(7.5,sign*4.30,5.8),.13,'OxfordSlate')
+    B(-5.5,-1,8.5,1.42,1.3,3.6,'Brick');banner(F,0,4.43,4.82,11,1.12,'TavernSign')
+    # A wrought-iron bracket and two short chains carry the inn's hanging sign.
+    turn=math.radians(37)
+    def bracket(u,v,h):
+        return (6+u*math.sin(turn)-v*math.cos(turn),6.18+u*math.cos(turn)+v*math.sin(turn),h)
+    R(bracket(-2.48,0,4.70),bracket(1.22,0,4.70),.074,'OxfordSlate')
+    R(bracket(-2.48,0,3.82),bracket(0,0,4.70),.058,'OxfordSlate')
+    for u in [-.86,.86]:R(bracket(u,0,4.70),bracket(u,0,4.36),.038,'Dark')
+    box(P(*bracket(0,0,3.78)),(2.27,1.16,.15),'OakTimber',angle+turn)
+    for side in [-1,1]:
+        F([bracket(side*u,side*.080,h) for u,h in [(-1.09,3.23),(1.09,3.23),(1.09,4.33),(-1.09,4.33)]],'InnBoard',[(0,0),(1,0),(1,1),(0,1)])
+    for s in [-5,0,5]:
+        B(s,8,.78,2.5,1.0,.13,'RAFKhaki')
+        for o in [7.2,8.8]:B(s,o,.46,2.5,.4,.11,'RAFKhaki')
+        for dd in [-.87,.87]:R((s+dd,7.2,0),(s+dd,8.65,.8),.11,'RAFKhaki')
+    # Garden entrance under a projecting timber gable, with a tiled roof,
+    # oak door, brass latch, lamp and the inn name across its bressummer.
+    B(0,4.38,1.38,1.65,.20,2.77,'OakTimber')
+    B(0,4.52,1.31,1.36,.12,2.58,'RAFKhaki')
+    B(0,4.59,1.94,1.04,.045,.79,'LoungeLight')
+    for k in [-1,0,1]:B(k*.32,4.62,1.94,.044,.05,.8,'OakTimber')
+    B(0,4.62,1.94,1.08,.05,.044,'OakTimber')
+    blob(P(.47,4.64,1.10),(.085,.085,.07),'Marigold')
+    for st in [-1.58,1.58]:
+        R((st,6.38,.04),(st,6.38,3.42),.13,'OakTimber')
+        face([P(st*1.20,4.28,3.24),P(st*1.20,6.72,3.24),P(0,6.72,4.43),P(0,4.28,4.43)],'OxfordSlate',top=True)
+        R((st*1.2,6.74,3.23),(0,6.74,4.44),.11,'Portland')
+    B(0,6.63,3.28,3.68,.20,.18,'OakTimber')
+    for st in [-2.1,2.1]:
+        B(st,4.67,2.72,.24,.29,.40,'LoungeLight')
+        B(st,4.67,2.95,.34,.37,.11,'OxfordSlate')
+    # Window boxes and the two clay chimney pots complete the garden elevation.
+    for st in [-4.73,-1.73,4.27,7.27]:
+        B(st,4.60,1.69,1.51,.48,.29,'Brick')
+        for k in range(5):blob(P(st-.54+k*.26,4.62,1.92),(.16,.13,.15),'Crimson' if k%2 else 'Marigold')
+    for st in [-5.92,-5.12]:
+        R((st,-1,10.18),(st,-1,10.94),.25,'Brick')
+    # Gable ends, diagonal oak braces and leaded casements in the garden front.
+    for end in [-1,1]:
+        st=end*7.54
+        F([(st,-4.22,6),(st,4.22,6),(st,0,9.04)],'Portland')
+        for o in [-4.3,4.3]:R((st,o,6),(st,0,9.11),.16,'OakTimber')
+        for o in [-2,0,2]:R((st,o,6),(st,o,9.05-abs(o)*.7),.10,'OakTimber')
+    for st in [-6,-3,3,6]:
+        win=st+1.27
+        B(win,4.40,2.55,1.48,.13,1.75,'OakTimber')
+        B(win,4.48,2.55,1.20,.04,1.47,'LoungeLight')
+        for k in [-.39,0,.39]:B(win+k,4.52,2.55,.044,.04,1.50,'OxfordSlate')
+        for h in [2.26,2.79]:B(win,4.52,h,1.23,.04,.048,'OxfordSlate')
+        R((st,4.46,.24),(st+1.08,4.46,1.52),.095,'OakTimber')
+    for st in [-9,9]:
+        B(st,6,.31,1.35,6.5,.62,'Brick')
+        for o in [3.8,5.2,6.6,8]:blob(P(st,o,.94),(.72,.73,1.0),'Canopy1',seed=int(o))
+    for st in [-5,0,5]:
+        for j,o in enumerate([7.22,8.78]):spectator(P(st+.34,o,.46),.97,angle+(-1)**j*1.55,'Spectator0',j)
+    # Families pitch in groups around a winding gravel footpath. Each camp
+    # has a different outlook and its own communal table, trees or flag.
+    for site,offset,groups in [(3030,-72,5),(3340,-120,8)]:
+        def path_offset(t):return offset+7*math.sin(t*.047)+.074*t
+        for i in range(groups*5):
+            d=site+i*3.4;e=d+3.4
+            corners=[]
+            for st,side in [(d,-1),(e,-1),(e,1),(d,1)]:
+                x,_,z=pt(st,path_offset(st-site)+side*1.7)
+                corners.append((x,ground(x,z)-1.84,z))
+            face(corners,'PathGravel',top=True)
+        for group in range(groups):
+            st=site+group*17+4;tint=['Marigold','CanvasTeal','RoyalBlue','Crimson']
+            for side in [-1,1]:
+                o=path_offset(st-site)+side*rng.uniform(10,15)
+                P,B,F,R,angle=frame(st,o)
+                x,y,z=P(0,0,0);foot=ground(x,z)-1.95-y
+                for j in range(4):
+                    a=j*math.pi/2+rng.uniform(-.35,.35)+group
+                    ss=st+6*math.cos(a);oo=o+7*math.sin(a)
+                    # Rotate each pitch about its own centre.
+                    center=pt(ss,oo);cx,_,cz=center
+                    heading=angle+a+.5
+                    def pitch(u,v,h):
+                        return (cx+u*math.sin(heading)-v*math.cos(heading),ground(cx,cz)-1.94+h,cz+u*math.cos(heading)+v*math.sin(heading))
+                    colour=tint[(group+j+(side+1)//2)%4]
+                    kind=(group*3+j)%7
+                    if kind==0:
+                        box(pitch(0,0,1.47),(2.6,2.65,6.3),'Portland',heading)
+                        box(pitch(0,1.32,1.74),(.05,.86,4.7),'Glass',heading)
+                        face([pitch(-2.6,1.3,2.6),pitch(2.6,1.3,2.6),pitch(2.6,3.8,2.1),pitch(-2.6,3.8,2.1)],colour,top=True)
+                        for u in [-1.8,1.8]:blob(pitch(u,1.24,.47),(.43,.46,.39),'Dark')
+                    elif kind in (1,3,5):
+                        blob(pitch(0,0,-.18),(2.6,2.24,2.36),colour,12,6)
+                        face([pitch(1.0,-1.15,0),pitch(2.15,-.75,1.16),pitch(2.15,.75,1.16),pitch(1.0,1.15,0)],'OxfordSlate')
+                    else:
+                        gazebo=kind==6;h=2.0 if gazebo else 0
+                        for edge in [-1,1]:
+                            face([pitch(-2.24,edge*1.82,h),pitch(2.24,edge*1.82,h),pitch(2.24,0,h+1.70),pitch(-2.24,0,h+1.70)],colour,top=True)
+                            if gazebo:
+                                for u in [-2.24,2.24]:rod(pitch(u,edge*1.82,0),pitch(u,edge*1.82,h),.07,'Steel')
+                            else:face([pitch(2.24,edge*1.82,0),pitch(2.24,0,1.7),pitch(2.24,0,0)],'OxfordSlate')
+                B(0,0,foot+.69,2.4,1.0,.16,'OakTimber')
+                for v in [-.87,.87]:
+                    B(0,v,foot+.39,2.5,.40,.14,'OakTimber')
+                    for u in [-.87,.87]:B(u,v/2,foot+.32,.13,1.4,.64,'OakTimber')
+                spectator(P(1.5,.6,foot),1,angle,'Spectator0',8)
+                if group%3==0:flag(P,R,3.2,0,foot+6)
+                if side<0:tree(P,2,-11,foot,7.8+group%4)
+    # Raked terraces in straight local frames so the occupants follow their seats.
+    for station,offset in [(3434,57),(3607,67),(4695,60),(5430,63),(178,65)]:
+        P,B,F,R,angle=frame(station,offset)
+        for section in [-1,1]:
+            st=section*10.6
+            for row in range(8):
+                o=row*1.02;h=.62+row*.55
+                B(st,o,h-.17,20.6,1.06,.35,'Concrete')
+                B(st,o+.11,h+.15,20,.46,.22,'RoyalBlue')
+                for j in range(20):
+                    if rng.random()<.11:continue
+                    spectator(P(st-9.5+j+rng.uniform(-.09,.09),o,h+.22),rng.uniform(.92,1.03),angle+math.pi/2+rng.uniform(-.17,.17),'Spectator0',rng.randrange(12))
+            lip=-6.8 if station==3607 else -2
+            for l,r,h1,h2 in [(lip,5.6,7.7,8.45),(5.6,10.4,8.45,8.12)]:
+                instance_box(P(st,(l+r)/2,(h1+h2)/2),(math.hypot(r-l,h2-h1),.19,21.2),'RoofSheet',angle,math.atan2(h2-h1,r-l))
+            instance_box(P(st,lip,7.54),(.22,.48,21.2),'RoyalBlue',angle)
+            for u in [-9.9,9.9]:
+                R((st+u,8.8,-2),(st+u,8.8,8.18),.20,'Steel')
+                R((st+u,8.8,5.1),(st+u,lip,7.6),.14,'WingAluminium')
+            flag(P,R,st+section*9.7,5.8,12.2 if station==3607 else 10.5)
+    return dict(britanniaCenter=[origin[0],origin[1]+29.5,origin[2]],britanniaBearing=bearing,rollerCenter=wheel,rollerRadius=wr)

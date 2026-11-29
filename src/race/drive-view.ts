@@ -398,6 +398,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
        <div class="drive-group-label">Circuit</div>
        <div class="drive-seg" id="lobby-circuit-seg">
         <button type="button" data-circuit="monza" class="selected">Monza · Day</button>
+        <button type="button" data-circuit="silverstone">Silverstone · Day</button>
         <button type="button" data-circuit="las-vegas">Las Vegas · Night</button>
        </div>
       </div>

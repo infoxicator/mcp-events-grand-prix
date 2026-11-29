@@ -4,6 +4,11 @@ import {constructors} from './grid';
 import {pitBox,type Constructor} from './pit-service';
 import {wetRoad} from './wet-road';
 import {circuitSignals} from './circuit-signals';
+import {createBritishShow} from './british-show';
+import britishSurvey from './assets/circuits/silverstone-manifest.json';
+import britishMcp from './assets/circuits/silverstone-mcp.glb.gz?url';
+import britishURL from './assets/circuits/silverstone.glb.gz?url';
+import britishLight from './assets/circuits/silverstone-canopy-light.png?url';
 import vegasSurvey from './assets/circuits/las-vegas-manifest.json';
 import rakedURL from './assets/circuits/raked-normal.jpg?url';
 import waterURL from './assets/circuits/water-normal.jpg?url';
@@ -23,26 +28,31 @@ import vegasURL from './assets/circuits/las-vegas.glb.gz?url';
 import {circuitHeight} from './elevation';
 import canopyLightURL from './assets/circuits/monza-canopy-light.png?url';
 import asphaltNormal from './assets/asphalt-normal.webp?url';
-import type {Track} from './track';
+import type {CircuitId,Track} from './track';
+const venueFiles={
+ monza:{web:monzaURL,mcp:monzaMcp,canopy:canopyLightURL,bounds:[-128,-1536,1536,2560],hub:null,radius:0},
+ 'las-vegas':{web:vegasURL,mcp:vegasMcp,canopy:null,bounds:null,hub:vegasSurvey.rollerCenter,radius:70},
+ silverstone:{web:britishURL,mcp:britishMcp,canopy:britishLight,bounds:britishSurvey.canopyBounds,hub:britishSurvey.rollerCenter,radius:britishSurvey.rollerRadius}
+};
 // Transfer the selected venue to its first scene. An abandoned invitation
 // releases the parsed buffers and decoded bitmaps even if parsing is in flight.
-type PreparedCircuit={night:boolean;controller:AbortController;loaded:ReturnType<typeof embeddedGLB>;timer:number};
+type PreparedCircuit={circuit:CircuitId;controller:AbortController;loaded:ReturnType<typeof embeddedGLB>;timer:number};
 let prepared:PreparedCircuit|undefined;
 export function cancelPreparedCircuit(){
  const entry=prepared;if(!entry)return;
  prepared=undefined;clearTimeout(entry.timer);entry.controller.abort();
  void entry.loaded.then(asset=>new MeshResources().collect(asset.scene).dispose(),()=>{});
 }
-export function prepareRaceCircuit(night:boolean){
- if(prepared?.night===night)return;
+export function prepareRaceCircuit(circuit:CircuitId){
+ if(prepared?.circuit===circuit)return;
  cancelPreparedCircuit();
- const controller=new AbortController(),loaded=embeddedGLB(night?vegasMcp:monzaMcp,true,controller.signal);
- const entry={night,controller,loaded,timer:window.setTimeout(cancelPreparedCircuit,10000)};
+ const controller=new AbortController(),loaded=embeddedGLB(venueFiles[circuit].mcp,true,controller.signal);
+ const entry={circuit,controller,loaded,timer:window.setTimeout(cancelPreparedCircuit,10000)};
  prepared=entry;void loaded.catch(()=>{if(prepared===entry)cancelPreparedCircuit();});
 }
-function takeCircuit(night:boolean,signal:AbortSignal){
+function takeCircuit(circuit:CircuitId,signal:AbortSignal){
  const entry=prepared;
- if(!entry||entry.night!==night){cancelPreparedCircuit();return embeddedGLB(night?vegasMcp:monzaMcp,true,signal);}
+ if(!entry||entry.circuit!==circuit){cancelPreparedCircuit();return embeddedGLB(venueFiles[circuit].mcp,true,signal);}
  prepared=undefined;clearTimeout(entry.timer);
  const abort=()=>entry.controller.abort();
  signal.addEventListener('abort',abort,{once:true});
@@ -87,7 +97,11 @@ export function loadCircuit(scene:T.Scene,track:Track,anisotropy:number,surfaceW
  const sp=track.project(-115.1621,36.1207),spherePosition=new T.Vector3(sp.x,32.9184,sp.z);
  let sphereShow:ReturnType<typeof createSphereShow>|undefined;
  const normal=new T.TextureLoader().load(asphaltNormal);normal.colorSpace=T.NoColorSpace;normal.flipY=false;normal.wrapS=normal.wrapT=T.RepeatWrapping;normal.anisotropy=anisotropy;
- const canopyLight=track.night?null:new T.TextureLoader().load(canopyLightURL);
+ const venue=venueFiles[track.id];
+ const canopyLight=venue.canopy?new T.TextureLoader().load(venue.canopy):null;
+ const bounds=new T.Vector4().fromArray(venue.bounds??[0,0,1,1]);
+ const britanniaCentre=new T.Vector3().fromArray(britishSurvey.britanniaCenter);
+ let britishShow:ReturnType<typeof createBritishShow>|undefined;
  if(canopyLight){canopyLight.flipY=false;canopyLight.colorSpace=T.NoColorSpace;}
  const shadowPatch={value:new T.Vector3()},puddles=wetRoad(),signals=circuitSignals(scene,track,heightAt),animation={value:0};
  const terrainNormal=new T.TextureLoader().load(track.night?waterURL:rakedURL);
@@ -115,7 +129,7 @@ export function loadCircuit(scene:T.Scene,track:Track,anisotropy:number,surfaceW
  const previousEye=new T.Vector3(Infinity,0,0);
  let previousCamera:T.PerspectiveCamera|null=null,previousDetail=-1,previousRange=-1,previousCrowdLimit=-1,detailRevision=-1;
  const draco=import.meta.env.MCP_APP==='true'?null:new DRACOLoader().setDecoderPath({js:decoderJS,wasm:decoderWasm}).setWorkerLimit(2);
- const source=import.meta.env.MCP_APP==='true'?takeCircuit(!!track.night,loadingAssets.signal):gzipBytes(track.night?vegasURL:monzaURL,loadingAssets.signal).then(b=>new GLTFLoader().setDRACOLoader(draco!).parseAsync(b,''));
+ const source=import.meta.env.MCP_APP==='true'?takeCircuit(track.id,loadingAssets.signal):gzipBytes(venue.web,loadingAssets.signal).then(b=>new GLTFLoader().setDRACOLoader(draco!).parseAsync(b,''));
  const loaded=source.then(gltf=>{
   draco?.dispose();
   const original=new MeshResources().collect(gltf.scene);
@@ -226,6 +240,9 @@ export function loadCircuit(scene:T.Scene,track:Track,anisotropy:number,surfaceW
      centre.y=bounds.max.y-(bounds.max.x-bounds.min.x)*.5;
      sphereShow??=createSphereShow(centre);o.material=sphereShow.material;
     }
+    if(m.name==='BritanniaScreen'){
+     britishShow??=createBritishShow(britanniaCentre,britishSurvey.britanniaBearing);o.material=britishShow.material;
+    }
     if(m.name==='Water')lakeBounds.expandByObject(o);
     if(configured.has(m))continue;
     configured.add(m);
@@ -233,7 +250,8 @@ export function loadCircuit(scene:T.Scene,track:Track,anisotropy:number,surfaceW
     people.bind(m);signals.bind(m);
     if(m.name==='GarageFloor'){m.roughness=.22;m.envMapIntensity=1.2;}
     if(m.name==='TimingScreen'||m.name==='GrandstandFlag'||m.name==='SafetyBoard')m.side=T.DoubleSide;
-    if(m.name==='PaddockBanner'||m.name.startsWith('ItalianFlag'))m.side=T.DoubleSide;
+    if(m.name.startsWith('ItalianFlag'))m.side=T.DoubleSide;
+    if(['PaddockBanner','UnionJack','WingFascia','HeritageSign','TavernSign','BusLivery','RAFKhaki','TelephoneSign','BridgeFascia','WingClerestory','DarkEarth','WingAluminium','CrownZinc','HaloBlue','HaloCrimson','Portland','CanvasTeal','Marigold','RoyalBlue','Crimson','OxfordSlate'].includes(m.name))m.side=T.DoubleSide;
     if(m.name==='Trunk'){
      m.onBeforeCompile=shader=>{
       shader.vertexShader='varying vec3 bark;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nbark=position;');
@@ -243,18 +261,32 @@ export function loadCircuit(scene:T.Scene,track:Track,anisotropy:number,surfaceW
        diffuseColor.rgb*=1.+.32*ridge*(1.-smoothstep(.07,.18,fwidth(arc))); `);
      };
     }
+    if(m.name==='WingAluminium'){
+     m.emissive.set('#444e58');m.emissiveIntensity=.13;
+    }
+    if(['PlazaStone','CourtyardPavers','PathGravel'].includes(m.name)){
+     m.onBeforeCompile=shader=>{
+      shader.vertexShader='varying vec2 pavingMetres;\n'+shader.vertexShader.replace('#include <project_vertex>','#include <project_vertex>\npavingMetres=(modelMatrix*vec4(transformed,1.)).xz;');
+      shader.fragmentShader='varying vec2 pavingMetres;\n'+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+       vec2 tile=pavingMetres*vec2(1.42,2.9);tile.x+=mod(floor(tile.y),2.)*.5;
+       vec2 seam=abs(fract(tile)-.5);
+       float resolved=1.-smoothstep(.18,1.,max(fwidth(tile.x),fwidth(tile.y)));
+       diffuseColor.rgb*=.84+resolved*(.08*sin(dot(floor(tile),vec2(17.1,63.3)))-.27*smoothstep(.44,.49,max(seam.x,seam.y)));`);
+     };
+    }
     if(m.name==='PalmFrond')m.side=T.DoubleSide;
     if(m.name==='Gravel'){m.normalMap=terrainNormal;m.normalScale.set(.24,.24);m.roughness=.98;m.metalness=0;}
     if(m.name==='Water'){m.normalMap=terrainNormal;m.normalScale.set(.23,.23);}
     if(/^(Armco|Impact|Concrete)$/.test(m.name)){m.normalMap=normal;m.normalScale.set(.12,.12);if(m.map)m.roughnessMap=m.map;}
-    if(/^(Canopy|PalmFrond|ItalianFlag|FlagCloth|Fountain|Roller)/.test(m.name)){
+    if(/^(Canopy|PalmFrond|ItalianFlag|UnionJack|Windsock|FlagCloth|Fountain|Roller)/.test(m.name)){
      const prior=m.onBeforeCompile,program=m.customProgramCacheKey(),name=m.name;
      m.onBeforeCompile=function(shader,renderer){
       prior.call(this,shader,renderer);shader.uniforms.venueTime=animation;
-      const hub=(vegasSurvey as {rollerCenter?:number[]}).rollerCenter??[0,84,0];
+      const hub=venue.hub??[0,0,0];
       const deform=name.startsWith('Roller')?`vec2 p=w.xy-vec2(${hub[0].toFixed(3)},${hub[1].toFixed(3)});
-       vec2 spoke=${name==='RollerCabin'?'70.*vec2(cos(floor(atan(p.y,p.x)*25./6.283185+.5)*6.283185/25.),sin(floor(atan(p.y,p.x)*25./6.283185+.5)*6.283185/25.))':'p'};
+       vec2 spoke=${name==='RollerCabin'?`${venue.radius.toFixed(1)}*vec2(cos(floor(atan(p.y,p.x)*25./6.283185+.5)*6.283185/25.),sin(floor(atan(p.y,p.x)*25./6.283185+.5)*6.283185/25.))`:'p'};
        float a=venueTime*.006;w.xy+=mat2(cos(a),sin(a),-sin(a),cos(a))*spoke-spoke;`:
+       name==='UnionJack'||name.startsWith('Windsock')?'w.x+=uv.x*.31*sin(venueTime*3.4+uv.x*7.+w.z*.21);w.y+=uv.x*.18*cos(venueTime*2.8+uv.x*8.);':
        name==='Fountain'?'w.y+=(.22+.14*sin(w.x*.21+venueTime))*(sin(w.z*.35+venueTime*2.)+1.);':
        'w.x+=.055*sin(1.8*venueTime+.12*w.z+.28*w.y);w.z+=.034*sin(venueTime+.22*w.x+.30*w.y);';
       shader.vertexShader='uniform float venueTime;\n'+shader.vertexShader.replace('#include <project_vertex>',`
@@ -363,7 +395,7 @@ export function loadCircuit(scene:T.Scene,track:Track,anisotropy:number,surfaceW
         outgoingLight=mix(outgoingLight,texture2D(puddleMap,projected).rgb,film*coverage*fresnel);
        }`:''}
        #include <opaque_fragment>`);
-      if(!track.night)shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
+      if(track.id==='monza')shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
        // Blender's glTF export flips the survey V coordinate.
        float station=3.-metres.y;
        float braking=smoothstep(600.,755.,station)*(1.-smoothstep(945.,1020.,station));
@@ -505,6 +537,11 @@ export function loadCircuit(scene:T.Scene,track:Track,anisotropy:number,surfaceW
         value*=.48+.52*smoothstep(.006,.013+aa,joint);
         value-=.19*(1.-smoothstep(.011,.020+aa,tie));
         value+=.05*(1.-smoothstep(.002,.009+aa,abs(tie-.025)));
+        ${track.id==='silverstone'?`float formLip=1.-smoothstep(.008,.026+aa,abs(joint-.034));
+         value+=.045*formLip;
+         value-=.052*(1.-smoothstep(.016,.048+aa,tie));
+         float runoff=exp(-17.*abs(abs(metres.x-2.)-1.42));
+         value-=.028*runoff*(1.-smoothstep(.08,.44,abs(metres.y-.82)));`:''}
         diffuseColor.rgb=vec3(value)*vec3(1.01,.995,.96);
        }`);
      };
@@ -524,13 +561,18 @@ export function loadCircuit(scene:T.Scene,track:Track,anisotropy:number,surfaceW
     }
     if(!track.night&&['Grass','Gravel','GravelMargin'].includes(m.name)){
      m.onBeforeCompile=shader=>{
-      shader.vertexShader='varying vec2 terrainMetres;\n'+shader.vertexShader.replace('#include <project_vertex>','#include <project_vertex>\nterrainMetres=(modelMatrix*vec4(transformed,1.)).xz;');
+      shader.vertexShader='varying vec2 terrainMetres;\n'+shader.vertexShader.replace('#include <project_vertex>',`#include <project_vertex>
+       terrainMetres=(modelMatrix*vec4(transformed,1.)).xz;
+       ${track.id==='silverstone'&&m.name==='Grass'?'vMapUv=terrainMetres/20.;':''}`);
       shader.fragmentShader='varying vec2 terrainMetres;\n'+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
        vec2 ground=terrainMetres;
        float broad=sin(ground.x*.034+ground.y*.013)*sin(ground.y*.047-ground.x*.019);
        ${m.name==='Grass'?`float pass=dot(ground,vec2(.89,.456))*.56+.29*sin(ground.y*.017);
        float mow=smoothstep(-.28,.28,sin(pass))-.5;
-       diffuseColor.rgb*=1.+.095*mow+.048*broad;`:`float sweep=dot(ground,vec2(.79,-.61))+.016*pow(19.*sin(ground.y*.026),2.);
+       diffuseColor.rgb*=1.+.095*mow*(1.-smoothstep(.35,2.,fwidth(pass)))+.048*broad;
+       ${track.id==='silverstone'?`float field=sin(.009*ground.x+.004*ground.y+.82*sin(ground.y*.012))*.52
+          +.30*cos(.016*ground.y-.006*ground.x)+.18*sin(.027*ground.y+.013*ground.x);
+        diffuseColor.rgb*=mix(vec3(.84,.95,.86),vec3(1.24,1.07,.87),smoothstep(-.75,.8,field));`:''}`:`float sweep=dot(ground,vec2(.79,-.61))+.016*pow(19.*sin(ground.y*.026),2.);
        float tracks=abs(fract(sweep/19.+.05*broad)-.5)*19.;
        float rut=(1.-smoothstep(.11,.42,abs(tracks-.81)))*smoothstep(-.35,.7,broad);
        diffuseColor.rgb*=1.+.095*broad-.13*rut;`}
@@ -538,7 +580,8 @@ export function loadCircuit(scene:T.Scene,track:Track,anisotropy:number,surfaceW
      };
      m.customProgramCacheKey=()=>'landscape-'+m.name;
     }
-    if(m.name==='Grass')m.color.set('#708554');
+    if(track.id==='silverstone'&&m.name==='RoofSheet')m.side=T.DoubleSide;
+    if(m.name==='Grass')m.color.set(track.id==='silverstone'?'#699252':'#708554');
     // The woodland floor uses the gravel scan for grain. Its neutral source
     // albedo needs the leaf-litter tint when it meets the grass in wide shots.
     if(m.name==='LeafLitter')m.color.set('#514a35');
@@ -584,11 +627,11 @@ export function loadCircuit(scene:T.Scene,track:Track,anisotropy:number,surfaceW
      if(m.name==='Asphalt'||m.name==='RepairCourse'||!m.userData.canopyBaked){
       const original=m.onBeforeCompile,program=m.customProgramCacheKey();
       m.onBeforeCompile=function(shader,renderer){
-       original.call(this,shader,renderer);shader.uniforms.canopyLight={value:canopyLight};shader.uniforms.shadowPatch=shadowPatch;
-       shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nvarying vec2 canopyUV;')
-        .replace('#include <project_vertex>','#include <project_vertex>\ncanopyUV=((modelMatrix*vec4(transformed,1.)).xz+vec2(128.,1536.))/vec2(1536.,2560.);');
-       shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nuniform vec3 shadowPatch;uniform sampler2D canopyLight;varying vec2 canopyUV;')
-        .replace('#include <lights_fragment_end>','#include <lights_fragment_end>\nfloat radius=distance(canopyUV*vec2(1536.,2560.)-vec2(128.,1536.),shadowPatch.xy);float sunlight=mix(1.,texture2D(canopyLight,canopyUV).r,smoothstep(.60,1.,radius/max(1.,shadowPatch.z))); reflectedLight.directDiffuse*=sunlight;reflectedLight.directSpecular*=sunlight;');
+       original.call(this,shader,renderer);shader.uniforms.canopyBounds={value:bounds};shader.uniforms.canopyLight={value:canopyLight};shader.uniforms.shadowPatch=shadowPatch;
+       shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nuniform vec4 canopyBounds;varying vec2 canopyUV;')
+        .replace('#include <project_vertex>','#include <project_vertex>\ncanopyUV=((modelMatrix*vec4(transformed,1.)).xz-canopyBounds.xy)/canopyBounds.zw;');
+       shader.fragmentShader=shader.fragmentShader.replace('#include <common>','#include <common>\nuniform vec3 shadowPatch;uniform sampler2D canopyLight;uniform vec4 canopyBounds;varying vec2 canopyUV;')
+        .replace('#include <lights_fragment_end>','#include <lights_fragment_end>\nfloat radius=distance(canopyUV*canopyBounds.zw+canopyBounds.xy,shadowPatch.xy);vec2 canopyEdge=min(canopyUV,1.-canopyUV)*canopyBounds.zw;float edgeFade=smoothstep(0.,32.,min(canopyEdge.x,canopyEdge.y));float sunlight=mix(1.,texture2D(canopyLight,canopyUV).r,edgeFade*smoothstep(.60,1.,radius/max(1.,shadowPatch.z))); reflectedLight.directDiffuse*=sunlight;reflectedLight.directSpecular*=sunlight;');
       };
       m.customProgramCacheKey=()=>embedded?program+'-park-canopy':'park-canopy-'+m.name;
       m.userData.canopyBaked=true;
@@ -655,7 +698,7 @@ export function loadCircuit(scene:T.Scene,track:Track,anisotropy:number,surfaceW
   if(!lakeBounds.isEmpty()){reflection=lakeReflection(lakeBounds,()=>reflectionMs);scene.add(reflection);}
   previousCullCamera.x=Infinity;previousCamera=null;ready=true;
  }).catch(e=>{draco?.dispose();if(disposed)return;error=String(e);console.error('Blender circuit asset failed',e);});
- return {setReflectionCadence(ms:number){reflectionMs=ms;},loaded,heightAt,spherePosition,people,signals,puddles,get sphereShow(){return sphereShow;},get ready(){return ready;},get error(){return error;},viewDetail(camera:T.PerspectiveCamera|null,detail=1,drawDistance=1,viewHeight=0){
+ return {setReflectionCadence(ms:number){reflectionMs=ms;},loaded,heightAt,spherePosition,people,signals,puddles,britanniaCentre,get britishShow(){return britishShow;},get sphereShow(){return sphereShow;},get ready(){return ready;},get error(){return error;},viewDetail(camera:T.PerspectiveCamera|null,detail=1,drawDistance=1,viewHeight=0){
   if(!camera&&!manualDetail)return;
   if(manualDetail!==!!camera){
    manualDetail=!!camera;

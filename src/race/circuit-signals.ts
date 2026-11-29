@@ -11,12 +11,26 @@ export function circuitSignals(scene:T.Scene,track:Track,heightAt:(station:numbe
  };
  const tower=make(192,384),board=make(192,96),station=track.LENGTH-40,point=track.pointAt(station,16.6),t=track.tangentAt(station);
  board.map.flipY=false;
- const screen=new T.Mesh(new T.PlaneGeometry(1.55,5.4),new T.MeshBasicMaterial({map:tower.map,side:T.DoubleSide}));
- screen.position.set(point.x,heightAt(station)+8,point.z);screen.rotation.y=Math.atan2(t.x,t.z)+Math.PI/2;scene.add(screen);
+ const british=track.id==='silverstone',yaw=Math.atan2(t.x,t.z);
+ const towerMaterial=new T.MeshBasicMaterial({map:tower.map,side:T.DoubleSide,toneMapped:!british});
+ const towerFaces:T.Mesh[]=[];
+ function display(x:number,z:number,width:number,h:number,heading:number){
+  const mesh=new T.Mesh(new T.PlaneGeometry(width,h),towerMaterial);
+  mesh.position.set(x,heightAt(station)+(british?8.24:8),z);mesh.rotation.y=heading;
+  scene.add(mesh);towerFaces.push(mesh);
+ }
+ if(british){
+  const centre=track.pointAt(station,18);
+  for(const side of [-1,1]){
+   const q=track.pointAt(station,18-side*1.31);
+   display(q.x,q.z,3.61,11.8,yaw+side*Math.PI/2);
+   display(centre.x+side*1.94*t.x,centre.z+side*1.94*t.z,2.35,11.8,yaw+(side<0?Math.PI:0));
+  }
+ }else display(point.x,point.z,1.55,5.4,yaw+Math.PI/2);
  const live=make(512,224),screens:T.Mesh[]=[],support=new T.MeshStandardMaterial({color:'#30383a',roughness:.65});
  const imageMaterial=new T.MeshBasicMaterial({map:live.map});
  const televisionSites:T.Vector3[]=[];
- for(const d of (track.night?[1520,3840,track.LENGTH-680]:[1010,4180,track.LENGTH-840])){
+ for(const d of (british?[1350,2850,4500]:track.night?[1520,3840,track.LENGTH-680]:[1010,4180,track.LENGTH-840])){
   const site=track.pointAt(d,-40),orientation=track.tangentAt(d),floor=heightAt(d);
   for(const [geometry,mat,h] of [[new T.BoxGeometry(.65,6.2,.65),support,3.1],[new T.PlaneGeometry(8.8,3.85),imageMaterial,6.9]] as const){
    const mesh=new T.Mesh(geometry,mat);mesh.position.set(site.x+orientation.z*(mat===support?.45:0),floor+h,site.z-orientation.x*(mat===support?.45:0));mesh.rotation.y=Math.atan2(-orientation.z,orientation.x);scene.add(mesh);screens.push(mesh);
@@ -117,6 +131,11 @@ export function circuitSignals(scene:T.Scene,track:Track,heightAt:(station:numbe
   }
   ranks.sort(byDistance);
   for(let i=0;i<Math.min(10,count);i++){ctx.fillStyle=i%2?'#202a32':'#142029';ctx.fillRect(6,42+i*33,180,30);ctx.fillStyle='#c9e6e2';ctx.fillText(String(i+1).padStart(2,'0')+' '+ranks[i].code,18,65+i*33);}
+  if(british && count<7){
+   ctx.strokeStyle='#58d4d3';ctx.lineWidth=3;ctx.beginPath();
+   outline.forEach((p,i)=>{const x=12+(p.x-minX)*scale*.83,y=158+(p.z-minZ)*scale*.85;if(i)ctx.lineTo(x,y);else ctx.moveTo(x,y);});
+   ctx.closePath();ctx.stroke();ctx.fillStyle='#e8d9a4';ctx.font='bold 19px monospace';ctx.fillText('SILVERSTONE',12,354);
+  }
   tower.map.needsUpdate=true;
   if(televisionDue(camera,now)){
    lastTelevision=now;
@@ -128,5 +147,5 @@ export function circuitSignals(scene:T.Scene,track:Track,heightAt:(station:numbe
    live.map.needsUpdate=true;
   }
   updateWall(r,camera,now);return state;
- },dispose(){monitors.map.dispose();for(const s of screens){s.removeFromParent();s.geometry.dispose();}support.dispose();imageMaterial.dispose();live.map.dispose();screen.removeFromParent();screen.geometry.dispose();screen.material.dispose();tower.map.dispose();board.map.dispose();}};
+ },dispose(){monitors.map.dispose();for(const s of screens){s.removeFromParent();s.geometry.dispose();}support.dispose();imageMaterial.dispose();live.map.dispose();for(const face of towerFaces){face.removeFromParent();face.geometry.dispose();}towerMaterial.dispose();tower.map.dispose();board.map.dispose();}};
 }

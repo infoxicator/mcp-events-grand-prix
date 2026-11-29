@@ -1,11 +1,101 @@
 """Original texture atlases, deterministic; reference photographs are never game textures."""
 from PIL import Image,ImageDraw,ImageFont,ImageFilter
 from pathlib import Path
-import random,math
+import json,math,random,sys
 random.seed(26)
 out=Path('src/race/assets/circuits');out.mkdir(exist_ok=True)
 font='/System/Library/Fonts/Helvetica.ttc'
 def save(im,name):im.save(out/(name+'.png'),optimize=True)
+
+# A single print sheet keeps long runs of changing barrier signage in one batch.
+def barrier_print(circuit,labels):
+ im=Image.new('RGB',(512,256));d=ImageDraw.Draw(im)
+ for row,(label,bg) in enumerate(zip(labels,['#16443e','#7f2843','#28445d','#1a252b'])):
+  d.rectangle((0,row*64,511,row*64+63),fill=bg);d.text((256,row*64+31),label,anchor='mm',font=ImageFont.truetype(font,40),fill='#ebe4cf')
+ save(im,circuit+'-barriers')
+
+# Timing displays carry the surveyed silhouette of their own circuit.
+def timing_bank(circuit):
+ source=json.loads(Path(f'data/{circuit}-render-path.json').read_text())['samples'][::10]
+ xy=[(p['x'],p['z']) for p in source]
+ xs,zs=zip(*xy);span=max(max(xs)-min(xs),max(zs)-min(zs))
+ panel=Image.new('RGB',(384,192),(9,18,25));draw=ImageDraw.Draw(panel)
+ draw.text((12,5),circuit.upper()+'  /  LIVE TIMING',font=ImageFont.truetype(font,18),fill=(177,223,225))
+ trackline=[(81+(x-(min(xs)+max(xs))/2)*130/span,107+(z-(min(zs)+max(zs))/2)*130/span) for x,z in xy]
+ draw.line(trackline+[trackline[0]],fill=(90,211,190),width=4)
+ for j in range(5):
+  draw.text((167,39+27*j),f'{j+1:02}    S{j%3+1}     +0.{14+27*j:03}',font=ImageFont.truetype(font,16),fill=(150,206-j*7,194))
+ panel.save(out/(circuit+'-timing.jpg'),quality=91)
+ photo=Image.open(out/'garage-backplate.jpg').convert('RGB');w,h=photo.size
+ for x0,x1 in [(.253,.448),(.613,.784)]:
+  rect=(int(w*x0),int(h*.284),int(w*x1),int(h*.392))
+  photo.paste(panel.resize((rect[2]-rect[0],rect[3]-rect[1]),Image.Resampling.LANCZOS),rect)
+ photo.save(out/(circuit+'-garage.jpg'),quality=91)
+
+def british_panels():
+ navy, ivory, scarlet, green, gold = '#102949','#fff5de','#b91c37','#103e36','#d4aa63'
+ panels=[
+  ('barrier','SILVERSTONE · BRITISH GRAND PRIX','HOME OF BRITISH MOTORSPORT',navy),
+  ('sponsor-0','APEX TYRE WORKS','COMPETITION RUBBER',navy),
+  ('sponsor-1','SILVERSTONE','NORTHAMPTONSHIRE   /   EST. 1948',green),
+  ('sponsor-2','BRITISH GRAND PRIX','HAMILTON STRAIGHT   /   RACE WEEKEND',scarlet),
+  ('sponsor-3','HOME OF BRITISH MOTORSPORT','SILVERSTONE CIRCUIT   /   EST. 1948',navy),
+  ('wing','THE SILVERSTONE WING','H A M I L T O N   S T R A I G H T',navy),
+  ('raf','RAF SILVERSTONE · 1943','ROYAL AIR FORCE   /   HERITAGE FLIGHT',green),
+  ('pub','THE CHEQUERED FLAG ARMS','PUBLIC HOUSE   /   EST. 1950',green),
+  ('bus','SILVERSTONE EXPRESS','ROUTE 50   /   MIND THE APEX',scarlet)]
+ for key,title,sub,bg in panels:
+  im=Image.new('RGB',(1024,160),bg);d=ImageDraw.Draw(im)
+  d.rectangle((8,8,1015,151),outline=gold,width=3)
+  for r,c in [(48,ivory),(38,navy),(27,ivory),(15,scarlet)]:
+   d.ellipse((74-r,80-r,74+r,80+r),fill=c)
+  size=67
+  while True:
+   f=ImageFont.truetype('/System/Library/Fonts/Supplemental/Arial Bold.ttf',size)
+   if d.textlength(title,font=f)<840:break
+   size-=1
+  d.text((145,63),title,anchor='lm',font=f,fill=ivory)
+  d.text((148,115),sub,anchor='lm',font=ImageFont.truetype(font,24),fill=gold)
+  save(im,'silverstone-'+key)
+ # The projecting board has its own two-line lettering at its physical aspect.
+ bold='/System/Library/Fonts/Supplemental/Arial Bold.ttf'
+ im=Image.new('RGB',(384,192),green);d=ImageDraw.Draw(im)
+ d.rounded_rectangle((4,4,379,187),radius=9,outline=gold,width=6)
+ for x in range(8):
+  for y in range(2):
+   if (x+y)%2==0:d.rectangle((144+x*12,17+y*12,155+x*12,28+y*12),fill=ivory)
+ d.text((192,81),'CHEQUERED',anchor='mm',font=ImageFont.truetype(bold,48),fill=ivory)
+ d.text((192,139),'FLAG ARMS',anchor='mm',font=ImageFont.truetype(bold,48),fill=ivory)
+ save(im,'silverstone-inn')
+ im=Image.new('RGB',(424,112),'#141917');d=ImageDraw.Draw(im)
+ d.text((45,56),'50',anchor='mm',font=ImageFont.truetype(bold,59),fill=ivory)
+ d.line((86,13,86,99),fill=ivory,width=2)
+ d.text((254,56),'SILVERSTONE',anchor='mm',font=ImageFont.truetype(bold,43),fill=ivory)
+ save(im,'silverstone-destination')
+ # The bridge has a motorway-scale single line, legible on approach.
+ im=Image.new('RGB',(1536,128),navy);d=ImageDraw.Draw(im)
+ d.rectangle((0,115,1535,121),fill=scarlet)
+ d.text((768,57),'SILVERSTONE · BRITISH GRAND PRIX',anchor='mm',font=ImageFont.truetype('/System/Library/Fonts/Supplemental/Arial Bold.ttf',78),fill=ivory)
+ save(im,'silverstone-bridge')
+ # Enamel transom on all public-facing sides of the K6.
+ im=Image.new('RGB',(384,90),ivory);d=ImageDraw.Draw(im)
+ d.text((192,46),'TELEPHONE',anchor='mm',font=ImageFont.truetype('/System/Library/Fonts/Supplemental/Arial Bold.ttf',51),fill=navy)
+ save(im,'silverstone-telephone')
+ # Counterchanged saltire. Red lies on the clockwise side of white in each quarter.
+ im=Image.new('RGB',(600,300),navy);d=ImageDraw.Draw(im)
+ for a,b in [((0,0),(600,300)),((0,300),(600,0))]:d.line([a,b],fill=ivory,width=60)
+ for poly in [[(0,0),(45,0),(300,128),(300,150)],[(300,150),(600,300),(555,300),(300,172)],
+              [(0,300),(0,278),(254,150),(300,150)],[(300,150),(600,0),(600,22),(346,150)]]:
+  d.polygon(poly,fill=scarlet)
+ for w,c in [(100,ivory),(60,scarlet)]:
+  d.rectangle((300-w/2,0,300+w/2,300),fill=c);d.rectangle((0,150-w/2,600,150+w/2),fill=c)
+ save(im,'union-jack')
+
+british_panels()
+barrier_print('silverstone',['SILVERSTONE','BRITISH GP','NORTHAMPTONSHIRE','NEXUS'])
+if __name__=='__main__' and 'silverstone' in sys.argv:
+ timing_bank('silverstone')
+ raise SystemExit
 # Supersample the steel wire coverage and keep colour constant in transparent texels.
 mask=Image.new('L',(1024,1024));wire=ImageDraw.Draw(mask)
 for k in range(-1024,2049,128):
@@ -49,24 +139,7 @@ for i in range(850):
  d.ellipse((x-rad,y-rad,x+rad,y+rad),fill=rng.randint(112,148))
 base.convert('RGB').save(out/'formed-concrete.jpg',quality=78,optimize=True)
 
-# The two television banks use the actual surveyed circuit silhouette.
-import json
-for circuit in ('monza','las-vegas'):
- source=json.loads(Path(f'data/{circuit}-render-path.json').read_text())['samples'][::10]
- xy=[(p['x'],p['z']) for p in source]
- xs,zs=zip(*xy);span=max(max(xs)-min(xs),max(zs)-min(zs))
- panel=Image.new('RGB',(384,192),(9,18,25));draw=ImageDraw.Draw(panel)
- draw.text((12,5),circuit.upper()+'  /  LIVE TIMING',font=ImageFont.truetype(font,18),fill=(177,223,225))
- trackline=[(81+(x-(min(xs)+max(xs))/2)*130/span,107+(z-(min(zs)+max(zs))/2)*130/span) for x,z in xy]
- draw.line(trackline+[trackline[0]],fill=(90,211,190),width=4)
- for j in range(5):
-  draw.text((167,39+27*j),f'{j+1:02}    S{j%3+1}     +0.{14+27*j:03}',font=ImageFont.truetype(font,16),fill=(150,206-j*7,194))
- panel.save(out/(circuit+'-timing.jpg'),quality=91)
- photo=Image.open(out/'garage-backplate.jpg').convert('RGB');w,h=photo.size
- for x0,x1 in [(.253,.448),(.613,.784)]:
-  rect=(int(w*x0),int(h*.284),int(w*x1),int(h*.392))
-  photo.paste(panel.resize((rect[2]-rect[0],rect[3]-rect[1]),Image.Resampling.LANCZOS),rect)
- photo.save(out/(circuit+'-garage.jpg'),quality=91)
+for circuit in ('monza','las-vegas','silverstone'):timing_bank(circuit)
 # Tileable, metre-scale racing surfaces. Pair albedo and relief with the same aggregate.
 import numpy as np
 rng=np.random.default_rng(2026);size=768
@@ -119,12 +192,8 @@ normal_map(np.sin(phase*(xx*8+yy*3))+np.cos(phase*(yy*11-xx*4)),2.6).save(out/'w
 for index,(label,bg) in enumerate([('PIRELLI',(184,146,43)),('MONZA  /  ITALIA',(21,66,47)),('GRAN PREMIO',(131,27,37)),('AUTODROMO',(33,48,66))]):
  im=Image.new('RGB',(1024,128),bg);d=ImageDraw.Draw(im);d.text((512,66),label,anchor='mm',font=ImageFont.truetype(font,74),fill=(246,244,234));save(im,'sponsor-'+str(index))
 
-# A single print sheet keeps long runs of changing barrier signage in one batch.
-for circuit,labels in [('monza',['AUTODROMO','GRAN PREMIO','LOMBARDIA','NEXUS']),('las-vegas',['VEGAS  /  GP','AURORA','NEON RACING','NEXUS'])]:
- im=Image.new('RGB',(512,256));d=ImageDraw.Draw(im)
- for row,(label,bg) in enumerate(zip(labels,['#16443e','#7f2843','#28445d','#1a252b'])):
-  d.rectangle((0,row*64,511,row*64+63),fill=bg);d.text((256,row*64+31),label,anchor='mm',font=ImageFont.truetype(font,40),fill='#ebe4cf')
- save(im,circuit+'-barriers')
+barrier_print('monza',['AUTODROMO','GRAN PREMIO','LOMBARDIA','NEXUS'])
+barrier_print('las-vegas',['VEGAS  /  GP','AURORA','NEON RACING','NEXUS'])
 im=Image.new('RGBA',(256,128),(205,201,184,0));d=ImageDraw.Draw(im)
 for i in range(22):
  d.text((16+32*(i%8),16+32*(i//8)),str(i+1),anchor='mm',font=ImageFont.truetype(font,22),fill=(205,201,184,220))

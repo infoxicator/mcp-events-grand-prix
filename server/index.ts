@@ -24,7 +24,7 @@ loadEnv({path:'.env.local',quiet:true});
 if(Number(process.versions.node.split('.')[0])<22)throw new Error('Node.js 22+ is required.');
 const port=Number(process.env.PORT??5277),origin=`http://127.0.0.1:${port}`,speed=Math.max(.25,Math.min(24,Number(process.env.RACE_SPEED??4))),production=process.argv.includes('--production');
 const initialMatchup=process.env.RACE_MATCHUP??'jev-vs-jev';if(!isMatchup(initialMatchup))throw new Error('RACE_MATCHUP must be jev-vs-jev or jev-vs-luna');
-const initialCircuit=process.env.RACE_CIRCUIT??'monza';if(!isCircuit(initialCircuit))throw new Error('RACE_CIRCUIT must be monza or las-vegas');
+const initialCircuit=process.env.RACE_CIRCUIT??'monza';if(!isCircuit(initialCircuit))throw new Error('RACE_CIRCUIT must be monza, las-vegas or silverstone');
 const rooms=new Map<string,RaceRoom>();
 type LocalSeat={key:string;subscriptionKey:string;subscription?:StrategyWebhook;disconnect?:()=>void;verification?:symbol};
 type LocalStrategyRoom={room:RaceRoom;guestInviteKey:string;seats:Partial<Record<'a'|'b',LocalSeat>>;driverAbort?:AbortController};
@@ -319,7 +319,7 @@ const server=createServer(async(req,res)=>{
   return;
  }
  const match=path.match(/^\/api\/rooms\/([a-f0-9-]{36})\/(status|info|links)$/);
- if(match){const r=rooms.get(match[1]);if(!r||r.expiresAt<Date.now()){json({error:'Race expired'},404);return;}if(match[2]==='links'){if(req.headers.authorization!==`Bearer ${r.tokens.owner}`){json({error:'Owner credential required'},403);return;}json(r.links());}else json(match[2]==='status'?r.state():{room:r.id,expiresAt:r.expiresAt});return;}
+ if(match){const r=rooms.get(match[1]);if(!r||r.expiresAt<Date.now()){json({error:'Race expired'},404);return;}if(match[2]==='links'){if(req.headers.authorization!==`Bearer ${r.tokens.owner}`){json({error:'Owner credential required'},403);return;}json(r.links());}else json(match[2]==='status'?r.state():r.info(req.headers.authorization));return;}
  if(path.startsWith('/api/')){json({error:'Not found'},404);return;}
  const mcpAsset=path.startsWith('/mcp/assets/');
  if(mcpAsset){

@@ -1,14 +1,35 @@
 // Geometry: bacinger/f1-circuits, MIT © 2019–2025 Tomislav Bacinger.
 import monzaGeo from '../../data/monza.json' with {type:'json'};
 import vegasGeo from '../../data/las-vegas.json' with {type:'json'};
-export type CircuitId='monza'|'las-vegas';
+import silverstoneGeo from '../../data/silverstone.json' with {type:'json'};
+const silverstoneCorners = [
+ {d:104,name:'T1 / Abbey',speed:82},
+ {d:337,name:'T2 / Farm',speed:84},
+ {d:589,name:'T3 / Village',speed:31},
+ {d:737,name:'T4 / The Loop',speed:24},
+ {d:926,name:'T5 / Aintree',speed:55},
+ {d:1661,name:'T6 / Brooklands',speed:38},
+ {d:1864,name:'T7 / Luffield',speed:30},
+ {d:2123,name:'T8 / Woodcote',speed:78},
+ {d:2787,name:'T9 / Copse',speed:74},
+ {d:3299,name:'T10 / Maggotts',speed:82},
+ {d:3401,name:'T11 / Maggotts',speed:74},
+ {d:3562,name:'T12 / Becketts',speed:63},
+ {d:3731,name:'T13 / Becketts',speed:45},
+ {d:3859,name:'T14 / Chapel',speed:64},
+ {d:4729,name:'T15 / Stowe',speed:52},
+ {d:5211,name:'T16 / Vale',speed:27},
+ {d:5274,name:'T17 / Club entry',speed:34},
+ {d:5461,name:'T18 / Club',speed:49},
+];
+export type CircuitId='monza'|'las-vegas'|'silverstone';
 // Filled by the MCP production build from this same survey and solver.
 declare const __MCP_RACING_LINES__:Record<CircuitId,readonly number[]>;
-export const isCircuit=(v:unknown):v is CircuitId=>v==='monza'||v==='las-vegas';
-export const CIRCUITS={monza:{name:'Monza',grandPrix:'ITALIAN GRAND PRIX',country:'ITALY',corners:11,night:false,temperature:28,coordinates:'45.6189° N / 9.2812° E'},'las-vegas':{name:'Las Vegas',grandPrix:'LAS VEGAS GRAND PRIX',country:'NEVADA / USA',corners:17,night:true,temperature:18,coordinates:'36.1099° N / 115.1612° W'}} as const;
+export const isCircuit=(v:unknown):v is CircuitId=>v==='monza'||v==='las-vegas'||v==='silverstone';
+export const CIRCUITS={monza:{name:'Monza',grandPrix:'ITALIAN GRAND PRIX',country:'ITALY',corners:11,night:false,temperature:28,coordinates:'45.6189° N / 9.2812° E'},'las-vegas':{name:'Las Vegas',grandPrix:'LAS VEGAS GRAND PRIX',country:'NEVADA / USA',corners:17,night:true,temperature:18,coordinates:'36.1099° N / 115.1612° W'},silverstone:{name:'Silverstone',grandPrix:'BRITISH GRAND PRIX',country:'NORTHAMPTONSHIRE / UK',corners:18,night:false,temperature:19,coordinates:'52.0786° N / 1.0169° W'}} as const;
 function buildTrack(id:CircuitId){
-const geo=id==='monza'?monzaGeo:vegasGeo;
-const OFFICIAL_LENGTH=id==='monza'?5793:6201;
+const geo={monza:monzaGeo,'las-vegas':vegasGeo,silverstone:silverstoneGeo}[id];
+const OFFICIAL_LENGTH=id==='monza'?5793:id==='silverstone'?5891:6201;
 const coordinates=geo.features[0].geometry.coordinates;
 const origin=coordinates[0];
 const centreline=coordinates.map(([lon,lat])=>({x:(lon-origin[0])*111320*Math.cos(origin[1]*Math.PI/180),z:-(lat-origin[1])*111320}));
@@ -17,7 +38,7 @@ for(let i=1;i<centreline.length;i++)cumulative.push(cumulative[i-1]+Math.hypot(c
 const LENGTH=cumulative.at(-1)!;
 // GeoJSON begins partway up the straight. Align the control line to the FIA map
 // (approximately 310m before that vertex); layout/length are never scaled.
-const START_OFFSET=id==='monza'?LENGTH-310:0;
+const START_OFFSET=id==='monza'?LENGTH-310:id==='silverstone'?3365:0;
 const project=(lon:number,lat:number)=>({x:(lon-origin[0])*111320*Math.cos(origin[1]*Math.PI/180),z:-(lat-origin[1])*111320});
 const wrap=(d:number)=>((d%LENGTH)+LENGTH)%LENGTH;
 // C1 Hermite interpolation removes the polygonal yaw snaps in the source geometry.
@@ -102,14 +123,14 @@ function racingCurvature(d:number){const a=pointAt(d-6,racingLineOffset(d-6)),b=
 // FIA offsets: S1 233m before T4; S2 215m before T8; DRS1 -95/+170m at T7;
 // DRS2 detection 20m after T11 exit, activation 12m after the control line.
 const station=(raw:number)=>wrap(raw-START_OFFSET);
-const CORNERS=id==='las-vegas'?[[134,'T1 / Grand Prix Plaza',23],[246,'T2',38],[391,'T3',37],[551,'T4 / Koval Lane',60],[1426,'T5 / Sphere entry',27],[1781,'T6 / Sphere',40],[1908,'T7',29],[1978,'T8 / Sphere chicane',29],[2097,'T9 / Sands Avenue',32],[2584,'T10',62],[2925,'T11 / Venetian',70],[3086,'T12 / The Strip',29],[3897,'T13 / Las Vegas Boulevard',85],[5052,'T14 / Heavy braking',25],[5093,'T15',30],[5204,'T16 / Harmon Avenue',43],[5990,'T17 / Final turn',65]].map(([d,name,speed])=>({d:Number(d),name:String(name),speed:Number(speed)})):[{d:station(640),name:'Rettifilo',speed:24},{d:station(1200),name:'Curva Grande',speed:78},{d:station(1860),name:'Roggia',speed:35},{d:station(2246),name:'Lesmo 1',speed:58.6},{d:station(2577),name:'Lesmo 2',speed:50.8},{d:station(3730),name:'Ascari',speed:57.2},{d:station(4969),name:'Parabolica',speed:65}];
-const SECTORS=id==='las-vegas'?[0,1426+90,3086+140,LENGTH]:[0,station(1837-233),station(3646-215),LENGTH];
-const SPEED_TRAP=id==='las-vegas'?5052-140:station(619-212);
-const DRS_ZONES=id==='las-vegas'?[{detection:246+10,start:551+20,end:1426-60},{detection:3086+710,start:5052-870,end:5052-60}]:[{detection:station(2577-95),start:station(2598+170),end:station(3636-60)},{detection:station(5256+20),start:12,end:station(619-60)}];
+const CORNERS=id==='silverstone'?silverstoneCorners:id==='las-vegas'?[[134,'T1 / Grand Prix Plaza',23],[246,'T2',38],[391,'T3',37],[551,'T4 / Koval Lane',60],[1426,'T5 / Sphere entry',27],[1781,'T6 / Sphere',40],[1908,'T7',29],[1978,'T8 / Sphere chicane',29],[2097,'T9 / Sands Avenue',32],[2584,'T10',62],[2925,'T11 / Venetian',70],[3086,'T12 / The Strip',29],[3897,'T13 / Las Vegas Boulevard',85],[5052,'T14 / Heavy braking',25],[5093,'T15',30],[5204,'T16 / Harmon Avenue',43],[5990,'T17 / Final turn',65]].map(([d,name,speed])=>({d:Number(d),name:String(name),speed:Number(speed)})):[{d:station(640),name:'Rettifilo',speed:24},{d:station(1200),name:'Curva Grande',speed:78},{d:station(1860),name:'Roggia',speed:35},{d:station(2246),name:'Lesmo 1',speed:58.6},{d:station(2577),name:'Lesmo 2',speed:50.8},{d:station(3730),name:'Ascari',speed:57.2},{d:station(4969),name:'Parabolica',speed:65}];
+const SECTORS=id==='silverstone'?[0,1550,3890,LENGTH]:id==='las-vegas'?[0,1426+90,3086+140,LENGTH]:[0,station(1837-233),station(3646-215),LENGTH];
+const SPEED_TRAP=id==='silverstone'?4580:id==='las-vegas'?5052-140:station(619-212);
+const DRS_ZONES=id==='silverstone'?[{detection:560,start:962,end:1590},{detection:3380,start:3922,end:4660}]:id==='las-vegas'?[{detection:246+10,start:551+20,end:1426-60},{detection:3086+710,start:5052-870,end:5052-60}]:[{detection:station(2577-95),start:station(2598+170),end:station(3636-60)},{detection:station(5256+20),start:12,end:station(619-60)}];
 function inZone(d:number,start:number,end:number){d=wrap(d);return start<end?d>=start&&d<end:d>=start||d<end;}
 const isDrsZone=(d:number)=>DRS_ZONES.some(z=>inZone(d,z.start,z.end));
 function cornerName(d:number){return CORNERS.reduce((a,b)=>Math.abs(wrap(b.d-d+LENGTH/2)-LENGTH/2)<Math.abs(wrap(a.d-d+LENGTH/2)-LENGTH/2)?b:a).name;}
-const PIT_ENTRY=LENGTH-420,PIT_EXIT=id==='las-vegas'?480:300,PIT_STOP=LENGTH-180,PIT_LIMIT=80/3.6,PIT_STOP_SECONDS=2.6;
+const PIT_ENTRY=LENGTH-420,PIT_EXIT=id==='las-vegas'?480:id==='silverstone'?240:300,PIT_STOP=LENGTH-180,PIT_LIMIT=80/3.6,PIT_STOP_SECONDS=2.6;
 const PIT_WALL_START=PIT_ENTRY+108;
 const pitOpenings=[[PIT_EXIT-90,PIT_EXIT-12],[PIT_ENTRY+12,PIT_ENTRY+90]] as const;
 function pitOffset(d:number){if(!inZone(d,PIT_ENTRY,PIT_EXIT))return 0;const start=wrap(d-PIT_ENTRY),total=LENGTH-PIT_ENTRY+PIT_EXIT;const u=Math.min(1,start/90,(total-start)/90);return -18*u*u*(3-2*u);}

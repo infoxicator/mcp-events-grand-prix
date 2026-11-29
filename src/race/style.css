@@ -695,3 +695,6 @@
  .autopilot-radio{bottom:10px;width:calc(100% - 20px)}
  .autopilot-radio input{font-size:16px}
 }
+
+body[data-circuit="silverstone"] .italy{background:linear-gradient(90deg,transparent 43%,#fff 43% 46%,#b2233c 46% 54%,#fff 54% 57%,transparent 57%),linear-gradient(16deg,transparent 36%,#fff 36% 41%,#bf2944 41% 46%,#fff 46% 50%,transparent 50%),linear-gradient(-16deg,#193452 39%,#fff 39% 44%,#bd2640 44% 49%,#fff 49% 53%,#193452 53%)}
+body[data-circuit="silverstone"] .title-card{background:linear-gradient(126deg,#0b4034,#102943 68%,#101b2a);border-color:#aa915b}

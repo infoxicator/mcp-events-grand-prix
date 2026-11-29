@@ -1075,7 +1075,7 @@ export class GameRoom extends DurableObject<Env> {
    return json({ok:true,...configured,controlStyle});
   }
   if(room.live)return json({error:'Not found'},404);
-  if(url.pathname.endsWith('/info'))return json({room:room.id,expiresAt:room.expiresAt});
+  if(url.pathname.endsWith('/info'))return json(room.info(req.headers.get('Authorization')));
   if(url.pathname.endsWith('/status'))return json(room.state());
   if(url.pathname.endsWith('/links'))return req.headers.get('Authorization')===`Bearer ${room.tokens.owner}`?json(room.links()):json({error:'Owner required'},403);
   return json({error:'Not found'},404);

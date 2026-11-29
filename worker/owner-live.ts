@@ -84,7 +84,7 @@ export async function handleOwnerLive(req: Request, env: Env, fetchKeys: typeof 
 <p>Live drivers and the optional provider strategist use your provider quota. One race can run for up to ${minutes} minutes and issue up to ${LIVE_CALL_LIMIT} provider requests.</p>
 <form method="post" action="${OWNER_LIVE_PATH}?pair=${room}">
 <input type="hidden" name="challenge" value="${state.challenge}">
-<label>Circuit <select name="circuit"><option value="monza">Monza</option><option value="las-vegas"${wantsVegas?' selected':''}>Las Vegas</option></select></label>
+<label>Circuit <select name="circuit"><option value="monza">Monza</option><option value="las-vegas"${wantsVegas?' selected':''}>Las Vegas</option><option value="silverstone"${url.searchParams.get('circuit')==='silverstone'?' selected':''}>Silverstone</option></select></label>
 <label>Matchup for race server strategist <select name="matchup"><option value="jev-vs-jev">Jev vs Jev</option>${luna}</select></label>
 <label>Strategist <select name="strategist">${provider?'<option value="provider">Race server strategist</option>':''}${chat?`<option value="chatgpt"${wantsChat?' selected':''}>ChatGPT Work via native MCP Events</option>`:''}</select></label>
 ${chat?'<p>ChatGPT guides Ferrari in a solo race. After confirming, subscribe in the paired Work chat and click Start race in the widget.</p>':''}

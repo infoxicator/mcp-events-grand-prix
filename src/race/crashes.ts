@@ -38,7 +38,7 @@ export function trafficImpact(car:Car,other:MovingCar,track:Track,dt:number,sour
 export function barrierFace(track:Track,distance:number,side:number){
  const d=track.wrap(distance);
  const pitEdge=side<0?-track.pitOffset(d)+4.6:0;
- if(track.night)return Math.max(pitEdge,track.trackHalfWidth(d)+2)-.34;
+ if(track.id==='las-vegas')return Math.max(pitEdge,track.trackHalfWidth(d)+2)-.34;
  let edge=16;
  for(const corner of track.CORNERS){
   const delta=Math.abs(track.wrap(d-corner.d+track.LENGTH/2)-track.LENGTH/2);

@@ -333,5 +333,12 @@ export async function prepareRoom():Promise<HostedRoom>{
  }
  let token=new URLSearchParams(location.hash.slice(1)).get('token')??'',links=null;
  if(!id){links=await fetch('/api/default').then(r=>r.json());const route=q.get('team')==='a'?'a':q.get('team')==='b'?'b':'owner';token=new URLSearchParams(new URL(links[route]).hash.slice(1)).get('token')!;return {room:links.room,token,links};}
- const res=await fetch(`/api/rooms/${id}/info`);if(!res.ok)throw new Error('This race has expired. Open a fresh race.');if(token){const owner=await fetch(`/api/rooms/${id}/links`,{headers:{Authorization:`Bearer ${token}`}});if(owner.ok)links=await owner.json();}return {room:id,token,links};
+ const headers:HeadersInit=token?{Authorization:`Bearer ${token}`}:{};
+ const res=await fetch(`/api/rooms/${id}/info`,{headers});
+ if(!res.ok)throw new Error('This race has expired. Open a fresh race.');
+ if(token&&(await res.json()).canShareLinks!==false){
+  const owner=await fetch(`/api/rooms/${id}/links`,{headers});
+  if(owner.ok)links=await owner.json();
+ }
+ return {room:id,token,links};
 }
