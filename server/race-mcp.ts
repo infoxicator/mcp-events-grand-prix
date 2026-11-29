@@ -12,8 +12,8 @@ import {parseInvitation,invitationCode} from '../src/race/invitation';
 import {parseLiveInvitation,parseStrategySeatInvitation,strategySeatInvitation,type LiveInvitation,type LivePhase} from '../src/race/live';
 import {STRATEGY_EVENT} from '../src/race/strategy-events';
 
-export const RACE_RESOURCE='ui://jev-grand-prix/pit-wall-v35.html';
-const LEGACY_RACE_RESOURCES=['ui://jev-grand-prix/pit-wall-v34.html','ui://jev-grand-prix/pit-wall-v33.html','ui://jev-grand-prix/pit-wall-v32.html','ui://jev-grand-prix/pit-wall-v31.html','ui://jev-grand-prix/pit-wall-v30.html','ui://jev-grand-prix/pit-wall-v29.html','ui://jev-grand-prix/pit-wall-v28.html','ui://jev-grand-prix/pit-wall-v27.html','ui://jev-grand-prix/pit-wall-v26.html','ui://jev-grand-prix/pit-wall-v25.html','ui://jev-grand-prix/pit-wall-v24.html','ui://jev-grand-prix/pit-wall-v23.html','ui://jev-grand-prix/pit-wall-v22.html','ui://jev-grand-prix/pit-wall-v21.html','ui://jev-grand-prix/pit-wall-v20.html','ui://jev-grand-prix/pit-wall-v19.html','ui://jev-grand-prix/pit-wall-v18.html','ui://jev-grand-prix/pit-wall-v17.html','ui://jev-grand-prix/pit-wall-v16.html','ui://jev-grand-prix/pit-wall-v15.html','ui://jev-grand-prix/pit-wall-v14.html','ui://jev-grand-prix/pit-wall-v13.html','ui://jev-grand-prix/pit-wall-v12.html','ui://jev-grand-prix/pit-wall-v11.html','ui://jev-grand-prix/pit-wall-v10.html','ui://jev-grand-prix/pit-wall-v9.html','ui://jev-grand-prix/pit-wall-v8.html','ui://jev-grand-prix/pit-wall-v7.html','ui://jev-grand-prix/pit-wall-v6.html','ui://jev-grand-prix/pit-wall-v5.html','ui://jev-grand-prix/pit-wall-v4.html','ui://jev-grand-prix/pit-wall-v3.html','ui://jev-grand-prix/pit-wall-v2.html','ui://jev-grand-prix/pit-wall.html'];
+export const RACE_RESOURCE='ui://jev-grand-prix/pit-wall-v36.html';
+const LEGACY_RACE_RESOURCES=['ui://jev-grand-prix/pit-wall-v35.html','ui://jev-grand-prix/pit-wall-v34.html','ui://jev-grand-prix/pit-wall-v33.html','ui://jev-grand-prix/pit-wall-v32.html','ui://jev-grand-prix/pit-wall-v31.html','ui://jev-grand-prix/pit-wall-v30.html','ui://jev-grand-prix/pit-wall-v29.html','ui://jev-grand-prix/pit-wall-v28.html','ui://jev-grand-prix/pit-wall-v27.html','ui://jev-grand-prix/pit-wall-v26.html','ui://jev-grand-prix/pit-wall-v25.html','ui://jev-grand-prix/pit-wall-v24.html','ui://jev-grand-prix/pit-wall-v23.html','ui://jev-grand-prix/pit-wall-v22.html','ui://jev-grand-prix/pit-wall-v21.html','ui://jev-grand-prix/pit-wall-v20.html','ui://jev-grand-prix/pit-wall-v19.html','ui://jev-grand-prix/pit-wall-v18.html','ui://jev-grand-prix/pit-wall-v17.html','ui://jev-grand-prix/pit-wall-v16.html','ui://jev-grand-prix/pit-wall-v15.html','ui://jev-grand-prix/pit-wall-v14.html','ui://jev-grand-prix/pit-wall-v13.html','ui://jev-grand-prix/pit-wall-v12.html','ui://jev-grand-prix/pit-wall-v11.html','ui://jev-grand-prix/pit-wall-v10.html','ui://jev-grand-prix/pit-wall-v9.html','ui://jev-grand-prix/pit-wall-v8.html','ui://jev-grand-prix/pit-wall-v7.html','ui://jev-grand-prix/pit-wall-v6.html','ui://jev-grand-prix/pit-wall-v5.html','ui://jev-grand-prix/pit-wall-v4.html','ui://jev-grand-prix/pit-wall-v3.html','ui://jev-grand-prix/pit-wall-v2.html','ui://jev-grand-prix/pit-wall.html'];
 export type {StrategyDriver};
 export interface McpRoom {links:RoomLinks;mcpToken:string;state:RaceState;}
 export type StrategySeatAccess=LiveInvitation&{phase:LivePhase;strategyKey:string;subscriptionKey?:string;guestInviteKey?:string;laps?:number;driver?:StrategyDriver};
@@ -42,7 +42,7 @@ const invalidInvite=()=>({isError:true,content:[{type:'text' as const,text:'Inva
 export function createRaceMcp(origin:string,gateway:RaceGateway){
  const setupCapabilities={liveAvailable:gateway.liveAvailable===true,liveOptions:gateway.liveOptions,
   chatStrategyAvailable:Boolean(gateway.startChatPractice)};
- const server=new McpServer({name:'MCP Grand Prix',version:'1.1.0'},{
+ const server=new McpServer({name:'MCP Grand Prix',version:'1.2.0'},{
   instructions:'You are a proactive F1 race strategist on the pit wall. '+(gateway.sepEvents
    ?'Open a strategy seat with open_grand_prix_strategy. Subscribe to grand_prix.strategy_required using its event_filter and the configured server bearer token. Keep the bearer token out of chat text. '
    :'Use open_grand_prix_strategy in a ChatGPT Work chat and subscribe to grand_prix.strategy_required using the exact event_filter returned by the tool or supplied in the widget context. Keep the subscription key out of chat text. ')+
@@ -127,9 +127,9 @@ export function createRaceMcp(origin:string,gateway:RaceGateway){
  if(gateway.startChatPractice){
   registerAppTool(server,'open_grand_prix_strategy',{
    title:'Start ChatGPT strategy race',
-   description:'Open a ChatGPT strategy seat at Monza or Las Vegas. Choose 5 or 10 laps, autopilot, manual, Jev System 1, or Luna driving (API keys for Jev System 1 or Luna are entered privately in the widget, never in chat or tool arguments), and optionally invite Team B (Mercedes) with their own ChatGPT strategist.',
+   description:'Open a ChatGPT strategy seat at Monza, Las Vegas, or Silverstone. Choose 5 or 10 laps, autopilot, manual, Jev System 1, or Luna driving (API keys for Jev System 1 or Luna are entered privately in the widget, never in chat or tool arguments), and optionally invite Team B (Mercedes) with their own ChatGPT strategist.',
    inputSchema:z.object({
-    circuit:z.enum(['monza','las-vegas','silverstone']).default('monza'),
+    circuit:z.enum(['monza','las-vegas','silverstone']).default('monza').describe('Circuit: monza, las-vegas, or silverstone.'),
     laps:z.number().int().min(3).max(20).optional().describe('Race distance (default 5, or 10 laps).'),
     driver:z.enum(['autopilot','human','jev','luna']).default('autopilot').describe('Who drives your car: autopilot, human (manual controls), jev (Jev System 1 with in-memory API key), or luna (OpenAI gpt-6-luna with in-memory API key).'),
     multiplayer:z.boolean().default(false).describe('Add multiplayer to invite Team B (Mercedes) with their own ChatGPT strategist.'),
@@ -153,7 +153,7 @@ export function createRaceMcp(origin:string,gateway:RaceGateway){
    inputSchema:z.object({
     room:z.string().uuid(),
     key:z.string().regex(/^[a-f0-9]{64}$/),
-    circuit:z.enum(['monza','las-vegas','silverstone']).default('monza'),
+    circuit:z.enum(['monza','las-vegas','silverstone']).default('monza').describe('Circuit: monza, las-vegas, or silverstone.'),
     laps:z.number().int().min(3).max(20).optional(),
     driver:z.enum(['autopilot','human','jev','luna']).default('autopilot'),
     multiplayer:z.boolean().default(false),
@@ -198,9 +198,9 @@ export function createRaceMcp(origin:string,gateway:RaceGateway){
 
  registerAppTool(server,'open_grand_prix',{
   title:'Open MCP Grand Prix',
-  description:'Open MCP Grand Prix in ChatGPT strategy mode at Monza or Las Vegas (5 or 10 laps, autopilot, manual, Jev System 1, or Luna driving). Pass a Team B strategy invitation to join Mercedes with your own ChatGPT strategist, or a live spectator invitation to watch.',
+  description:'Open MCP Grand Prix in ChatGPT strategy mode at Monza, Las Vegas, or Silverstone (5 or 10 laps, autopilot, manual, Jev System 1, or Luna driving). Pass a Team B strategy invitation to join Mercedes with your own ChatGPT strategist, or a live spectator invitation to watch.',
   inputSchema:z.object({
-   circuit:z.enum(['monza','las-vegas','silverstone']).default('monza'),
+   circuit:z.enum(['monza','las-vegas','silverstone']).default('monza').describe('Circuit: monza, las-vegas, or silverstone.'),
    laps:z.number().int().min(3).max(20).optional(),
    driver:z.enum(['autopilot','human','jev','luna']).optional(),
    multiplayer:z.boolean().optional(),

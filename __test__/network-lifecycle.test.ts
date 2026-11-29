@@ -401,12 +401,34 @@ describe('worker DO protection', () => {
    }),
   };
   const env = {
+   SEP_EVENTS_AUTH_TOKEN: 'e'.repeat(64),
    ROOMS: {idFromName: (id: string) => id, get: () => stub},
    ROOM_CREATION: {limit: async ({key}: {key: string}) => { browserKeys.push(key); return {success: false}; }},
    MCP_ROOM_CREATION: {limit: async ({key}: {key: string}) => { mcpKeys.push(key); return {success: true}; }},
    ASSETS: {fetch: async () => new Response('ok')},
   };
   const worker = createWorker();
+  for (const path of ['/mcp', '/mcp/sep-events']) {
+   const listing = await worker.fetch(new Request('https://example.test' + path, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream'},
+    body: JSON.stringify({jsonrpc: '2.0', id: 1, method: 'tools/list'}),
+   }), env, {});
+   expect(listing.status).toBe(200);
+   const body = await listing.text();
+   const data = body.split('\n').find(line => line.startsWith('data: '))?.slice(6) ?? body;
+   const {result: {tools}} = JSON.parse(data);
+   for (const name of ['open_grand_prix_strategy', 'configure_grand_prix_strategy', 'open_grand_prix']) {
+    const tool = tools.find((tool: {name: string}) => tool.name === name);
+    expect(tool.inputSchema.properties.circuit.enum).toContain('silverstone');
+    expect(tool.inputSchema.properties.circuit.description).toContain('silverstone');
+    if (name.startsWith('open_')) {
+     expect(tool.description).toContain('Silverstone');
+     expect(tool._meta.ui.resourceUri).toBe('ui://jev-grand-prix/pit-wall-v36.html');
+    }
+   }
+  }
+
   const res = await worker.fetch(new Request('https://example.test/mcp', {
    method: 'POST',
    headers: {
@@ -419,14 +441,15 @@ describe('worker DO protection', () => {
     jsonrpc: '2.0',
     id: 1,
     method: 'tools/call',
-    params: {name: 'open_grand_prix_strategy', arguments: {circuit: 'monza', laps: 5}},
+    params: {name: 'open_grand_prix_strategy', arguments: {circuit: 'silverstone'}},
    }),
   }), env, {});
   expect(res.status).toBe(200);
+  expect((await res.json()).result.structuredContent.circuit).toBe('silverstone');
   expect(mcpKeys).toEqual(['session-xyz']);
   expect(browserKeys).toEqual([]);
   const calls = stub.fetch.mock.calls.map(c => String((c[0] as Request).url));
-  expect(calls.some(u => u.includes('/internal-chat-practice') && u.includes('laps=5'))).toBe(true);
+  expect(calls.some(u => u.includes('/internal-chat-practice') && u.includes('circuit=silverstone'))).toBe(true);
  });
 
  it('reconfigures an unstarted strategy lobby in-place without dropping ChatGPT webhook status or consuming room creation rate limit', async () => {
