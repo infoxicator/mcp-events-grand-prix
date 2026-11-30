@@ -166,19 +166,22 @@ tailored(section([(-.062,.056,.060,0),(-.025,.095,.101,-.012),(.045,.114,.111,-.
     (.51,.078,.083,0),(.587,.079,.088,.012),(.714,.060,.065,.009),(.836,.054,.058,0),
     (.858,.051,.055,0)]),white,28,.033,'trouser');make('Leg')
 # Pre-curled fingers and a separate thumb form a grasp around a tyre or tool.
-rings([(0,-.023,0,.032,.034),(0,.012,.009,.046,.040),(0,.045,.013,.043,.033)],dark,18)
+glove_shell=(.27,.28,.29)
+glove_fingers=(.17,.18,.19)
+boot_upper=(.21,.22,.23)
+rings([(0,-.023,0,.032,.034),(0,.012,.009,.046,.040),(0,.045,.013,.043,.033)],glove_shell,18)
 for i in range(4):
     x=(i-1.5)*.019;reach=.064-.009*abs(i-1)
-    rod((x,.028,.016),(x,.042,reach),.012,dark,.011)
-    rod((x,.042,reach),(x,.022,reach+.016),.011,dark,.009)
-rod((-.030,.009,.009),(-.050,.014,.040),.015,dark,.012)
+    rod((x,.028,.016),(x,.042,reach),.012,glove_fingers,.011)
+    rod((x,.042,reach),(x,.022,reach+.016),.011,glove_fingers,.009)
+rod((-.030,.009,.009),(-.050,.014,.040),.015,glove_fingers,.012)
 left=([( -x,y,z) for x,y,z in verts],[tuple(reversed(f)) for f in faces],cols.copy(),uvs.copy())
 make('Glove')
 verts[:],faces[:],cols[:],uvs[:]=left
 make('GloveLeft')
 rings([(0,-.004,.046,.062,.131),(0,.016,.049,.072,.142),
        (0,.035,.052,.074,.139),(0,.054,.039,.070,.126),
-       (0,.075,.003,.062,.083),(0,.117,-.017,.052,.061)],dark,28)
+       (0,.075,.003,.062,.083),(0,.117,-.017,.052,.061)],boot_upper,28)
 rings([(0,-.005,.048,.062,.134),(0,.004,.049,.073,.143),(0,.011,.05,.071,.143)],(.013,.014,.015),28)
 for side in [-1,1]:
     rod((side*.072,.036,.066),(side*.065,.048,-.006),.0038,(.35,.35,.33))
@@ -237,20 +240,19 @@ make('SpareWheel')
 for sign in [-1,1]:tyre_ring([(sign*.161,.292),(sign*.162,.297)],white)
 make('CompoundBand')
 for side in [-1,1]:
-    rod((side*.195,.073,-.21),(side*.125,.078,.35),.032,metal)
-    rod((side*.145,.085,.12),(side*.062,.20,.33),.027,red)
+    rod((side*.195,.073,-.21),(side*.125,.050,.35),.026,metal)
+    rod((side*.145,.071,.10),(side*.075,.061,.29),.020,red)
     rod((side*.20,.070,-.13),(side*.245,.070,-.13),.071,dark)
 rod((-.2,.09,-.15),(.2,.09,-.15),.031,metal);make('JackFoot')
-# Low rear fork straddles the crash structure and hooks behind its lip.
+# Rear chassis rails leave room for the moving pad below the impact casing.
 for side in (-1,1):
-    rod((side*.17,.063,-.19),(side*.085,.090,.28),.031,metal,n=8)
-    rod((side*.085,.09,.28),(side*.085,.22,.33),.032,red,n=8)
-    rod((side*.085,.22,.33),(side*.085,.22,.39),.026,dark,n=8)
+    rod((side*.17,.063,-.19),(side*.085,.072,.35),.029,metal,n=8)
+    rod((side*.14,.061,.10),(side*.085,.081,.32),.022,red,n=8)
     rod((side*.14,.061,-.13),(side*.20,.061,-.13),.062,dark,n=8)
 rod((-.17,.073,-.13),(.17,.073,-.13),.03,metal,n=8);make('RearJackFoot')
-for side in (-1,1):rod((side*.10,0,0),(side*.10,.055,.42),.027,red,n=10)
+for side in (-1,1):rod((side*.083,0,0),(side*.063,.015,.475),.019,red,n=10)
 make('JackLiftArm')
-rod((-.113,.155,.345),(.113,.155,.345),.038,dark);make('JackCradle')
+rod((-.088,0,0),(.088,0,0),.022,(.12,.14,.15),n=12);make('JackCradle')
 rod((0,0,0),(0,.82,-.69),.029,metal);rod((-.21,.82,-.69),(.21,.82,-.69),.028,dark)
 rod((.15,.82,-.69),(.15,.76,-.64),.012,red,n=8)
 rod((.15,.76,-.64),(.073,.76,-.64),.012,red,n=8);make('JackHandle')

@@ -157,7 +157,7 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
  const lift={front:0,rear:0,dropBounce:0};
  const suspension=new Suspension(),inverseBody=new T.Quaternion();
  const root=new T.Group(),chassis=new T.Group(),lod=new T.LOD();root.add(chassis);chassis.add(lod);
- if(import.meta.env.MCP_APP==='true'){
+ if(!reviewPose){
   const selectLevel=lod.update;
   lod.update=function(camera){
    selectLevel.call(this,camera);
@@ -283,7 +283,8 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
  const lampColor=new T.Color(),rams:T.Mesh[]=[];
  let brakeHeat=0,lastHeatTime=0;
  // Keep the map shader variant stable when the rear camera supplies its first image.
- const mirrorFallback=import.meta.env.MCP_APP==='true'?new T.DataTexture(new Uint8Array([255,255,255,255]),1,1):null;
+ // Keep the sampler variant ready before the first live rear-view target arrives.
+ const mirrorFallback=import.meta.env.MCP_APP==='true'||track.id==='silverstone'?new T.DataTexture(new Uint8Array([255,255,255,255]),1,1):null;
  if(mirrorFallback){mirrorFallback.needsUpdate=true;owned.textures.add(mirrorFallback);}
  const mirrorFaces=new Set<T.Mesh>(),mirrors:T.MeshPhysicalMaterial[]=[];
  type RigNodes={model:T.Group;hubs:(T.Object3D|undefined)[];knuckles:(T.Object3D|undefined)[];hands:T.Object3D|undefined;suit:T.Object3D|undefined;helmet:T.Object3D|undefined;steering:T.Object3D|undefined;drs:T.Object3D|undefined};
@@ -359,11 +360,11 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
    if(team==='b'&&['Chassis','Floor','ConformalDecals','NumberA','NumberB','DRS'].includes(parent))shapeBody(o.geometry,-1,parent==='DRS');if((Array.isArray(o.material)?o.material:[o.material]).some((m:T.Material)=>m.name==='Mirror'))mirrorFaces.add(o);const make=(original:T.MeshStandardMaterial)=>{const wheelRubber=original.name==='SlickRubber';const wheelRotor=original.name==='BrakeDisc'&&/^(Front|Rear)[LR]_/.test(o.name);let m=wheelRubber||wheelRotor?undefined:materials.get(original);if(!m){const p=new T.MeshPhysicalMaterial({color:original.color,vertexColors:original.vertexColors,roughness:original.roughness,metalness:original.metalness,map:original.map,transparent:original.transparent,opacity:original.opacity});p.name=original.name;
    if(p.name==='Livery'){p.color.set(team==='a'?'#cf101e':'#545f66');p.roughness=team==='a'?.39:.32;p.metalness=team==='a'?.045:.48;p.clearcoat=team==='a'?.43:.70;p.clearcoatRoughness=team==='a'?.23:.145;p.specularIntensity=team==='a'?.45:.63;p.bumpMap=grainMap;p.bumpScale=.000018;}
    if(p.name==='DeepLivery'){p.color.set(team==='a'?'#640c28':'#17262c');p.roughness=.40;p.clearcoat=.54;p.clearcoatRoughness=.22;}
-   if(p.name==='Ivory'){p.roughness=.36;p.clearcoat=.42;p.clearcoatRoughness=.20;}
-   if(p.name==='Ivory'&&team==='b'){p.color.set('#20292c');p.metalness=.48;p.roughness=.46;
-    // The cockpit coaming sees the road luminaire at grazing incidence.
-    // A thin satin finish keeps its silver/teal base visible around the glint.
-    p.clearcoat=.11;p.clearcoatRoughness=.29;p.specularIntensity=.36;}
+   if(p.name==='Ivory'){
+    // Keep the broad coaming highlight visible at driver eye level.
+    p.clearcoat=team==='a'?.29:.11;p.clearcoatRoughness=.32;p.specularIntensity=.36;
+    if(team==='b'){p.color.set('#20292c');p.metalness=.48;}
+   }
    if(p.name==='FrontFenceLaminate'){p.color.set(team==='a'?'#27282b':'#343a40').multiplyScalar(1.079);p.roughness=.50;p.specularIntensity=.38;p.envMapIntensity=.82;}
    if(p.name==='Turned shaft steel'){
     p.roughness=0.880;p.metalness*=.82;p.envMapIntensity=3.630;p.color.multiplyScalar(2.05);
@@ -375,8 +376,8 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
    if(p.name==='Ground steel'){p.roughness=0.765;p.envMapIntensity=.74;p.color.multiplyScalar(0.563);}
    if(p.name==='Machined gear web'){p.roughness=0.675;p.color.multiplyScalar(0.853);}
    if(p.name==='RearFenceCarbon'){p.roughness=.46;p.metalness=.17;p.specularIntensity=.40;p.envMapIntensity=.67;}
-   if(p.name==='CowlingEdge'){p.side=T.DoubleSide;p.clearcoat=.48;p.clearcoatRoughness=.22;}
-   if(p.name==='Cockpit liner'){p.roughness=.76;p.specularIntensity=.19;p.envMapIntensity=.56;}
+   if(p.name==='CowlingEdge'){p.side=T.DoubleSide;p.clearcoat=.27;p.clearcoatRoughness=.36;p.roughness=.43;}
+   if(p.name==='Cockpit liner'){p.roughness=.63;p.specularIntensity=.30;p.envMapIntensity=.75;}
    if(p.name==='Knee bolster'){p.specularIntensity=.21;p.envMapIntensity=.45;}
    if(p.name==='Seat edge satin')p.roughness*= 1.3379;
    if(p.name==='Seat pan laminate'){p.specularIntensity=.28;p.envMapIntensity=.40;}
@@ -423,12 +424,13 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
     p.color.set('#ffffff');p.specularIntensity=.12;p.roughness=.67;p.depthWrite=false;
     if(p.map)p.map.anisotropy=import.meta.env.MCP_APP==='true'?4:8;
    }
-   if(p.name==='GripRubber'){p.roughness*=1.27;p.color.multiplyScalar(1.9);}
+   if(p.name==='GripRubber')p.specularIntensity=.25;
    if(p.name==='Wheel graphite brow'){p.roughness*=1.1880;p.color.multiplyScalar(.78);p.specularIntensity=.32;p.envMapIntensity=.45;}
-   if(p.name==='HaloComposite'){p.color.set('#41464b');p.roughness=.39;p.metalness=.18;p.clearcoat=.18;p.clearcoatRoughness=.36;}
+   if(p.name==='HaloComposite'){p.clearcoat=.14;p.clearcoatRoughness=.44;}
    if(p.name.startsWith('Button')){p.roughness=.44;p.clearcoat=.20;p.clearcoatRoughness=.30;}
    if(p.name==='Mirror'){
     if(mirrorFallback)p.map=p.emissiveMap=mirrorFallback;
+    if(import.meta.env.MCP_APP!=='true'&&mirrorFallback){p.clearcoat=.72;p.ior=1.47;}
     mirrors.push(p);o.geometry.computeBoundingBox();const bounds=o.geometry.boundingBox!,pos=o.geometry.getAttribute('position'),uv=new Float32Array(pos.count*2),mid=(bounds.min.x+bounds.max.x)/2;
     for(let i=0;i<pos.count;i++){
      const left=pos.getX(i)>mid,cx=left?bounds.max.x-.0875:bounds.min.x+.0875;
@@ -439,7 +441,7 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
    }
    if(p.name==='GloveSuede'){p.roughness=.64;p.sheen=.20;p.sheenColor.set('#858a90');p.sheenRoughness=.95;p.bumpMap=grainMap;p.bumpScale=.00012;}
    if(p.name==='GlovePanel'){p.color.set(team==='a'?'#4c2028':'#17383f');p.roughness=.73;p.bumpMap=fabricMap;p.bumpScale=.00028;p.sheen=.15;}
-   if(p.name==='GloveFabric'){p.color.set('#ffffff');p.roughness=.95;p.sheen=.24;p.sheenColor.set('#bda99b');}
+   if(p.name==='GloveFabric'){p.color.set('#ffffff');p.roughness=.95;p.sheen=.31;p.sheenColor.set('#bda99b');}
    if(['GloveFabric','GloveSuede','GlovePanel','Sleeve'].includes(p.name)){
     // Work in fabric space to keep the weave independent of the packed AO atlas.
     // Attenuate subpixel threads in wider shots to avoid shimmer on moving hands.
@@ -470,7 +472,7 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
       vec2 radial=vec2((abs(clothPoint.x)-.209)/.033,(clothPoint.y-wristY)/.044);
       float hem=clothPoint.z+.094+.006*radial.y/max(length(radial),.001);
       float aa=max(.00018,fwidth(hem)*.65);
-      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.69,.67,.58),.84*(1.-smoothstep(.001-aa,.001+aa,abs(hem))));`);
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.69,.67,.58),.68*(1.-smoothstep(.001-aa,.001+aa,abs(hem))));`);
     };
     p.customProgramCacheKey=()=>p.name==='GloveFabric'?'driver-shell-'+team:'woven-racewear';
    }
@@ -570,7 +572,7 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
      transformed.x+=sign(position.x)*tyreLoad*.4*contactWeight;
     `);};p.customProgramCacheKey=()=> 'loaded-slick-shutter';
    }
-   p.aoMap=['Mirror','MarkWhite','BankInk','BodyInk','FlapInk','VisorInk','GloveFabric','GlovePanel','GloveSuede','GloveStitch','Sleeve'].includes(p.name)?null:aoMap;p.aoMapIntensity=p.name==='HelmetPaint'?.10:p.name==='WheelDish'?.28:p.name==='PortRecess'?.10:.65;p.side=T.DoubleSide;m=p;owned.material(p);if(!wheelRubber&&!wheelRotor)materials.set(original,m);
+   p.aoMap=['Mirror','MarkWhite','BankInk','BodyInk','FlapInk','VisorInk','GloveFabric','GlovePanel','GloveSuede','GloveStitch','Sleeve'].includes(p.name)?null:aoMap;p.aoMapIntensity=p.name==='HelmetPaint'?.10:p.name==='WheelDish'?.28:p.name==='PortRecess'?.10:p.name==='Cockpit liner'?.48:.65;p.side=T.DoubleSide;m=p;owned.material(p);if(!wheelRubber&&!wheelRotor)materials.set(original,m);
   }return m;};o.material=Array.isArray(o.material)?o.material.map(m=>make(m as T.MeshStandardMaterial)):make(o.material as T.MeshStandardMaterial);o.castShadow=!(Array.isArray(o.material)?o.material:[o.material]).every(m=>bakedDetailShadow.has(m.name));o.receiveShadow=!(o.name==='Helmet_HelmetPaint');originals.set(o,o.material);}});
   model.updateMatrixWorld(true);
   model.traverse(node=>{
@@ -744,15 +746,19 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
     // also omits small camera fittings and individual cockpit transfers.
     if(o.name.endsWith('Knuckle_Centrelock gunmetal')||
       (index>0&&/^(Helmet_(MarkWhite|Titanium)|HelmetNumber[AB]_Titanium|Chassis_(ButtonRed|Camera ID|Rubber|HaloInk)|(?:Front|Rear)[LR]Knuckle_(Titanium|Cavity))$/.test(o.name)))o.visible=false;
-    // Wheel hubs, arm joints and fingers animate their children through the
-    // hierarchy. Only the flap and paddle meshes change their local pose.
-    if(!o.children.length&&!o.userData.hinge&&!(o instanceof T.SkinnedMesh)){
-     o.updateMatrix();o.matrixAutoUpdate=false;
-    }
     const g=o.geometry;if(!g.boundingSphere)g.computeBoundingSphere();
     const radius=g.boundingSphere!.radius*o.matrixWorld.getMaxScaleOnAxis();
     if(radius<.025)o.castShadow=false;
     if(radius<.12||/Glove|Stitch|Knuckle|Caliper|Centrelock|Button|VisorInk|Number[A-B]/.test(o.name))o.layers.set(1);
+   });
+  }
+  if(!reviewPose){
+   model.traverse(o=>{
+    // Wheel hubs, arms and fingers move their children through the hierarchy.
+    // The flap and paddle meshes animate their own local transforms.
+    if(o instanceof T.Mesh&&!o.children.length&&!o.userData.hinge&&!(o instanceof T.SkinnedMesh)){
+     o.updateMatrix();o.matrixAutoUpdate=false;
+    }
    });
    rigidUpdates.push(rigidCarParts(model,changing));
    const updatePose=model.updateMatrixWorld;

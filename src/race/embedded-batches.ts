@@ -15,6 +15,9 @@ export function batchCircuit(root:T.Group){
   if(!(o instanceof T.Mesh)||o instanceof T.SkinnedMesh||Array.isArray(o.material)||o.material.transparent||!o.visible||o.children.length)return;
   for(let p=o.parent;p&&p!==root;p=p.parent)if(p instanceof T.LOD)return;
   const m=o.material;
+  // Standalone uses extra scenery casters. Only batch static surfaces and
+  // Armco, whose per-piece caster state is already handled by the batch.
+  if(import.meta.env.MCP_APP!=='true'&&root.userData.extraShadowCasters&&!/^(Armco|Asphalt|RepairCourse|Grass|Gravel|LeafLitter|RoughMeadow|RunoffPaint|Astroturf)$/.test(m.name))return;
   if(!/^(Armco|Asphalt|RepairCourse|Concrete|Steel|White|Red|Green|Dark|Glass|Windows|WarmWindows|RoofSheet|DistantRidge|Grass|Gravel|Sign|Gold|Ice|Barrier|Stage|Roof|ParkHorizon|CityGround|Kerb|RunoffPaint|LeafLitter|RoughMeadow|BarrierPrint|Astroturf|UpperCurtain|UpperStone|UpperRibbon|TarSeam|Fence|CopperRoof|Travertine|RecessGlass|StoreGlass|ImpactIvory|ImpactRed)$/.test(m.name))return;
   if(o instanceof T.InstancedMesh&&(o.instanceColor||o.morphTexture))return;
   const layout=attributeLayout(o.geometry);

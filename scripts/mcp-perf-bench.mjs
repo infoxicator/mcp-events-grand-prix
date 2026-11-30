@@ -1,18 +1,27 @@
 // Build first. Run with node --import tsx scripts/mcp-perf-bench.mjs before|after.
-// BENCH_CASE can select a single case. Each case uses a fresh browser context.
+// BENCH_CASE selects comma-separated cases. Each case uses a fresh browser context.
+// BENCH_CONTROL=1 runs lifecycle cases without scene or renderer profiling.
+// BENCH_MOTION=1 records separate inline and expanded Silverstone review reels.
+// BENCH_AUDIT_STILLS=1 uses the original audit's positions and HUD timing.
+// BENCH_VISUAL_CHECKS=1 captures fixed audit checks with the live pit lens.
+// BENCH_DRAW_ATTRIBUTION=0 keeps frame and pass totals without per-draw timing.
 import {profileHost,installProfile} from './mcp-render-profile.mjs';
 import {chromium} from '@playwright/test';
 import {spawn} from 'node:child_process';
 import {mkdir,writeFile,rm} from 'node:fs/promises';
+import {createWriteStream} from 'node:fs';
+import {finished} from 'node:stream/promises';
 import {setTimeout as delay} from 'node:timers/promises';
 import {createRace} from '../src/race/physics.ts';
 import {getTrack} from '../src/race/track.ts';
 import {BOX_OFFSET,pitBox} from '../src/race/pit-service.ts';
+import {circuitHeight} from '../src/race/elevation.ts';
 
 const folder='artifacts/perf-check/'+(process.argv[2]??'local');
 const port=Number(process.env.PORT??5747),origin='http://127.0.0.1:'+port;
 const duration=Number(process.env.BENCH_SECONDS??22)*1000;
-function observe(shortSuspend,startupDiagnostics){
+const control=process.env.BENCH_CONTROL==='1';
+function observe(shortSuspend,startupDiagnostics,tracePrograms){
  if(shortSuspend){const timeout=window.setTimeout.bind(window);window.setTimeout=(fn,ms,...args)=>timeout(fn,ms===20000?350:ms,...args);}
  // Three's devtools event gives access to counters without changing the bundle.
  const frames=[],pending=new Set(),contexts=[];
@@ -40,10 +49,26 @@ function observe(shortSuspend,startupDiagnostics){
  window.cancelAnimationFrame=id=>{pending.delete(id);cancel(id);};
  function stats(renderer){
   return {...renderer.info.memory,programs:renderer.info.programs?.length??0,calls:renderer.info.render.calls,
-   triangles:renderer.info.render.triangles,lost:renderer.getContext().isContextLost()};
+   triangles:renderer.info.render.triangles,
+   drawingBuffer:[renderer.getContext().drawingBufferWidth,renderer.getContext().drawingBufferHeight],
+   pixelRatio:renderer.getPixelRatio(),lost:renderer.getContext().isContextLost()};
  }
- let ref,disposedStats;
- probe.gpu=()=>{const renderer=ref?.deref();return disposedStats??(renderer?stats(renderer):null);};
+ let ref,disposedStats,releasedRenderer,sceneRef;
+ probe.rendererRetained=()=>Boolean(releasedRenderer?.deref());
+ probe.sceneResources=()=>{
+  const scene=sceneRef?.deref();
+  if(!scene)return {sceneRetained:false,boneTextures:0};
+  const textures=new Set();
+  scene.traverse(object=>{
+   if(object.isSkinnedMesh&&object.skeleton.boneTexture)textures.add(object.skeleton.boneTexture);
+  });
+  return {sceneRetained:true,boneTextures:textures.size};
+ };
+ probe.gpu=()=>{
+  if(disposedStats)return disposedStats;
+  const renderer=ref?.deref();
+  return renderer?stats(renderer):null;
+ };
  window.__THREE_DEVTOOLS__=new EventTarget();
  window.__THREE_DEVTOOLS__.addEventListener('observe',({detail:r})=>{
   if(!r.isWebGLRenderer)return;
@@ -55,12 +80,46 @@ function observe(shortSuspend,startupDiagnostics){
   });
   visibility.observe(r.domElement,{attributes:true,attributeFilter:['style']});
   const dispose=r.dispose;
-  r.dispose=function(){visibility.disconnect();dispose.call(this);queueMicrotask(()=>{disposedStats={...stats(this),programNames:this.info.programs?.map(p=>p.name)};});};
+  const owners=new WeakMap();
+  if(tracePrograms){
+   const direct=r.renderBufferDirect;
+   r.renderBufferDirect=function(camera,scene,geometry,material,...rest){
+    const result=direct.call(this,camera,scene,geometry,material,...rest);
+    const program=this.properties.get(material).currentProgram;
+    if(program){
+     if(!owners.has(program))owners.set(program,new Map());
+     owners.get(program).set(material.id,{type:material.type,name:material.name,ref:new WeakRef(material)});
+    }
+    return result;
+   };
+  }
+  r.dispose=function(){
+   visibility.disconnect();
+   releasedRenderer=new WeakRef(this);
+   dispose.call(this);
+   queueMicrotask(()=>{
+    disposedStats={...stats(this),programNames:this.info.programs?.map(p=>p.name)};
+    if(tracePrograms)disposedStats.programDetails=this.info.programs?.map(p=>({
+     type:p.type,name:p.name,uses:p.usedTimes,materials:[...(owners.get(p)?.values()??[])].map(({type,name,ref})=>({type,name,reachable:!!ref.deref()})),
+    }));
+   });
+  };
   const render=r.render;
+  let observedScene=false;
   r.render=function(scene,camera){
    const main=camera.name==='Race camera'&&this.getRenderTarget()===null;
+   if(main&&probe.fixedCamera){
+    const {eye,target,fov}=probe.fixedCamera;
+    camera.position.set(...eye);
+    camera.lookAt(...target);
+    camera.fov=fov;
+    camera.updateProjectionMatrix();
+   }
    const result=render.call(this,scene,camera);
-   if(main)frames.push(performance.now());
+   if(main){
+    if(!observedScene){sceneRef=new WeakRef(scene);observedScene=true;}
+    frames.push(performance.now());
+   }
    return result;
   };
  });
@@ -68,11 +127,31 @@ function observe(shortSuspend,startupDiagnostics){
 function counters({metrics}){
  return Object.fromEntries(metrics.filter(m=>['JSHeapUsedSize','Nodes','JSEventListeners'].includes(m.name)).map(m=>[m.name,m.value]));
 }
+function recordPresentation(){
+ const wrap=window.bench.wrap;
+ window.bench.wrap=fn=>wrap(function(race,...args){
+  if(this.ready&&window.motionFrames)window.motionFrames.push({
+   at:performance.now(),time:race.time,a:race.cars.a.distance,b:race.cars.b.distance,field:race.field[0].distance,
+  });
+  return fn.call(this,race,...args);
+ });
+}
 function pacing(times){
  const dt=times.slice(1).map((v,i)=>v-times[i]).sort((a,b)=>a-b);
  if(dt.length<2)throw Error('Missing presented 3D frames');
  const p=q=>dt[Math.ceil(dt.length*q)-1];
  return {avgFps:1000*dt.length/(times.at(-1)-times[0]),minFps:1000/p(1),p95FrameMs:p(.95),p99FrameMs:p(.99),maxFrameMs:p(1)};
+}
+async function saveHeap(cdp,path){
+ const stream=createWriteStream(path);
+ const append=({chunk})=>stream.write(chunk);
+ cdp.on('HeapProfiler.addHeapSnapshotChunk',append);
+ try{await cdp.send('HeapProfiler.takeHeapSnapshot');}
+ finally{
+  cdp.off('HeapProfiler.addHeapSnapshotChunk',append);
+  stream.end();
+  await finished(stream);
+ }
 }
 let browser,host,profileDir,closing;
 function close(){
@@ -87,7 +166,7 @@ try{
  if(await fetch(origin+'/health').then(()=>true).catch(()=>false))throw Error('Benchmark port occupied');
  const env={...process.env,PORT:String(port),MCP_HOST_PORT:String(port+1),RACE_SPEED:'4',JEV_MOCK:'1',ENGINEER_MOCK:'1',MCP_TEST_STRATEGY:'0'};
  delete env.MCP_SERVER_URL;
- profileDir=await profileHost(process.env.BENCH_HOST_CWD??process.cwd(),process.env.BENCH_DIST);
+ profileDir=await profileHost(process.env.BENCH_HOST_CWD??process.cwd(),process.env.BENCH_DIST,!control);
  host=spawn(process.execPath,['--import','tsx','scripts/mcp-host.ts','--start-game'],{cwd:profileDir,env,stdio:'inherit'});
  let online=false;
  for(let i=0;i<100&&!online;i++){
@@ -98,23 +177,52 @@ try{
  if(!online)throw Error('Local game did not start at '+origin);
  browser=await chromium.launch({channel:'chromium',args:['--disable-renderer-backgrounding','--disable-background-timer-throttling']});
  const hardware=(await (await browser.newBrowserCDPSession()).send('SystemInfo.getInfo')).gpu.devices;
- for(const [name,circuit,width,height,drive,cycles,stress] of [
+ for(const [name,circuit,width,height,drive,cycles,stress,scenario] of [
   ['monza-inline','monza',420,840,false,0],['monza-expanded','monza',1100,850,false,0],
   ['vegas-inline','las-vegas',420,840,false,0],['vegas-expanded','las-vegas',1100,850,false,0],
   ['drive','monza',1100,850,true,1],['lifecycle','monza',420,840,false,5],
   ['monza-inline-stress','monza',420,840,false,0,true],['vegas-expanded-stress','las-vegas',1100,850,false,0,true],
-  ['drive-stress','monza',1100,850,true,0,true]]){
+  ['drive-stress','monza',1100,850,true,0,true],
+  ['silverstone-inline','silverstone',420,840,false,0],
+  ['silverstone-expanded','silverstone',1100,850,false,0],
+  ['silverstone-manual','silverstone',1100,850,true,0],
+  ['silverstone-wet','silverstone',1100,850,false,0,false,'wet'],
+  ['silverstone-pit','silverstone',1100,850,false,0,false,'pit'],
+  ['silverstone-cuts','silverstone',1100,850,false,0,false,'cuts'],
+  ['silverstone-motion-gap','silverstone',1100,850,false,0,false,'motion-gap'],
+  ['silverstone-lifecycle','silverstone',420,840,false,20,false,'frozen'],
+  ['silverstone-lifecycle-40','silverstone',420,840,false,40,false,'frozen'],
+  ['silverstone-lifecycle-real','silverstone',420,840,false,1,false,'frozen'],
+  ['silverstone-inline-stress','silverstone',420,840,false,0,true]]){
+  if(control&&!cycles)continue;
+  const shortSuspend=cycles>1;
+  if(cycles===40&&!process.env.BENCH_CASE)continue;
   if(process.env.BENCH_CASE&&!process.env.BENCH_CASE.split(',').includes(name))continue;
-  const ctx=await browser.newContext({viewport:{width,height},deviceScaleFactor:stress?2:1});
+  const motion=process.env.BENCH_MOTION==='1'&&['silverstone-inline','silverstone-expanded'].includes(name);
+  const ctx=await browser.newContext({
+   viewport:{width,height},deviceScaleFactor:stress?2:1,
+   ...(motion?{recordVideo:{dir:folder,size:{width,height}}}:{}),
+  });
+  let video;
   try{
    // Init script order across registrations is unspecified.
-   await ctx.addInitScript({content:'('+observe.toString()+')('+String(cycles===5)+','+String(process.env.BENCH_STARTUP_PROFILE==='1')+');('+installProfile.toString()+')();'});
+   if(control&&shortSuspend)await ctx.addInitScript(()=>{
+    const timeout=window.setTimeout.bind(window);
+    window.setTimeout=(fn,ms,...args)=>timeout(fn,ms===20000?350:ms,...args);
+   });
+   if(!control){
+    const flags=[shortSuspend,process.env.BENCH_STARTUP_PROFILE==='1',process.env.BENCH_PROGRAM_TRACE==='1'];
+    const drawAttribution=process.env.BENCH_DRAW_ATTRIBUTION!=='0';
+    const content='('+observe.toString()+')('+flags.join(',')+');('+installProfile.toString()+')('+drawAttribution+');';
+    await ctx.addInitScript({content:content+(scenario==='motion-gap'?'('+recordPresentation.toString()+')();':'')});
+   }
    const page=await ctx.newPage(),cdp=await ctx.newCDPSession(page);
+   if(motion)video=page.video();
    const errors=[];
    page.on('pageerror',error=>{errors.push(String(error));console.error(error);});
    page.on('console',msg=>{if(msg.type()==='error'&&/shader|WebGL|asset failed/i.test(msg.text())){errors.push(msg.text());console.error(msg.text());}});
    await cdp.send('Performance.enable');
-   const startupProfile=process.env.BENCH_STARTUP_PROFILE==='1';
+   const startupProfile=!control&&process.env.BENCH_STARTUP_PROFILE==='1';
    if(startupProfile){await cdp.send('Profiler.enable');await cdp.send('Profiler.start');}
    if(stress)await cdp.send('Emulation.setCPUThrottlingRate',{rate:4});
    let frozen=null,lastSocket;
@@ -130,7 +238,7 @@ try{
    await app.locator('#mcp-accept').click();
    if(width===1100)await app.locator('#mcp-fullscreen').evaluate(b=>b.click());
    const frame=page.frames().find(f=>f.parentFrame()?.parentFrame());
-   const ready=()=>frame.waitForFunction(()=>document.querySelector('canvas[aria-label]')?.style.visibility===''&&window.bench.frames.length>=2,null,{timeout:45000});
+   const ready=()=>frame.waitForFunction(()=>document.querySelector('canvas[aria-label]')?.style.visibility===''&&(!window.bench||window.bench.frames.length>=2),null,{timeout:45000});
    await ready();
    if(startupProfile){
     await frame.waitForFunction(()=>bench.frames.length>=30);
@@ -144,57 +252,301 @@ try{
    }
    await frame.waitForFunction(()=>window.__raceState?.race.phase==='racing');
    if(await frame.evaluate(()=>Boolean(window.__driveDebug))!==drive)throw Error('Wrong view');
-   const start=await frame.evaluate(()=>{bench.begin();return performance.now();});
+   const selectCamera=camera=>app.locator('button[data-camera="'+camera+'"]').first().evaluate(button=>button.click());
+   const freeze=async()=>{
+    frozen=await frame.evaluate(()=>window.__raceState);
+    const race=frozen.race=createRace(5,circuit);
+    Object.assign(race,{time:85,tick:10200,phase:'racing',leader:'a',events:[]});
+    for(const [i,car] of [race.cars.a,race.cars.b,...race.field].entries()){
+     Object.assign(car,{distance:900-12*i,offset:0,speed:0,pit:'none'});
+    }
+    return race;
+   };
+   const sendFrozen=()=>{
+    frozen.race.tick++;
+    lastSocket.send(JSON.stringify(frozen));
+   };
+   const setWetness=(race,wetness)=>Object.assign(race.control??={},{
+    rain:wetness?'light':'dry',wetness,sectorWetness:[wetness,wetness,wetness],
+   });
+   const stopAtBox=race=>Object.assign(race.cars.a,{
+    distance:pitBox(getTrack(circuit),'a'),offset:BOX_OFFSET,pit:'stopped',pitTime:1.2,totalStop:2.6,
+   });
+   if(scenario==='motion-gap'){
+    const race=await freeze(),cars=[race.cars.a,race.cars.b,...race.field];
+    frozen.speed=1;
+    await selectCamera('side');
+    await frame.evaluate(()=>{window.motionFrames=[];});
+    const started=performance.now(),gap=[null,null];
+    for(let i=0;i<105;i++){
+     await delay(Math.max(0,started+i*1000/30-performance.now()));
+     if(i===45||i===54)gap[i===45?0:1]=await frame.evaluate(()=>performance.now());
+     if(i>45&&i<54)continue;
+     race.time=85+i/30;
+     race.tick=10200+i*4;
+     for(const [slot,car] of cars.entries()){
+      Object.assign(car,{distance:740+2*i-slot*12,offset:slot%2?1.6:-1.6,speed:60,gear:6});
+     }
+     lastSocket.send(JSON.stringify(frozen));
+    }
+    const frames=await frame.evaluate(()=>window.motionFrames);
+    const intervals=frames.flatMap((frame,index)=>index&&frame.at>=gap[0]&&frame.at<=gap[1]+200?[{
+     ms:frame.at-frames[index-1].at,
+     advances:['a','b','field'].map(key=>frame[key]-frames[index-1][key]),
+    }]:[]);
+    const freezes=intervals.filter(row=>row.advances.every(step=>Math.abs(step)<1e-5)).length;
+    await writeFile(folder+'/'+name+'.json',JSON.stringify({gap,intervals,freezes,frames},null,2)+'\n');
+    if(errors.length||intervals.length<20)throw Error(errors.join('\n')||'Insufficient presented motion samples');
+    console.log(name,Math.round(gap[1]-gap[0])+' ms dropout',freezes+'/'+intervals.length+' frozen intervals');
+    continue;
+   }
+   if(scenario&&scenario!=='cuts'){
+    const race=await freeze();
+    if(scenario==='wet'){setWetness(race,.6);await selectCamera('wing');}
+    if(scenario==='pit'){frozen.speed=1;stopAtBox(race);await selectCamera('pits');}
+    sendFrozen();
+    await frame.waitForFunction(()=>window.__raceState.race.tick===10201);
+   }
+   const animatePit=async()=>{
+    const race=frozen.race;
+    const start=performance.now();
+    while(performance.now()-start<duration){
+     const elapsed=(performance.now()-start)/1000;
+     race.time=85+elapsed;
+     race.cars.a.pitTime=elapsed%race.cars.a.totalStop;
+     sendFrozen();
+     await delay(1000/30);
+    }
+   };
+   const cutCameras=['wing','cockpit-a','maggotts','pits','helicopter','broadcast'];
+   let cutIndex=0;
+   const replayStress=stress&&circuit==='silverstone'&&process.env.BENCH_STRESS_REPLAY==='1';
+   let replayMotion;
+   if(replayStress){
+    const race=await freeze(),cars=[race.cars.a,race.cars.b,...race.field];
+    frozen.speed=4;
+    await selectCamera('side');
+    const started=performance.now(),warmup=1000;
+    replayMotion=(async()=>{
+     for(let i=0;i<Math.ceil((duration+warmup)*30/1000);i++){
+      await delay(Math.max(0,started+i*1000/30-performance.now()));
+      race.time=85+i*4/30;
+      race.tick=10200+i*16;
+      for(const [slot,car] of cars.entries()){
+       Object.assign(car,{distance:650+i*6.8-slot*11,offset:slot%2?1.2:-1.2,speed:51,gear:6});
+      }
+      lastSocket.send(JSON.stringify(frozen));
+     }
+    })();
+    await delay(warmup);
+   }
+   const start=await frame.evaluate(()=>{window.bench?.begin();return performance.now();});
+   const runtimeProfile=process.env.BENCH_RUNTIME_PROFILE==='1';
+   if(runtimeProfile){await cdp.send('Profiler.enable');await cdp.send('Profiler.start');}
+   const pitMotion=scenario==='pit'?animatePit():null;
    const samples=[];
    const deadline=Date.now()+duration;
    do{
     await delay(Math.min(1000,Math.max(1,deadline-Date.now())));
+    if(scenario==='cuts')await selectCamera(cutCameras[cutIndex++%cutCameras.length]);
     const perf=await cdp.send('Performance.getMetrics');
-    samples.push({gpu:await frame.evaluate(()=>bench.gpu()),...counters(perf)});
+    samples.push({gpu:await frame.evaluate(()=>window.bench?.gpu()??null),...counters(perf)});
    }while(Date.now()<deadline);
-   const times=await frame.evaluate(()=>window.bench.frames);
+   await Promise.all([pitMotion,replayMotion]);
+   if(runtimeProfile){
+    const {profile}=await cdp.send('Profiler.stop');
+    await writeFile(folder+'/'+name+'-runtime.cpuprofile',JSON.stringify(profile));
+   }
+   const times=await frame.evaluate(()=>{
+    window.bench?.end();
+    return window.bench?.frames??[];
+   });
    const rendered=times.filter(t=>t>=start);
-   const metrics=async()=>{
+   const metrics=async(inspectDOM=false)=>{
     await cdp.send('HeapProfiler.collectGarbage');
     const perf=await cdp.send('Performance.getMetrics');
-    return {...counters(perf),gpu:await frame.evaluate(()=>window.bench.gpu())};
+    return {...counters(perf),gpu:await frame.evaluate(()=>window.bench?.gpu()??null),
+     ...(inspectDOM?{
+      dom:await cdp.send('Memory.getDOMCounters'),
+      scene:await frame.evaluate(()=>window.bench?.sceneResources()),
+      rendererRetained:await frame.evaluate(()=>window.bench?.rendererRetained()),
+     }:{}),
+    };
    };
-   const profile=await frame.evaluate(()=>bench.profile());
-   if(!profile.frameCount)throw Error('Race scene profiling failed');
-   const result={name,profile,deviceScaleFactor:stress?2:1,cpuRate:stress?4:1,circuit,width,height,duration,chromium:browser.version(),hardware,samples,timeTo3DMs:await frame.evaluate(()=>bench.visibleAt),frame2Ms:times[1]-times[0],startupMaxFrameMs:pacing(times.slice(0,30)).maxFrameMs,...pacing(rendered),...await metrics(),cycles:[]};
+   const profile=await frame.evaluate(()=>window.bench?.profile()??null);
+   if(!control&&!profile?.frameCount)throw Error('Race scene profiling failed');
+   const timing=control?{}:{
+    timeTo3DMs:await frame.evaluate(()=>bench.visibleAt),frame2Ms:times[1]-times[0],
+    startupMaxFrameMs:pacing(times.slice(0,30)).maxFrameMs,...pacing(rendered),
+   };
+   const result={name,control,profile,replayStress,deviceScaleFactor:stress?2:1,cpuRate:stress?4:1,
+    circuit,width,height,duration,chromium:browser.version(),hardware,samples,...timing,...await metrics(),cycles:[]};
    for(let i=0;i<cycles;i++){
     await page.locator('#app-frame').evaluate(f=>f.style.transform='translateY(200vh)');
     await frame.waitForFunction(()=>document.documentElement.dataset.mcpHidden==='true',null,{polling:100});
-    await delay(cycles===5?1500:20900);
-    const hidden=await frame.evaluate(()=>({runs:bench.rafRuns,pendingRaf:bench.pending(),lost:bench.gpu()?.lost??true,canvases:document.querySelectorAll('canvas[aria-label]').length}));
+    await delay(shortSuspend?1500:20900);
+    const hidden=await frame.evaluate(()=>({runs:window.bench?.rafRuns,pendingRaf:window.bench?.pending(),lost:window.bench?.gpu()?.lost,canvases:document.querySelectorAll('canvas[aria-label]').length}));
     await delay(500);
-    hidden.rafDelta=await frame.evaluate(n=>bench.rafRuns-n,hidden.runs);
-    const suspended=await metrics();
+    if(!control)hidden.rafDelta=await frame.evaluate(n=>bench.rafRuns-n,hidden.runs);
+    const suspended=await metrics(true);
+    if(process.env.BENCH_HEAP_SNAPSHOTS==='1'&&(i===4||i===19||i===cycles-1)){
+     await saveHeap(cdp,folder+'/'+name+'-suspended-'+(i+1)+'.heapsnapshot');
+    }
     await page.locator('#app-frame').evaluate(f=>f.style.transform='');
     await ready();
     await delay(3000);
-    result.cycles.push({cycle:i+1,hidden,suspended,resumed:await metrics()});
+    const canvases=await app.locator('canvas[aria-label]').count();
+    result.cycles.push({cycle:i+1,hidden,suspended,resumed:{...await metrics(true),canvases}});
    }
-   if(!cycles&&!stress){
+   if(process.env.BENCH_STILLS!=='0'&&!scenario&&!cycles&&!stress&&!drive){
     // Freeze the same race positions, radio line and pit-service clock for image review.
-    frozen=await frame.evaluate(()=>window.__raceState);
-    const race=frozen.race=createRace(5,circuit);
-    Object.assign(race,{time:85,tick:10200,phase:'racing',leader:'a',events:[]});
-    for(const [i,c] of [race.cars.a,race.cars.b,...race.field].entries())Object.assign(c,{distance:900-12*i,offset:0,speed:0,pit:'none'});
+    const auditStills=circuit==='silverstone'&&process.env.BENCH_AUDIT_STILLS==='1';
+    if(circuit==='silverstone'&&!auditStills)await page.emulateMedia({reducedMotion:'reduce'});
+    const race=await freeze();
     frozen.latestChatRadio={a:{team:'a',id:981,time:85,lap:1,speaker:'ENGINEER',source:'live',strategist:'chatgpt',text:'Hold position. The pit window is open.',responseMs:0}};
-    for(const [label,camera] of [['broadcast','broadcast'],...(name==='monza-expanded'?[['tower-radio','side'],['cockpit','cockpit-a'],['pit-stop','pits']]:[])]){
-     if(label==='tower-radio'||label==='cockpit')await app.locator('#grid-toggle').evaluate(b=>b.click());
-     if(camera==='pits')Object.assign(race.cars.a,{distance:pitBox(getTrack(circuit),'a'),offset:BOX_OFFSET,pit:'stopped',pitTime:1.2,totalStop:2.6});
-     frozen.race.radio=[frozen.latestChatRadio.a];
-     race.tick++;lastSocket.send(JSON.stringify(frozen));
-     await app.locator('button[data-camera="'+camera+'"]').evaluate(b=>b.click());
+    const visualChecks=circuit==='silverstone'&&process.env.BENCH_VISUAL_CHECKS==='1';
+    const shots=visualChecks?width===420?[
+     ['pass','side',0,900],['pit-stop','pits',0,900,1.2],
+    ]:[
+     ['aerial','helicopter',0,60],['loop-verge','helicopter',0,700],['chase','chase',0,3940],['fan-zone','fanzone',0,155],
+     ['abbey-runoff','helicopter',0,100],['becketts-runoff','helicopter',0,3650],['stowe-runoff','helicopter',0,4740],
+     ['wing','wing',0],['wing-damp','wing',.3],['wing-wet','wing',.6],
+     ['pit-breakaway','pits',0,900,.62],['pit-hub','pits',0,900,1.15],['pit-fit','pits',0,900,1.64],
+    ]:[['broadcast','broadcast']];
+    if(name==='monza-expanded')shots.push(['tower-radio','side'],['cockpit','cockpit-a'],['pit-stop','pits']);
+    if(auditStills&&width===1100){
+     shots.push(['wing','wing'],['maggotts','maggotts',0,3450],['aerial','helicopter'],
+      ['chase','chase',0,3940],['cockpit','cockpit-a'],['pit-stop','pits'],['rain','wing',.59]);
+    }else if(circuit==='silverstone'&&!auditStills&&!visualChecks){
+     if(width===1100)shots.push(['wing','wing',0],['wing-damp','wing',.3],['wing-wet','wing',.6],
+      ['maggotts','maggotts',0,3450],['aerial','helicopter'],['chase','chase',0,3940],
+      ['abbey-runoff','helicopter',0,100],['becketts-runoff','helicopter',0,3650],['stowe-runoff','helicopter',0,4740],
+      ['cockpit','cockpit-a'],['mercedes-tcam','tcam-b']);
+     shots.push(['pit-stop','pits']);
+    }
+    for(const [label,camera,wetness=0,distance=auditStills&&width===1100?60:900,pitTime] of shots){
+     if(name==='monza-expanded'&&(label==='tower-radio'||label==='cockpit'))await app.locator('#grid-toggle').evaluate(b=>b.click());
+     if(auditStills){
+      if(wetness)Object.assign(race.control??={}, {rain:'light',wetness});
+     }else setWetness(race,wetness);
+     Object.assign(race.cars.a,{distance,offset:0,pit:'none'});
+     if(!auditStills)race.cars.b.distance=distance-12;
+     if(visualChecks&&camera==='side'){
+      race.cars.a.offset=-1.6;
+      Object.assign(race.cars.b,{distance:distance-4,offset:1.6});
+     }
+     if(camera==='pits'){
+      stopAtBox(race);
+      if(pitTime!==undefined)race.cars.a.pitTime=pitTime;
+     }
+     if(auditStills){
+      let fixedCamera=null;
+      if(camera==='pits'){
+       const track=getTrack(circuit),box=pitBox(track,'a'),floor=circuitHeight(circuit,box);
+       const eye=track.pointAt(box+5.9,BOX_OFFSET+4.4),target=track.pointAt(box,BOX_OFFSET);
+       fixedCamera={eye:[eye.x,floor+2.75,eye.z],target:[target.x,floor+.65,target.z],fov:52};
+      }
+      await frame.evaluate(pose=>{window.bench.fixedCamera=pose;},fixedCamera);
+     }
+     if(circuit==='silverstone'&&!auditStills)race.events=[{
+      id:race.tick*100,time:race.time,team:'a',kind:camera==='pits'?'pit':'overtake',
+      message:camera==='pits'?'HAM · TYRE CHANGE':'HAM PASSES RUS FOR THE LEAD',
+     }];
+     const radio=frozen.latestChatRadio.a;
+     if(!auditStills)radio.id++;
+     if(name==='silverstone-inline'&&!auditStills)radio.text='Hold position. The pit window is open. Leave room at the apex, then confirm the tyre choice before entering the pit lane.';
+     race.radio=[radio];
+     sendFrozen();
+     await selectCamera(camera);
      await delay(850);
+     if(visualChecks&&width===420)await frame.locator('#chatgpt-radio:visible').waitFor();
      await page.screenshot({path:folder+'/'+name+'-'+label+'.png'});
+     if(circuit==='silverstone')await frame.locator('#viewport').screenshot({
+      path:folder+'/'+name+'-'+label+'-scene.png',
+      style:'#viewport > :not(canvas){visibility:hidden!important}',
+     });
+     if(name==='silverstone-inline'&&!auditStills){
+      await frame.locator('#clean-broadcast').evaluate(button=>button.click());
+      await delay(350);
+      if(visualChecks)await frame.locator('#chatgpt-radio:visible').waitFor();
+      await page.screenshot({path:folder+'/'+name+'-'+label+'-clean.png'});
+      await frame.locator('.return-wall').evaluate(button=>button.click());
+     }
+    }
+   }
+   if(motion){
+    await page.emulateMedia({reducedMotion:'no-preference'});
+    const race=await freeze(),track=getTrack(circuit);
+    frozen.speed=1;
+    const phases=[];
+    const announce=(kind,message,text)=>{
+     race.events=[{id:990000+race.tick,time:85,team:'a',kind,message}];
+     const radio={team:'a',id:990000+race.tick,time:85,lap:1,speaker:'ENGINEER',source:'live',strategist:'chatgpt',text,responseMs:0};
+     frozen.latestChatRadio={a:radio};
+     race.radio=[radio];
+    };
+    const started=performance.now();
+    const replay=async(camera,seconds,pose)=>{
+     await selectCamera(camera);
+     phases.push({camera,startMs:performance.now()-started});
+     for(let i=0;i<seconds*30;i++){
+      const t=i/30;
+      race.time=85+t;
+      pose(t);
+      sendFrozen();
+      await delay(1000/30);
+     }
+    };
+    const pit=async()=>{
+     announce('pit','HAM · TYRE CHANGE','Box now. Confirm the tyre choice before releasing from the garage. Watch for traffic in the fast lane.');
+     stopAtBox(race);
+     const car=race.cars.a,box=car.distance;
+     await replay('pits',5,t=>{
+      car.pit=t<1?'entry':t<3.6?'stopped':'exit';
+      car.distance=t<1?box-(1-t)*12:t<3.6?box:box+(t-3.6)*12;
+      car.pitTime=Math.max(0,t-1);
+      car.totalStop=2.6;
+      car.speed=car.pit==='stopped'?0:12;
+     });
+    };
+    if(name==='silverstone-inline'){
+     for(const clean of [false,true]){
+      if(clean)await frame.locator('#clean-broadcast').evaluate(button=>button.click());
+      announce('overtake','HAM VS RUS · FIGHT FOR THE LEAD','Hold the outside line. Leave room at the apex, then confirm the tyre choice before entering the pit lane.');
+      await replay('side',5,t=>{
+       Object.assign(race.cars.a,{distance:740+t*62,offset:-1.6,speed:62,gear:6,pit:'none'});
+       Object.assign(race.cars.b,{distance:750+t*57,offset:1.6,speed:57,gear:6});
+      });
+      await pit();
+     }
+    }else{
+     announce('overtake','HAM VS RUS · FIGHT FOR THE LEAD','Hold position. The pit window is open.');
+     for(const camera of ['maggotts','cockpit-a','tcam-b']){
+      await replay(camera,5,t=>{
+       for(const [i,car] of [race.cars.a,race.cars.b,...race.field].entries()){
+        const distance=3300+t*70-i*13;
+        Object.assign(car,{distance,offset:track.racingLineOffset(distance),speed:70,gear:7,
+         steering:Math.max(-1,Math.min(1,track.signedCurvatureAt(distance)*90))});
+       }
+      });
+     }
+     await pit();
+    }
+    await writeFile(folder+'/'+name+'-motion.json',JSON.stringify({phases,durationMs:performance.now()-started},null,2)+'\n');
+   }
+   await writeFile(folder+'/'+name+'.json',JSON.stringify(result,null,2)+'\n');
+   for(const {cycle,hidden,suspended,resumed} of result.cycles){
+    if(hidden.pendingRaf||hidden.rafDelta||hidden.canvases||(!control&&hidden.lost!==true)||
+       suspended.gpu?.geometries||suspended.gpu?.textures||suspended.scene?.sceneRetained||
+       resumed.canvases!==1||resumed.gpu?.lost){
+     errors.push('Renderer lifecycle invariant failed at cycle '+cycle);
     }
    }
    if(errors.length)throw Error(errors.join('\n'));
-   await writeFile(folder+'/'+name+'.json',JSON.stringify(result,null,2)+'\n');
    console.log(name,result.avgFps,result.cycles.length);
-  }finally{await ctx.close();}
+  }finally{
+   await ctx.close();
+   if(video){await video.saveAs(folder+'/'+name+'-motion.webm');await video.delete();}
+  }
  }
 }finally{await close();}

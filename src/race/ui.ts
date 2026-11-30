@@ -208,6 +208,7 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
  const telemetryOnly=options.telemetry||params.get('view')==='telemetry';
  const embeddedFeed=import.meta.env.MCP_APP==='true'&&!telemetryOnly;
  const viewport=el('viewport'),feedMap=el('feed-map');
+ viewport.classList.toggle('embedded-feed',embeddedFeed);
  let feedView:'loading'|'map'|'3d'=embeddedFeed?'loading':'3d',renderDeadline=Infinity;
  let renderFailed=false;
  function showFeed(next:typeof feedView){

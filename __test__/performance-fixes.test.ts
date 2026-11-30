@@ -51,7 +51,7 @@ describe('performance and memory-leak regressions',()=>{
    for(const [i,car] of race.field.entries()){car.distance=900+time*65-i*12;car.speed=65;}
    return {race,speed:1,physicsHz:120} as RaceState;
   };
-  const interp=createInterpolator();
+  const interp=createInterpolator(.12);
   const s0=makeSnapshot(10),s1=makeSnapshot(10.1),s2=makeSnapshot(10.2);
   interp.push(s0,1000);interp.push(s1,1100);interp.push(s2,1200);
   const r1=interp(s2,1200,1150);

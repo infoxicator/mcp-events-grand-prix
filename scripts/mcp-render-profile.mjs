@@ -4,11 +4,12 @@ import {cp,mkdtemp,readdir,readFile,writeFile,symlink,rm} from 'node:fs/promises
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 
-export async function profileHost(source,dist=resolve(source,'dist')){
+export async function profileHost(source,dist=resolve(source,'dist'),instrument=true){
  const cwd=await mkdtemp(join(tmpdir(),'mcp-frame-profile-'));
  try{
   for(const name of ['scripts','server','node_modules'])await symlink(resolve(source,name),join(cwd,name));
   await cp(dist,join(cwd,'dist'),{recursive:true,dereference:true});
+  if(!instrument)return cwd;
   const dir=join(cwd,'dist/mcp/assets');
   let instrumented=0;
   for(const name of await readdir(dir)){
@@ -25,42 +26,46 @@ export async function profileHost(source,dist=resolve(source,'dist')){
 }
 
 // Playwright serializes this function into the sandbox and its ancestors.
-export function installProfile(){
+export function installProfile(drawAttribution=true){
  const bench=window.bench,clock=()=>performance.now();
  let current,frameCount=0,lastTime=0,lastCamera='',allCalls=0,allTriangles=0,worstCutMs=0;
- const frames=[],spikes=[],cuts=[],parts={},hot={},startup=[];
+ const frames=[],spikes=[],cuts=[],parts={},hot={},startup=[],cameraWork={};
  const bin=(dict,key)=>dict[key]??=( {calls:0,triangles:0,ms:0} );
- let sampled=0,measure=false,rng=27;
- bench.begin=()=>{measure=true;lastTime=0;};
+ let sampled=0,started=false,measure=false,rng=27;
+ bench.begin=()=>{started=true;measure=true;lastTime=0;};
+ bench.end=()=>{measure=false;};
  bench.profile=()=>{
   const sorted=frames.slice().sort((a,b)=>a-b),value=p=>sorted[Math.ceil(sorted.length*p)-1];
   return {renderMs:{p50:value(.5),p95:value(.95),max:sorted.at(-1)},frameCount,sampledFrames:sampled,
-   meanCalls:allCalls/frameCount,meanTriangles:allTriangles/frameCount,worstCutMs,cuts,spikes,startup,
+   meanCalls:allCalls/frameCount,meanTriangles:allTriangles/frameCount,worstCutMs,cuts,spikes,startup,cameraWork,
    perSampledFrame:Object.fromEntries(Object.entries(parts).map(([k,v])=>[k,{calls:v.calls/sampled,triangles:v.triangles/sampled,ms:v.ms/sampled}])),
    topDraws:Object.entries(hot).sort((a,b)=>b[1].triangles-a[1].triangles).slice(0,30)};
  };
  bench.wrap=fn=>function(...args){
   const start=clock(),cameraBefore=lastCamera;
-  current={sample:measure&&((rng=(Math.imul(rng,1664525)+1013904223)>>>0)<0x15555555),main:0,mirror:0,reflection:0,warmup:0,compile:0,linkQuery:0,uniforms:0,attributes:0,shadow:0,calls:0,triangles:0};
+  current={sample:drawAttribution&&measure&&((rng=(Math.imul(rng,1664525)+1013904223)>>>0)<0x15555555),main:0,mirror:0,reflection:0,warmup:0,compile:0,linkQuery:0,uniforms:0,attributes:0,shadow:0,shadowDraws:0,mirrorPasses:0,calls:0,triangles:0};
   try{return fn.apply(this,args);}
   finally{
    const end=clock(),ms=end-start,mode=this.activeCamera,frame=current;
    if(frame.main){
-    if(!measure&&startup.length<5)startup.push({start,ms,mode,...frame});
+    if(!started&&startup.length<5)startup.push({start,ms,mode,...frame});
     if(measure){
      frameCount++;frames.push(ms);allCalls+=frame.calls;allTriangles+=frame.triangles;
      if(frame.sample)sampled++;
      const interval=lastTime?end-lastTime:0,cut=!!lastTime&&cameraBefore!==mode;
+     const work=cameraWork[mode]??={frames:0,cuts:0,ms:0,mainMs:0,shadowMs:0,shadowFrames:0,shadowDraws:0,mirrorPasses:0};
+     work.frames++;work.cuts+=Number(cut);work.ms+=ms;work.mainMs+=frame.main;work.shadowMs+=frame.shadow;
+     work.shadowFrames+=Number(frame.shadowDraws>0);work.shadowDraws+=frame.shadowDraws;work.mirrorPasses+=frame.mirrorPasses;
      if(cut)worstCutMs=Math.max(worstCutMs,interval);
      if(cut||interval>40){
-      const event={t:end,mode,from:cameraBefore,cut,interval,sceneMs:ms,mainMs:frame.main,mirrorMs:frame.mirror,shadowMs:frame.shadow,reflectionMs:frame.reflection,warmupMs:frame.warmup,compileMs:frame.compile,linkPollMs:frame.linkQuery,uniformReflectionMs:frame.uniforms,attributeReflectionMs:frame.attributes,otherSceneMs:Math.max(0,ms-frame.main-frame.mirror-frame.warmup-frame.compile),outsideSceneMs:Math.max(0,interval-ms)};
+      const event={t:end,mode,from:cameraBefore,cut,interval,sceneMs:ms,mainMs:frame.main,mirrorMs:frame.mirror,shadowMs:frame.shadow,reflectionMs:frame.reflection,warmupMs:frame.warmup,compileMs:frame.compile,linkPollMs:frame.linkQuery,uniformReflectionMs:frame.uniforms,attributeReflectionMs:frame.attributes,otherSceneMs:Math.max(0,ms-frame.main-frame.mirror-frame.warmup-frame.compile),outsideSceneMs:Math.max(0,interval-ms),sampledDraws:frame.sample};
       if(cut)cuts.push(event);
       if(interval>40)spikes.push(event);
      }
      lastTime=end;
     }
     lastCamera=mode;
-   }else if(!measure&&ms>4)startup.push({start,ms,...frame});
+   }else if(!started&&ms>4)startup.push({start,ms,...frame});
    current=undefined;
   }
  };
@@ -99,12 +104,21 @@ export function installProfile(){
     }
    }
   };
-  r.shadowMap.render=function(...args){const t=clock();try{return shadow.apply(this,args);}finally{if(current)current.shadow+=clock()-t;}};
+  r.shadowMap.render=function(...args){
+   const t=clock(),priorCalls=r.info.render.calls;
+   try{return shadow.apply(this,args);}
+   finally{if(current){current.shadow+=clock()-t;current.shadowDraws+=r.info.render.calls-priorCalls;}}
+  };
   r.render=function(scene,camera){
    const previous=pass,rt=this.getRenderTarget(),priorCalls=this.info.render.calls,priorTriangles=this.info.render.triangles;
    pass=camera.name==='Shader warmup'?'warmup':!rt?'main':rt.width===512&&rt.height===128?'mirror':'reflection';
    const t=clock();try{return render.call(this,scene,camera);}finally{
-    if(current){current[pass]+=clock()-t;if(camera.name==='Race camera'&&!rt){current.calls=this.info.render.calls;current.triangles=this.info.render.triangles;}else if(pass==='warmup'){current.calls+=this.info.render.calls-priorCalls;current.triangles+=this.info.render.triangles-priorTriangles;}}
+    if(current){
+     current[pass]+=clock()-t;
+     if(pass==='mirror')current.mirrorPasses++;
+     if(camera.name==='Race camera'&&!rt){current.calls=this.info.render.calls;current.triangles=this.info.render.triangles;}
+     else if(pass==='warmup'){current.calls+=this.info.render.calls-priorCalls;current.triangles+=this.info.render.triangles-priorTriangles;}
+    }
     pass=previous;
    }
   };

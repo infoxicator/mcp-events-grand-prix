@@ -698,3 +698,95 @@
 
 body[data-circuit="silverstone"] .italy{background:linear-gradient(90deg,transparent 43%,#fff 43% 46%,#b2233c 46% 54%,#fff 54% 57%,transparent 57%),linear-gradient(16deg,transparent 36%,#fff 36% 41%,#bf2944 41% 46%,#fff 46% 50%,transparent 50%),linear-gradient(-16deg,#193452 39%,#fff 39% 44%,#bd2640 44% 49%,#fff 49% 53%,#193452 53%)}
 body[data-circuit="silverstone"] .title-card{background:linear-gradient(126deg,#0b4034,#102943 68%,#101b2a);border-color:#aa915b}
+
+@container (max-width: 460px) {
+ .embedded-feed > .feed-side {
+  --radio-nameplate: 29px;
+  inset: auto 8px 8px auto;
+  width: min(calc(100% - 16px), 250px);
+  grid-template: auto / minmax(0, 1fr) auto;
+  align-items: end;
+  gap: 6px;
+ }
+ .embedded-feed:has(> .autopilot-radio:not([hidden])) > .feed-side { bottom: 50px }
+ body:not(.clean-feed) .embedded-feed > .feed-side:has(> .chatgpt-radio:not([hidden])) {
+  inset-inline: 8px;
+  bottom: 56px;
+  width: auto;
+  grid-template-columns: min(176px, calc(100% - 86px)) 1fr 68px;
+ }
+ body:not(.clean-feed) .embedded-feed > .feed-side:has(> .chatgpt-radio:not([hidden])) .minimap { grid-column: 3 }
+ .embedded-feed > .tower-stack { width: min(56%, 218px) }
+ .embedded-feed > .broadcast-bug { display: none }
+ .embedded-feed > :is(.battle, .race-conditions) {
+  left: auto;
+  right: 8px;
+  max-width: 38%;
+  transform: none;
+ }
+ .embedded-feed > .battle {
+  padding-inline: 5px;
+  gap: 1px 4px;
+ }
+ .embedded-feed > .battle > strong { font-size: 14px }
+ .embedded-feed .chatgpt-radio {
+  grid-area: 1 / 1;
+  align-self: end;
+  border: 1px solid var(--hair);
+  border-radius: 4px;
+ }
+ .embedded-feed .radio-transmission header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 4px;
+  padding: 4px 6px;
+ }
+ .embedded-feed .radio-transmission h2,
+ .embedded-feed .radio-label {
+  position: static;
+  font-size: 10px;
+  transform: none;
+ }
+ .embedded-feed .radio-number,
+ .embedded-feed .radio-team { display: none }
+ .embedded-feed .radio-captions { max-height: 86px }
+ .embedded-feed .radio-transcript {
+  width: auto;
+  padding: 6px;
+  font-size: 11px;
+  line-height: 1.25;
+  transform: none;
+ }
+ .embedded-feed .feed-side .minimap {
+  grid-area: 1 / 2;
+  width: 68px;
+  padding: 4px;
+ }
+ .embedded-feed .feed-side .minimap svg { height: 52px }
+ .embedded-feed .feed-side .minimap > span {
+  display: grid;
+  justify-content: center;
+  text-align: center;
+  font-size: 7px;
+ }
+ .clean-feed #viewport.embedded-feed > .feed-side { bottom: 56px }
+ .clean-feed #viewport.embedded-feed > .tower-stack {
+  width: min(40%, 160px);
+  max-width: none;
+ }
+ .clean-feed #viewport.embedded-feed .timing-tower { max-width: none }
+ .clean-feed .embedded-feed > .autopilot-radio {
+  left: 8px;
+  align-items: start;
+  transform: none;
+ }
+ .clean-feed #viewport.embedded-feed #event-flash {
+  position: static;
+  max-width: 100%;
+  transform: none;
+  padding: 5px;
+  font-size: 9px;
+  overflow-wrap: anywhere;
+ }
+}

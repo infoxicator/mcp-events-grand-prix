@@ -61,12 +61,16 @@ export function suitFabric(source:T.MeshStandardMaterial,team:Constructor){
   `);
  };fabric.customProgramCacheKey=()=>'constructor-service-patch';return {fabric,patch};
 }
-export function serviceSuit(source:T.SkinnedMesh,material:T.Material,size:number){
+export function serviceSuit(source:T.SkinnedMesh,material:T.Material,size:number,skipHiddenMatrices=false){
  const scale=new T.Vector3(size,size,size);
  const bones=source.skeleton.bones.map(b=>{const copy=new T.Bone();copy.name=b.name;copy.matrixAutoUpdate=false;return copy;});
  const parts=new Map(bones.map(b=>[b.name,b]));
  const mesh=new T.SkinnedMesh(source.geometry,material);mesh.morphTargetDictionary={...source.morphTargetDictionary};mesh.add(...bones);
  mesh.bind(new T.Skeleton(bones,bones.map(()=>new T.Matrix4())),new T.Matrix4());
+ if(skipHiddenMatrices){
+  const propagate=mesh.updateMatrixWorld;
+  mesh.updateMatrixWorld=function(force){if(this.visible)propagate.call(this,force);};
+ }
  mesh.frustumCulled=false;mesh.castShadow=true;mesh.receiveShadow=true;
  const rest=new Map<string,{anchor:T.Vector3;axis:T.Vector3}>();
  for(const side of [-1,1])for(const limb of ['Arm','Leg'] as const){
@@ -89,6 +93,52 @@ export function serviceSuit(source:T.SkinnedMesh,material:T.Material,size:number
   },
   limb(name:Limb,side:number,base:T.Vector3,joint:T.Vector3,upper:T.Vector3,lower:T.Vector3,bend:number){
    const tag=side<0?'L':'R';poseBone(name+tag,base,upper);poseBone((name==='Arm'?'Fore':'Shin')+tag,joint,lower);
-   const morph=mesh.morphTargetDictionary!['Flex'+name+tag];mesh.morphTargetInfluences![morph]=T.MathUtils.smoothstep(bend,.45,2.15);
+   const morph=mesh.morphTargetDictionary!['Flex'+name+tag];mesh.morphTargetInfluences![morph]=T.MathUtils.smoothstep(bend,name==='Leg'?.29:.39,name==='Leg'?1.85:1.70);
   }};
+}
+
+/** Distant rigs share one draw and upload their box-local bone matrices together. */
+export function distantServiceSuits(geometry:T.BufferGeometry,actors:ReturnType<typeof serviceSuit>[],colour:T.Color){
+ const boneCount=actors[0].mesh.skeleton.bones.length;
+ const matrices=new Float32Array(actors.length*boneCount*16);
+ const poses=new T.DataTexture(matrices,boneCount*4,actors.length,T.RGBAFormat,T.FloatType);
+ const material=new T.MeshStandardMaterial({color:colour,roughness:.95,vertexColors:geometry.hasAttribute('color')});
+ material.onBeforeCompile=shader=>{
+  shader.uniforms.servicePoses={value:poses};
+  shader.vertexShader=shader.vertexShader
+   .replace('#include <skinning_pars_vertex>',`
+    uniform highp sampler2D servicePoses;
+    attribute vec4 skinIndex;
+    attribute vec4 skinWeight;
+    mat4 serviceBone(float bone){
+     int x=int(bone)*4;
+     return mat4(texelFetch(servicePoses,ivec2(x,gl_InstanceID),0),
+      texelFetch(servicePoses,ivec2(x+1,gl_InstanceID),0),
+      texelFetch(servicePoses,ivec2(x+2,gl_InstanceID),0),
+      texelFetch(servicePoses,ivec2(x+3,gl_InstanceID),0));
+    }`)
+   .replace('#include <skinbase_vertex>',`
+    mat4 serviceSkin=skinWeight.x*serviceBone(skinIndex.x)+skinWeight.y*serviceBone(skinIndex.y)
+     +skinWeight.z*serviceBone(skinIndex.z)+skinWeight.w*serviceBone(skinIndex.w);`)
+   .replace('#include <skinnormal_vertex>','objectNormal=mat3(serviceSkin)*objectNormal;')
+   .replace('#include <skinning_vertex>','transformed=(serviceSkin*vec4(transformed,1.)).xyz;');
+ };
+ material.customProgramCacheKey=()=>'distant-service-skin';
+ material.addEventListener('dispose',()=>poses.dispose());
+ const mesh=new T.InstancedMesh(geometry,material,actors.length);
+ mesh.name='Distant pit suits';mesh.frustumCulled=false;mesh.receiveShadow=true;
+ // Allocate the complete morph texture before compacting visible actors.
+ for(const [index,actor] of actors.entries())mesh.setMorphAt(index,actor.mesh);
+ poses.needsUpdate=true;mesh.morphTexture!.needsUpdate=true;
+ mesh.count=0;mesh.visible=false;
+ return {mesh,active:false,reset(){mesh.count=0;mesh.visible=false;},add(actor:ReturnType<typeof serviceSuit>){
+  const index=mesh.count++;
+  let offset=index*boneCount*16;
+  // Service suits bind flat bones, with identity inverse binds, under each box.
+  for(const bone of actor.mesh.skeleton.bones){matrices.set(bone.matrix.elements,offset);offset+=16;}
+  mesh.setMorphAt(index,actor.mesh);
+ },finish(){
+  if(!mesh.count)return;
+  mesh.visible=true;poses.needsUpdate=true;mesh.morphTexture!.needsUpdate=true;
+ }};
 }

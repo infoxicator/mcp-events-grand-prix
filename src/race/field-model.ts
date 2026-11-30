@@ -125,11 +125,22 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
   {
    const art=document.createElement('canvas');art.width=256;art.height=144;
    const ctx=art.getContext('2d')!;ctx.fillStyle='#dfded1';ctx.fillRect(0,0,256,144);
-   ctx.fillStyle='#192126';ctx.textAlign='center';ctx.font='bold 30px Arial';ctx.fillText('LEGACY',128,42);
-   ctx.font='bold 86px Arial';ctx.fillText('DRS',128,123);
+   const silverstoneBoard=track.id==='silverstone';
+   ctx.fillStyle='#192126';ctx.textAlign='center';
+   ctx.font=silverstoneBoard?'bold 50px Arial':'bold 30px Arial';ctx.fillText('LEGACY',128,silverstoneBoard?53:42,232);
+   ctx.font='bold 86px Arial';ctx.fillText('DRS',128,silverstoneBoard?129:123);
    const map=new T.CanvasTexture(art);map.flipY=false;map.colorSpace=T.SRGBColorSpace;map.anisotropy=4;
    const geometry=(kit.getObjectByName('RulesBoard') as T.Mesh).geometry.clone();
-   const boards=new T.InstancedMesh(geometry,new T.MeshStandardMaterial({map,vertexColors:true,roughness:.94,side:T.FrontSide}),track.DRS_ZONES.length);
+   const material=new T.MeshStandardMaterial({map,vertexColors:true,roughness:.94,side:T.FrontSide});
+   if(import.meta.env.MCP_APP!=='true'&&silverstoneBoard){
+    map.anisotropy=8;
+    // Keep the small strokes together in the reduced-resolution standalone view.
+    material.onBeforeCompile=shader=>{
+     shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',
+      T.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )','texture2D( map, vMapUv, -.55 )'));
+    };
+   }
+   const boards=new T.InstancedMesh(geometry,material,track.DRS_ZONES.length);
    for(const [i,zone] of track.DRS_ZONES.entries()){
     const d=zone.start,p=track.pointAt(d,track.trackHalfWidth(d)+(track.night?1.55:2.4)),t=track.tangentAt(d);
     pose.position.set(p.x,heightAt(d)+.04,p.z);pose.rotation.set(0,Math.atan2(t.x,t.z),0);pose.updateMatrix();boards.setMatrixAt(i,pose.matrix);
