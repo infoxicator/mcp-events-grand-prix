@@ -12,7 +12,8 @@
   },
   "include": [
     "worker/index.ts",
-    "e2e-worker/test-entry.ts"
+    "e2e-worker/test-entry.ts",
+    "__test__/worker"
   ],
   "exclude": []
 }
