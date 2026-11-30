@@ -1315,18 +1315,6 @@ for front in [True,False]:
    for rib in range(3):
     centre=Vector(start)+axis*(.015+rib*.012)
     rod('Pickup bellows',centre-axis*.004,centre+axis*.004,.021-rib*.002,rubber,vertices=8)
-  # A curved blade clears the tyre through full steering lock.
-  if front:
-   v=[];faces=[]
-   for j in range(11):
-    angle=-.67+j*.126
-    for dx,r in [(-.169,.377),(-.133,.389),(-.094,.385),(-.091,.380),(-.165,.371)]:
-     v.append((s*dx,r*math.cos(angle),r*math.sin(angle)))
-    if j:
-     for k in range(5):
-      a=(j-1)*5+k;b=(j-1)*5+(k+1)%5;faces.append((a,b,b+5,a+5))
-   mesh('Over wheel wake deflector',v,faces,carbon,knuckle)
-   panel('Deflector upright',[(-s*.166,.045,.04),(-s*.166,.37,.085),(-s*.166,.367,-.010),(-s*.166,.04,-.060)],.010,carbon,knuckle)
   scoop=loft('Brake duct scoop',[[.105,-s*.178,.036,-.029,.081],[.17,-s*.182,.055,-.046,.095],[.233,-s*.187,.061,-.048,.101]],carbon,knuckle,n=12,power=.55)
   for slot in range(3):
    box('Brake duct channel',(-s*.187,-.023+slot*.046,.235),(.095,.031,.004),black,knuckle,r=.003)

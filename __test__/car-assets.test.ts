@@ -140,6 +140,18 @@ it('keeps brake hardware on a separate knuckle when the wheel spins or comes off
  }
 });
 
+it('keeps the front brake duct carbon clear of the tyre crowns across the car LODs',async()=>{
+ for(const level of ['high','low'])for(const race of [false,true]){
+  const file=readFileSync(new URL(`../src/race/assets/jgp26-${race?'race-':''}${level}.glb${race?'.gz':''}`,import.meta.url));
+  const {scene}=await loadCar(race?gunzipSync(file):file);
+  for(const corner of ['FrontL','FrontR']){
+   const duct=scene.getObjectByName(corner+'Knuckle_Carbon') as Mesh;
+   duct.geometry.computeBoundingBox();
+   expect(duct.geometry.boundingBox!.max.y).toBeLessThan(.30);
+  }
+ }
+});
+
 it('prints the sidewall artwork on a dedicated UV set at both wheel LODs',async()=>{
  const {Mesh,MeshStandardMaterial,DataTexture}=await import('three');
  for(const level of ['high','low']){

@@ -310,21 +310,23 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
   const throttleUpRate=inputs?.steerRate!==undefined?9*DT:5*DT;
   c.throttle+=clamp(requestedThrottle-c.throttle,-12*DT,throttleUpRate);c.brake+=clamp(requestedBrake-c.brake,-12*DT,12*DT);
   if(c.brake>.05){c.throttle=0;c.drs=false;}
-  // Late braking on worn or wet tyres risks a real wheel lockup (reduced decel + flat-spot wear).
+  // The target-speed controller already brakes against available grip. It can
+  // still lock a tyre when an aggressive driver asks for peak pressure on low grip.
   const brakeAgg=pedal==='overdrive'||pedal==='brake-hard'?1:pedal==='push'?.9:clamp(c.intent.brakeAggression,0,1);
   const driverAttack=clamp(c.intent.speedBias,-2,2)/2;
   c.brakeBias=inputs?.brakeBias??56;
   const biasThreshold=clamp(.88-Math.max(0,((inputs?.brakeBias??56)-56)*.015),.72,.92);
   const humanLockup=Boolean((inputs?.abs===false||pedal==='brake-hard'||pedal==='overdrive')&&!pit&&c.brake>biasThreshold&&c.speed>30&&(c.wear>.35||sectorWet>.2||c.brake>.95));
-  const lockedUp=humanLockup||(!inputs&&c.pit==='none'&&c.brake>.68&&brakeAgg>=.85&&(c.wear>.58||sectorWet>.25)&&c.speed>32);
-  c.lockup=lockedUp?1:0;
-  const effectiveBrakeMax=lockedUp?brakeMax*.82:brakeMax;
+  const lockup=humanLockup?1:!inputs&&!pit&&!neutralised&&c.speed>32&&brakeAgg>=.85
+   ?clamp((c.brake-.9)/.1,0,1)*clamp((.88-g)/.22,0,1):0;
+  c.lockup=lockup;
+  const effectiveBrakeMax=brakeMax*(1-lockup*.18);
   const acceleration=(maxDrive*c.throttle-drive.drag-drive.rolling)/mass-c.brake*Math.max(0,effectiveBrakeMax-(drive.drag+drive.rolling)/mass);
   c.acceleration=acceleration;c.speed=Math.max(0,c.speed+acceleration*DT);
   if(c.pit!=='none')c.speed=Math.min(PIT_LIMIT,c.speed);
   const tyreLong=mass*acceleration+drive.drag+drive.rolling;
   const availableLateral=Math.sqrt(Math.max(0,drive.tyreForce**2-tyreLong**2))/mass;
-  const yawLimit=Math.min(5.5*9.81,availableLateral*(lockedUp?.78:1))/Math.max(2,c.speed);
+  const yawLimit=Math.min(5.5*9.81,availableLateral*(1-lockup*.22))/Math.max(2,c.speed);
   const actualYaw=clamp(demandedYaw,-yawLimit,yawLimit);
   c.lateralG=-actualYaw*c.speed/9.81;
   const roadCurve=signedCurvatureAt(c.distance),pathScale=Math.max(.65,1-roadCurve*c.offset);
@@ -359,7 +361,7 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
   // Wet/inter tyres shred rapidly on dry asphalt; driver pace & brake aggression meaningfully affect wear.
   const dryShred=c.compound==='wet'&&sectorWet<.45?1+2*(1-sectorWet/.45):c.compound==='intermediate'&&sectorWet<.22?1+1.4*(1-sectorWet/.22):1;
   const driverWearFactor=(1+driverAttack*.14)*(1+(brakeAgg-.55)*.45*c.brake);
-  const lockupWear=lockedUp?.0012*DT*wearScale:0;
+  const lockupWear=lockup*.0012*DT*wearScale;
   c.wear=clamp(c.wear+travelled*TYRES[c.compound].wear*wearScale*(mode==='manage'?.68:mode==='push'?1.2:1)*driverWearFactor*dryShred+lockupWear,0,1);
   c.tyreAge+=travelled/LENGTH;
   const baseTemp=c.speed<45?track.temperature+30:(track.night?81:87);
