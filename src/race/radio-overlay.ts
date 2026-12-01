@@ -2,6 +2,7 @@ import {playerEntry} from './grid';
 import type {RadioSpeech} from './race-audio';
 import {createRadioWave} from './radio-wave';
 import {PERSONAS,type ChatStrategyRadio,type DriverConsultRadio,type Radio} from './types';
+import './radio-overlay.css';
 
 type Transmission=Radio&Partial<ChatStrategyRadio>;
 type Speak=(message:string,speech:RadioSpeech)=>(()=>void)|undefined;
@@ -97,7 +98,7 @@ function followCaption(captions:HTMLElement,element:HTMLElement){
  if(overflow>0)captions.scrollTop+=Math.ceil(overflow);
 }
 
-export function radioOverlay(card:HTMLElement,announcement:HTMLElement,speak:Speak){
+export function radioOverlay(card:HTMLElement,announcement:HTMLElement,speak:Speak=()=>undefined){
  let currentId='';
  let cancel=()=>{};
  const queue:DriverConsultRadio[]=[];
@@ -119,7 +120,13 @@ export function radioOverlay(card:HTMLElement,announcement:HTMLElement,speak:Spe
   const driver=playerEntry(order.team),surname=driver.name.split(' ').at(-1);
   const message=clean(order.submittedText??order.text);
   const raceControl=order.submittedText?`Race control · ${order.text}`:'';
-  const speaker=order.consultation==='question'?'Driver':order.consultation==='answer'?'ChatGPT strategist':'';
+  let speaker='';
+  if(order.consultation) speaker=order.consultation==='question'?'Driver':'ChatGPT strategist';
+  else if(!order.strategist){
+   const sender=order.speaker==='ENGINEER'?'Strategy engineer':order.speaker;
+   const source=order.source==='live'?'Live pit wall':order.source==='fallback'?'Fallback':'Mocked';
+   speaker=`${sender} · ${source}`;
+  }
   card.style.setProperty('--radio-team-colour',PERSONAS[order.team].colour);
   card.dataset.team=order.team;
   card.innerHTML=`<article class="radio-transmission">
@@ -127,12 +134,13 @@ export function radioOverlay(card:HTMLElement,announcement:HTMLElement,speak:Spe
    <h2>${surname}</h2><b class="radio-label">Radio</b>
    <b class="radio-number">${driver.number}</b><span class="radio-team" role="img" aria-label="${driver.team}"></span></header>
    <div class="radio-captions" aria-hidden="true">
-    ${speaker?`<b class="radio-speaker">${speaker}</b>`:''}
+    ${speaker?'<b class="radio-speaker"></b>':''}
     <p class="radio-transcript" hidden></p>
     <small class="radio-race-control" hidden></small>
    </div>
   </article>`;
   const captions=card.querySelector<HTMLElement>('.radio-captions')!;
+  if(speaker)captions.querySelector<HTMLElement>('.radio-speaker')!.textContent=speaker;
   const transcript=card.querySelector<HTMLElement>('.radio-transcript')!;
   const note=card.querySelector<HTMLElement>('.radio-race-control')!;
   note.textContent=raceControl;

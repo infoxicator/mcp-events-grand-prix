@@ -11,6 +11,7 @@ import {mountTcamTelemetry} from './tcam-telemetry';
 import {connect, createInterpolator, type Connection} from './network';
 import {mountEventLog} from './event-log-view';
 import {mountDriverRadio, type SendDriverQuestion} from './driver-radio';
+import {radioOverlay} from './radio-overlay';
 import {blendRace} from './presentation-motion';
 import {getTrack, isCircuit, type CircuitId} from './track';
 import {classification, constructors, opponents, playerEntry} from './grid';
@@ -103,8 +104,6 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  let lastControlSentAt = 0;
  let lastControlSignature = '';
  let lastHudAt = 0;
- let lastRadioId = 0;
- let radioBannerUntil = 0;
  let lastEventId = 0;
  let alertText = '';
  let alertTone: 'info' | 'green' | 'amber' | 'red' | 'purple' = 'info';
@@ -184,14 +183,8 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
      <span class="dst-box" id="dst-box" hidden>BOX THIS LAP</span>
     </div>
     ${room.live ? '<section class="drive-team-radio" id="drive-team-radio" aria-labelledby="drive-team-radio-title" hidden></section>' : ''}
-    <div class="drive-radio-banner" id="drive-radio-banner" hidden>
-     <div class="drb-head">
-      <span class="drb-speaker" id="drb-speaker">STRATEGY ENGINEER</span>
-      <span class="drb-source" id="drb-source">MOCKED</span>
-      <span class="drb-bars" aria-hidden="true"><i></i><i></i><i></i><i></i></span>
-     </div>
-     <p class="drb-text" id="drb-text"></p>
-    </div>
+    <section class="radio-overlay" id="drive-radio-banner" aria-label="Race radio" hidden></section>
+    <div id="radio-announcement" class="radio-announcement" role="status" aria-atomic="true"></div>
    </div>
 
    <div class="drive-lights-gantry" id="drive-lights" hidden>
@@ -542,6 +535,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   app.querySelectorAll<HTMLElement>('[data-dmode="jev"]').forEach((node) => { node.hidden = true; });
  }
  const eventLog = embedded ? mountEventLog(el('race-event-log'), conn) : null;
+ const radio = radioOverlay(el('drive-radio-banner'), el('radio-announcement'));
  const driverRadio = room.live ? mountDriverRadio(el('drive-team-radio'), seat, () => conn, {sendDriverQuestion: options.sendDriverQuestion}) : null;
  const viewport = el('drive-viewport');
  const hudEl = el('drive-hud');
@@ -680,7 +674,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
    history.replaceState(null, '', ownerUrl.pathname + ownerUrl.search + ownerUrl.hash);
    room = {room: links.room, token, links};
    promotedPending = {driverMode: desiredDriver, engineerMode: 'joined', start: wasActive};
-   lastRadioId = 0;
+   radio.show(undefined);
    lastEventId = 0;
    prevPhase = undefined;
    const oldConn = conn;
@@ -985,28 +979,13 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   // Check for new Team Radio calls for our car
   const engMode = currentEngineerMode(s);
   const liveStrategist = engMode === 'joined' || Boolean(s.chatStrategy || s.guestChatStrategy);
-  const latestRadio = s.latestChatRadio?.[seat] ?? s.race.radio.filter((x) => {
+  const latestRadio = s.latestChatRadio?.[seat] ?? s.race.radio.findLast((x) => {
    if (x.team !== seat || x.consultation) return false;
    if (liveStrategist && x.source !== 'live') return false;
    if (x.speaker !== 'ENGINEER' && x.source === 'mock') return false;
    return true;
-  }).at(-1);
-  if (latestRadio && latestRadio.id > lastRadioId) {
-   lastRadioId = latestRadio.id;
-   radioBannerUntil = performance.now() + 7500;
-   const banner = el('drive-radio-banner');
-   el('drb-speaker').textContent =
-    latestRadio.strategist === 'chatgpt'
-     ? 'CHATGPT STRATEGIST'
-     : latestRadio.speaker === 'ENGINEER'
-      ? 'STRATEGY ENGINEER'
-      : `${latestRadio.speaker} (DRIVER)`;
-   el('drb-source').textContent =
-    latestRadio.source === 'live' ? 'LIVE PIT WALL' : latestRadio.source === 'fallback' ? 'FALLBACK' : 'MOCKED';
-   banner.dataset.source = latestRadio.source;
-   el('drb-text').textContent = `"${latestRadio.text}"`;
-   banner.hidden = false;
-  }
+  });
+  radio.show(latestRadio, s.driverConsultRadio?.[seat]);
 
   // Check for new race events (limits, pit, lap, collision)
   const latestEvent = s.race.events.filter((ev) => ev.team === seat && ['pit', 'limits', 'collision', 'lap', 'overtake'].includes(ev.kind)).at(-1);
@@ -1226,7 +1205,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   }
   standingGaps.forEach((node, i) => setTextIfChanged(node, gapText[i]));
 
-  // Strategy strip + Radio banner timeout
+  // Strategy strip
   setTextIfChanged(el('dst-pace'),`PACE: ${car.instruction.pace.toUpperCase()}`);
   setTextIfChanged(el('dst-ers'),`ERS: ${(localErsMode ?? car.instruction.ers).toUpperCase()}`);
   setTextIfChanged(el('dst-tactic'),car.instruction.tactic.toUpperCase());
@@ -1235,7 +1214,6 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   if (!boxBadge.hidden) {
    setTextIfChanged(boxBadge,car.pit !== 'none' ? `IN PIT LANE · ${car.pit.toUpperCase()}` : `BOX THIS LAP · ${car.instruction.tyre.toUpperCase()}`);
   }
-  if (now > radioBannerUntil) el('drive-radio-banner').hidden = true;
   if (now > alertUntil) el('drive-alert').hidden = true;
 
   // Tachometer & Pedals
@@ -1503,7 +1481,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
    eventLog?.dispose();
    clearTimeout(copyTimer);controls.dispose();
    audio.dispose();
-   tcam.dispose();driverRadio?.dispose();replayFrames.length=0;
+   tcam.dispose();radio.dispose();driverRadio?.dispose();replayFrames.length=0;
    Reflect.deleteProperty(window,'__raceState');Reflect.deleteProperty(window,'__driveDebug');
    conn.close();
    scene?.dispose();scene=undefined;app.replaceChildren();elements.clear();

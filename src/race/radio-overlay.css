@@ -1,0 +1,56 @@
+@font-face{font-family:"Radio Oxanium";src:url('./assets/radio-oxanium.woff2') format('woff2');font-weight:525;font-display:swap}
+.radio-overlay,.radio-overlay *{box-sizing:border-box}
+.radio-overlay[hidden],.radio-overlay [hidden]{display:none}
+.radio-overlay{
+ width:100%;max-height:100%;display:grid;grid-template-rows:minmax(0,1fr);overflow:hidden;pointer-events:auto;
+ --radio-accent:var(--radio-team-colour);
+ --radio-number:color-mix(in srgb,var(--radio-accent) 72%,#182129);
+ --radio-signal:color-mix(in srgb,var(--radio-accent) 72%,#922650);
+ --radio-team:url('./assets/radio-mercedes.webp');
+}
+.radio-overlay[data-team="a"]{--radio-accent:#d63129;--radio-number:#ad364b;--radio-signal:#ca344f;--radio-team:url('./assets/radio-ferrari.webp')}
+.radio-transmission{display:grid;grid-template-rows:auto minmax(0,1fr);background:#191c23f7;color:#fff;animation:radio-in var(--radio-entry) linear both}
+.radio-transmission header{
+ position:relative;isolation:isolate;overflow:hidden;min-height:var(--radio-nameplate,clamp(73px,6.88cqw,115px));padding:4px 5px;text-align:right;
+ background:linear-gradient(145deg,#ffffff06 15%,transparent 15% 67%,#ffffff05 67%);
+}
+.radio-transmission h2,.radio-label{line-height:1;text-transform:uppercase;transform:scaleX(1.2);transform-origin:right}
+.radio-transmission h2{margin:0;color:var(--radio-accent);font-size:clamp(18px,1.68cqw,28px);font-weight:700;letter-spacing:.015em;transform:scaleX(1.22)}
+.radio-label{position:relative;top:-2px;display:block;color:#f2f5f7;font-size:clamp(18px,1.65cqw,29px);font-weight:700;letter-spacing:.028em;transform:scaleX(1.24)}
+.radio-number{position:absolute;bottom:0;left:4px;color:var(--radio-number);font-size:clamp(37px,3.58cqw,61px);font-weight:700;line-height:1;letter-spacing:-.075em;transform:scaleX(.84);transform-origin:left}
+.radio-team{
+ position:absolute;right:8%;bottom:14%;width:clamp(19px,1.63cqw,29px);height:clamp(20px,1.88cqw,31px);
+ background:var(--radio-team) center/contain no-repeat;
+}
+.radio-overlay[data-team="a"] .radio-team{filter:hue-rotate(4deg) saturate(.75)}
+.radio-wave{
+ position:absolute;inset:auto 0 1px;width:100%;height:41%;z-index:-1;
+ pointer-events:none;color:var(--radio-signal);box-shadow:inset 0 -2px color-mix(in srgb,currentColor 55%,transparent);
+ mask-image:linear-gradient(to top,#000,#000c);filter:blur(.42px);
+}
+.radio-captions{
+ min-height:0;overflow:hidden auto;background:#12151bf5;
+ overscroll-behavior:contain;overflow-anchor:none;scrollbar-width:thin;
+}
+.radio-transcript{
+ width:88.5%;transform:scaleX(1.13);transform-origin:left;margin:0;padding:16px 9px 9px 5px;overflow:clip;
+ color:#e6e8eb;font:525 clamp(11px,1.133cqw,18px)/1.11 "Radio Oxanium",'Space Grotesk',sans-serif;
+ -webkit-text-stroke:.39px #12151b;letter-spacing:-.012em;text-transform:uppercase;overflow-wrap:anywhere;
+}
+.radio-transmission:has(.radio-transcript:not([hidden])) .radio-captions{box-shadow:inset 0 7px 9px -8px var(--radio-signal)}
+.radio-speaker{display:block;padding:6px 6px 0;color:#bec5cf;font-size:10px}
+.radio-speaker+.radio-transcript{padding-top:4px}
+.radio-character:not(.radio-character-visible){visibility:hidden}
+.radio-race-control{display:block;padding:0 6px 9px;color:#bec5cf;font-size:10px;overflow-wrap:anywhere}
+.radio-leaving .radio-transmission{animation:radio-out var(--radio-exit) linear both}
+.radio-announcement{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+@keyframes radio-in{
+ from{opacity:0;clip-path:polygon(77% 0,77% 0,77% 0,23% 100%,23% 100%,23% 100%)}
+ 14.286%{opacity:.12;clip-path:polygon(73% 0,83% 0,83% 8%,31% 100%,18% 100%,18% 92%)}
+ 28.571%{opacity:.29;clip-path:polygon(54% 0,94% 0,94% 21%,45% 100%,5% 100%,5% 88%)}
+ 50%{opacity:.59;clip-path:polygon(24% 0,100% 0,100% 74%,83% 100%,0 100%,0 38%)}
+ 78.571%{opacity:.88;clip-path:polygon(9% 0,100% 0,100% 91%,96% 100%,0 100%,0 18%)}
+ to{opacity:1;clip-path:polygon(0 0,100% 0,100% 100%,100% 100%,0 100%,0 0)}
+}
+@keyframes radio-out{from{opacity:1}25%{opacity:.68}50%{opacity:.37}75%{opacity:.08}to{opacity:0}}
+@media(prefers-reduced-motion:reduce){.radio-transmission,.radio-leaving .radio-transmission{animation:none}}

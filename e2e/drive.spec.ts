@@ -37,6 +37,10 @@ test.describe('Local-First Drive Mode with On-Demand Room Promotion', () => {
    () => page.evaluate(() => (window as unknown as {__raceState?: {race: {phase: string}}}).__raceState?.race.phase),
    {timeout: 15_000},
   ).toBe('racing');
+  const radio = page.getByRole('region', {name: 'Race radio'});
+  await expect(radio.getByRole('heading', {name: 'Hamilton'})).toBeVisible();
+  await expect(radio.locator('canvas.radio-wave')).toBeVisible();
+  await expect(radio.locator('.radio-speaker')).toHaveText('Strategy engineer · Mocked');
 
   // 1) Drive manually with W + D (0ms local physics)
   await page.keyboard.down('KeyW');
@@ -121,9 +125,9 @@ test.describe('Local-First Drive Mode with On-Demand Room Promotion', () => {
   }
 
   // Driver cockpit HUD receives the live Strategy Engineer radio call & flashing BOX THIS LAP badge
-  await expect(page.locator('#drive-radio-banner')).toBeVisible({timeout: 8000});
-  await expect(page.locator('#drb-source')).toHaveText('LIVE PIT WALL');
-  await expect(page.locator('#drb-text')).toContainText('Hard tyres');
+  await expect(radio).toBeVisible({timeout: 8000});
+  await expect(radio.locator('.radio-speaker')).toHaveText('Strategy engineer · Live pit wall');
+  await expect(radio.locator('.radio-transcript')).toContainText('Hard tyres');
   await expect(page.locator('#dst-box')).toBeVisible();
 
   if (process.env.CAPTURE_DRIVE_SHOTS) {

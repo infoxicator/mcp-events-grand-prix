@@ -10,6 +10,7 @@ body.drive-active {
 
 .drive-mode {
  position: fixed;
+ container-type: inline-size;
  inset: 0;
  width: 100vw;
  height: 100dvh;
@@ -1357,68 +1358,9 @@ body.drive-active {
 }
 .dst-box[hidden] { display: none; }
 @keyframes drbPulse { 0%,100% { opacity: 1; } 50% { opacity: 0.65; } }
-.drive-radio-banner {
- width: 100%;
- padding: 10px 12px;
- border-radius: 10px;
- background: rgba(9, 13, 20, 0.9);
- border: 1px solid rgba(255, 255, 255, 0.18);
- border-left: 4px solid var(--team-accent, #ed3446);
- box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
- backdrop-filter: blur(10px);
-}
-.drive-radio-banner[hidden] { display: none; }
-.drive-radio-banner[data-source="live"] { border-left-color: #22c55e; }
-.drb-head {
- display: flex;
- align-items: center;
- gap: 8px;
- margin-bottom: 5px;
-}
-.drb-speaker {
- font-family: Oxanium, sans-serif;
- font-size: 11px;
- font-weight: 800;
- letter-spacing: 0.08em;
- color: #ffffff;
-}
-.drb-source {
- font-size: 9px;
- font-weight: 700;
- letter-spacing: 0.08em;
- padding: 2px 6px;
- border-radius: 4px;
- background: rgba(255, 255, 255, 0.12);
- color: #cbd5e1;
-}
-.drive-radio-banner[data-source="live"] .drb-source {
- background: rgba(34, 197, 94, 0.22);
- color: #86efac;
-}
-.drb-bars {
- margin-left: auto;
- display: inline-flex;
- align-items: flex-end;
- gap: 2px;
- height: 12px;
-}
-.drb-bars i {
- width: 2.5px;
- height: 100%;
- border-radius: 2px;
- background: var(--team-accent, #ed3446);
- animation: drbWave 0.7s ease-in-out infinite alternate;
-}
-.drb-bars i:nth-child(2) { animation-delay: 0.15s; height: 65%; }
-.drb-bars i:nth-child(3) { animation-delay: 0.3s; height: 90%; }
-.drb-bars i:nth-child(4) { animation-delay: 0.45s; height: 50%; }
-@keyframes drbWave { from { transform: scaleY(0.35); } to { transform: scaleY(1); } }
-.drb-text {
- margin: 0;
- font-size: 13px;
- font-weight: 600;
- line-height: 1.3;
- color: #f1f5f9;
+.drive-radio-stack > .radio-overlay {
+ width: min(100%, clamp(158px, 12.9cqw, 220px));
+ max-height: min(240px, 45dvh);
 }
 .drive-team-radio {
  box-sizing: border-box;

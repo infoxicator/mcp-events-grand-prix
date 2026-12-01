@@ -133,6 +133,20 @@ const waveform=(page:Page)=>page.locator('.radio-wave').evaluate(element=>{
  return 0;
 });
 
+test('the local solo race airs its engineer call on the broadcast waveform',async({page})=>{
+ await page.goto('/?solo&local&view=telemetry');
+ await page.getByRole('button',{name:'Start race',exact:true}).click();
+ const radio=page.getByRole('region',{name:'Race radio'});
+ await expect(radio.getByRole('heading',{name:'Hamilton'})).toBeVisible();
+ await expect(radio.getByRole('img',{name:'Ferrari'})).toBeVisible();
+ const call=await page.evaluate(()=>{
+  const {__raceState}=window as Window&{__raceState?:RaceState};
+  return __raceState!.race.radio.findLast(line=>line.team==='a'&&line.speaker==='ENGINEER')!.text;
+ });
+ await expect(radio.locator('.radio-transcript')).toHaveText(`"${call}"`);
+ await expect.poll(()=>waveform(page)).toBeGreaterThan(8);
+});
+
 test('radio appears above the minimap, reveals words and clears without replaying the same message',async({page,request})=>{
  await page.setViewportSize({width:420,height:840});
  const send=await raceFeed(page,request);

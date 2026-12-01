@@ -50,7 +50,7 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
  ${strategySeat?`<section id="autopilot-radio" class="autopilot-radio" aria-label="Driver radio" style="--team:${PERSONAS[strategySeat].colour}" hidden></section>`:''}
  <div class="corner-chip"><span>TRACK POSITION</span><b id="corner">Rettifilo</b></div>
  <div class="feed-side">
-  <section id="chatgpt-radio" class="chatgpt-radio" aria-label="ChatGPT radio" hidden></section>
+  <section id="chatgpt-radio" class="radio-overlay" aria-label="ChatGPT radio" hidden></section>
   <div id="radio-announcement" class="radio-announcement" role="status" aria-atomic="true"></div>
   <div class="minimap"><svg viewBox="-90 -1440 1450 2390" aria-label="Race circuit minimap"><path id="map-track"/><path id="map-sector"/><circle id="map-commitment" r="24"><title>Pit commitment point</title></circle><g id="map-field"></g><circle id="map-a" r="44"/><circle id="map-b" r="44"/><circle id="map-safety-car" r="55" visibility="hidden"><title>Safety car</title></circle></svg><span><i id="map-name">MONZA</i> <b id="map-lap">01/03</b></span></div>
  </div>
@@ -262,7 +262,8 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
  Object.defineProperty(window,'__renderStats',{configurable:true,get:()=>scene?{...scene.info,fps}:undefined});
  Object.defineProperty(window,'__raceState',{configurable:true,get:()=>c.state});
  let displayedMatchup:Matchup|undefined,displayedCircuit:CircuitId|undefined;
- const radio=radioOverlay(el('chatgpt-radio'),el('radio-announcement'),presentation.audio.speakRadio);
+ const radioCard=el('chatgpt-radio');
+ const radio=radioOverlay(radioCard,el('radio-announcement'),presentation.audio.speakRadio);
  const driverRadio=strategySeat?mountDriverRadio(el('autopilot-radio'),strategySeat,()=>c,{collapsible:true,sendDriverQuestion:options.sendDriverQuestion}):null;
  if(driverRadio){
   c.onQuestionAccepted=driverRadio.onAccepted;
@@ -284,9 +285,13 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
   if(disposed)return;
   interpolate.push(s,received);
   let latest:(Radio&Partial<ChatStrategyRadio>)|undefined;
+  const soloEngineerRadio=s.solo===true&&!strategySeat&&!s.chatStrategy&&!s.guestChatStrategy;
+  const radioLabel=soloEngineerRadio?'Race radio':'ChatGPT radio';
+  if(radioCard.ariaLabel!==radioLabel)radioCard.ariaLabel=radioLabel;
   const seats=strategySeat?[strategySeat]:s.solo&&!s.guestChatStrategy?['a'] as const:team?[team]:TEAMS;
   for(const seat of seats){
-   const order=s.latestChatRadio?.[seat]??s.race.radio.findLast(x=>x.team===seat&&!x.consultation&&(x.strategist==='chatgpt'||(s.drive&&x.speaker==='ENGINEER'&&x.source==='live')));
+   const order=s.latestChatRadio?.[seat]??s.race.radio.findLast(x=>x.team===seat&&!x.consultation&&
+    (x.strategist==='chatgpt'||(x.speaker==='ENGINEER'&&(soloEngineerRadio||(s.drive&&x.source==='live')))));
    if(order&&(!latest||order.id>latest.id))latest=order;
   }
   const consultations=seats.flatMap(seat=>s.driverConsultRadio?.[seat]??[]).sort((a,b)=>a.id-b.id);
