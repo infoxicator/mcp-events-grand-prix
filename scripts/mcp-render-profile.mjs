@@ -1,6 +1,6 @@
 // Instrument only a temporary copy of the production entry point. This wraps the
 // same public scene.render call in historical bundles that predate the benchmark.
-import {cp,mkdtemp,readdir,readFile,writeFile,symlink,rm} from 'node:fs/promises';
+import {cp,mkdtemp,readFile,writeFile,symlink,rm} from 'node:fs/promises';
 import {tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 
@@ -11,10 +11,13 @@ export async function profileHost(source,dist=resolve(source,'dist'),instrument=
   await cp(dist,join(cwd,'dist'),{recursive:true,dereference:true});
   if(!instrument)return cwd;
   const dir=join(cwd,'dist/mcp/assets');
+  const html=await readFile(join(cwd,'dist/mcp/mcp-app.html'),'utf8');
+  // Follow the current widget's chunks so cached releases stay untouched.
+  const modules=new Set(Array.from(html.matchAll(/<script[^>]+src="\.\/assets\/([\w-]+\.js)"/g),match=>match[1]));
   let instrumented=0;
-  for(const name of await readdir(dir)){
-   if(!name.endsWith('.js'))continue;
+  for(const name of modules){
    const file=join(dir,name),code=await readFile(file,'utf8');
+   for(const [,dependency] of code.matchAll(/["']\.\/([\w-]+\.js)["']/g))modules.add(dependency);
    const result=code.replace(/\{render:([\w$]+),get activeCamera\(\)\{/g,(_match,fn)=>{
     instrumented++;return '{render:window.bench.wrap('+fn+'),get activeCamera(){';
    });
