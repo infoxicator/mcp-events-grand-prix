@@ -19,7 +19,7 @@ def mat(name,hex,rough=.4,metal=0):
  m=bpy.data.materials.new(name); m.diffuse_color=(*[(int(hex[i:i+2],16)/255/12.92 if int(hex[i:i+2],16)/255<=.04045 else ((int(hex[i:i+2],16)/255+.055)/1.055)**2.4) for i in (0,2,4)],1); m.use_nodes=True
  p=m.node_tree.nodes.get('Principled BSDF'); p.inputs['Base Color'].default_value=m.diffuse_color; p.inputs['Roughness'].default_value=rough;p.inputs['Metallic'].default_value=metal
  return m
-paint=mat('Livery','c80820',.4,.08);white=mat('Ivory','f4f3ef',.38,.03);carbon=mat('Carbon','15191e',.3,.22);rubber=mat('Rubber','101114',.85);metal=mat('Titanium','959ba2',.25,.85);black=mat('Cavity','030406',.7);red=mat('ButtonRed','da152c',.32);green=mat('ButtonGreen','23aa52',.32);blue=mat('ButtonBlue','155bd2',.32);yellow=mat('ButtonYellow','f1cb18',.32);silver=mat('MarkWhite','eeeef1',.46);brandblue=mat('BrandBlue','008ad3',.35);gold=mat('BrandGold','f4c01a',.4);screen=mat('Screen','030809',.27)
+paint=mat('Livery','c80820',.4,.08);white=mat('Ivory','e6e4df',.46,.03);carbon=mat('Carbon','15191e',.3,.22);rubber=mat('Rubber','101114',.85);metal=mat('Titanium','959ba2',.25,.85);black=mat('Cavity','030406',.7);red=mat('ButtonRed','da152c',.32);green=mat('ButtonGreen','23aa52',.32);blue=mat('ButtonBlue','155bd2',.32);yellow=mat('ButtonYellow','f1cb18',.32);silver=mat('MarkWhite','eeeef1',.46);brandblue=mat('BrandBlue','008ad3',.35);gold=mat('BrandGold','f4c01a',.4);screen=mat('Screen','030809',.27)
 # Each animation group is batched by material at export.
 groups={}
 def group(name):
@@ -445,7 +445,7 @@ for s in [-1,1]:
  text('63',(s*.014,.833,-1.854),.305,silver,(0,s*math.pi/2,0),numberB)
  text('ION',(s*.38,.61,-.2),.058,black,(0,s*math.pi/2,0))
 # Halo carbon arch, centre pillar, camera pod.
-build_halo(mesh, interp, carbon, metal, black, rod)
+build_halo(mesh, interp, mat('HaloComposite','41464b',.50,.12), carbon, metal, black, rod)
 box('T camera',(0,1.15,-.72),(.28,.042,.058),mat('Camera ID','181921',.46),r=.012)
 panel('Camera pedestal',[(0,1.087,-.766),(0,1.142,-.745),(0,1.145,-.695),(0,1.089,-.684)],.025,carbon)
 rod('Pitot probe',(0,.39,2.08),(0,.476,2.09),.005,metal,vertices=8)
@@ -1171,8 +1171,10 @@ for side in [-1,1]:
   else:
    rod('Thumb encoder fluting',(side*.153,yy,-.020),(side*.164,yy,-.026),.0017,metal,steer,8)
 # Bring the thumb contact surface forward and blend the heel into the rim.
+grip_parts=[]
 for part in steer.children:
  if part.type!='MESH' or not part.name.startswith(('Ergonomic rim grip','Thumb support','Moulded grip heel')):continue
+ grip_parts.append(part)
  for vertex in part.data.vertices:
   x,y,z=vertex.co
   contact=max(0.,min(1.,(-x-.139)/.034))*max(0.,1.-abs(y+.032)/.074)*max(0.,min(1.,(.011-z)/.033))
@@ -1239,7 +1241,7 @@ for x,y in [(.076,-.0805),(.0054,-.0719),(-.0569,-.0855)]:
   rod('Rotary index tick',(x+.029*math.cos(a),y+.029*math.sin(a),-.024),(x+.031*math.cos(a),y+.031*math.sin(a),-.024),.00038,dialmat,steer,4)
 fabric=mat('GloveFabric','ac1f30',.92);stitch=mat('GloveStitch','ddd8cc',.96);suede=mat('GloveSuede','30343c',.98);glovepanel=mat('GlovePanel','4c2028',.95)
 steer.scale=(.85,.9,1)
-build_driver(group, mesh, curve, interp, steer, body, (fabric, glovepanel, suede, stitch, sleeve))
+build_driver(group, mesh, curve, interp, steer, body, grip_parts, (fabric, glovepanel, suede, stitch, sleeve))
 # Boot tops, bent thighs and the six-point harness are visible beneath the wheel.
 occupant=group('SuitBody');occupant.parent=body;occupant.location.y=-.060
 for item in bpy.context.scene.objects:
@@ -1313,18 +1315,6 @@ for front in [True,False]:
    for rib in range(3):
     centre=Vector(start)+axis*(.015+rib*.012)
     rod('Pickup bellows',centre-axis*.004,centre+axis*.004,.021-rib*.002,rubber,vertices=8)
-  # A curved blade clears the tyre through full steering lock.
-  if front:
-   v=[];faces=[]
-   for j in range(11):
-    angle=-.67+j*.126
-    for dx,r in [(-.169,.377),(-.133,.389),(-.094,.385),(-.091,.380),(-.165,.371)]:
-     v.append((s*dx,r*math.cos(angle),r*math.sin(angle)))
-    if j:
-     for k in range(5):
-      a=(j-1)*5+k;b=(j-1)*5+(k+1)%5;faces.append((a,b,b+5,a+5))
-   mesh('Over wheel wake deflector',v,faces,carbon,knuckle)
-   panel('Deflector upright',[(-s*.166,.045,.04),(-s*.166,.37,.085),(-s*.166,.367,-.010),(-s*.166,.04,-.060)],.010,carbon,knuckle)
   scoop=loft('Brake duct scoop',[[.105,-s*.178,.036,-.029,.081],[.17,-s*.182,.055,-.046,.095],[.233,-s*.187,.061,-.048,.101]],carbon,knuckle,n=12,power=.55)
   for slot in range(3):
    box('Brake duct channel',(-s*.187,-.023+slot*.046,.235),(.095,.031,.004),black,knuckle,r=.003)
@@ -1798,7 +1788,7 @@ bpy.ops.object.modifier_apply(modifier=mod.name);bpy.data.objects.remove(tool,do
 # manufactured deck at its base, following the local slope of the skin.
 for side in [-1,1]:
  socket=[]
- for ring,(width,depth,h) in enumerate([(.057,.071,.0016),(.054,.068,.005),(.039,.049,.020)]):
+ for ring,(width,depth,h) in enumerate([(.057,.071,.0016),(.052,.065,.007),(.039,.049,.020)]):
   for j in range(40):
    a=j*math.tau/40;x=side*(.320+width*math.cos(a));z=-.525+depth*math.sin(a)
    ok,co,_,_=skin.ray_cast(Vector((x,1.3,z)),Vector((0,-1,0)))
@@ -1809,12 +1799,12 @@ for side in [-1,1]:
 for o in list(bpy.context.scene.objects):
  if o.name.startswith(('Cockpit carbon liner','Inner carbon cockpit wall','Carbon pedal bulkhead')):bpy.data.objects.remove(o,do_unlink=True)
 vv=[];ff=[]
-linerProfile=[(.302,.135,.342),(.296,.213,.440),(.304,.240,.478),(.32,.25,.49),(.55,.277,.516),(.632,.281,.518),(.648,.284,.521),(.652,.287,.524),(.650,.291,.527),(.644,.293,.529)]
+linerProfile=[(.302,.135,.342),(.296,.213,.440),(.304,.240,.478),(.32,.25,.49),(.55,.277,.516),(.629,.277,.515),(.644,.280,.518),(.652,.287,.524),(.650,.291,.527),(.644,.293,.529)]
 for ring,(y,w,l) in enumerate(linerProfile):
  for u,v in rim_plan:vv.append((w*u,y+(.008*v if ring>=5 else 0),-.21+l*v))
 for ring in range(len(linerProfile)-1):
  for i in range(CN):a=ring*CN+i;b=ring*CN+(i+1)%CN;ff.append((a,b,b+CN,a+CN))
-mesh('Smooth carbon cockpit liner',vv,ff,mat('Cockpit liner','272d2a',.69,.025))
+mesh('Smooth carbon cockpit liner',vv,ff,mat('Cockpit liner','41464b',.62,.025))
 # Swept, radius-controlled halo roots penetrate the deck; no union/remesh ripples.
 # Small original white marks follow the actual halo skin, as on a broadcast car.
 # Their geometry is exported by Blender and protected with the other decals.
@@ -2017,13 +2007,10 @@ ink_map=nodes.new('ShaderNodeTexImage');ink_map.image=print_image
 coords=nodes.new('ShaderNodeUVMap');coords.uv_map='SidewallInk'
 links.new(coords.outputs['UV'],ink_map.inputs['Vector'])
 links.new(ink_map.outputs['Color'],nodes.get('Principled BSDF').inputs['Base Color'])
-# The moulded steering grips have a smoother finish than the slick tread.
+# Matte rubber separates the grasping surfaces from the wheel laminate.
 grip=bpy.data.objects.get('Steering_Rubber')
 if grip:
- grip_finish=rubber.copy();grip_finish.name='GripRubber'
- grip_bsdf=grip_finish.node_tree.nodes.get('Principled BSDF')
- grip_bsdf.inputs['Roughness'].default_value=.62
- grip.data.materials[0]=grip_finish
+ grip.data.materials[0]=mat('GripRubber','22262b',.78)
 for pivot in wheelgroups:
  tyre=next(o for o in pivot.children if o.type=='MESH' and o.data.materials[0]==rubber)
  tyre.data.materials[0]=tyre_rubber

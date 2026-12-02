@@ -347,7 +347,28 @@ def build(cid):
       perimeter.extend((k,b) for k in sorted(range(x0+100,x1,100),reverse=a>c) if min(a,c)<k<max(a,c))
     tile=f'Pasture_{x//750}_{z//750}'
     face([pasture_point(a,b) for a,b in perimeter],'Grass',[(a/20,b/20) for a,b in perimeter],special=tile)
- if not night:
+ if british:
+  # Inside offsets fold back through one another when they reach the bend
+  # radius. Keep each verge inside that radius and meet the broad field below.
+  def verge_width(d,side):
+   before,after=sample(d-5),sample(d+5)
+   turn=math.atan2(before['tx']*after['tz']-before['tz']*after['tx'],before['tx']*after['tx']+before['tz']*after['tz'])*side
+   return min(49,8.8/max(.001,turn))
+  def verge_limit(d,side):
+   return min(verge_width(d-5,side),verge_width(d,side),verge_width(d+5,side))
+  def verge_edge(d,side):
+   return side*min(38,.83*verge_limit(d,side))
+  strip(0,L,lambda d:verge_edge(d,-1),lambda d:verge_edge(d,1),'Grass',-.06,step=4)
+  count=math.ceil(L/4)
+  for side in (-1,1):
+   for k in range(count):
+    a=L*k/count;b=L*(k+1)/count
+    corners=[pt(a,verge_edge(a,side),-.06),pt(b,verge_edge(b,side),-.06)]
+    for station in (b,a):
+     x,_,z=pt(station,side*verge_limit(station,side))
+     corners.append((x,field_height(x,z)-2.20,z))
+    face(corners,'Grass',[(x/20,z/20) for x,_,z in corners],top=True)
+ elif not night:
   strip(0,L,-38,38,'Grass',-.06,step=4)
   for side in (-1,1):
    for k in range(math.ceil(L/4)):
@@ -390,12 +411,47 @@ def build(cid):
  strip(data['pitEntry'],L+data['pitExit'],lambda d:sample(d)['pit']-3.4,lambda d:sample(d)['pit']+3.4,'Asphalt',.025)
  strip(data['pitEntry'],L+data['pitExit'],lambda d:sample(d)['pit']-3.25,lambda d:sample(d)['pit']-3.12,'White',.04)
 
+ if british:
+  # Visual footprints in centreline metres. Positive offsets follow the
+  # left normal of the exported X/Z tangent. Widths exclude the kerb.
+  layouts=[
+   # Abbey: long exit apron on the outside and a short inside shoulder.
+   (52,184,-1,'Asphalt',10,38,48), (76,123,1,'RunoffPaint',1.5,14,19),
+   # Maggotts through Chapel: alternate narrow apex paint and wider exits.
+   (3260,3328,-1,'RunoffPaint',2,23,24), (3318,3450,1,'Asphalt',7.5,30,42),
+   (3496,3604,1,'Asphalt',11,26,32), (3530,3582,-1,'RunoffPaint',2.4,18,20),
+   (3665,3784,-1,'Asphalt',9,27,33), (3730,3806,-1,'Gravel',12,24,30),
+   (3800,3940,1,'Asphalt',12,31,57), (3820,3875,-1,'RunoffPaint',2,23,23),
+   # Stowe: paved braking/exit edge with gravel behind the outer apron.
+   (4650,4860,-1,'Asphalt',14,46,65), (4710,4882,-1,'Gravel',13,36,48),
+   (4700,4755,1,'RunoffPaint',2.6,22,25),
+  ]
+  def runoff_taper(d,a,b,lead,tail):
+   t=max(0,min(1,(d-a)/lead,(b-d)/tail))
+   return t*t*(3-2*t)
+  for start,end,side,material,width,lead,tail in layouts:
+   def inner(d):
+    inset=1.82
+    if material=='Gravel':
+     for a,b,surface_side,surface,surface_width,rise,fall in layouts:
+      if surface=='Asphalt' and side==surface_side and a<=d<=b:
+       inset=max(inset,1.82+surface_width*runoff_taper(d,a,b,rise,fall))
+    return sample(d)['width']+inset
+   def outer(d):
+    return inner(d)+width*runoff_taper(d,start,end,lead,tail)
+   for a,b in clear_ranges(start,end,side):
+    strip(a,b,lambda d:side*inner(d),lambda d:side*outer(d),material,.018,step=2.5)
+    if material=='Gravel':
+     strip(a,b,lambda d:side*outer(d),
+           lambda d:side*(outer(d)+1.25*runoff_taper(d,start,end,lead,tail)),
+           'GravelMargin',.019,step=2.5)
+
  last_braking_corner=-1000
  for c in data['corners']:
   if not british and c['speed']>78:continue
   start=c['d']-(18 if night else 140 if c['name']=='Parabolica' else 26 if british else 45);end=c['d']+(25 if night else 180 if c['name']=='Parabolica' else 38 if british else 70)
   for side in [-1,1]:
-   if not night:
+   if not night and not british:
     def apron(d):
      taper=min(1,max(0,(d-start+25)/25),max(0,(end+30-d)/30))
      return 1.1+2.9*taper*taper*(3-2*taper)
@@ -413,10 +469,6 @@ def build(cid):
      strip(start-29,end+33,lambda d:side*(gravel_edge(d)-.40),lambda d:side*(gravel_edge(d)+shoulder(d)),'Gravel',.038,step=1.5)
      strip(start-29,end+33,lambda d:side*(gravel_edge(d)+shoulder(d)),lambda d:side*(gravel_edge(d)+shoulder(d)+1.24+.33*math.sin(d*.23)),'GravelMargin',.037,step=1.5)
     for a,b in clear_ranges(start-25,end+30,side):strip(a,b,lambda d:side*(sample(d)['width']+1.1),lambda d:side*(sample(d)['width']+apron(d)),'RunoffPaint',.03)
-    if british:
-     for j,ink in enumerate(['Red','White','RoyalBlue']):
-      for a,b in clear_ranges(start,end,side):
-       strip(a,b,lambda d:side*(sample(d)['width']+1.1+j*.95),lambda d:side*(sample(d)['width']+2.05+j*.95),ink,.041,step=3)
     if c['name']!='Parabolica' or side<0:
      def trap_edge(q):
       fan=max(0,math.sin(math.pi*(q-start+35)/(end-start+75)))**.75
@@ -424,7 +476,7 @@ def build(cid):
      for a,b in clear_ranges(start-35,end+40,side):
       strip(a,b,lambda q:side*(sample(q)['width']+apron(q)),lambda q:side*trap_edge(q),'Gravel',.025)
       if c['name']!='Rettifilo':
-       strip(a,b,lambda q:side*trap_edge(q),lambda q:side*(trap_edge(q)+(2.7 if british else 1.10)+.24*math.sin(q*.23)),'GravelMargin',.026)
+       strip(a,b,lambda q:side*trap_edge(q),lambda q:side*(trap_edge(q)+1.10+.24*math.sin(q*.23)),'GravelMargin',.026)
    d=start
    while d<end:
     if side<0 and any(a<d+1.8 and b>d for a,b in data['pitOpenings']):
@@ -1054,17 +1106,18 @@ def build(cid):
     for st,(x,_,z) in zip((d,d+20),endpoints):
      base=ground(x,z)-4;pts.append(((x,base,z),(x,base+(16+5*math.sin(st/51)+3*math.sin(st/23) if 440<st<1290 else 23+3*math.sin(st/83)),z)))
     face([pts[0][0],pts[1][0],pts[1][1],pts[0][1]],'ParkHorizon',[(d/74,0),((d+20)/74,0),((d+20)/74,1),(d/74,1)])
-  # Mown verge, rough grass and the exposed floor of the first woodland row.
-  mat('RoughMeadow',(.30,.245,.14),.98,tex='grass-color')
-  mat('LeafLitter',(.18,.135,.083),1,tex='gravel')
-  for side in [-1,1]:
-   for j in range(math.ceil(L/31)):
-    station=j*31;near=edge(station)+1.8
-    broad=2.4+2*math.sin(j*1.73+side)**2
-    for offset,span,material in [(near,broad,'RoughMeadow'),(near+broad,5.,'LeafLitter')]:
-     points=[pt(station+d,side*(offset+w),-.047) for d,w in
-             [(0,.7),(9,0),(24,.4),(31,1.0),(24,span),(11,span+1.4),(3,span*.68)]]
-     face(points,material,[(v[0]/7,v[2]/7) for v in points],top=True)
+  # The woodland-floor polygons are sheltered by Monza’s canopy.
+  if not british:
+   mat('RoughMeadow',(.30,.245,.14),.98,tex='grass-color')
+   mat('LeafLitter',(.18,.135,.083),1,tex='gravel')
+   for side in [-1,1]:
+    for j in range(math.ceil(L/31)):
+     station=j*31;near=edge(station)+1.8
+     broad=2.4+2*math.sin(j*1.73+side)**2
+     for offset,span,material in [(near,broad,'RoughMeadow'),(near+broad,5.,'LeafLitter')]:
+      points=[pt(station+d,side*(offset+w),-.047) for d,w in
+              [(0,.7),(9,0),(24,.4),(31,1.0),(24,span),(11,span+1.4),(3,span*.68)]]
+      face(points,material,[(v[0]/7,v[2]/7) for v in points],top=True)
   # A second vegetation stratum breaks the bare-trunk horizon; no billboard foliage.
   # Reuse crown prototypes so shrubs and saplings stay in the existing instanced batches.
   for i in range(600 if british else 1800):

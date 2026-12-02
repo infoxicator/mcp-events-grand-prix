@@ -208,13 +208,15 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
  const telemetryOnly=options.telemetry||params.get('view')==='telemetry';
  const embeddedFeed=import.meta.env.MCP_APP==='true'&&!telemetryOnly;
  const viewport=el('viewport'),feedMap=el('feed-map');
- let feedView:'loading'|'map'|'3d'=embeddedFeed?'loading':'3d',renderDeadline=Infinity;
- let renderFailed=false;
- function showFeed(next:typeof feedView){
+ viewport.classList.toggle('embedded-feed',embeddedFeed);
+ let feedView:'loading'|'map'|'3d'=embeddedFeed?'loading':'3d',mapAfter=Infinity;
+ let renderFailed=false,preparing3D=false;
+ function showFeed(next:typeof feedView,pending=false){
   feedView=next;
+  preparing3D=pending;
   viewport.dataset.feedView=next;
   feedMap.hidden=next==='3d';
-  if(next!=='3d')text('feed-map-status',next==='loading'?'Preparing 3D view…':'3D unavailable · Live map');
+  if(next!=='3d')text('feed-map-status',next==='loading'?'Preparing 3D view…':pending?'Live map · Loading 3D…':'3D unavailable · Live map');
  }
  if(embeddedFeed)showFeed('loading');
  if(telemetryOnly){
@@ -470,7 +472,7 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
  function onVisibility(){
   if(disposed)return;
   if(isPaused())stopFrame();
-  else{const now=performance.now();lastFrame=now;if(embeddedFeed&&feedView==='loading'&&scene&&!scene.ready)renderDeadline=Math.max(renderDeadline,now+12_000);scheduleFrame();}
+  else{lastFrame=performance.now();scheduleFrame();}
  }
  document.addEventListener('visibilitychange',onVisibility);
  document.addEventListener('mcp-visibility',onVisibility);
@@ -489,7 +491,7 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
     track=getTrack(state.race.circuit);
     ({LENGTH,pointAt,cornerName,SECTORS,tangentAt}=track);
    }
-   if(embeddedFeed){renderFailed=false;renderDeadline=now+12_000;showFeed('loading');}
+   if(embeddedFeed){renderFailed=false;mapAfter=now+12_000;showFeed('loading');}
    if(!telemetryOnly)try{scene=createScene(viewport,track,params.get('quality')==='high'?'high':'auto');}
    catch(error){
     if(!embeddedFeed)throw error;
@@ -522,14 +524,15 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
   }
   if(embeddedFeed){
    const lost=Boolean(scene?.contextLost);
-   if(scene?.ready||lost)renderDeadline=now+12_000;
-   const permanentFailure=renderFailed||(!lost&&Boolean(scene?.startupError))||(!scene?.ready&&!lost&&now>=renderDeadline);
-   const next=scene?.ready?'3d':(lost||permanentFailure)?'map':'loading';
+   const permanentFailure=renderFailed||(!lost&&Boolean(scene?.startupError));
+   // Let the race start on the map while slow model downloads finish.
+   const next=scene?.ready?'3d':(lost||permanentFailure||now>=mapAfter)?'map':'loading';
+   const pending=next==='map'&&!lost&&!permanentFailure;
    if(permanentFailure&&scene){
     renderFailed=true;
     scene.dispose();scene=undefined;
    }
-   if(next!==feedView)showFeed(next);
+   if(next!==feedView||pending!==preparing3D)showFeed(next,pending);
   }
   const shot=scene?.ready?scene.activeCamera:undefined;
   if(shot!==lastShot||now-lastUi>100){lastShot=shot;lastUi=now;ui(state,race,now,shot);}

@@ -32,13 +32,13 @@ try{
    const {kerbHeight,wheelStations}=await mod('suspension');
    const track=getTrack(id),v=document.querySelector('#v'),scene=createScene(v,track,quality);
    window.prepareStripMeter?.(T);
-   let brakingProof=false,brakeDust=0;
+   let brakingProof=false,tyreSmoke=0;
    const pointsDrawn=T.Points.prototype.onAfterRender;
    T.Points.prototype.onAfterRender=function(renderer,world,camera,...args){
     pointsDrawn.call(this,renderer,world,camera,...args);
     if(!brakingProof||camera.name!=='Race camera')return;
     const puff=this.geometry.getAttribute('puff');
-    if(puff)for(let i=0;i<this.geometry.drawRange.count;i++)if(puff.getZ(i)===2)brakeDust++;
+    if(puff)for(let i=0;i<this.geometry.drawRange.count;i++)if(puff.getZ(i)===0||puff.getZ(i)===2)tyreSmoke++;
    };
    const after=T.Scene.prototype.onAfterRender;
    T.Scene.prototype.onAfterRender=function(renderer,world,camera){
@@ -107,8 +107,14 @@ try{
     const scenic={banking:3520,'recovery-stand':1010,plaza:track.LENGTH-200,aggregate:765,'kerb-edge':962,gridline:0};
     if(name in scenic)base(scenic[name],0);
     if(name==='lap')base(0,73);
-    if(name==='approach'||name==='braking-smoke'||name.startsWith('load-'))base(779,73);
-    if(name==='brake-dust'){base(779,73);state.field=[];state.cars.b.distance=500;}
+    if(name==='approach'||name.startsWith('load-'))base(779,73);
+    if(name==='controlled-braking'||name==='braking-smoke'){
+     base(820,88);state.field=[];state.cars.b.distance=500;
+     if(name==='braking-smoke'){
+      state.cars.a.wear=.83;
+      Object.assign(state.cars.a.intent,{brakeAggression:.9,speedBias:2});
+     }
+    }
     if(name.startsWith('load-')){
      state.field=[];Object.assign(state.cars[seat],{distance:779,offset:0});
      state.cars[seat==='a'?'b':'a'].distance=400;
@@ -165,7 +171,7 @@ try{
     }
     window.drawShot=(f,steering=0)=>{
      const r=script[Math.min(f,script.length-1)],a=r.cars.a,b=r.cars.b;
-     brakingProof=name==='brake-dust';brakeDust=0;
+     brakingProof=name==='controlled-braking';tyreSmoke=0;
      lock=null;
      if(name==='banking'){mode('detail');lock=[pt(3490,3,2.2),pt(3520,1,6.2),60];}
      else if(name==='recovery-stand'){mode('detail');lock=[pt(992,18,3.0),pt(1010,43,2.6),52];}
@@ -228,7 +234,7 @@ try{
      }else if(name==='steer'||name==='steer-flag'){r.cars[seat].steering=steering;mode('cockpit-'+seat);}
      else if(name==='rettifilo'||name==='lap'||name==='onboard')mode(name==='onboard'?'cockpit-b':'tcam-'+seat);
      else if(name==='helmet'){mode('detail');lock=[pt(a.distance+1.6,a.offset+.7,1.38),pt(a.distance-.27,a.offset,.79),32];}
-     else if(name==='brake-dust'){
+     else if(name==='controlled-braking'){
       mode('detail');lock=[pt(a.distance+3.5,a.offset+4.3,.78),pt(a.distance+.5,a.offset,.36),34];
      }else if(name==='braking-smoke'){
       mode('chase');lock=[pt(a.distance-14,a.offset+4.8,1.62),pt(a.distance-3,a.offset,.54),46];
@@ -284,7 +290,7 @@ try{
      }
      const driver=r.cars[seat],cs=Math.cos(driver.heading),sn=Math.sin(driver.heading);
      const kerb=name.startsWith('load-')?Math.max(...wheelStations.map(w=>kerbHeight(track,driver.distance+w.z*cs-w.x*sn,driver.offset-w.x*cs-w.z*sn))):undefined;
-     return {projected,kerb,...(brakingProof?{brakeDust}:{}),reflectionWidth:scene.info.reflectionWidth,bloomWidth:scene.info.bloomWidth,stormSky:scene.info.stormSkyActive,spray:scene.info.sprayPackets,driverStation:driver.distance,brake:driver.brake,lateralG:driver.lateralG,offset:driver.offset,tick:r.tick,station:a.distance,steering:driver.steering,damage:a.damage??[0,0,0,0],service:a.pit,gear:driver.gear,ready:scene.info.modelsReady,safetyReady:scene.info.safetyCarReady,error:scene.info.modelError};
+     return {projected,kerb,...(brakingProof?{tyreSmoke}:{}),reflectionWidth:scene.info.reflectionWidth,bloomWidth:scene.info.bloomWidth,stormSky:scene.info.stormSkyActive,spray:scene.info.sprayPackets,driverStation:driver.distance,brake:driver.brake,lateralG:driver.lateralG,offset:driver.offset,tick:r.tick,station:a.distance,steering:driver.steering,damage:a.damage??[0,0,0,0],service:a.pit,gear:driver.gear,ready:scene.info.modelsReady,safetyReady:scene.info.safetyCarReady,error:scene.info.modelError};
     };
     return script.length;
    };
@@ -460,8 +466,8 @@ try{
   }
   if(process.env.REVIEW_CAR_STILLS){
    if(circuit==='monza'){
-    await start('brake-dust');await page.evaluate(()=>{for(let f=23;f<36;f++)window.drawShot(f);});await still('brake-dust',36);
-    if(!manifest.stills['brake-dust'].brakeDust)throw Error('No brake dust rendered during controlled braking');
+    await start('controlled-braking');await page.evaluate(()=>{for(let f=23;f<36;f++)window.drawShot(f);});await still('controlled-braking',36);
+    if(manifest.stills['controlled-braking'].tyreSmoke)throw Error('Tyre smoke rendered during controlled braking');
     for(const seat of ['a','b']){
      await start('steer',seat);await still('steer-'+seat+'-centre');
      // At this fixed lens the lower third of each glass sees asphalt.

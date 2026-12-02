@@ -90,6 +90,7 @@ function lakeReflection(bounds:T.Box3,cadence:()=>number){
 /** All geometry is authored/exported by Blender. This loader only configures PBR and culling. */
 export function loadCircuit(scene:T.Scene,track:Track,anisotropy:number,surfaceWater={value:0},multiDraw=false){
  const embedded=import.meta.env.MCP_APP==='true';
+ const silverstone=track.id==='silverstone';
  let ready=false,error:string|undefined,disposed=false;
  const loadingAssets=new AbortController();
  const heightAt=(d:number)=>circuitHeight(track.id,d);
@@ -110,8 +111,26 @@ export function loadCircuit(scene:T.Scene,track:Track,anisotropy:number,surfaceW
  for(let i=0;i<1024;i++){
   const d=track.LENGTH*i/1024;data[4*i]=Math.round((track.racingLineOffset(d)+16)*255/32);
   data[4*i+1]=255*Math.max(0,...track.CORNERS.map(c=>1-track.wrap(c.d-d)/Math.max(35,165-c.speed)));data[4*i+3]=255;
+  if(silverstone){
+   // Bake the drainage boundary on either side of the crown into the course lookup.
+   const phase=i*2*Math.PI/1024,edge=track.trackHalfWidth(d);
+   data[4*i+2]=Math.round((edge-2.15+.39*Math.sin(phase*17)+.27*Math.cos(phase*41))*255/8);
+   data[4*i+3]=Math.round((edge-2.30+.45*Math.cos(phase*13)+.25*Math.sin(phase*37))*255/8);
+  }
  }
  const lineMap=new T.DataTexture(data,1024,1);lineMap.wrapS=T.RepeatWrapping;lineMap.minFilter=lineMap.magFilter=T.LinearFilter;lineMap.needsUpdate=true;
+ const courseStation=silverstone?`(3.-stationMetres)/${track.LENGTH.toFixed(3)}+.5/1024.`:`-stationMetres/${track.LENGTH.toFixed(3)}`;
+ const silverstoneFilm=`
+  float film=0.,edgeWater=0.;
+  if(surfaceWater>0.){
+   float crownEdge=mix(course.b,course.a,step(0.,lateralMetres))*8.;
+   edgeWater=smoothstep(crownEdge-.75,crownEdge+1.1,abs(lateralMetres));
+   float dryingLine=1.-smoothstep(.45,1.85,lineDistance);
+   film=surfaceWater*mix(.68,1.18,edgeWater)*(1.-dryingLine*mix(.78,.56,surfaceWater));
+   diffuseColor.rgb*=1.-.57*film;
+   roughnessFactor=mix(roughnessFactor,.15,clamp(film*1.19,0.,1.));
+  }
+ `;
  let reflectionMs=import.meta.env.MCP_APP==='true'?50:33.33;
  let circuitRoot:T.Group|undefined;
  let batches:T.BatchedMesh[]=[];
@@ -249,9 +268,11 @@ export function loadCircuit(scene:T.Scene,track:Track,anisotropy:number,surfaceW
     m.side=/^(Canopy|Fence|BarrierPrint|Sign$|Brake[0-9]|ParkHorizon|Marquee|GarageFascia|WorkshopBack|DistantRidge|Impact|Balustrade|Armco$)/.test(m.name)?T.DoubleSide:T.FrontSide;
     people.bind(m);signals.bind(m);
     if(m.name==='GarageFloor'){m.roughness=.22;m.envMapIntensity=1.2;}
+    if(silverstone&&m.name==='WorkshopBack')m.color.multiplyScalar(.81);
+    if(m.name==='AccessPath')m.depthWrite=false;
     if(m.name==='TimingScreen'||m.name==='GrandstandFlag'||m.name==='SafetyBoard')m.side=T.DoubleSide;
     if(m.name.startsWith('ItalianFlag'))m.side=T.DoubleSide;
-    if(['PaddockBanner','UnionJack','WingFascia','HeritageSign','TavernSign','BusLivery','RAFKhaki','TelephoneSign','BridgeFascia','WingClerestory','DarkEarth','WingAluminium','CrownZinc','HaloBlue','HaloCrimson','Portland','CanvasTeal','Marigold','RoyalBlue','Crimson','OxfordSlate'].includes(m.name))m.side=T.DoubleSide;
+    if(['PaddockBanner','UnionJack','WingFascia','HeritageSign','TavernSign','BusLivery','RAFKhaki','TelephoneSign','BridgeFascia','WingClerestory','DarkEarth','WingAluminium','WingFinish','WingGlazing','GarageFinish','CrownZinc','HaloBlue','HaloCrimson','Portland','CanvasTeal','Marigold','RoyalBlue','Crimson','OxfordSlate'].includes(m.name))m.side=T.DoubleSide;
     if(m.name==='Trunk'){
      m.onBeforeCompile=shader=>{
       shader.vertexShader='varying vec3 bark;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nbark=position;');
@@ -320,13 +341,23 @@ export function loadCircuit(scene:T.Scene,track:Track,anisotropy:number,surfaceW
        shader.vertexShader='varying vec2 roadMetres;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nroadMetres=uv*3.;');
        shader.fragmentShader='varying vec2 roadMetres;uniform sampler2D courseLine;uniform float surfaceWater;\n'+shader.fragmentShader
         .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
-         vec2 line=texture2D(courseLine,vec2(fract(-roadMetres.y/${track.LENGTH.toFixed(3)}),.5)).rg;
-         float lateral=abs(roadMetres.x-(line.r*32.-16.))-.77;
-         float rubber=exp(-6.*lateral*lateral)*(.30+.65*line.g);
+         float stationMetres=roadMetres.y,lateralMetres=roadMetres.x;
+         vec4 course=texture2D(courseLine,vec2(fract(${courseStation}),.5));
+         float lineDistance=abs(lateralMetres-(course.r*32.-16.));
+         float lateral=lineDistance-.77;
+         float rubber=exp(-6.*lateral*lateral)*(.30+.65*course.g);
          diffuseColor.rgb*=1.-.23*rubber;
-         diffuseColor.rgb*=1.-.40*surfaceWater;
-         roughnessFactor=mix(roughnessFactor-.085*rubber,.19,surfaceWater);
+         roughnessFactor-=.085*rubber;
+         ${silverstone?silverstoneFilm:`diffuseColor.rgb*=1.-.40*surfaceWater;
+         roughnessFactor=mix(roughnessFactor,.19,surfaceWater);`}
         `);
+       if(silverstone)shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
+        if(surfaceWater>0.){
+         float grazing=1.-saturate(dot(normal,normalize(vViewPosition)));
+         outgoingLight+=reflectedLight.indirectSpecular*(film*1.1*grazing*grazing);
+        }
+        #include <opaque_fragment>
+       `);
       };
      }else m.onBeforeCompile=shader=>{
       const planar=import.meta.env.MCP_APP!=='true';
@@ -365,20 +396,21 @@ export function loadCircuit(scene:T.Scene,track:Track,anisotropy:number,surfaceW
         diffuseColor.rgb*=(.86+.20*binder+.08*grit)*(1.-joint*aged*.38);
         roughnessFactor-=joint*aged*.10;
         roughnessFactor=clamp(roughnessFactor+.09*(binder-.5)+.48*(chip-.1),.40,1.);
-        // Water settles unevenly across the existing course and binder texture.
-        float basin=resolvedNoise(metres*vec2(.43,.12))*.72+.28*binder;
-        vec2 raceLine=texture2D(courseLine,vec2(fract(-metres.y/${track.LENGTH.toFixed(3)}),.5)).rg;
-        float dist=abs(metres.x-(raceLine.r*32.-16.));
+        float stationMetres=metres.y,lateralMetres=metres.x;
+        vec4 course=texture2D(courseLine,vec2(fract(${courseStation}),.5));
+        float lineDistance=abs(lateralMetres-(course.r*32.-16.));
         vec2 clagUV=metres*vec2(17.,13.);
         vec2 scatter=fract(clagUV)-.5;
         float grain=pavementHash(floor(clagUV));
         float clag=(1.-smoothstep(.14,.41,length(scatter*vec2(1.,1.7))))*step(.72,grain)
-          *smoothstep(2.6,5.6,dist)*(1.-smoothstep(.22,1.1,max(fwidth(clagUV.x),fwidth(clagUV.y))));
+          *smoothstep(2.6,5.6,lineDistance)*(1.-smoothstep(.22,1.1,max(fwidth(clagUV.x),fwidth(clagUV.y))));
         diffuseColor.rgb*=1.-.64*clag;
-        float rubber=exp(-6.*(dist-.77)*(dist-.77))*(.30+.65*raceLine.g);
+        float rubber=exp(-6.*(lineDistance-.77)*(lineDistance-.77))*(.30+.65*course.g);
         diffuseColor.rgb*=1.-.23*rubber;roughnessFactor-=.085*rubber;
+        ${silverstone?silverstoneFilm:`
+        float basin=resolvedNoise(metres*vec2(.43,.12))*.72+.28*binder;
         float film=(1.-.58*rubber)*surfaceWater*(.46+.54*smoothstep(.60-surfaceWater*.38,.81-surfaceWater*.38,basin));
-        roughnessFactor=mix(roughnessFactor,.12+.15*(1.-basin),film);
+        roughnessFactor=mix(roughnessFactor,.12+.15*(1.-basin),film);`}
        `);
       shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
        float grazing=pow(1.-abs(dot(normal,normalize(vViewPosition))),3.);
@@ -390,7 +422,7 @@ export function loadCircuit(scene:T.Scene,track:Track,anisotropy:number,surfaceW
         vec2 ripple=drop/max(.02,radius)*ring*.002+vec2(binder-.5,grit-.5)*.003;
         vec2 projected=puddleClip.xy/puddleClip.w+ripple;
         vec2 bounds=min(projected,1.-projected);
-        float coverage=smoothstep(0.,.035,min(bounds.x,bounds.y))*smoothstep(.45,.78,basin+.22*surfaceWater);
+        float coverage=smoothstep(0.,.035,min(bounds.x,bounds.y))*smoothstep(.45,.78,${silverstone?'edgeWater':'basin'}+.22*surfaceWater);
         float fresnel=.18+.68*pow(1.-abs(dot(normal,normalize(vViewPosition))),3.);
         outgoingLight=mix(outgoingLight,texture2D(puddleMap,projected).rgb,film*coverage*fresnel);
        }`:''}
@@ -424,11 +456,12 @@ export function loadCircuit(scene:T.Scene,track:Track,anisotropy:number,surfaceW
        totalEmissiveRadiance+=vec3(.044,.036,.030)*streak*glancing*(.38+film);
        totalEmissiveRadiance+=diffuseColor.rgb*vec3(.52,.55,.59)*(.12+.88*axial)*lateral;
       `);
-      shader.fragmentShader=shader.fragmentShader.replace('#include <lights_physical_fragment>',`
+      if(!silverstone)shader.fragmentShader=shader.fragmentShader.replace('#include <lights_physical_fragment>',`
        diffuseColor.rgb*=1.-film*.51;
        #include <lights_physical_fragment>
       `);
      };
+     m.customProgramCacheKey=()=>`pavement-${track.id}-${embedded?'embedded':'planar'}`;
     }
     if(m.name.startsWith('Canopy')){
      const wind=m.onBeforeCompile;
@@ -570,9 +603,20 @@ export function loadCircuit(scene:T.Scene,track:Track,anisotropy:number,surfaceW
        ${m.name==='Grass'?`float pass=dot(ground,vec2(.89,.456))*.56+.29*sin(ground.y*.017);
        float mow=smoothstep(-.28,.28,sin(pass))-.5;
        diffuseColor.rgb*=1.+.095*mow*(1.-smoothstep(.35,2.,fwidth(pass)))+.048*broad;
-       ${track.id==='silverstone'?`float field=sin(.009*ground.x+.004*ground.y+.82*sin(ground.y*.012))*.52
-          +.30*cos(.016*ground.y-.006*ground.x)+.18*sin(.027*ground.y+.013*ground.x);
-        diffuseColor.rgb*=mix(vec3(.84,.95,.86),vec3(1.24,1.07,.87),smoothstep(-.75,.8,field));`:''}`:`float sweep=dot(ground,vec2(.79,-.61))+.016*pow(19.*sin(ground.y*.026),2.);
+       ${track.id==='silverstone'?`vec2 pasture=mat2(.92,-.39,.39,.92)*ground;
+        pasture+=vec2(20.*sin(pasture.y*.005),14.*sin(pasture.x*.007));
+        vec2 parcel=pasture/vec2(190.,136.);
+        vec2 boundaries=abs(fract(parcel+.5)-.5)*vec2(190.,136.);
+        float verge=1.-smoothstep(3.,14.,min(boundaries.x,boundaries.y));
+        float field=sin(.009*ground.x+.004*ground.y)*.53+.31*cos(.015*ground.x-.008*ground.y);
+        diffuseColor.rgb*=mix(vec3(.87,.95,.87),vec3(1.19,1.07,.89),smoothstep(-.75,.8,field));
+        diffuseColor.rgb*=1.-verge*vec3(.078,.039,.065);
+        // Feather the mown field behind the Wing and the open Hangar pasture.
+        vec2 wingField=(mat2(.62,.78,-.78,.62)*(ground-vec2(-623.,960.)))/vec2(158.,48.);
+        vec2 hangarField=(mat2(-.47,-.88,.88,-.47)*(ground-vec2(315.,1175.)))/vec2(130.,40.);
+        float wingMown=1.-smoothstep(.43,1.,dot(wingField,wingField));
+        float hangarPasture=1.-smoothstep(.40,1.,dot(hangarField,hangarField));
+        diffuseColor.rgb*=1.+wingMown*vec3(.18,.12,-.035)+hangarPasture*vec3(.145,.105,-.06);`:''}`:`float sweep=dot(ground,vec2(.79,-.61))+.016*pow(19.*sin(ground.y*.026),2.);
        float tracks=abs(fract(sweep/19.+.05*broad)-.5)*19.;
        float rut=(1.-smoothstep(.11,.42,abs(tracks-.81)))*smoothstep(-.35,.7,broad);
        diffuseColor.rgb*=1.+.095*broad-.13*rut;`}
@@ -580,7 +624,9 @@ export function loadCircuit(scene:T.Scene,track:Track,anisotropy:number,surfaceW
      };
      m.customProgramCacheKey=()=>'landscape-'+m.name;
     }
-    if(track.id==='silverstone'&&m.name==='RoofSheet')m.side=T.DoubleSide;
+    if(silverstone&&m.name==='RoofSheet'){
+     m.side=T.DoubleSide;m.color.multiplyScalar(.82);m.roughness=.64;
+    }
     if(m.name==='Grass')m.color.set(track.id==='silverstone'?'#699252':'#708554');
     // The woodland floor uses the gravel scan for grain. Its neutral source
     // albedo needs the leaf-litter tint when it meets the grass in wide shots.
@@ -654,6 +700,27 @@ export function loadCircuit(scene:T.Scene,track:Track,anisotropy:number,surfaceW
    const nightMatte=track.night&&material.name!=='Armco';
    if(nightMatte&&material.name==='White')material.color.set('#bcbeb9');
    if(nightMatte){material.roughness=Math.max(.91,material.roughness);material.metalness=0;material.envMapIntensity=.52;}
+   const paint=!concrete&&material.name!=='Armco';
+   if(silverstone&&paint){
+    const previous=material.onBeforeCompile,program=material.customProgramCacheKey();
+    const runoff=material.name==='RunoffPaint';
+    material.onBeforeCompile=function(shader,renderer){
+     previous.call(this,shader,renderer);
+     shader.uniforms.surfaceWater=surfaceWater;
+     shader.vertexShader='varying vec2 markingUV;\n'+shader.vertexShader.replace('#include <begin_vertex>',
+      '#include <begin_vertex>\nmarkingUV=uv;');
+     shader.fragmentShader='uniform float surfaceWater;varying vec2 markingUV;\n'+shader.fragmentShader
+      .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
+       // Painted road strips carry survey UVs. The white building trim uses a unit tile.
+       float marking=${material.name==='White'?'step(1.01,max(abs(markingUV.x),abs(markingUV.y)))':'1.'};
+       float markingWater=marking*surfaceWater;
+       diffuseColor.rgb*=1.-${runoff?'.27':'.12'}*markingWater;
+       roughnessFactor=mix(roughnessFactor,${runoff?'.32':'.43'},markingWater);
+      `);
+    };
+    material.customProgramCacheKey=()=>program+'-silverstone-marking-'+material.name;
+    continue;
+   }
    if(embedded){wetMaterials.push({material,dry:material.roughness});continue;}
    const previous=material.onBeforeCompile;
    material.onBeforeCompile=function(shader,renderer){
@@ -680,10 +747,11 @@ export function loadCircuit(scene:T.Scene,track:Track,anisotropy:number,surfaceW
      #include <opaque_fragment>
     `);
    };
-   const paint=['Red','White','Green'].includes(material.name);
-   material.customProgramCacheKey=()=>`wet-${paint?'kerb':material.name}`;
+   const kerb=['Red','White','Green'].includes(material.name);
+   material.customProgramCacheKey=()=>`wet-${kerb?'kerb':material.name}`;
   }
-  if(import.meta.env.MCP_APP==='true'){
+  if(import.meta.env.MCP_APP==='true'||silverstone){
+   if(!embedded&&multiDraw)gltf.scene.userData.extraShadowCasters=true;
    if(multiDraw)batches=batchCircuit(gltf.scene);
    distantInstances=batchDistantInstances(gltf.scene);
   }

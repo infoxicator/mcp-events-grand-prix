@@ -63,10 +63,10 @@
     -1.533951614452178
   ],
   "source": "OpenTopoData Mapzen; median + Gaussian terrain smoothing; not survey grade",
-  "triangles": 3381954,
-  "chunks": 597,
-  "sharedPrototypes": 62,
-  "solidInstances": 17163,
+  "triangles": 3363752,
+  "chunks": 570,
+  "sharedPrototypes": 66,
+  "solidInstances": 17189,
   "round": 11,
   "blender": "5.2.2 LTS",
   "canopyBounds": [

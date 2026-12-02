@@ -124,14 +124,18 @@ describe('Jev drivability physics, perception, and cockpit feedback',()=>{
   // Verify lockup triggers under heavy late braking on worn tyres
   const lockRace=createRace(20,'monza');
   lockRace.phase='racing';lockRace.field=[];
-  Object.assign(lockRace.cars.a,{distance:820,speed:88,wear:.72});
+  Object.assign(lockRace.cars.a,{distance:820,speed:88,wear:.72,brake:.78});
   lockRace.cars.a.intent={...lockRace.cars.a.intent,brakeAggression:.9,speedBias:2};
-  let sawLockup=false;
+  stepRace(lockRace);
+  expect(lockRace.cars.a.brake).toBeGreaterThan(.68);
+  expect(lockRace.cars.a.lockup).toBe(0);
+  let peakLockup=0;
   for(let i=0;i<240;i++){
    stepRace(lockRace);
-   if(lockRace.cars.a.lockup){sawLockup=true;break;}
+   peakLockup=Math.max(peakLockup,lockRace.cars.a.lockup??0);
   }
-  expect(sawLockup).toBe(true);
+  expect(peakLockup).toBeGreaterThan(.12);
+  expect(peakLockup).toBeLessThan(1);
  });
 
  it('sends enriched perception to Jev and accepts expanded cockpit feedback replies',async()=>{

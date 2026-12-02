@@ -1,9 +1,10 @@
 """Weld the tailored service kit in an A-pose, transfer its skin, and sculpt flex correctives."""
-import bpy, math, gzip,tempfile
+import bpy, math, gzip, sys, tempfile
 from pathlib import Path
 from mathutils import Vector
 from mathutils.kdtree import KDTree
 root=Path(__file__).resolve().parents[2]
+far='--' in sys.argv and 'far' in sys.argv[sys.argv.index('--')+1:]
 bpy.ops.wm.open_mainfile(filepath=str(root/'scripts/blender/pit-equipment.blend'))
 bpy.context.preferences.filepaths.save_version=0
 verts=[];faces=[];samples=[];bones={'Core':(Vector((0,0,0)),Vector((0,.22,0)))}
@@ -36,15 +37,26 @@ for side,tag in [(-1,'L'),(1,'R')]:
         limbs[names[0]]=(anchor,direction,a)
         append(bpy.data.objects[role],anchor,direction,names,a,b)
 material=bpy.data.objects['Torso'].data.materials[0].copy()
-for obj in list(bpy.context.scene.objects):bpy.data.objects.remove(obj,do_unlink=True)
+gear={bpy.data.objects[name]:ratio for name,ratio in {
+    'SpareWheel':.13,'Boot':.28,'Glove':.32,'GloveLeft':.32,'Helmet':.40,
+}.items()} if far else {}
+for obj in list(bpy.context.scene.objects):
+    if obj not in gear:bpy.data.objects.remove(obj,do_unlink=True)
+for obj,ratio in gear.items():
+    obj.name+='Far'
+    bpy.context.view_layer.objects.active=obj
+    simplify=obj.modifiers.new('Distant pit equipment','DECIMATE');simplify.ratio=ratio
+    bpy.ops.object.modifier_apply(modifier=simplify.name)
+    obj.data.validate(clean_customdata=False)
 mesh=bpy.data.meshes.new('Continuous woven shell');mesh.from_pydata(verts,[],faces);mesh.update()
 suit=bpy.data.objects.new('ServiceSuit',mesh);bpy.context.collection.objects.link(suit)
 bpy.context.view_layer.objects.active=suit;suit.select_set(True)
 # Keep pockets, belts and cuffs as the tailored source surfaces. Collapse the
 # curved panels directly so thin seams survive the lower-detail skin.
-simplify=suit.modifiers.new('Tailored race-distance panels','DECIMATE');simplify.ratio=.42
+simplify=suit.modifiers.new('Tailored race-distance panels','DECIMATE');simplify.ratio=.085 if far else .42
 bpy.ops.object.modifier_apply(modifier=simplify.name)
 mesh=suit.data;mesh.materials.clear();mesh.materials.append(material)
+if far:mesh.validate(clean_customdata=False)
 tree=KDTree(len(verts))
 for i,v in enumerate(verts):tree.insert(v,i)
 tree.balance()
@@ -86,8 +98,10 @@ for name,(anchor,direction,a) in limbs.items():
         fold=.0065*math.sin(d*95+normal.z*2.4)*math.exp(-(d/.11)**2)
         key.data[i].co+=normal*(bulge+fold)
 bpy.context.view_layer.objects.active=suit
-bpy.ops.wm.save_as_mainfile(filepath=str(root/'scripts/blender/service-suit.blend'))
+if not far:
+    bpy.ops.wm.save_as_mainfile(filepath=str(root/'scripts/blender/service-suit.blend'))
 with tempfile.TemporaryDirectory() as tmp:
-    path=Path(tmp)/'suit.glb';bpy.ops.export_scene.gltf(filepath=str(path),export_yup=False,export_animations=False,export_vertex_color='ACTIVE',export_all_vertex_colors=True)
-    (root/'src/race/assets/service-suit.glb.gz').write_bytes(gzip.compress(path.read_bytes(),mtime=0))
+    path=Path(tmp)/'suit.glb';bpy.ops.export_scene.gltf(filepath=str(path),export_yup=False,export_animations=False,export_vertex_color='ACTIVE',export_all_vertex_colors=True,export_materials='NONE' if far else 'EXPORT')
+    name='service-suit-far.glb.gz' if far else 'service-suit.glb.gz'
+    (root/'src/race/assets'/name).write_bytes(gzip.compress(path.read_bytes(),mtime=0))
 print('WELDED SUIT',len(mesh.vertices),'vertices',len(mesh.polygons),'polygons',len(bones),'bones')

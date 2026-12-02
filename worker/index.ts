@@ -285,6 +285,7 @@ export function createWorker(fetchKeys:typeof fetch=fetch): ExportedHandler<Env>
 export default createWorker();
 
 interface SavedStrategySeat {key:string;subscriptionKey?:string;webhook?:StrategyWebhook;sep?:true;sepWebhook?:SepStrategyWebhook;claimed?:true}
+type PeerAttachment=Pick<Peer,'team'|'role'|'owner'|'joined'|'eventLog'>;
 interface StrategySeat extends SavedStrategySeat {
  webhookVerification?:{url:string};
  webhookAbort?:AbortController;
@@ -390,7 +391,7 @@ export class GameRoom extends DurableObject<Env> {
     }
    }
    for(const ws of ctx.getWebSockets()){
-    const meta=ws.deserializeAttachment() as Pick<Peer,'team'|'role'|'owner'|'joined'>;
+    const meta=ws.deserializeAttachment() as PeerAttachment|null;
     this.attach(ws,meta);
    }
    if(room.live)room.broadcast();
@@ -408,12 +409,17 @@ export class GameRoom extends DurableObject<Env> {
 
  private readonly outboundSep=sepCallbackTransport(this.outbound.bind(this),this.resolveCallback.bind(this));
 
- private attach(ws:WebSocket,meta?:Pick<Peer,'team'|'role'|'owner'|'joined'>){
+ private attach(ws:WebSocket,meta?:PeerAttachment|null){
   const peer=this.room!.add((message,raw)=>{try{ws.send(raw??JSON.stringify(message));}catch{/* closed */}});
   if(meta)Object.assign(peer,meta);
   this.peers.set(ws,peer);
   this.emptyViewersSince=null;
   return peer;
+ }
+
+ private savePeer(ws:WebSocket,{team,role,owner,joined,eventLog}:Peer){
+  const attachment:PeerAttachment={team,role,owner,joined,eventLog};
+  ws.serializeAttachment(attachment);
  }
 
  private save(){
@@ -1037,8 +1043,7 @@ export class GameRoom extends DurableObject<Env> {
    if(!room.live&&req.headers.get('Origin')!==url.origin&&url.searchParams.get('mcp_token')!==room.mcpToken)return json({error:'Invalid origin capability'},403);
    const pair=new WebSocketPair();
    this.ctx.acceptWebSocket(pair[1]);
-   this.attach(pair[1]);
-   pair[1].serializeAttachment({team:null,owner:false,joined:false});
+   this.savePeer(pair[1],this.attach(pair[1]));
    return new Response(null,{status:101,webSocket:pair[0]});
   }
   if(url.pathname.endsWith('/driver-key')&&req.method==='POST'){
@@ -1106,7 +1111,7 @@ export class GameRoom extends DurableObject<Env> {
     return;
    }
    await room.message(peer,message);
-   if(message.type==='join')ws.serializeAttachment({team:peer.team,role:peer.role,owner:peer.owner,joined:peer.joined});
+   if(message.type==='join'||message.type==='event-log')this.savePeer(ws,peer);
    if((!room.live&&(message.type==='circuit'||message.type==='matchup'||message.type==='reset'||message.type==='start'||message.type==='driver-mode'||message.type==='engineer-mode'))||(room.strategyPractice&&message.type==='driver-mode'))await this.save();
    this.activate();
   }catch{ws.send(JSON.stringify({type:'error',message:'Invalid request'}));}

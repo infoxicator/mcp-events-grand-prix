@@ -41,9 +41,9 @@ export function blendRace(a:Race,b:Race,t:number,field?:Race['field']):Race{
  return {...a,time:lerp(a.time,b.time,t),control,cars,field:field??blendField(a,b,t)};
 }
 
-/** Buffer roughly three to four 30 Hz packets. The lens follows simulation time,
- * even when several packets are dispatched together between display frames. */
-export function createInterpolator(delay=.12){
+/** Allow for 300 ms delivery gaps plus one field update in the broadcast feed.
+ * Driving supplies its own shorter delay for responsive steering. */
+export function createInterpolator(delay=.35){
  const frames:Race[]=[];
  let latest:Race|undefined,rate=1,anchorTime=0,anchorWall=0,lastAdvance=0,clockScale=1;
  // Reusable output buffers for the 60 Hz presentation loop (zero per-frame GC churn).

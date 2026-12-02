@@ -11,7 +11,9 @@ const racingLines=Object.fromEntries((Object.keys(CIRCUITS) as CircuitId[]).map(
 
 export default defineConfig({
  base:'./',
- publicDir:false,plugins:[circuitClusters()],
+ // A host can cache the widget and its JavaScript beyond a Worker deployment.
+ // Keep the original fingerprinted files referenced by those cached builds.
+ publicDir:'compat/mcp',plugins:[circuitClusters()],
  define:{'import.meta.env.MCP_APP':JSON.stringify('true'),__MCP_RACING_LINES__:JSON.stringify(racingLines)},
  build:{outDir:'dist/mcp',emptyOutDir:true,rollupOptions:{input:'mcp-app.html'}},
 });

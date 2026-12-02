@@ -14,6 +14,25 @@ function snapshot(time:number,speed=1){
 }
 
 describe('race presentation clock',()=>{
+ it.each([1,4])('keeps the broadcast moving through a 300 ms break in updates at %s×',speed=>{
+  const sample=createInterpolator();
+  let state=snapshot(0,speed),received=0,previous:number[]=[];
+  for(let frame=0;frame<=120;frame++){
+   const now=frame*1000/60;
+   // The MCP trace stopped receiving advancing packets while the GPU kept
+   // presenting at 60 Hz. On recovery the server supplied its current pose.
+   if(frame%2===0&&(frame<=60||frame>=78)){
+    state=snapshot(frame*speed/60,speed);
+    state.race.circuit='silverstone';
+    received=now;
+    sample.push(state,received);
+   }
+   const race=sample(state,received,now);
+   const positions=[race.cars.a.distance,race.cars.b.distance,...race.field.map(c=>c.distance)];
+   if(frame>=60)positions.forEach((position,i)=>expect(position-previous[i]).toBeCloseTo(speed,5));
+   previous=positions;
+  }
+ });
  for(const speed of [1,4])it('preserves constant velocity with batched 30 Hz packets at '+speed+'×',()=>{
   const sample=createInterpolator();
   let s=snapshot(0,speed),received=0,next=0,previous:number[]=[];

@@ -8,8 +8,10 @@ export function impactEffects(scene:T.Scene,track:Track,heightAt:(distance:numbe
  const hotMaterial=new T.MeshBasicMaterial({color:new T.Color(4,1.42,.28),toneMapped:false});
  const chip=new T.InstancedMesh(new T.TetrahedronGeometry(.055),chipMaterial,22*22);
  const hot=new T.InstancedMesh(new T.PlaneGeometry(.021,.26),hotMaterial,132);
- for(const pool of [chip,hot]){pool.frustumCulled=false;pool.count=0;scene.add(pool);}
  const pose=new T.Object3D(),tint=new T.Color();
+ // The first impact must use the same colour variant as shader warmup.
+ chip.setColorAt(0,tint);
+ for(const pool of [chip,hot]){pool.frustumCulled=false;pool.count=0;scene.add(pool);}
  const contacts=new Map<number,{time:number;station:number;offset:number;speed:number}>();
  return {update(race:RenderRace,camera:T.Camera){
   chip.count=hot.count=0;

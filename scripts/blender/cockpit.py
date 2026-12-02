@@ -2,6 +2,7 @@
 import math
 import bpy
 from mathutils import Matrix, Vector
+from mathutils.bvhtree import BVHTree
 
 
 def closed_rings(rings):
@@ -20,11 +21,9 @@ def rounded(value, power):
     return math.copysign(abs(value) ** power, value)
 
 
-def build_halo(mesh, interp, carbon, titanium, cavity, rod):
+def build_halo(mesh, interp, shroud, carbon, titanium, cavity, rod):
     # An oval aerodynamic shroud follows the wishbone in plan. Its long axis
     # turns into the surface normal of the side rail as it dives into the mount.
-    shroud = carbon.copy()
-    shroud.name = 'HaloComposite'
     rails = [[-.302,.634,-.536,.031,.041],[-.302,.692,-.495,.023,.040],
              [-.300,.768,-.405,.016,.040],[-.298,.848,-.260,.015,.042],
              [-.296,.908,-.065,.015,.046],[-.292,.938,.125,.016,.050],
@@ -83,7 +82,7 @@ def build_halo(mesh, interp, carbon, titanium, cavity, rod):
             rod('Socket recess',(x,.651,z),(x,.652,z),.003,cavity,vertices=6)
 
 
-def fit_glove_skin(hand, suffix, shells, paths, fabric, leather, mesh):
+def fit_glove_skin(hand, suffix, shells, paths, grip, fabric, leather, mesh):
     # Fuse the thumb web and all four knuckle roots into the same textile
     # volume. The individual fingers still have their own weighted joints.
     bpy.context.view_layer.update()
@@ -124,9 +123,13 @@ def fit_glove_skin(hand, suffix, shells, paths, fabric, leather, mesh):
         palm=smooth(-.004,.020,z)*.88
         edge=(1-smooth(.05,.17,abs(angle+1.29)-.56))*smooth(-.102,-.089,z)
         cuff=1-smooth(-.094,-.085,z+.006*math.sin(angle))
-        base=mix((.69,.145,.18),(.115,.105,.12),max(palm,edge,cuff*.89))
+        base=mix((.69,.145,.18),(.19,.165,.175),max(palm,edge,cuff*.72))
+        # The glove and the rim share the steering transform. Bake their
+        # small contact shadow into the fabric pigment in the rest pose.
+        _,_,_,distance=grip.find_nearest(hand.matrix_world@vertex.co,.013)
+        attenuation=1-.30*(1-smooth(.002,.013,distance)) if distance is not None else 1
         # The narrow cream binding is printed per fragment in garment space.
-        colors.data[vertex.index].color_srgb=(*base,1)
+        colors.data[vertex.index].color_srgb=(*(channel*attenuation for channel in base),1)
     skin.data.materials.append(leather)
     for face in skin.data.polygons:
         face.use_smooth=True
@@ -200,8 +203,15 @@ def fit_glove_skin(hand, suffix, shells, paths, fabric, leather, mesh):
     modifier=skin.modifiers.new('Finger articulation','ARMATURE');modifier.object=rig
     return rig
 
-def build_driver(group, mesh, curve, interp, steer, body, materials):
+def build_driver(group, mesh, curve, interp, steer, body, grip_parts, materials):
     fabric, insert, leather, thread, suit = materials
+    bpy.context.view_layer.update()
+    grip_vertices, grip_faces = [], []
+    for part in grip_parts:
+        offset = len(grip_vertices)
+        grip_vertices.extend(part.matrix_world @ vertex.co for vertex in part.data.vertices)
+        grip_faces.extend(tuple(offset + i for i in face.vertices) for face in part.data.polygons)
+    grip = BVHTree.FromPolygons(grip_vertices, grip_faces)
     hands = group('Hands')
     hands.parent = steer
     for side, suffix in [(-1,'L'),(1,'R')]:
@@ -225,7 +235,9 @@ def build_driver(group, mesh, curve, interp, steer, body, materials):
             # Four dorsal ridges follow the flexed metacarpals beneath the fabric.
             width=ry*rounded(s,.84)
             tendon=math.exp(-((z+.044)/.028)**2)*max(0,c)*.0027*math.cos((width+.008)*math.tau/.020)
-            return (side*(x+rounded(c,.84)*(rx+ease)+.006*s+tendon),
+            # Broad folds sit on the backhand, clear of the grip contact surface.
+            cuff_fold = .0024 * math.exp(-((z+.084+.009*s)/.009)**2)
+            return (side*(x+rounded(c,.84)*(rx+ease)+.006*s+tendon+cuff_fold*max(0,c)),
                     y+rounded(s,.84)*(ry+ease), z-.012*s)
         rings = [[backhand_point(row, k*math.tau/32) for k in range(32)] for row in stations]
         glove = mesh('Precurved gauntlet', *closed_rings(rings), fabric, hand)
@@ -317,7 +329,7 @@ def build_driver(group, mesh, curve, interp, steer, body, materials):
             edge=3 if side>0 else 11
             seam('External finger seam',[ring[edge] for ring in rings[1:-1:2]],.0006,thread,finger)
 
-        rig=fit_glove_skin(hand,suffix,shells,paths,fabric,leather,mesh)
+        rig=fit_glove_skin(hand,suffix,shells,paths,grip,fabric,leather,mesh)
         cuff=group('Cuff'+suffix);cuff.parent=rig
         cuff.parent_type='BONE';cuff.parent_bone='Wrist'+suffix
         bpy.context.view_layer.update()

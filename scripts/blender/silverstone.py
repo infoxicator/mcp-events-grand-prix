@@ -2,6 +2,74 @@
 import math
 import random
 
+import bpy
+
+
+ROOF, SOFFIT, GLAZING, GARAGE_WALL, THRESHOLD, PATH = range(6)
+ATLAS_SIZE = 256
+CELL_WIDTH, CELL_HEIGHT = 64, 32
+
+
+def finish_uv(row, variant, corners):
+    # Leave a gutter around each panel for mipmapped views of the Wing.
+    return [((variant*CELL_WIDTH+3+u*(CELL_WIDTH-6))/ATLAS_SIZE,
+             (row*CELL_HEIGHT+3+v*(CELL_HEIGHT-6))/ATLAS_SIZE) for u,v in corners]
+
+
+def bake_finishes(mat):
+    """Share a small venue atlas between the roof, glazing, garage and paths."""
+    atlas = bpy.data.images.new('Silverstone venue finishes', ATLAS_SIZE, ATLAS_SIZE, alpha=True)
+    pixels = []
+    palettes = [(.59,.64,.67),(.35,.39,.43),(.33,.41,.46),(.45,.46,.48),(.41,.40,.37),(.46,.43,.36)]
+    for y in range(ATLAS_SIZE):
+        row = y//CELL_HEIGHT
+        v = max(0,min(1,(y%CELL_HEIGHT-2.5)/(CELL_HEIGHT-6)))
+        for x in range(ATLAS_SIZE):
+            if row >= len(palettes):
+                pixels.extend((0,0,0,0))
+                continue
+            variant = x//CELL_WIDTH
+            u = max(0,min(1,(x%CELL_WIDTH-2.5)/(CELL_WIDTH-6)))
+            grain = math.sin(u*math.tau*13)*math.cos(v*math.tau*7)
+            tone = (1,.91,1.06,.96)[variant]
+            alpha = 1
+            if row == ROOF:
+                joint = abs((u*3+.5)%1-.5)
+                tone *= (1-.27*max(0,1-joint/.15))*(.96+.06*v+.025*grain)
+            elif row == SOFFIT:
+                joint = abs((u*4+.5)%1-.5)
+                tone *= (.45+.55*v**.8)*(1-.23*max(0,1-joint/.16))
+            elif row == GLAZING:
+                pane = int(min(.999,u)*5)
+                reflection = (1,.86,1.13,.93,1.04)[(pane+variant)%5]
+                tone *= reflection*(.64+.43*v+.16*max(0,1-abs(v-.78)*15))
+            elif row == GARAGE_WALL:
+                joint = abs((u*3+.5)%1-.5)
+                tone *= (.51+.45*u)*(.78+.22*v)*(1-.22*max(0,1-joint/.16))
+                tone *= 1-.14*max(0,1-abs(v-.21)*26)+.032*grain
+            elif row == THRESHOLD:
+                tone *= (.68+.30*v)*(1-.16*max(0,1-abs(v-.84)*24))+.035*grain
+            else:
+                edge = min(v,1-v)
+                alpha = min(1,edge*(5.7+.85*math.sin(u*math.tau*2)))
+                alpha *= alpha*(3-2*alpha)
+                tone *= .93+.045*grain+.10*min(1,edge*6)
+            pixels.extend((*[channel*tone for channel in palettes[row]],alpha))
+    atlas.pixels.foreach_set(pixels)
+    atlas.pack()
+    for name,roughness,metalness in [('WingFinish',.61,.17),('WingGlazing',.29,.29),
+                                      ('GarageFinish',.86,.04),('AccessPath',.96,0)]:
+        mat(name,(1,1,1),roughness,metalness)
+        material = bpy.data.materials[name]
+        nodes = material.node_tree.nodes
+        shader = nodes.get('Principled BSDF')
+        texture = nodes.new('ShaderNodeTexImage')
+        texture.image = atlas
+        material.node_tree.links.new(texture.outputs['Color'],shader.inputs['Base Color'])
+        if name == 'AccessPath':
+            material.node_tree.links.new(texture.outputs['Alpha'],shader.inputs['Alpha'])
+            material.surface_render_method = 'BLENDED'
+
 
 def landmarks(pt, sample, mat, face, box, rod, blob, spectator, ground, instance_box):
     for name, colour in [('RoyalBlue',(.025,.09,.34)), ('Crimson',(.65,.018,.04)),
@@ -19,7 +87,7 @@ def landmarks(pt, sample, mat, face, box, rod, blob, spectator, ground, instance
     mat('Windsock',(.95,.22,.025))
     mat('WindsockIvory',(.92,.89,.80))
     mat('BritanniaScreen',(.10,.15,.27),emission=1)
-    mat('RollerRim',(.94,.83,.64),.35,.22,emission=.35)
+    mat('RollerRim',(.79,.73,.61),.40,.22,emission=.17)
     mat('RollerSpoke',(.11,.22,.41),.47,.45)
     mat('RollerCabin',(.71,.025,.04),.27,.33)
 
@@ -44,9 +112,13 @@ def landmarks(pt, sample, mat, face, box, rod, blob, spectator, ground, instance
             face([tip(k,1),tip(k+1,1),tip(k+1,0),tip(k,0)],'UnionJack',[(k/12,0),((k+1)/12,0),((k+1)/12,1),(k/12,1)])
 
     rng=random.Random(1948)
+    bake_finishes(mat)
+    workshop = bpy.data.materials['WorkshopBack'].node_tree.nodes.get('Principled BSDF')
+    workshop.inputs['Emission Strength'].default_value = .035
+    mat('StandGalvanised',(.29,.33,.36),.64,.24)
+    mat('StandZinc',(.36,.38,.39),.69,.21)
     mat('WingAluminium',(.77,.82,.85),.46,.17)
     mat('CrownZinc',(.26,.34,.41),.44,.31)
-    mat('WingClerestory',(.12,.22,.28),.27,.31)
     mat('CourtyardPavers',(.25,.22,.17),.88)
     mat('SpinnerYellow',(.98,.69,.015),.32)
     mat('HaloCrimson',(.74,.018,.044),.32,emission=.8)
@@ -59,35 +131,91 @@ def landmarks(pt, sample, mat, face, box, rod, blob, spectator, ground, instance
             a=k*math.tau/3+s
             blob(P(s+math.cos(a)*h*.11,o+math.sin(a)*h*.11,foot+h*(.70+.035*k)),
                  (h*.24,h*.27,h*.26),'Canopy'+str(int(abs(s))%4),seed=k)
+    def access_path(points,width,landing=None):
+        """Follow the field triangles and feather the gravel into the lawn."""
+        spans=[math.dist(a,b) for a,b in zip(points,points[1:])]
+        directions=[((b[0]-a[0])/span,(b[1]-a[1])/span) for a,b,span in zip(points,points[1:],spans)]
+        sections=[]
+        total=sum(spans)
+        distance=0
+        for i,((x,z),span) in enumerate(zip(points,spans)):
+            count=math.ceil(span/2.5)
+            tx,tz=directions[i]
+            for j in range(count+(i==len(spans)-1)):
+                along=j*span/count
+                nx,nz=tx,tz
+                if j==0 and i>0:
+                    px,pz=directions[i-1]
+                    length=math.hypot(tx+px,tz+pz)
+                    nx,nz=(tx+px)/length,(tz+pz)/length
+                adj=width*(.5+.037*math.sin((distance+along)*.23))
+                edge=[]
+                for side in (-1,1):
+                    u=x+along*tx-side*nz*adj
+                    v=z+along*tz+side*nx*adj
+                    h=ground(u,v)-1.91
+                    if landing is not None:
+                        ramp=max(0,1-(total-distance-along)/8)
+                        h+=(landing-h)*ramp
+                    edge.append((u,h,v))
+                sections.append(edge)
+            distance+=span
+        for i,((a,b),(c,d)) in enumerate(zip(sections,sections[1:])):
+            face([a,c,d,b],'AccessPath',finish_uv(PATH,(i//7)%4,panel_uv),top=True)
+
+    def xz(point):
+        return point[0],point[2]
+
     # Rolled aluminium roof ribbons run continuously over all fourteen bays.
     # The leading edge flares towards the track as each long wing rises.
     def roof(d,t):
         wave=.52+.48*math.cos((d+60)*math.tau/176)
         return pt(d,-46+(29+3.3*wave)*t,15.6+.7*math.sin(d/70)+1.4*t+(2.0+4.8*wave)*t*t)
+    def underside(d,t):
+        x,y,z=roof(d,t)
+        return x,y-.48,z
+    panel_uv=[(0,0),(1,0),(1,1),(0,1)]
     for d in range(-394,-2+1,4):
+        variant=((d+394)//28)%4
         for lo,hi in [(0,.48),(.48,.78),(.78,1)]:
-            face([roof(d,lo),roof(d+4,lo),roof(d+4,hi),roof(d,hi)],'WingAluminium',top=True)
-        a,b=roof(d,1),roof(d+4,1)
-        face([a,b,(b[0],b[1]-.48,b[2]),(a[0],a[1]-.48,a[2])],'WingAluminium')
+            face([roof(d,lo),roof(d+4,lo),roof(d+4,hi),roof(d,hi)],'WingFinish',
+                 finish_uv(ROOF,variant,[(0,lo),(1,lo),(1,hi),(0,hi)]),top=True)
+        face([underside(d,.55),underside(d+4,.55),underside(d+4,1),underside(d,1)],
+             'WingFinish',finish_uv(SOFFIT,variant,panel_uv))
+        face([underside(d,1),underside(d+4,1),roof(d+4,1),roof(d,1)],'WingFinish',
+             finish_uv(SOFFIT,variant,[(0,.62),(1,.62),(1,1),(0,1)]))
         def clerestory(st):
             p=roof(st,.74);return pt(st,-23.25,p[1]-pt(st)[1]-.10)
         ca,cb=clerestory(d),clerestory(d+4)
-        face([pt(d,-23.25,16.16),pt(d+4,-23.25,16.16),cb,ca],'WingClerestory')
+        face([pt(d,-23.25,16.16),pt(d+4,-23.25,16.16),cb,ca],'WingGlazing',finish_uv(GLAZING,variant,panel_uv))
         rod(ca,cb,.115,'WingAluminium')
         rod(pt(d,-23.20,16.10),ca,.085,'Steel')
-        if (d+394)%12==0:
-            rod(roof(d,.42),roof(d,.78),.11,'Steel')
-            rod(roof(d,.78),roof(d,1),.11,'Steel')
     for i in range(14):
         d=-380+28*i;P,B,F,R,_=frame(d,0)
         B(0,-36,11.2,27.98,14,6.8,'Glass')
         B(0,-27,15.15,28,5.6,2.1,'Glass')
+        variant=(i*3+i//4)%4
+        F([(-13.96,-24.19,14.11),(13.96,-24.19,14.11),(13.96,-24.19,16.19),(-13.96,-24.19,16.19)],
+          'WingGlazing',finish_uv(GLAZING,variant,panel_uv))
         for h in [14.25,15.0,16.23]:B(0,-24.15,h,28,.16,.12,'WingAluminium')
         for col in [-12,-6,0,6,12]:B(col,-24.1,15.25,.12,.12,2.1,'Steel')
         for end in [-12,12]:R((0,-25,8.2),(end,-22.3,14.0),.23,'Crimson')
         B(0,-20.6,15.44,28.0,1.35,2.66,'OxfordSlate')
         B(0,-19.88,16.82,28,.18,.16,'WingAluminium')
         if i in (3,7,10,12):banner(F,0,-19.88,14.20,27.3,2.48,'WingFascia')
+        for j in (-9,0,9):
+            variant=(i+j//9)%4
+            # Face the existing partitions with panels that darken toward the garage backplate.
+            for side in (-1,1):
+                st=d+j+4.34+side*.146
+                face([pt(st,o,h) for o,h in [(-33.78,.17),(-25.04,.17),(-25.04,4.18),(-33.78,4.18)]],
+                     'GarageFinish',finish_uv(GARAGE_WALL,variant,panel_uv))
+            face([pt(st,o,.112) for st,o in [(d+j-3.55,-27.8),(d+j+3.55,-27.8),
+                                             (d+j+3.55,-24.87),(d+j-3.55,-24.87)]],
+                 'GarageFinish',finish_uv(THRESHOLD,variant,panel_uv),top=True)
+            face([pt(st,o,.205) for st,o in [(d+j-3.59,-24.90),(d+j+3.59,-24.90),
+                                             (d+j+3.59,-24.40),(d+j-3.59,-24.40)]],
+                 'GarageFinish',finish_uv(THRESHOLD,variant,[(0,.68),(1,.68),(1,1),(0,1)]),top=True)
     # The hospitality street behind the garages turns into the open infield.
     # Painted modules, glazing, overhanging decks and mullions share unit meshes.
     units=[(d,-72+(i%2)*7) for i,d in enumerate(range(-355,-89,33))]
@@ -117,6 +245,11 @@ def landmarks(pt, sample, mat, face, box, rod, blob, spectator, ground, instance
         for st,off,h in [(-8,-2,12),(1,-5,14),(7,3,11),(-2,5,13)]:
             x,y,z=P(st,off,0)
             tree(P,st,off,ground(x,z)-2-y,h)
+    # The venue plan shows pedestrian access between the hospitality areas.
+    # Use the existing gravel atlas to connect the built terraces in the infield.
+    access_path([xz(pt(d,o)) for d,o in [(-348,-83),(-286,-82),(-228,-80),(-164,-82),(-105,-79),(-72,-90)]],3.7)
+    access_path([xz(pt(d,o)) for d,o in [(-69,-205),(-36,-206),(-19,-211),(13,-217),(43,-219),(60,-225)]],4.1)
+    access_path([xz(pt(d,o)) for d,o in [(-19,-211),(-22,-216),(-24,-225)]],3.2)
     P,B,F,R,_=frame(-40,-15)
     for st in [-8,-3,2,7]:flag(P,R,st,6,12)
     P,B,F,R,_=frame(-40,18)
@@ -227,6 +360,8 @@ def landmarks(pt, sample, mat, face, box, rod, blob, spectator, ground, instance
                 return (44*((1-t)*math.cos(a)+t*math.cos(b)),31*((1-t)*math.sin(a)+t*math.sin(b)),5.65-1.2*math.sin(math.pi*t))
             R(festoon(j),festoon(j+1),.033,'OxfordSlate')
             blob(P(*festoon(j)),(.14,.18,.14),'LoungeLight')
+    landing=terrace(-math.pi/2,.93,-.50)
+    access_path([(515,725),(507,729),xz(landing)],4.1,landing[1])
     P,B,F,R,angle=frame(3470,-155)
     for i in range(24):
         a=i*math.tau/24;b=(i+1)*math.tau/24
@@ -236,6 +371,23 @@ def landmarks(pt, sample, mat, face, box, rod, blob, spectator, ground, instance
     # Heritage apron. Riveted barrel vault and glazed double-height watch room.
     P,B,F,R,angle=frame(4060,-64)
     B(0,0,-.75,72,64,1.6,'Concrete')
+    landing=P(25,-31,.065)
+    access_path([xz(pt(4205,-132)),xz(pt(4150,-126)),xz(pt(4109,-117)),
+                 xz(pt(4088,-106)),xz(landing)],4.8,landing[1])
+    # A low, broken field edge outside the fence adds depth to the Hangar
+    # chase without masking the Heritage apron or filling the open airfield.
+    for i,(d,o) in enumerate([(3930,-43),(3937,-43),(3943,-44),(3951,-47),(3959,-48),
+                              (3976,-50),(3983,-51),(3993,-53),(4002,-55),(4011,-57)]):
+        x,_,z=pt(d,o)
+        h=.92+.22*math.sin(i*2.4)
+        blob((x,ground(x,z)-1.76,z),(3.5+.8*math.sin(i*1.7),h,1.5+.4*math.cos(i*1.6)),
+             'Canopy'+str(1+i//4%2),seed=i)
+    for i in range(11):
+        d=4120+i*7.9
+        o=-132-4.8*math.sin(i*.28)
+        x,_,z=pt(d,o)
+        blob((x,ground(x,z)-1.48,z),(3.3+.35*(i%3),.78+.22*(i%3),2.35),
+             'Canopy'+str(i//4%4),seed=i)
     for i in range(42):
         a=i*math.pi/42;b=(i+1)*math.pi/42
         def shell(s,t,r):return (s,r*math.cos(t),3+r*.64*math.sin(t))
@@ -333,7 +485,17 @@ def landmarks(pt, sample, mat, face, box, rod, blob, spectator, ground, instance
     bottom=lawn-.45
     for j in range(9):
         top=.04+(lawn-.04)*j/9
-        B(0,14.5+(j+.5)*4.35/9,(bottom+top)/2,2*stair_half,4.35/9,top-bottom,'PlazaStone')
+        o=14.5+j*4.35/9
+        B(0,o+4.35/18,(bottom+top)/2,2*stair_half,4.35/9,top-bottom,'PlazaStone')
+        face([P(s,v,top+.005) for s,v in [(-stair_half,o),(stair_half,o),
+                                        (stair_half,o+4.35/9),(-stair_half,o+4.35/9)]],
+             'GarageFinish',finish_uv(THRESHOLD,1,panel_uv),top=True)
+    # The landing leaves the stairs square before the path turns toward the pavilion.
+    access_path([xz(P(0,18.57,0)),xz(P(0,21.65,0)),xz(P(-4.8,22.3,0)),
+                 (-250,776),(-271,775),(-292,771),(-316,779),(-337,787)],5.4)
+    for st,o in [(-24,17),(-17,18.5),(13,18),(21,17.5),(25,17)]:
+        x,_,z=P(st,o,0)
+        blob((x,ground(x,z)-1.45,z),(2.3,.89,1.33),'Canopy'+str(abs(st)%4),seed=st)
     for st in [-22,-16,0,17,22]:
         tree(P,st,-10,0,8+abs(st)%3)
     for st,o in [(-20.6,4.6),(-4.6,4.8),(0,1.4),(8,3.08),(17,-.23)]:
@@ -459,15 +621,15 @@ def landmarks(pt, sample, mat, face, box, rod, blob, spectator, ground, instance
     # has a different outlook and its own communal table, trees or flag.
     for site,offset,groups in [(3030,-72,5),(3340,-120,8)]:
         def path_offset(t):return offset+7*math.sin(t*.047)+.074*t
-        for i in range(groups*5):
-            d=site+i*3.4;e=d+3.4
-            corners=[]
-            for st,side in [(d,-1),(e,-1),(e,1),(d,1)]:
-                x,_,z=pt(st,path_offset(st-site)+side*1.7)
-                corners.append((x,ground(x,z)-1.84,z))
-            face(corners,'PathGravel',top=True)
+        length=groups*17
+        if site==3340:
+            # Meet the rear of the wheel terrace before the camp lane reaches its low wall.
+            landing=frame(3495,-98)[0](-44,-5,-.50)
+            access_path([xz(pt(site+t,path_offset(t))) for t in range(0,113,7)]+[xz(landing)],3.8,landing[1])
+        else:
+            access_path([xz(pt(site+t,path_offset(t))) for t in range(0,length,5)]+[xz(pt(site+length,path_offset(length)))],3.8)
         for group in range(groups):
-            st=site+group*17+4;tint=['Marigold','CanvasTeal','RoyalBlue','Crimson']
+            st=site+group*17+4;tint=['Marigold','CanvasTeal','RoyalBlue','Crimson'] if site==3030 else ['RAFKhaki','CanvasTeal','OxfordSlate','Brick']
             for side in [-1,1]:
                 o=path_offset(st-site)+side*rng.uniform(10,15)
                 P,B,F,R,angle=frame(st,o)
@@ -505,8 +667,9 @@ def landmarks(pt, sample, mat, face, box, rod, blob, spectator, ground, instance
                 if group%3==0:flag(P,R,3.2,0,foot+6)
                 if side<0:tree(P,2,-11,foot,7.8+group%4)
     # Raked terraces in straight local frames so the occupants follow their seats.
-    for station,offset in [(3434,57),(3607,67),(4695,60),(5430,63),(178,65)]:
+    for stand,(station,offset) in enumerate([(3434,57),(3607,67),(4695,60),(5430,63),(178,65)]):
         P,B,F,R,angle=frame(station,offset)
+        roof_material='StandGalvanised' if stand in (0,2,4) else 'StandZinc'
         for section in [-1,1]:
             st=section*10.6
             for row in range(8):
@@ -518,7 +681,7 @@ def landmarks(pt, sample, mat, face, box, rod, blob, spectator, ground, instance
                     spectator(P(st-9.5+j+rng.uniform(-.09,.09),o,h+.22),rng.uniform(.92,1.03),angle+math.pi/2+rng.uniform(-.17,.17),'Spectator0',rng.randrange(12))
             lip=-6.8 if station==3607 else -2
             for l,r,h1,h2 in [(lip,5.6,7.7,8.45),(5.6,10.4,8.45,8.12)]:
-                instance_box(P(st,(l+r)/2,(h1+h2)/2),(math.hypot(r-l,h2-h1),.19,21.2),'RoofSheet',angle,math.atan2(h2-h1,r-l))
+                instance_box(P(st,(l+r)/2,(h1+h2)/2),(math.hypot(r-l,h2-h1),.19,21.2),roof_material,angle,math.atan2(h2-h1,r-l))
             instance_box(P(st,lip,7.54),(.22,.48,21.2),'RoyalBlue',angle)
             for u in [-9.9,9.9]:
                 R((st+u,8.8,-2),(st+u,8.8,8.18),.20,'Steel')

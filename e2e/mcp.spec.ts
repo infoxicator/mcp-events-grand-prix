@@ -151,6 +151,28 @@ test('MCP can start from a live map when the circuit model is unavailable',async
  await expect(app.getByRole('img',{name:'Live circuit map'})).toBeVisible();
 });
 
+test('MCP upgrades the live map to 3D when a slow circuit download finishes',async({page})=>{
+ let release!:()=>void;
+ const download=new Promise<void>(resolve=>{release=resolve;});
+ await page.route('**/mcp/assets/silverstone-mcp.glb-*.gz',async route=>{
+  await download;
+  await route.continue();
+ });
+ try{
+  await page.goto('http://127.0.0.1:5388/?player=both&autoplay=1&circuit=silverstone');
+  const app=page.frameLocator('#app-frame').frameLocator('iframe'),feed=app.locator('#viewport');
+  await expect(app.locator('body')).toHaveAttribute('data-connected','true',{timeout:15_000});
+  await expect(feed).toHaveAttribute('data-feed-view','map',{timeout:17_000});
+  await expect(app.getByRole('status').filter({hasText:'Live map · Loading 3D…'})).toBeVisible();
+  await app.getByRole('button',{name:'Start race',exact:true}).click();
+  await expect(app.locator('body')).toHaveAttribute('data-phase','racing');
+  release();
+  await expect(feed).toHaveAttribute('data-feed-view','3d',{timeout:15_000});
+  await expect(feed.locator('canvas[aria-label="Live 3D Silverstone circuit"]')).toBeVisible();
+  await expect.poll(()=>feed.evaluate(()=>(window as Window&{__renderStats?:{calls:number}}).__renderStats?.calls??0)).toBeGreaterThan(0);
+ }finally{release();}
+});
+
 for(const circuit of ['monza','las-vegas'])test(`two MCP app contexts join by invitation and a browser spectator watches the same race (${circuit})`,async({browser,request,baseURL})=>{
  const client=new Client({name:'Grand Prix verification',version:'1.0.0'});await client.connect(new StreamableHTTPClientTransport(new URL('/mcp',baseURL!)));const tools=await client.listTools();const open=tools.tools.find(t=>t.name==='open_grand_prix')!;expect(open).toBeTruthy();const resource=await client.readResource({uri:getToolUiResourceUri(open)!});expect(open._meta?.['openai/outputTemplate']).toBe(getToolUiResourceUri(open));expect(resource.contents[0].mimeType).toBe(RESOURCE_MIME_TYPE);const html='text' in resource.contents[0]?resource.contents[0].text:'';expect(html).toContain('MCP Grand Prix');expect(Buffer.byteLength(html)).toBeLessThan(64*1024);const script=html.match(/<script[^>]+src="([^"]+)"/)?.[1];expect(script).toMatch(new RegExp('^'+baseURL+'/mcp/assets/'));const module=await request.get(script!,{headers:{Origin:'http://127.0.0.1:5389'}});expect(module.headers()['access-control-allow-origin']).toBe('*');expect(module.headers()['content-type']).toContain('javascript');const oldResource=await client.readResource({uri:'ui://jev-grand-prix/pit-wall.html'});expect(oldResource.contents[0]).toMatchObject({text:html});expect(html).not.toContain('TypeSafeClient');expect(html).not.toContain('fixture-only');
  const contexts=await Promise.all([0,1,2].map(()=>browser.newContext({viewport:{width:1440,height:1100}}))),pages=await Promise.all(contexts.map(c=>c.newPage())),[hostA,hostB,spectator]=pages,errors:string[]=[];pages.forEach(p=>{p.on('pageerror',e=>errors.push(e.message));p.on('console',m=>{if(m.type()==='error'&&!m.text().includes('clipboard')){if(m.text().includes('403')&&/\/api\/rooms\/[^/]+\/links$/.test(m.location().url))return;errors.push(m.text());}});});

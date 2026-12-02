@@ -61,15 +61,12 @@ export function surfaceEffects(scene:T.Scene,track:Track,heightAt:(d:number)=>nu
    if(pit==='stopped')launchStation[i]=car.distance;
    const launch=pit==='exit'&&Math.abs(car.distance-launchStation[i])<3;
    const velocity=car.speed,lateral='lateralVelocity' in car?car.lateralVelocity??0:0;
-   const slip=pit==='none'&&(('lockup' in car&&(car.lockup??0)>.12)||Math.abs(lateral)>3.3||('throttle' in car&&(car.throttle??0)>.85&&velocity>3&&velocity<14));
+   const locked=pit==='none'&&'lockup' in car&&(car.lockup??0)>.12;
+   const wheelspin=pit==='none'&&'throttle' in car&&(car.throttle??0)>.85&&velocity>3&&velocity<14;
    const dirt=pit==='none'&&Math.abs(car.offset)>track.trackHalfWidth(car.distance)+.6;
    if(highQuality&&car.lastImpact?.source==='BARRIER'&&r.time-car.lastImpact.time<.32&&impactTime[i]!==car.lastImpact.time){
     impactTime[i]=car.lastImpact.time;
     for(let j=0;j<10;j++)emit(car.distance-j*.13,car.offset,r.time,Math.sin(j)*.7,velocity*.15,.31+j*.036,.27);
-   }
-   if(highQuality&&'acceleration' in car&&(car.acceleration??0)<-18&&!slip&&r.time-last[i]>.12){
-    for(const side of [-1,1])emit(car.distance+1.55,car.offset+side*.81,r.time,side*.4,velocity*.46,.14,2);
-    last[i]=r.time;
    }
    if(highQuality&&velocity>48&&(r.control?.wetness??0)>.32){
     for(const side of [-1,1]){
@@ -78,8 +75,8 @@ export function surfaceEffects(scene:T.Scene,track:Track,heightAt:(d:number)=>nu
      pose.scale.set(.065,2.6,1);pose.updateMatrix();ribbons.setMatrixAt(ribbons.count++,pose.matrix);
     }
    }
-   if((slip||dirt||launch)&&velocity>(launch?.1:2)){
-    const axle='lockup' in car&&(car.lockup??0)>.12?1.55:-2.05;
+   if((locked||wheelspin||dirt||launch)&&velocity>(launch?.1:2)){
+    const axle=locked?1.55:-2.05;
     if(!launch&&r.time-last[i]>.068){
      for(const side of [-1,1])for(let lobe=0;lobe<3;lobe++){
       const wobble=Math.sin(r.time*17+lobe*2+i);
