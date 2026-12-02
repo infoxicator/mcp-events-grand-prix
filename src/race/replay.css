@@ -83,6 +83,7 @@ body{margin:0;background:#0b1115}
 .history-benchmark td{font-size:13px}
 .history-benchmark td:nth-child(2){min-width:220px;white-space:normal}
 .history-benchmark #replay-benchmark-status{margin:12px 0}
+.history-benchmark #replay-next{min-width:9rem}
 .history-main footer{font-size:11px;margin-top:12px;color:var(--muted)}
 .history-main footer a{text-decoration:underline}
 @media(max-width:780px){
@@ -98,10 +99,11 @@ body{margin:0;background:#0b1115}
  .history-heading{align-items:stretch;flex-direction:column}
  .history-progress{gap:6px}
  .history-buttons label{margin-left:0}
- .history-prompt button{white-space:nowrap}
+ .history-prompt{flex-wrap:wrap}
+ .history-prompt input{flex-basis:12rem}
 }
 #replay-canvas{position:absolute;inset:0}
-#replay-map-status{position:absolute;inset:auto 12px 8px;margin:0;text-align:center;color:var(--ink);font-size:13px;pointer-events:none}
+#replay-map-status{position:absolute;inset:auto 12px 8px;margin:0 auto;width:fit-content;padding:5px 9px;border-radius:4px;background:#0b1115dc;text-align:center;color:var(--ink);font-size:13px;pointer-events:none}
 #replay-content > .history-benchmark:first-child { margin: 0 0 12px; }
 .history-score { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; }
 .history-score dt { color: var(--muted); font-size: .8rem; }

@@ -84,6 +84,8 @@ function replayFrame(r: Race): Race {
 
 export function createLocalConnection(team: Team | null, room: HostedRoom, options?: ConnectOptions): Connection {
  const cfg = room.local!;
+ const role=options?.role;
+ const localTeam=cfg.solo&&team==='b'&&role!=='engineer'?null:team;
  let matchup: Matchup = cfg.matchup ?? 'jev-vs-jev';
  let players = makePlayers(matchup);
  let race = createRace(cfg.laps, cfg.circuit);
@@ -92,12 +94,15 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
  let engineerCalls = {a: 0, b: 0};
  const driverStats = {a: {attempts: 0, successes: 0, fallbacks: 0}, b: {attempts: 0, successes: 0, fallbacks: 0}};
  const driverMode: Record<Team, DriverControlMode> = {a: cfg.drive ? 'human' : 'jev', b: 'jev'};
- const engineerMode: Record<Team, EngineerControlMode> = {a: 'mock', b: 'mock'};
+ const engineerMode: Record<Team, EngineerControlMode> = {
+  a: role==='engineer'&&localTeam==='a'?'joined':'mock',
+  b: role==='engineer'&&localTeam==='b'?'joined':'mock',
+ };
  const humanInputs: Partial<Record<Team, {input: HumanControlInput; at: number}>> = {};
  let gapHistory: Record<Team, ReturnType<typeof sectorGaps>[]> = {a: [], b: []};
  let lastSector: Partial<Record<Team, number>> = {};
  let engineerWindow: Partial<Record<Team, {lap: number; change: string; controlRevision?: number}>> = {};
- let pendingBox: Partial<Record<Team, {lap: number; instruction: Instruction}>> = {};
+ let pendingBox: Partial<Record<Team, {lap: number; instruction: Instruction; source:'mock'|'live'}>> = {};
  let manualUntil = {a: 0, b: 0};
  let sequence = 0;
  let logSequence = 0;
@@ -113,7 +118,8 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
  let accumulator = 0;
  let closed = false;
 
- const isHidden = () => typeof document !== 'undefined' && document.hidden;
+ const isHidden = () => typeof document !== 'undefined'
+  && (document.hidden || document.documentElement?.dataset?.mcpHidden==='true');
 
  const emitLog = (update: RaceLogUpdate) => {
   if (eventLogSubscribed) c.onEventLog?.(update);
@@ -145,9 +151,10 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
   snapshotHz: 30,
   speed: cfg.speed,
   paidCalls: 0,
+  ...(cfg.watch ? {watch: true} : {}),
   ...(cfg.solo ? {solo: true} : {}),
   ...(cfg.drive || driverMode.a !== 'jev' || driverMode.b !== 'jev' || engineerMode.a !== 'mock' || engineerMode.b !== 'mock'
-   ? {drive: cfg.drive, driverMode: {...driverMode}, engineerMode: {...engineerMode}, engineerConnected: {a: false, b: false}}
+   ? {drive: cfg.drive, driverMode: {...driverMode}, engineerMode: {...engineerMode}, engineerConnected: {a: role==='engineer'&&localTeam==='a', b: role==='engineer'&&localTeam==='b'}}
    : {}),
  });
 
@@ -159,14 +166,14 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
   c.onSnapshot?.(s, c.received);
  };
 
- const applyInstruction = (t: Team, instruction: Instruction, keepQueuedPit = false) => {
+ const applyInstruction = (t: Team, instruction: Instruction, source:'mock'|'live') => {
   const car = race.cars[t], track = getTrack(race.circuit);
   const position = track.wrap(car.distance);
   const late = race.phase === 'racing' && car.distance >= 0 && car.pit === 'none' && position > pitCommitmentPoint(track.PIT_ENTRY);
-  if (!keepQueuedPit) delete pendingBox[t];
+  delete pendingBox[t];
   let applied = instruction.energy ? {...instruction, energy: {...instruction.energy, startJoules: car.ersDeployed ?? 0}} : instruction;
   if (late && instruction.box !== car.instruction.box) {
-   if (instruction.box && car.lap + 1 < race.laps) pendingBox[t] = {lap: car.lap + 1, instruction: structuredClone(instruction)};
+   if (instruction.box && car.lap + 1 < race.laps) pendingBox[t] = {lap: car.lap + 1, instruction: structuredClone(instruction), source};
    applied = {
     ...applied,
     box: car.instruction.box,
@@ -182,7 +189,7 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
  };
 
  const radio = (t: Team, instruction: Instruction, source: 'mock' | 'live' = 'mock') => {
-  const applied = applyInstruction(t, instruction);
+  const applied = applyInstruction(t, instruction, source);
   const transmission: Radio = {id: ++sequence, time: race.time, team: t, speaker: 'ENGINEER', text: applied.line, source, responseMs: 0};
   race.radio.push(transmission);
   race.radio = race.radio.slice(-20);
@@ -225,7 +232,7 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
   const win = {lap: car.lap, change, controlRevision};
   const pending = pendingBox[t];
   if (pending && car.lap >= pending.lap && car.pit === 'none') {
-   radio(t, pending.instruction, 'mock');
+   radio(t, pending.instruction, pending.source);
    engineerWindow[t] = win;
    return;
   }
@@ -241,6 +248,7 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
    clearInterval(timer);
    timer = undefined;
   }
+  accumulator=0;
  };
 
  const reset = () => {
@@ -338,24 +346,26 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
  };
  if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', onVisibility);
+  document.addEventListener('mcp-visibility', onVisibility);
  }
 
  const c: Connection = {
   state: null,
-  team,
-  role: options?.role,
+  team:localTeam,
+  role:localTeam?role:undefined,
   canReset: true,
   status: 'CONNECTED',
   latency: 0,
   received: performance.now(),
   onReplay: () => {},
   subscribeEventLog: (subscribe: boolean) => {
+   if(closed)return;
    eventLogSubscribed = subscribe;
    if (subscribe) {
     emitLog({type: 'event-log', reset: true, entries: Object.values(eventLog).flat().sort((a, b) => a.id - b.id)});
    }
   },
-  claimAudio: async () => true,
+  claimAudio: async () => !closed,
   releaseAudio: () => {},
   send: (msg: ClientMessage) => {
    if (closed) return;
@@ -370,8 +380,9 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
    if (msg.type === 'reset') { reset(); return; }
    if (msg.type === 'circuit' && isCircuit(msg.circuit)) { race.circuit = msg.circuit; reset(); return; }
    if (msg.type === 'matchup' && !cfg.solo && isMatchup(msg.matchup)) { matchup = msg.matchup; players = makePlayers(matchup); reset(); return; }
-   if (msg.type === 'replay') { c.onReplay(replay.length ? replay : history); return; }
+   if (msg.type === 'replay') { c.onReplay(structuredClone(replay.length ? replay : history)); return; }
    if (msg.type === 'race-control') {
+    if(!cfg.drive)return;
     const hazard = parseHazard(msg.hazard);
     if (hazard && applyHazard(race, getTrack(race.circuit), hazard)) {
      for (const t of TEAMS) updateStrategy(t);
@@ -380,9 +391,11 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
     return;
    }
    if (msg.type === 'driver-mode') {
-    const t = team ?? 'a';
+    if(role==='engineer')return;
+    const t = localTeam ?? 'a';
     if ((msg.mode === 'human' || msg.mode === 'jev' || msg.mode === 'autopilot') && driverMode[t] !== msg.mode) {
      driverMode[t] = msg.mode;
+     decisions[t]=null;
      if (msg.mode !== 'human') delete humanInputs[t];
      if (race.phase === 'racing') {
       const label = msg.mode === 'human' ? 'MANUAL CONTROL · YOU ARE DRIVING' : msg.mode === 'jev' ? 'JEV IN CONTROL' : 'AUTOPILOT ENGAGED';
@@ -393,7 +406,7 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
     return;
    }
    if (msg.type === 'engineer-mode') {
-    const t = team ?? 'a';
+    const t = localTeam ?? 'a';
     if ((msg.mode === 'mock' || msg.mode === 'joined') && engineerMode[t] !== msg.mode) {
      engineerMode[t] = msg.mode;
      if (msg.mode === 'mock') { manualUntil[t] = 0; delete engineerWindow[t]; }
@@ -402,18 +415,20 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
     return;
    }
    if (msg.type === 'control') {
-    const t = team ?? 'a';
-    if (driverMode[t] === 'human' && msg.input) {
-     humanInputs[t] = {input: msg.input, at: Date.now()};
+    const input=msg.input;
+    if(localTeam&&role!=='engineer'&&driverMode[localTeam]==='human'&&input&&
+     [input.throttle,input.brake,input.steer].every(Number.isFinite)){
+     humanInputs[localTeam] = {input:{...input}, at: Date.now()};
     }
     return;
    }
    if (msg.type === 'radio') {
-    const t = team ?? 'a';
+    if(!localTeam)return;
+    const t = localTeam;
     const i = msg.instruction;
     if (i && ['push', 'balanced', 'manage'].includes(i.pace) && ['deploy', 'balanced', 'harvest'].includes(i.ers) && compounds.includes(i.tyre) && ['attack', 'defend', 'hold'].includes(i.tactic) && typeof i.box === 'boolean' && typeof i.line === 'string' && i.line.length <= 180) {
      manualUntil[t] = Date.now() + 3000;
-     radio(t, {pace: i.pace, ers: i.ers, box: i.box, tyre: i.tyre, tactic: i.tactic, line: i.line}, engineerMode[t] === 'joined' ? 'live' : 'mock');
+     radio(t, {pace: i.pace, ers: i.ers, box: i.box, tyre: i.tyre, tactic: i.tactic, line: i.line}, role==='engineer'||engineerMode[t] === 'joined' ? 'live' : 'mock');
      publish();
     }
     return;
@@ -423,8 +438,13 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
    if (closed) return;
    closed = true;
    stopClock();
+   c.onAudioLost?.();
+   c.onSnapshot=c.onEventLog=c.onQuestionAccepted=c.onQuestionError=c.onAudioLost=undefined;
+   c.onReplay=()=>{};
+   c.team=null;c.role=undefined;c.canReset=false;c.status='DISCONNECTED';
    if (typeof document !== 'undefined') {
     document.removeEventListener('visibilitychange', onVisibility);
+    document.removeEventListener('mcp-visibility', onVisibility);
    }
   },
  };

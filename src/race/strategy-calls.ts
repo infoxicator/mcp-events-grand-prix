@@ -38,6 +38,7 @@ export function fightDecision(paceAdvantage: number, tyreAgeAdvantage: number, d
 }
 
 export function tyreDecision(gap: number, wear: number, remainingLaps: number) {
+ if(remainingLaps<=0)return {call:radio('hold','Chequered flag. Bring the car in.','Race complete'),nextGap:gap,nextWear:wear,lateLoss:0};
  const lateLoss = (remainingLaps - 1) * Math.max(0, wear + .15 - .6) * 2.7;
  const push = gap < 1.1 && .55 > lateLoss;
  return {
@@ -52,6 +53,8 @@ export function pitDecision(pitLoss: number, freshGain: number, trafficLoss: num
  if (traffic > freshGain) return radio('extend', 'Stay out one more lap. The current pit exit puts us in traffic.', 'Rejoin traffic clears');
  return rivalStopped
   ? radio('cover', 'Box this lap. Cover the rival’s stop.', 'Rejoin or rival pace changes')
+  : traffic>0
+   ? radio('box','Box now. Fresh tyres outweigh the time lost in rejoin traffic.','Rejoin traffic changes')
   : radio('box', 'Box now. Fresh tyres and clear air on exit.', 'Rejoin traffic changes');
 }
 

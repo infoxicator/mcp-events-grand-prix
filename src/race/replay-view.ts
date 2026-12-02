@@ -4,7 +4,7 @@ import '@fontsource/space-grotesk/700.css';
 import '@fontsource/space-mono/400.css';
 import {createReplayMap,type ReplayMap} from './replay-map';
 import {isArchiveReplay,replayCatalog,replayAt,replayDriverAt,replayFlag,replayRaceName,replayStandings,replayWeather,type ReplayPositions,type ReplayRace,type ReplayTiming} from './replay';
-import {copyInvitation} from '../clipboard';
+import {copyField} from '../clipboard';
 import {archiveMotion,bundledMotion,type ReplayMotion} from './replay-motion';
 import type {ReplayBenchmarkState} from '../../server/replay-benchmark';
 import './replay.css';
@@ -97,6 +97,7 @@ export function mountReplay(params:URLSearchParams){
  if(benchmark){
   const grid=app.querySelector('.history-grid')!;
   grid.before(app.querySelector('.history-benchmark')!);
+  app.querySelector<HTMLElement>('label[for="replay-race"]')!.hidden=true;
  }
  const element=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById('replay-'+id)! as T;
  const label=(id:string,value:string)=>{const node=element(id);if(node.textContent!==value)node.textContent=value;};
@@ -107,7 +108,11 @@ export function mountReplay(params:URLSearchParams){
  const rows=new Map<number,{row:HTMLTableRowElement;position:HTMLTableCellElement;driver:HTMLButtonElement;interval:HTMLTableCellElement;tyre:HTMLTableCellElement}>();
  let timing:ReplayTiming|undefined,positions:ReplayMotion|undefined,map:ReplayMap|undefined;
  let time=0,selected=0,playing=false,frame=0,lastFrame=0,lastTable=0,loadVersion=0,mapVersion=0;
- let loadAbort:AbortController|undefined,bench:ReplayBenchmarkState|undefined,benchBusy=false,benchError='',benchTimer:number|undefined;
+ let loadAbort:AbortController|undefined,bench:ReplayBenchmarkState|undefined,benchBusy=false,benchError='',advanceError='',benchTimer:number|undefined;
+ const lifetime=new AbortController(),{signal}=lifetime;
+ let benchPoll:AbortController|undefined;
+ const downloads=new Map<string,number>();
+ const prompt=element<HTMLInputElement>('prompt'),copy=element<HTMLButtonElement>('copy');
  let resultCount=-1,disposed=false,benchRevision=0;
  const resize=new ResizeObserver(()=>map?.draw(time,selected));
  resize.observe(element('canvas'));
@@ -125,6 +130,7 @@ export function mountReplay(params:URLSearchParams){
   map?.dispose();map=undefined;
   button2d.disabled=button3d.disabled=!positions.track.length;
   element('canvas').replaceChildren();
+  element('canvas').removeAttribute('aria-busy');
   if(!positions.track.length)return;
   button2d.setAttribute('aria-pressed',String(view==='telemetry'));
   button3d.setAttribute('aria-pressed',String(view==='3d'));
@@ -137,11 +143,15 @@ export function mountReplay(params:URLSearchParams){
    map.draw(time,selected);
    return;
   }
+  element('canvas').setAttribute('aria-busy','true');
+  element('map-status').hidden=false;
+  label('map-status','Preparing 3D track…');
   const race=timing,data=positions;
   void import('./replay-three').then(({createReplayScene})=>{
    if(revision!==mapVersion||disposed)return;
    map=createReplayScene(canvas,race,data);
-   map.draw(time,selected);
+   element('canvas').removeAttribute('aria-busy');
+   draw();
   }).catch(()=>{
    if(revision!==mapVersion||disposed)return;
    view='telemetry';updateURL();mountCanvas();
@@ -186,13 +196,14 @@ export function mountReplay(params:URLSearchParams){
  function draw(updateTable=false){
   if(!timing||!positions)return;
   positions.prepare(time,selected);
-  const status=positions.loading(time);
+  const status=positions.loading(time)||(element('canvas').hasAttribute('aria-busy')?'Preparing 3D track…':'');
   label('map-status',status);element('map-status').hidden=!status;
   map?.draw(time,selected);
   label('elapsed',formatTime(time));
   if(!benchmark)slider.value=String(Math.round(time));
   if(!updateTable)return;
   lastTable=performance.now();
+  if(!benchmark)slider.setAttribute('aria-valuetext',formatTime(time)+' of '+formatTime(timing.duration));
   const ordered=replayStandings(timing,time);
   const lap=Math.max(1,...ordered.map(driver=>driver.lap));
   label('lap','Lap '+lap+' / '+timing.laps);
@@ -202,8 +213,13 @@ export function mountReplay(params:URLSearchParams){
   label('weather',weather?(weather.rain?'Rain':'No rain')+(weather.trackC===null?'':' · '+weather.trackC.toFixed(0)+'°C track'):'Weather unavailable');
   for(const [index,driver] of ordered.entries()){
    const row=rows.get(driver.number)!;
-   if(standings.rows[index]!==row.row)standings.insertBefore(row.row,standings.rows[index]??null);
-   row.driver.setAttribute('aria-pressed',String(selected===driver.number));
+   if(standings.rows[index]!==row.row){
+    const focused=document.activeElement===row.driver;
+    standings.insertBefore(row.row,standings.rows[index]??null);
+    if(focused)row.driver.focus({preventScroll:true});
+   }
+   const pressed=String(selected===driver.number);
+   if(row.driver.getAttribute('aria-pressed')!==pressed)row.driver.setAttribute('aria-pressed',pressed);
    row.row.classList.toggle('selected',selected===driver.number);
    put(row.position,driver.position===null?'—':String(driver.position));
    put(row.interval,driver.status==='out'?'OUT':driver.inPit?'PIT':gap(driver.interval));
@@ -232,11 +248,13 @@ export function mountReplay(params:URLSearchParams){
     const entry=document.createElement('li');entry.textContent='No race control messages yet.';report.append(entry);
    }
   }
-  element<HTMLInputElement>('prompt').value=`Open a historical race strategy benchmark with open_grand_prix_replay for race ${timing.id}, driver ${selected}. Subscribe to grand_prix.strategy_required using the returned event_filter and give me the viewer link.`;
+  const nextPrompt=`Open a historical race strategy benchmark with open_grand_prix_replay for race ${timing.id}, driver ${selected}. Subscribe to grand_prix.strategy_required using the returned event_filter and give me the viewer link.`;
+  if(prompt.value!==nextPrompt){prompt.value=nextPrompt;copy.textContent='Copy prompt';}
  }
  async function load(id:string){
   const version=++loadVersion;
-  loadAbort?.abort();positions?.dispose();
+  loadAbort?.abort();positions?.dispose();positions=undefined;
+  mapVersion++;map?.dispose();map=undefined;
   const abort=loadAbort=new AbortController();
   play(false);
   element('content').hidden=true;
@@ -248,7 +266,7 @@ export function mountReplay(params:URLSearchParams){
     archived?undefined:json<ReplayPositions>('/replays/'+encodeURIComponent(id)+'-positions.json',{signal:abort.signal}),
    ]);
    const data=bundled?bundledMotion(bundled):await archiveMotion(race,abort.signal,()=>draw(true));
-   if(version!==loadVersion||disposed)return;
+   if(version!==loadVersion||disposed){data.dispose();return;}
    timing=race;positions=data;time=bench?.time??0;
    selected=bench?.driver??race.drivers.find(driver=>driver.finish===1)?.number??race.drivers[0].number;
    raceSelect.value=id;
@@ -274,11 +292,12 @@ export function mountReplay(params:URLSearchParams){
   }
  }
  function renderBenchmark(state:ReplayBenchmarkState){
+  if(state.window||state.done||state.results.length!==bench?.results.length)advanceError='';
   bench=state;time=state.time;
   const results=state.results;
   next.disabled=benchBusy||!state.connected||Boolean(state.window)||state.done;
   next.hidden=state.done;
-  next.textContent=results.length?'Next decision':'Start benchmark';
+  label('next',benchBusy?'Advancing…':results.length?'Next decision':'Start benchmark');
   let status=state.connected?'Model connected. Advance when ready.':'Waiting for the model to subscribe.';
   if(state.window){
    const remaining=Math.max(0,Math.ceil((state.window.expiresAt-Date.now())/1000));
@@ -286,7 +305,7 @@ export function mountReplay(params:URLSearchParams){
    status=`Decision ${results.length+1} of ${state.total} · Lap ${state.window.lap} · ${state.window.reasons.join(' / ')} · ${delivery} · ${remaining}s remaining`;
   }else if(state.done)status='Benchmark complete.';
   else if(results.length&&state.connected)status=`${results.length} of ${state.total} decisions recorded.`;
-  label('benchmark-status',benchError||status);
+  label('benchmark-status',benchError||advanceError||status);
   if(resultCount!==results.length){
    resultCount=results.length;
    const answered=results.filter(result=>result.responseMs!==null),matched=answered.filter(result=>result.timingMatch);
@@ -310,57 +329,66 @@ export function mountReplay(params:URLSearchParams){
   draw(true);
  }
  async function refreshBenchmark(){
-  if(benchBusy||disposed)return;
+  if(benchBusy||benchPoll||disposed)return;
+  const poll=benchPoll=new AbortController();
   const revision=++benchRevision;
   try{
-   const state=await json<ReplayBenchmarkState>(path('status'),{headers:auth});
+   const state=await json<ReplayBenchmarkState>(path('status'),{headers:auth,signal:poll.signal});
    if(!disposed&&revision===benchRevision){benchError='';renderBenchmark(state);}
   }catch(error){
    if(disposed||revision!==benchRevision)return;
    benchError=(error as Error).message;
    label('benchmark-status',benchError);next.disabled=true;
+  }finally{
+   if(benchPoll===poll)benchPoll=undefined;
   }
  }
 
- raceSelect.addEventListener('change',()=>{if(raceSelect.value)void load(raceSelect.value);});
- driverSelect.addEventListener('change',()=>select(Number(driverSelect.value)));
- button2d.addEventListener('click',()=>{if(view==='telemetry')return;view='telemetry';message('');updateURL();mountCanvas();});
- button3d.addEventListener('click',()=>{if(view==='3d')return;view='3d';message('');updateURL();mountCanvas();});
- slider.addEventListener('input',()=>setTime(Number(slider.value)));
- element('reset').addEventListener('click',()=>{play(false);setTime(0);});
- element('back').addEventListener('click',()=>setTime(time-30_000));
- element('forward').addEventListener('click',()=>setTime(time+30_000));
+ raceSelect.addEventListener('change',()=>{if(raceSelect.value)void load(raceSelect.value);},{signal});
+ driverSelect.addEventListener('change',()=>select(Number(driverSelect.value)),{signal});
+ button2d.addEventListener('click',()=>{if(view==='telemetry')return;view='telemetry';message('');updateURL();mountCanvas();draw();},{signal});
+ button3d.addEventListener('click',()=>{if(view==='3d')return;view='3d';message('');updateURL();mountCanvas();},{signal});
+ slider.addEventListener('input',()=>setTime(Number(slider.value)),{signal});
+ element('reset').addEventListener('click',()=>{play(false);setTime(0);},{signal});
+ element('back').addEventListener('click',()=>setTime(time-30_000),{signal});
+ element('forward').addEventListener('click',()=>setTime(time+30_000),{signal});
  element('play').addEventListener('click',()=>{
   if(benchmark||!timing)return;
   if(time>=timing.duration)setTime(0);
   play(!playing);
- });
+ },{signal});
  lapSelect.addEventListener('change',()=>{
   if(!timing)return;
   const lap=Number(lapSelect.value);
   const starts=timing.drivers.flatMap(driver=>driver.laps.filter(row=>row[1]===lap).map(row=>row[0]));
   if(starts.length)setTime(Math.min(...starts));
- });
+ },{signal});
  next.addEventListener('click',async()=>{
-  if(benchBusy)return;
-  benchRevision++;benchBusy=true;next.disabled=true;benchError='';
-  try{bench=await json<ReplayBenchmarkState>(path('next'),{method:'POST',headers:auth});}
-  catch(error){benchError=(error as Error).message;}
-  finally{benchBusy=false;if(bench)renderBenchmark(bench);}
- });
+  if(disposed||benchBusy||next.disabled||!bench?.connected||bench.window||bench.done)return;
+  benchRevision++;benchBusy=true;next.disabled=true;benchError='';advanceError='';
+  benchPoll?.abort();benchPoll=undefined;
+  next.textContent='Advancing…';
+  try{
+   const state=await json<ReplayBenchmarkState>(path('next'),{method:'POST',headers:auth,signal});
+   if(!disposed){benchBusy=false;renderBenchmark(state);}
+  }catch(error){
+   if(disposed)return;
+   benchBusy=false;
+   advanceError=(error as Error).message;
+   label('benchmark-status',advanceError);
+   void refreshBenchmark();
+  }
+ },{signal});
  element('export').addEventListener('click',()=>{
   if(!bench||!timing)return;
   const URLObject=URL.createObjectURL(new Blob([JSON.stringify({raceName:replayRaceName(timing),...bench},null,2)],{type:'application/json'}));
   const link=document.createElement('a');link.href=URLObject;link.download='grand-prix-'+timing.id+'-benchmark.json';link.click();
-  window.setTimeout(()=>URL.revokeObjectURL(URLObject),1000);
- });
- element('copy').addEventListener('click',async()=>{
-  try{label('copy',await copyInvitation(element<HTMLInputElement>('prompt'))?'Copied':'Select and copy the prompt');}
-  catch{label('copy','Select and copy the prompt');}
- });
+  downloads.set(URLObject,window.setTimeout(()=>{URL.revokeObjectURL(URLObject);downloads.delete(URLObject);},1000));
+ },{signal});
+ copy.addEventListener('click',()=>void copyField(copy,prompt,'Copied','Prompt selected · press Ctrl+C or Command+C',()=>!disposed),{signal});
  async function start(){
   try{
-   const [bundled,archive]=await Promise.all([json<ReplayRace[]>('/replays/index.json'),json<ReplayRace[]>('/replays/archive.json').catch(()=>[])]);
+   const [bundled,archive]=await Promise.all([json<ReplayRace[]>('/replays/index.json',{signal}),json<ReplayRace[]>('/replays/archive.json',{signal}).catch(()=>[])]);
    const catalog=replayCatalog(bundled,archive);
    if(disposed)return;
    if(!catalog.length)throw new Error('There are no historical races in the catalogue.');
@@ -371,7 +399,7 @@ export function mountReplay(params:URLSearchParams){
    }
    raceSelect.replaceChildren(...seasons.values());
    if(benchmark){
-    bench=await json<ReplayBenchmarkState>(path('status'),{headers:auth});
+    bench=await json<ReplayBenchmarkState>(path('status'),{headers:auth,signal});
     if(disposed)return;
     element('controls').hidden=true;element('setup').hidden=true;element('benchmark-run').hidden=false;
     await load(bench.race);
@@ -392,7 +420,9 @@ export function mountReplay(params:URLSearchParams){
  }
  void start();
  return ()=>{
-  disposed=true;mapVersion++;loadAbort?.abort();play(false);map?.dispose();positions?.dispose();resize.disconnect();
+  disposed=true;lifetime.abort();benchPoll?.abort();mapVersion++;loadAbort?.abort();play(false);map?.dispose();positions?.dispose();resize.disconnect();
   if(benchTimer)clearInterval(benchTimer);
+  for(const [url,timer] of downloads){clearTimeout(timer);URL.revokeObjectURL(url);}
+  downloads.clear();app.replaceChildren();
  };
 }

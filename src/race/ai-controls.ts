@@ -32,7 +32,7 @@ export const isAiControlStyle=(value:unknown):value is AiControlStyle=>
  typeof value==='string'&&Object.hasOwn(AI_CONTROL_LABELS,value);
 
 export const RAW_STEER={
- 'hard-left':-1,left:-.6,'slight-left':-.25,straight:0,'slight-right':.25,right:.6,'hard-right':1,
+ 'hard-left':1,left:.6,'slight-left':.25,straight:0,'slight-right':-.25,right:-.6,'hard-right':-1,
 } as const;
 export const RAW_THROTTLE={none:0,half:.5,full:1} as const;
 export const RAW_BRAKE={none:0,light:.45,hard:1} as const;

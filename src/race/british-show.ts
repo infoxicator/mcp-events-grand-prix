@@ -153,25 +153,30 @@ export function createBritishShow(centre:T.Vector3,bearing:number){
     gl_FragColor=vec4(col*(1.08+resolved*(dotLED-.58)*.41)*mix(1.,louver,resolved),1.);
     #include <colorspace_fragment>
    }`});
- let last=-1,lastTime=0,changed=0,opened:number|undefined;
- return {material,get programme(){return titles[last];},get gaze(){return uniforms.gaze.value;},update(race:RenderRace,track:Track,time:number,finish:boolean){
-  const dt=Math.min(.15,Math.max(0,time-lastTime));lastTime=time;
-  let distance=Infinity,look=0;
-  for(const car of [race.cars.a,race.cars.b,...race.field??[]]){
+ let last=-1,lastTime:number|undefined,time=0,changed=0;
+ const p={x:0,z:0},sin=Math.sin(bearing),cos=Math.cos(bearing),pages=[0,0,2,1,3,0];
+ return {material,get programme(){return titles[last];},get gaze(){return uniforms.gaze.value;},update(race:RenderRace,track:Track,seconds:number,finish:boolean,reduced=false){
+  const delta=seconds-(lastTime??seconds);
+  const dt=reduced||delta<0||delta>.25?0:delta;
+  lastTime=seconds;time+=dt;
+  let distance=Infinity,look=0,pitting=false;
+  for(let i=0;i<2+(race.field?.length??0);i++){
+   const car=i===0?race.cars.a:i===1?race.cars.b:race.field![i-2];
+   pitting||=!!car.pit&&car.pit!=='none';
    const station=track.wrap(car.distance);
    if(station>250&&station<track.LENGTH-300)continue;
-   const p=track.pointAt(station,car.offset),dx=p.x-centre.x,dz=p.z-centre.z,r=Math.hypot(dx,dz);
-   if(r<distance){distance=r;const horizontal=dx*Math.cos(bearing)-dz*Math.sin(bearing),forward=dx*Math.sin(bearing)+dz*Math.cos(bearing);
+   const at=track.pointAt(station,car.offset,p),dx=at.x-centre.x,dz=at.z-centre.z,r=Math.hypot(dx,dz);
+   if(r<distance){distance=r;const horizontal=dx*cos-dz*sin,forward=dx*sin+dz*cos;
     look=T.MathUtils.clamp((Math.atan2(horizontal,forward)-.32)*1.7,-1,1);}
   }
   const active=race.phase==='racing',gap=Math.abs(race.cars.a.distance-race.cars.b.distance);
   const wet=(race.control?.wetness??0)>.09||!!(race.control?.rain&&race.control.rain!=='dry');
-  opened??=time;const cycle=Math.floor((time-opened)/7)%6;
-  const page=finish?5:wet?4:[race.cars.a,race.cars.b,...race.field??[]].some(c=>c.pit&&c.pit!=='none')?3:
+  const cycle=Math.floor(time/7)%pages.length;
+  const page=finish?5:wet?4:pitting?3:
    active&&distance<225&&race.time>3?1:active&&gap>0&&gap<15&&race.cars.a.speed>15?2:
-   [0,0,2,1,3,0][cycle];
+   pages[cycle];
   if(page!==last){uniforms.previous.value=last<0?page:last;uniforms.programme.value=page;changed=time;last=page;}
-  uniforms.transition.value=Math.min(1,(time-changed)/.55);uniforms.seconds.value=time;
+  uniforms.transition.value=reduced?1:Math.min(1,(time-changed)/.55);uniforms.seconds.value=time;
   uniforms.gaze.value=T.MathUtils.damp(uniforms.gaze.value,look,5,dt);
   uniforms.wink.value=distance<118?Math.pow(Math.max(0,Math.sin(time*2.6)),12):0;
  }};

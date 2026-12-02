@@ -11,12 +11,18 @@ export const AERIAL_CAMERA={back:75,side:100,height:190,fov:55};
 export const SIDE_CAMERA={back:10,side:26,height:14,fov:48};
 export const CHASE_CAMERA={back:22,side:5,height:3.5,fov:52};
 export class TrackingCameraRig {
- constructor(readonly lens:{back:number;side:number;height:number;fov:number}){}
+ constructor(readonly lens:{back:number;side:number;height:number;fov:number}){
+  this.position.set(-lens.side,lens.height,-lens.back);
+ }
  readonly position=new Vector3();
  readonly target=new Vector3();
  private heading=new Vector3();
  private wantedHeading=new Vector3();
  private wantedTarget=new Vector3();
+ private roadPoint={x:0,z:0};
+ private behindPoint={x:0,z:0};
+ private aheadPoint={x:0,z:0};
+ private tangent={x:0,z:0};
  private lastTime:number|null=null;
  private offset=0;
  private station=0;
@@ -25,12 +31,23 @@ export class TrackingCameraRig {
   // Weight toward whichever car is ahead, continuously, with an equal midpoint
   // for a close battle. Use unwrapped distances so the finish line is continuous.
   const gap=a.distance-b.distance,weight=.5+.5*Math.sign(gap)*MathUtils.smoothstep(Math.abs(gap),35,90);
-  const d=battleStation(a.distance,b.distance),wantedOffset=a.offset*weight+b.offset*(1-weight),p=track.pointAt(d,wantedOffset);
-  const behind=track.pointAt(d-55),ahead=track.pointAt(d+55);
-  this.wantedHeading.set(ahead.x-behind.x,0,ahead.z-behind.z).normalize();
-  this.wantedTarget.set(p.x,heightAt(d)+.5,p.z);
-  const dt=this.lastTime===null?0:Math.max(0,(now-this.lastTime)/1000);
-  const cut=this.lastTime===null||dt>.75||this.target.distanceToSquared(this.wantedTarget)>300**2;
+  const d=battleStation(a.distance,b.distance),wantedOffset=a.offset*weight+b.offset*(1-weight);
+  if(!Number.isFinite(d)||!Number.isFinite(wantedOffset)||!Number.isFinite(now))return this;
+  const p=track.pointAt(d,wantedOffset,this.roadPoint),behind=track.pointAt(d-55,0,this.behindPoint),ahead=track.pointAt(d+55,0,this.aheadPoint);
+  this.wantedHeading.set(ahead.x-behind.x,0,ahead.z-behind.z);
+  const headingLength=this.wantedHeading.lengthSq();
+  if(!(headingLength>=1e-8)||!Number.isFinite(headingLength)){
+   const tangent=track.tangentAt(d,this.tangent);
+   this.wantedHeading.set(tangent.x,0,tangent.z);
+   const tangentLength=this.wantedHeading.lengthSq();
+   if(!(tangentLength>=1e-8)||!Number.isFinite(tangentLength))this.wantedHeading.set(0,0,1);
+  }
+  this.wantedHeading.normalize();
+  const height=heightAt(d);
+  if(!Number.isFinite(p.x)||!Number.isFinite(p.z)||!Number.isFinite(height))return this;
+  this.wantedTarget.set(p.x,height+.5,p.z);
+  const dt=this.lastTime===null?0:(now-this.lastTime)/1000;
+  const cut=this.lastTime===null||dt<0||dt>.75||this.target.distanceToSquared(this.wantedTarget)>300**2;
   if(cut){this.offset=wantedOffset;this.heading.copy(this.wantedHeading);}
   else{
    this.offset+=(wantedOffset-this.offset)*-Math.expm1(-dt/.18);
@@ -44,7 +61,13 @@ export class TrackingCameraRig {
   // of the live battle even at the accelerated demo clock.
   const trailing=this.lens===SIDE_CAMERA&&!cut?(d-this.station)*Math.exp(-dt/.032):0;
   this.station=d-MathUtils.clamp(trailing,-2,2);
-  const centre=track.pointAt(this.station,this.offset);this.target.set(centre.x,heightAt(this.station)+.5,centre.z);
+  if(this.station===d&&this.offset===wantedOffset)this.target.copy(this.wantedTarget);
+  else{
+   const centre=track.pointAt(this.station,this.offset,this.roadPoint);
+   const centreHeight=heightAt(this.station);
+   if(Number.isFinite(centre.x)&&Number.isFinite(centre.z)&&Number.isFinite(centreHeight))this.target.set(centre.x,centreHeight+.5,centre.z);
+   else this.target.copy(this.wantedTarget);
+  }
   this.position.set(this.target.x-this.heading.x*this.lens.back-this.heading.z*this.lens.side,this.target.y+this.lens.height,this.target.z-this.heading.z*this.lens.back+this.heading.x*this.lens.side);
   this.lastTime=now;return this;
  }

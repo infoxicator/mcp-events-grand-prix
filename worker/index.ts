@@ -1,3 +1,6 @@
+import {RaceServiceError} from '../server/service-error';
+import {asClientMessage,canJoinLive,sameCredential,ROOM_PEER_LIMIT,SOCKET_MESSAGE_LIMIT,SOCKET_MESSAGES_PER_SECOND,
+ SOCKET_JOIN_TIMEOUT_MS,SOCKET_HEARTBEAT_MS,SOCKET_HEARTBEAT_CLOSE_CODE,MCP_BODY_LIMIT,DRIVER_KEY_BODY_LIMIT} from '../server/room-protocol';
 import {isAiControlStyle} from '../src/race/ai-controls';
 import {strategyEventDefinition,eventInput,radioInput,type LiveStrategyRead} from '../server/strategy-events';
 import {STRATEGY_EVENT,WEBHOOK_STRATEGY_RESPONSE_MS,type LiveStrategist,type StrategyEventNotice} from '../src/race/strategy-events';
@@ -13,12 +16,12 @@ import {RaceRoom,type Peer} from '../server/race-room';
 import {createRaceMcp,type McpRoom,type StrategySeatAccess} from '../server/race-mcp';
 import {isCircuit,type CircuitId} from '../src/race/track';
 import {isMatchup,type Matchup} from '../src/race/matchup';
-import {TEAMS,isJevProvider,isStrategyDriver,type Team,type Race,type ClientMessage,type RaceState} from '../src/race/types';
+import {TEAMS,isJevProvider,isStrategyDriver,type Team,type Race,type RaceState} from '../src/race/types';
 import {isLiveKey,isRoomId,newLiveKey,LIVE_CALL_LIMIT,LIVE_DRIVER_INTERVAL_MS,LIVE_PAIR_PATH,LIVE_TIME_MS,OWNER_LIVE_PATH,
  CHAT_STRATEGY_LAPS,CHAT_STRATEGY_MAX_LAPS,CHAT_STRATEGY_TIME_MS,strategyTimeBudgetMs,PAIR_TTL_MS,ROOM_EXPIRED_CLOSE_CODE,FINISHED_GRACE_MS,STRATEGY_LOBBY_TTL_MS,STRATEGY_IDLE_STOP_MS,STRATEGY_MAX_CONSECUTIVE_FAILURES,type LivePhase} from '../src/race/live';
 import {handleOwnerLive,handlePairing,roomStub,type LiveControls} from './owner-live';
 import {liveAvailable,livePairingAvailable,raceProviders,type LiveBindings} from './live-providers';
-import {json,privateHeaders} from './http';
+import {json,privateHeaders,readSmallBody} from './http';
 
 const EXPIRED_ROOM_CACHE_TTL_MS=10*60_000;
 const EXPIRED_ROOM_CACHE_MAX=2000;
@@ -46,6 +49,18 @@ async function get(env:Env,origin:string,id:string):Promise<McpRoom|null>{
 
 export function createWorker(fetchKeys:typeof fetch=fetch): ExportedHandler<Env>{
  const expiredRooms=new Map<string,number>();
+ const mcpIpRate=new Map<string,{count:number;until:number}>();
+ function allowSessionCreate(ip:string){
+  const now=Date.now();
+  const current=mcpIpRate.get(ip);
+  if(current&&current.until>now)return ++current.count<=60;
+  if(mcpIpRate.size>=2000){
+   for(const [key,entry] of mcpIpRate)if(entry.until<=now)mcpIpRate.delete(key);
+   if(mcpIpRate.size>=2000)return false;
+  }
+  mcpIpRate.set(ip,{count:1,until:now+60_000});
+  return true;
+ }
  const isCachedExpired=(id:string)=>{
   const until=expiredRooms.get(id);
   if(until===undefined)return false;
@@ -70,10 +85,12 @@ export function createWorker(fetchKeys:typeof fetch=fetch): ExportedHandler<Env>
   const allowMcpCreate=()=>{
    const limiter=env.MCP_ROOM_CREATION??env.ROOM_CREATION;
    const connectingIP=req.headers.get('CF-Connecting-IP')||'local';
-   const key=path===SEP_EVENTS_PATH?'sep-create:'+connectingIP:req.headers.get('Mcp-Session-Id')||connectingIP;
+   const session=path===SEP_EVENTS_PATH?null:req.headers.get('Mcp-Session-Id');
+   if(session&&!allowSessionCreate(connectingIP))return Promise.resolve({success:false});
+   const key=path===SEP_EVENTS_PATH?'sep-create:'+connectingIP:session||connectingIP;
    return limiter.limit({key});
   };
-  if(path==='/api/default'||path==='/api/rooms'&&req.method==='POST'){
+  if(path==='/api/default'&&req.method==='GET'||path==='/api/rooms'&&req.method==='POST'){
    if(path==='/api/rooms'&&req.headers.get('Origin')!==origin)return json({error:'Same-origin required'},403);
    if(!(await allowCreate()).success)return json({error:'Room creation limit'},429);
    const circuit=searchParams.get('circuit')??'monza';
@@ -91,9 +108,16 @@ export function createWorker(fetchKeys:typeof fetch=fetch): ExportedHandler<Env>
    const cors={'Access-Control-Allow-Origin':sep?origin:'*','Access-Control-Allow-Headers':`Content-Type, MCP-Protocol-Version, MCP-Session-Id, Mcp-Method, Mcp-Name${sep?', Authorization':''}`,'Access-Control-Allow-Methods':'POST, OPTIONS'};
    if(req.method==='OPTIONS')return new Response(null,{status:204,headers:cors});
    if(req.method!=='POST')return new Response('Use POST',{status:405,headers:cors});
-   const rpc=await req.clone().json().catch(()=>null) as {
+   let raw:string|null;
+   try{raw=await readSmallBody(req,MCP_BODY_LIMIT);}
+   catch{return json({error:'Invalid MCP request body.'},400);}
+   if(raw===null)return Response.json({jsonrpc:'2.0',id:null,error:{code:-32700,message:'MCP request body is too large.'}},
+    {status:413,headers:{...cors,...privateHeaders}});
+   const mcpRequest=new Request(req.url,{method:req.method,headers:req.headers,body:raw,signal:req.signal});
+   const rpc=parseRpc(raw) as {
     jsonrpc?:unknown;id?:string|number;method?:string;params?:{name?:unknown;arguments?:{room?:unknown};_meta?:Record<string,unknown>};
    }|null;
+   if(sep&&Array.isArray(rpc))return Response.json({jsonrpc:'2.0',id:null,error:{code:-32600,message:'Use one request per message.'}},{status:400,headers:cors});
    if(sep&&rpc?.jsonrpc==='2.0'){
     const headerError=sepEventHeaderError(req,rpc);
     if(headerError)return new Response(headerError.body,{status:400,headers:{...cors,'Content-Type':'application/json','Cache-Control':'no-store'}});
@@ -132,16 +156,16 @@ export function createWorker(fetchKeys:typeof fetch=fetch): ExportedHandler<Env>
      return replayCatalog(bundled,archive);
     },
     startReplay:async input=>{
-     if(!(await allowMcpCreate()).success)throw new Error('Room creation limit');
+     if(!(await allowMcpCreate()).success)throw new RaceServiceError('Room creation limit reached. Try again shortly.');
      const room=crypto.randomUUID();
      const created=await roomStub(env,room).fetch(new Request(`${origin}/internal-replay-create?room=${room}${sep?'&sep=1':''}`,{
       method:'POST',body:JSON.stringify(input),
      }));
-     if(!created.ok)throw new Error((await created.json<{error:string}>()).error);
+     if(!created.ok)throw new RaceServiceError(created.status===404?'This historical race is unavailable.':'Could not open the historical replay.');
      return created.json<ReplayBenchmarkAccess>();
     },
     create:async (matchup,circuit,solo)=>{
-     if(!(await allowMcpCreate()).success)throw new Error('Room creation limit');
+     if(!(await allowMcpCreate()).success)throw new RaceServiceError('Room creation limit reached. Try again shortly.');
      const created=await create(env,origin,matchup,circuit,4,solo);
      expiredRooms.delete(created.links.room);
      return created;
@@ -150,13 +174,13 @@ export function createWorker(fetchKeys:typeof fetch=fetch): ExportedHandler<Env>
     liveAvailable:livePairingAvailable(env),
     liveOptions:{provider:liveAvailable(env),chatgpt:liveAvailable(env,'jev-vs-jev','chatgpt'),luna:liveAvailable(env,'jev-vs-luna')},
     startChatPractice:async (circuit,laps,driver='autopilot')=>{
-     if(!(await allowMcpCreate()).success)throw new Error('Room creation limit');
+     if(!(await allowMcpCreate()).success)throw new RaceServiceError('Room creation limit reached. Try again shortly.');
      const room=crypto.randomUUID();
      expiredRooms.delete(room);
      const lapQuery=laps!==undefined?`&laps=${laps}`:'';
      const driverQuery=`&driver=${driver}`;
      const started=await roomStub(env,room).fetch(new Request(`${origin}/internal-chat-practice?room=${room}&circuit=${circuit}${lapQuery}${driverQuery}${sep?'&sep=1':''}`,{method:'POST'}));
-     if(!started.ok)throw new Error('Unable to create a ChatGPT strategy race');
+     if(!started.ok)throw new RaceServiceError('Unable to create a ChatGPT strategy race.');
      return started.json<StrategySeatAccess>();
     },
     configureChatPractice:async(room,key,circuit,laps,driver='autopilot')=>{
@@ -211,15 +235,15 @@ export function createWorker(fetchKeys:typeof fetch=fetch): ExportedHandler<Env>
      });
      return server;
     // Default legacy fallback: 2025-era clients (e.g. MCP Apps hosts that still send initialize) negotiate down instead of getting -32022.
-    }).fetch(req);
-   }else if(await isLegacyRequest(req,rpc)){
+    }).fetch(mcpRequest);
+   }else if(await isLegacyRequest(mcpRequest,rpc)){
     const server=factory(),transport=new WebStandardStreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
     try{
      await server.connect(transport);
-     response=await transport.handleRequest(req);
+     response=await transport.handleRequest(mcpRequest);
     }finally {await server.close();}
    }else{
-    response=await createMcpHandler(factory,{legacy:'reject'}).fetch(req);
+    response=await createMcpHandler(factory,{legacy:'reject'}).fetch(mcpRequest);
    }
    const headers=new Headers(response.headers);
    for(const [key,value] of Object.entries(cors))headers.set(key,value);
@@ -258,6 +282,7 @@ export function createWorker(fetchKeys:typeof fetch=fetch): ExportedHandler<Env>
     for(const [k,v] of Object.entries(keyCors))headers.set(k,v);
     return new Response(response.body,{status:response.status,headers});
    }
+   if(endpoint!=='ws'&&req.method!=='GET')return json({error:'Use GET'},405);
    if(endpoint==='ws'&&req.headers.get('Upgrade')?.toLowerCase()!=='websocket')return json({error:'WebSocket upgrade required'},426);
    if(isCachedExpired(roomId))return expiredResponse();
    const response=await roomStub(env,roomId).fetch(req);
@@ -286,12 +311,17 @@ export function createWorker(fetchKeys:typeof fetch=fetch): ExportedHandler<Env>
 
 export default createWorker();
 
+function parseRpc(text:string):unknown{
+ try{return JSON.parse(text);}catch{return null;}
+}
+
 interface SavedStrategySeat {key:string;subscriptionKey?:string;webhook?:StrategyWebhook;sep?:true;sepWebhook?:SepStrategyWebhook;claimed?:true}
-type PeerAttachment=Pick<Peer,'team'|'role'|'owner'|'joined'|'eventLog'>;
+type PeerAttachment=Pick<Peer,'team'|'role'|'owner'|'joined'|'eventLog'> & {connectedAt?:number;lastSeen?:number};
+type RoomSocket={peer:Peer;connectedAt:number;windowStart:number;messages:number};
 interface StrategySeat extends SavedStrategySeat {
  webhookVerification?:{url:string};
  webhookAbort?:AbortController;
- sepChange?:Promise<void>;
+ sepQueue?:Promise<void>;
 }
 
 const strategyWebhook=(seat:SavedStrategySeat|undefined)=>seat?.sep?seat.sepWebhook:seat?.webhook;
@@ -307,7 +337,8 @@ interface Saved {
 export class GameRoom extends DurableObject<Env> {
  private room:RaceRoom|null=null;
  private replay?:ReplayBenchmark;
- private peers=new Map<WebSocket,Peer>();
+ private peers=new Map<WebSocket,RoomSocket>();
+ private peerSweepAt=0;
  private timer:ReturnType<typeof setInterval>|null=null;
  private prev=Date.now();
  private accumulator=0;
@@ -340,6 +371,7 @@ export class GameRoom extends DurableObject<Env> {
     }
     return;
    }
+   this.pairing=await ctx.storage.get<typeof this.pairing>('pairing');
    const saved=await ctx.storage.get<Saved>('race');
    if(!saved)return;
    const waiting=saved.live?.phase==='running'&&saved.race.phase==='lobby'&&Date.now()<saved.live.deadline;
@@ -355,11 +387,13 @@ export class GameRoom extends DurableObject<Env> {
    if(saved.engineerMode)room.engineerMode={...saved.engineerMode};
    room.intents=saved.intents;
    room.engineerCalls=saved.engineerCalls;
+   let interrupted=false;
    if(saved.live){
     const {phase,key,deadline,state}=saved.live;
     // Restore unstarted lobbies so the host can still choose when to start.
     const restoreLobby=waiting&&(saved.live.strategyPractice||paidLobby);
-    room.live=phase==='running'&&!restoreLobby?'interrupted':phase;
+    interrupted=phase==='running'&&!restoreLobby;
+    room.live=interrupted?'interrupted':phase;
     room.viewerKey=key;
     room.strategyPractice=saved.live.strategyPractice;
     this.guestInviteKey=saved.live.guestInviteKey;
@@ -393,8 +427,15 @@ export class GameRoom extends DurableObject<Env> {
     }
    }
    for(const ws of ctx.getWebSockets()){
+    if(ws.readyState!==undefined&&ws.readyState!==1)continue;
     const meta=ws.deserializeAttachment() as PeerAttachment|null;
     this.attach(ws,meta);
+   }
+   if(interrupted){
+    this.lobbyDeadline=0;
+    this.closeStrategyWebhooks();
+    this.tightenFinishedExpiry();
+    await this.save();
    }
    if(room.live)room.broadcast();
    else this.activate();
@@ -412,16 +453,51 @@ export class GameRoom extends DurableObject<Env> {
  private readonly outboundSep=sepCallbackTransport(this.outbound.bind(this),this.resolveCallback.bind(this));
 
  private attach(ws:WebSocket,meta?:PeerAttachment|null){
-  const peer=this.room!.add((message,raw)=>{try{ws.send(raw??JSON.stringify(message));}catch{/* closed */}});
-  if(meta)Object.assign(peer,meta);
-  this.peers.set(ws,peer);
-  this.emptyViewersSince=null;
-  return peer;
+  const peer=this.room!.add((message,raw)=>{
+   try{ws.send(raw??JSON.stringify(message));}catch{/* The close event releases disconnected peers. */}
+  },()=>this.disconnect(ws,1000,'Seat replaced'));
+  if(meta){
+   peer.team=meta.team;
+   peer.role=meta.role;
+   peer.owner=meta.owner;
+   peer.joined=meta.joined;
+   peer.eventLog=meta.eventLog;
+   peer.lastSeen=meta.lastSeen??meta.connectedAt??Date.now();
+  }
+  const now=Date.now();
+  const socket={peer,connectedAt:meta?.connectedAt??now,windowStart:now,messages:0};
+  this.peers.set(ws,socket);
+  const sweep=meta?now:now+SOCKET_JOIN_TIMEOUT_MS;
+  this.peerSweepAt=Math.min(this.peerSweepAt||Infinity,sweep);
+  if(peer.joined)this.emptyViewersSince=null;
+  return socket;
  }
 
- private savePeer(ws:WebSocket,{team,role,owner,joined,eventLog}:Peer){
-  const attachment:PeerAttachment={team,role,owner,joined,eventLog};
+ private savePeer(ws:WebSocket,{peer:{team,role,owner,joined,eventLog,lastSeen},connectedAt}:RoomSocket){
+  const attachment:PeerAttachment={team,role,owner,joined,eventLog,connectedAt,lastSeen};
   ws.serializeAttachment(attachment);
+ }
+
+ private disconnect(ws:WebSocket,code:number,reason:string){
+  this.webSocketClose(ws);
+  try{ws.close(code,reason);}catch{/* Socket already closed. */}
+ }
+
+ private async scheduleAlarm(){
+  const deadlines=[this.room?.expiresAt,this.lobbyDeadline,this.room?.live==='running'?this.liveDeadline:0,this.peerSweepAt,this.pairing?.expiresAt];
+  const deadline=Math.min(...deadlines.filter((value):value is number=>Boolean(value)));
+  if(Number.isFinite(deadline))await this.ctx.storage.setAlarm(deadline);
+ }
+
+ private sweepPeers(now:number){
+  let next=Infinity;
+  for(const [ws,{peer,connectedAt}] of this.peers){
+   const lastAutoPing=this.ctx.getWebSocketAutoResponseTimestamp?.(ws)?.getTime()??0;
+   const deadline=peer.joined?Math.max(peer.lastSeen,lastAutoPing)+SOCKET_HEARTBEAT_MS:connectedAt+SOCKET_JOIN_TIMEOUT_MS;
+   if(now>=deadline)this.disconnect(ws,SOCKET_HEARTBEAT_CLOSE_CODE,'Heartbeat lost');
+   else next=Math.min(next,deadline);
+  }
+  this.peerSweepAt=Number.isFinite(next)?next:0;
  }
 
  private save(){
@@ -454,18 +530,19 @@ export class GameRoom extends DurableObject<Env> {
   const nextExpiry=Math.min(room.expiresAt,Date.now()+FINISHED_GRACE_MS);
   if(nextExpiry<room.expiresAt){
    room.expiresAt=nextExpiry;
-   this.ctx.waitUntil(this.ctx.storage.setAlarm(nextExpiry).catch(()=>{}));
+   this.ctx.waitUntil(this.scheduleAlarm().catch(()=>{}));
   }
  }
 
  private async expireNow(){
   this.stopClock();
   this.liveAbort?.abort();
-  this.room?.clearCustomDrivers();
+  this.room?.dispose();
   this.closeStrategyWebhooks();
-  for(const ws of this.peers.keys())ws.close(ROOM_EXPIRED_CLOSE_CODE,'Room expired');
-  this.peers.clear();
   this.room=null;
+  for(const ws of this.peers.keys())this.disconnect(ws,ROOM_EXPIRED_CLOSE_CODE,'Room expired');
+  this.peerSweepAt=0;
+  this.replay?.dispose();
   this.replay=undefined;
   this.pairing=undefined;
   await this.ctx.storage.deleteAlarm();
@@ -476,8 +553,8 @@ export class GameRoom extends DurableObject<Env> {
   const room=this.room!;
   if(room.live!=='running')return;
   this.stopClock();
+  this.lobbyDeadline=0;
   this.liveAbort?.abort();
-  room.clearCustomDrivers();
   this.closeStrategyWebhooks();
   room.finishLive(phase);
   this.tightenFinishedExpiry();
@@ -486,6 +563,7 @@ export class GameRoom extends DurableObject<Env> {
  private closeStrategyWebhooks(){
   for(const seat of Object.values(this.strategySeats)){
    seat.webhookAbort?.abort();
+   seat.webhookVerification=undefined;
    if(seat.sepWebhook&&seat.sepWebhook.expiresAt>Date.now()){
     this.ctx.waitUntil(postSepTermination(this.outboundSep,seat.sepWebhook));
    }
@@ -517,7 +595,7 @@ export class GameRoom extends DurableObject<Env> {
    }
    if(room.strategyPractice&&room.live==='running'){
     const hasActiveWebhook=TEAMS.some(t=>(strategyWebhook(this.strategySeats[t])?.expiresAt??0)>now);
-    if(this.peers.size===0){
+    if(![...this.peers.values()].some(socket=>socket.peer.joined)){
      if(this.emptyViewersSince===null)this.emptyViewersSince=now;
      if(!hasActiveWebhook||(now-this.emptyViewersSince>=STRATEGY_IDLE_STOP_MS&&now-this.lastStrategyRadioAt>=STRATEGY_IDLE_STOP_MS)){
       this.finishLive('stopped');
@@ -531,7 +609,7 @@ export class GameRoom extends DurableObject<Env> {
    this.accumulator+=Math.min(.25,(now-this.prev)/1000)*room.speed;
    this.prev=now;
    const steps=Math.min(120,Math.floor(this.accumulator*120));
-   this.accumulator-=steps/120;
+   this.accumulator%=1/120;
    room.tick(steps,now);
    if(now-this.broadcastAt>=30){
     room.broadcast();
@@ -557,13 +635,13 @@ export class GameRoom extends DurableObject<Env> {
 
  private paired(challenge?:string){
   return this.pairing&&this.pairing.expiresAt>Date.now() &&
-   (challenge===undefined||challenge===this.pairing.challenge);
+   (challenge===undefined||sameCredential(challenge,this.pairing.challenge));
  }
 
  private async startLive(req:Request,url:URL){
   const id=url.searchParams.get('room');
   const {challenge,circuit,matchup,strategist='provider'}=await req.json() as {challenge:unknown;circuit:unknown;matchup:unknown;strategist?:LiveStrategist};
-  if(this.room?.live)return json(this.controls()); // The pair ID is the room's idempotency key.
+  if(this.room?.live)return this.paired(typeof challenge==='string'?challenge:'')?json(this.controls()):json({error:'Pairing expired'},410);
   if(this.room||!isRoomId(id)||!isLiveKey(challenge)||!this.paired(challenge))return json({error:'Pairing expired'},410);
   if(!isCircuit(circuit)||!isMatchup(matchup))return json({error:'Invalid race options'},400);
   if(strategist!=='provider'&&(strategist!=='chatgpt'||!this.pairing?.chat))return json({error:'Strategist not available for this pairing'},400);
@@ -604,7 +682,7 @@ export class GameRoom extends DurableObject<Env> {
   room.expiresAt=this.liveDeadline+FINISHED_GRACE_MS;
   if(start)room.start();
   try{
-   await this.ctx.storage.setAlarm(this.lobbyDeadline?Math.min(this.liveDeadline,this.lobbyDeadline):this.liveDeadline);
+   await this.scheduleAlarm();
    await this.save();
   }catch{
    this.finishLive('interrupted');
@@ -622,12 +700,10 @@ export class GameRoom extends DurableObject<Env> {
   const laps=Number.isFinite(lapsParam)&&lapsParam>=3&&lapsParam<=CHAT_STRATEGY_MAX_LAPS?Math.round(lapsParam):CHAT_STRATEGY_LAPS;
   const rawDriver=url.searchParams.get('driver');
   const driver=isStrategyDriver(rawDriver)?rawDriver:'autopilot';
-  const room=this.room=new RaceRoom(id,url.origin,{JEV_MOCK:'1'},1,'jev-vs-jev',{},circuit,true,laps,driver==='human');
+  const room=this.room=new RaceRoom(id,url.origin,{JEV_MOCK:'1'},1,'jev-vs-jev',{},circuit,true,laps);
   room.strategyPractice=true;
-  room.driverMode={a:driver,b:'autopilot'};
-  if(driver==='jev'||driver==='luna'){
-   room.players={...room.players,a:{engine:driver,name:driver==='luna'?'LUNA':'JEV',model:driver==='luna'?'gpt-6-luna':'jev-latest',provider:'mock',mock:true,intervalMs:600}};
-  }
+  room.driverMode.b='autopilot';
+  room.setStrategyDriverMode('a',driver);
   this.guestInviteKey=newLiveKey();
   this.strategySeats.a=this.newStrategySeat(url.searchParams.get('sep')==='1');
   room.strategyDriverKeys={a:this.strategySeats.a.key};
@@ -716,7 +792,7 @@ export class GameRoom extends DurableObject<Env> {
  private async changeStrategySubscription(req:Request,subscribing:boolean){
   const parsed=(subscribing?subscribeInput:unsubscribeInput).safeParse(await req.json());
   const room=this.room,filter=parsed.data?.arguments;
-  const team=filter&&TEAMS.find(team=>!this.strategySeats[team]?.sep&&this.strategySeats[team]?.subscriptionKey===filter.subscription_key);
+  const team=filter&&TEAMS.find(team=>!this.strategySeats[team]?.sep&&sameCredential(filter.subscription_key,this.strategySeats[team]?.subscriptionKey));
   const seat=team&&this.strategySeats[team];
   if(!parsed.success||!room?.live||!team||!seat||filter?.room!==room.id){
    return json({error:{code:-32024,message:'This race event filter is invalid or expired.'}});
@@ -743,7 +819,7 @@ export class GameRoom extends DurableObject<Env> {
   const verification=seat.webhookVerification={url};
   try{
    const expiresAt=Math.min(this.liveDeadline,Date.now()+(input.ttlMs??strategyTimeBudgetMs(room.race.laps)));
-   const refreshing=current?.url===url&&current.secret===input.delivery.secret&&current.expiresAt>Date.now();
+   const refreshing=current?.url===url&&sameCredential(input.delivery.secret,current.secret)&&current.expiresAt>Date.now();
    const subscription=refreshing?current:{id:await webhookId(room.id,url,team),url,secret:input.delivery.secret,expiresAt};
    if(!refreshing){
     const failure=await verifyStrategyWebhook(this.outbound.bind(this),subscription);
@@ -791,11 +867,12 @@ export class GameRoom extends DurableObject<Env> {
   const forbidden=()=>json({error:{code:-32024,message:'This SEP race seat is unavailable.'}});
   if(!room||!seat?.sep||input.arguments.room!==room.id)return forbidden();
   const url=new URL(input.delivery.url).href;
-  const previousChange=seat.sepChange;
+  const previous=seat.sepQueue??Promise.resolve();
   let release!:()=>void;
-  const change=seat.sepChange=new Promise<void>(resolve=>{release=resolve;});
+  const currentLock=new Promise<void>(resolve=>{release=resolve;});
+  seat.sepQueue=currentLock;
+  await previous;
   try{
-   await previousChange;
    if(this.room!==room)return forbidden();
    const current=seat.sepWebhook;
    const active=current&&current.expiresAt>Date.now()?current:undefined;
@@ -825,7 +902,7 @@ export class GameRoom extends DurableObject<Env> {
    if(this.room!==room||room.live!=='running'||now>=this.liveDeadline||this.strategySeats[team]!==seat)return forbidden();
    const expiresAt=subscription.expiresAt=Math.min(this.liveDeadline,now+(ttlMs??strategyTimeBudgetMs(room.race.laps)));
    if(active&&seat.sepWebhook===active&&active.expiresAt>Date.now()){
-    if(active.secret!==secret)active.previousSecret={value:active.secret,expiresAt:Date.now()+60_000};
+    if(!sameCredential(secret,active.secret))active.previousSecret={value:active.secret,expiresAt:Date.now()+60_000};
     else if(active.previousSecret&&active.previousSecret.expiresAt<=Date.now())delete active.previousSecret;
     active.secret=secret;
     active.expiresAt=expiresAt;
@@ -842,8 +919,8 @@ export class GameRoom extends DurableObject<Env> {
    }
    return json({result:{id,refreshBefore:new Date(expiresAt).toISOString(),cursor:null,truncated:false}});
   }finally{
+   if(seat.sepQueue===currentLock)delete seat.sepQueue;
    release();
-   if(seat.sepChange===change)delete seat.sepChange;
   }
  }
 
@@ -924,6 +1001,8 @@ export class GameRoom extends DurableObject<Env> {
    if(this.room||!isLiveKey(challenge))return json({error:'Pairing unavailable'},409);
    if(this.paired())return this.paired(challenge)?json({paired:true}):json({error:'Pairing unavailable'},409);
    this.pairing={challenge,chat:chat===true,expiresAt:Date.now()+PAIR_TTL_MS};
+   await this.ctx.storage.put('pairing',this.pairing);
+   await this.scheduleAlarm();
    return json({paired:true});
   }
   if(path==='/internal-claim'&&req.method==='POST'){
@@ -959,15 +1038,14 @@ export class GameRoom extends DurableObject<Env> {
    const matchingStrategyEndpoint=Boolean(this.strategySeats.a?.sep)===(url.searchParams.get('sep')==='1');
    if(path==='/internal-chat-seat'&&req.method==='POST'){
     const {key,driver}=await req.json() as {key:unknown;driver?:unknown};
-    if(!matchingStrategyEndpoint||!current.strategyPractice||current.live!=='running'||!this.guestInviteKey||key!==this.guestInviteKey)return json({error:'Invalid strategy invitation'},403);
+    if(!matchingStrategyEndpoint||!current.strategyPractice||current.live!=='running'||!this.guestInviteKey||!sameCredential(key,this.guestInviteKey))return json({error:'Invalid strategy invitation'},403);
     const seat=this.strategySeats.b;
     if(!(seat?.sep||seat?.subscriptionKey)){
      if(current.strategyFor('b')||seat?.webhookVerification)return json({error:'Mercedes already uses a different connection'},409);
      this.strategySeats.b=this.newStrategySeat(this.strategySeats.a?.sep);
     }
     const nextDriver=isStrategyDriver(driver)?driver:'autopilot';
-    current.driverMode.b=nextDriver;
-    if(nextDriver==='autopilot'||nextDriver==='human')current.clearCustomDriver('b');
+    current.setStrategyDriverMode('b',nextDriver);
     current.strategyDriverKeys={...current.strategyDriverKeys,b:this.strategySeats.b!.key};
     await this.save();
     return json({...this.controls(),...this.strategySeatAccess('b'),circuit:current.race.circuit});
@@ -987,10 +1065,10 @@ export class GameRoom extends DurableObject<Env> {
     if('line' in result&&result.team){this.lastStrategyRadioAt=Date.now();this.consecutiveWebhookFailures[result.team]=0;await this.save();}
     return json(result);
    }
-   if(path==='/internal-watch'&&req.method==='POST'&&await req.text()===current.viewerKey)return json(current.state());
+   if(path==='/internal-watch'&&req.method==='POST'&&sameCredential(await req.text(),current.viewerKey))return json(current.state());
    if(path==='/internal-chat-practice-configure'&&req.method==='POST'){
     const {key,circuit,laps:lapsRaw,driver:driverRaw}=await req.json() as {key:unknown;circuit:unknown;laps?:unknown;driver?:unknown};
-    if(!matchingStrategyEndpoint||!current.strategyPractice||current.live!=='running'||current.race.phase!=='lobby'||!this.strategySeats.a||key!==this.strategySeats.a.key){
+    if(!matchingStrategyEndpoint||!current.strategyPractice||current.live!=='running'||current.race.phase!=='lobby'||!this.strategySeats.a||!sameCredential(key,this.strategySeats.a.key)){
      return json({error:'Strategy lobby unavailable'},409);
     }
     if(!isCircuit(circuit))return json({error:'Invalid circuit'},400);
@@ -1001,7 +1079,7 @@ export class GameRoom extends DurableObject<Env> {
     const now=Date.now();
     this.liveDeadline=Math.max(this.liveDeadline,now+strategyTimeBudgetMs(current.race.laps));
     current.expiresAt=this.liveDeadline+FINISHED_GRACE_MS;
-    await this.ctx.storage.setAlarm(this.lobbyDeadline?Math.min(this.liveDeadline,this.lobbyDeadline):this.liveDeadline);
+    await this.scheduleAlarm();
     await this.save();
     return json({...this.controls(),...this.strategySeatAccess('a'),circuit:current.race.circuit});
    }
@@ -1016,7 +1094,7 @@ export class GameRoom extends DurableObject<Env> {
     return json({...this.controls(),...this.strategySeatAccess('a'),circuit:current.race.circuit});
    }
    if(path==='/internal-chat-practice-stop'&&req.method==='POST'){
-    if(!matchingStrategyEndpoint||!current.strategyPractice||!this.strategySeats.a||await req.text()!==this.strategySeats.a.key)return json({error:'Strategy controller required'},403);
+    if(!matchingStrategyEndpoint||!current.strategyPractice||!this.strategySeats.a||!sameCredential(await req.text(),this.strategySeats.a.key))return json({error:'Strategy controller required'},403);
     this.finishLive('stopped');
     await this.save();
     return json({stopped:true});
@@ -1042,23 +1120,28 @@ export class GameRoom extends DurableObject<Env> {
   }
   if(url.pathname.endsWith('/ws')&&req.headers.get('Upgrade')?.toLowerCase()==='websocket'){
    // Private viewers authenticate in the first frame. The capability never enters the upgrade URL.
-   if(!room.live&&req.headers.get('Origin')!==url.origin&&url.searchParams.get('mcp_token')!==room.mcpToken)return json({error:'Invalid origin capability'},403);
+   if(this.peers.size>=ROOM_PEER_LIMIT)return json({error:'Room connection limit'},429);
+   if(!room.live&&req.headers.get('Origin')!==url.origin&&!sameCredential(url.searchParams.get('mcp_token'),room.mcpToken))return json({error:'Invalid origin capability'},403);
    const pair=new WebSocketPair();
    this.ctx.acceptWebSocket(pair[1]);
+   const previousSweep=this.peerSweepAt;
    this.savePeer(pair[1],this.attach(pair[1]));
+   if(this.peerSweepAt!==previousSweep)this.ctx.waitUntil(this.scheduleAlarm());
    return new Response(null,{status:101,webSocket:pair[0]});
   }
   if(url.pathname.endsWith('/driver-key')&&req.method==='POST'){
    if(!room.strategyPractice||room.live!=='running'||room.race.phase==='finished')return json({error:'Strategy race is not active.'},409);
-   const rawBody=await req.text();
-   if(rawBody.length>2048)return json({error:'Request too large.'},413);
+   let rawBody:string|null;
+   try{rawBody=await readSmallBody(req,DRIVER_KEY_BODY_LIMIT);}catch{return json({error:'Invalid JSON body.'},400);}
+   if(rawBody===null)return json({error:'Request too large.'},413);
    let payload:{team?:unknown;engine?:unknown;provider?:unknown;apiKey?:unknown;controlStyle?:unknown};
    try{payload=JSON.parse(rawBody);}catch{return json({error:'Invalid JSON body.'},400);}
-   if(!payload||typeof payload!=='object')return json({error:'Invalid JSON body.'},400);
+   if(this.room!==room||room.live!=='running'||Date.now()>=this.liveDeadline||(room.race.phase as Race['phase'])==='finished')return json({error:'Strategy race is not active.'},409);
+   if(!payload||typeof payload!=='object'||Array.isArray(payload))return json({error:'Invalid JSON body.'},400);
    const team=payload.team==='a'||payload.team==='b'?payload.team:null;
    if(!team)return json({error:'Invalid seat.'},400);
    const expectedKey=this.strategySeats[team]?.key;
-   if(!expectedKey||req.headers.get('Authorization')!==`Bearer ${expectedKey}`)return json({error:'Seat authorization required.'},403);
+   if(!expectedKey||!sameCredential(req.headers.get('Authorization'),`Bearer ${expectedKey}`))return json({error:'Seat authorization required.'},403);
    const engine=payload.engine==='jev'||payload.engine==='luna'?payload.engine:null;
    if(!engine)return json({error:'Driver engine must be jev or luna.'},400);
    const provider=payload.provider===undefined?undefined:isJevProvider(payload.provider)?payload.provider:null;
@@ -1084,72 +1167,88 @@ export class GameRoom extends DurableObject<Env> {
   if(room.live)return json({error:'Not found'},404);
   if(url.pathname.endsWith('/info'))return json(room.info(req.headers.get('Authorization')));
   if(url.pathname.endsWith('/status'))return json(room.state());
-  if(url.pathname.endsWith('/links'))return req.headers.get('Authorization')===`Bearer ${room.tokens.owner}`?json(room.links()):json({error:'Owner required'},403);
+  if(url.pathname.endsWith('/links'))return sameCredential(req.headers.get('Authorization'),`Bearer ${room.tokens.owner}`)?json(room.links()):json({error:'Owner required'},403);
   return json({error:'Not found'},404);
  }
 
  async webSocketMessage(ws:WebSocket,raw:string|ArrayBuffer){
-  const peer=this.peers.get(ws),room=this.room;
-  if(!peer||!room||typeof raw!=='string'||raw.length>4096){ws.close(1008,'Invalid payload');return;}
+  const socket=this.peers.get(ws),room=this.room;
+  if(!socket||!room||Date.now()>=room.expiresAt){this.disconnect(ws,ROOM_EXPIRED_CLOSE_CODE,'Room expired');return;}
+  if(typeof raw!=='string'||raw.length>SOCKET_MESSAGE_LIMIT||new TextEncoder().encode(raw).length>SOCKET_MESSAGE_LIMIT){
+   this.disconnect(ws,1008,'Invalid payload');return;
+  }
+  const now=Date.now(),{peer}=socket;
+  if(now-socket.windowStart>=1000){socket.windowStart=now;socket.messages=0;}
+  if(++socket.messages>SOCKET_MESSAGES_PER_SECOND){this.disconnect(ws,1008,'Message limit');return;}
   try{
-   const message=JSON.parse(raw) as ClientMessage;
-   const validStrategyDriver=room.strategyPractice&&message.type==='join'&&(message.team==='a'||message.team==='b')&&message.token===this.strategySeats[message.team]?.key;
-   if(room.live&&!peer.joined&&(message.type!=='join'||(message.token!==room.viewerKey&&!validStrategyDriver))){
-    ws.close(1008,'Invalid live invitation');return;
+   const message=asClientMessage(JSON.parse(raw));
+   if(!message){peer.send({type:'error',message:'Invalid message'});return;}
+   if(room.live&&!peer.joined&&!canJoinLive(room,message)){
+    this.disconnect(ws,1008,'Invalid live invitation');return;
    }
    if(room.live&&message.type==='start'){
     const host=this.strategySeats.a;
-    if(peer.joined&&host&&(strategyWebhook(host)?.expiresAt??0)>Date.now()&&message.startKey===host.key&&Date.now()<this.liveDeadline&&room.start()){
+    if(peer.joined&&host&&(strategyWebhook(host)?.expiresAt??0)>Date.now()&&sameCredential(message.startKey,host.key)&&Date.now()<this.liveDeadline&&room.start()){
      const now=Date.now();
      this.lobbyDeadline=0;
      this.lastStrategyRadioAt=now;
      this.emptyViewersSince=null;
      this.liveDeadline=now+(room.strategyPractice?strategyTimeBudgetMs(room.race.laps):LIVE_TIME_MS);
      room.expiresAt=this.liveDeadline+FINISHED_GRACE_MS;
-     await this.ctx.storage.setAlarm(this.liveDeadline);
+     await this.scheduleAlarm();
      await this.save();
      this.activate(true);
     }
     return;
    }
+   const beforeRace=room.race,beforePhase=beforeRace.phase;
+   const team=peer.team??'a',beforeDriver=room.driverMode[team],beforeEngineer=room.engineerMode[team];
    await room.message(peer,message);
-   if(message.type==='join'||message.type==='event-log')this.savePeer(ws,peer);
-   if((!room.live&&(message.type==='circuit'||message.type==='matchup'||message.type==='reset'||message.type==='start'||message.type==='driver-mode'||message.type==='engineer-mode'))||(room.strategyPractice&&message.type==='driver-mode'))await this.save();
+   if(this.room!==room||!this.peers.has(ws))return;
+   if(message.type==='join'||message.type==='event-log')this.savePeer(ws,socket);
+   const configChanged=beforeRace!==room.race||(message.type==='start'&&beforePhase!==room.race.phase)||
+    (message.type==='driver-mode'&&beforeDriver!==room.driverMode[team])||
+    (message.type==='engineer-mode'&&beforeEngineer!==room.engineerMode[team])||
+    (message.type==='join'&&peer.role==='engineer');
+   if(configChanged)await this.save();
    this.activate();
-  }catch{ws.send(JSON.stringify({type:'error',message:'Invalid request'}));}
+  }catch{peer.send({type:'error',message:'Invalid request'});}
  }
 
  webSocketClose(ws:WebSocket){
-  const peer=this.peers.get(ws);
-  if(peer)this.room?.remove(peer);
+  const socket=this.peers.get(ws);
+  if(!socket)return;
   this.peers.delete(ws);
+  this.room?.remove(socket.peer);
   const room=this.room;
   if(!room)return;
   const wasRunning=Boolean(this.timer);
   if(!room.live&&this.peers.size===0)this.stopClock();
-  if(wasRunning||(room.race.phase!=='lobby'&&room.race.phase!=='finished'))this.ctx.waitUntil(this.save());
+  if(socket.peer.role==='engineer'||wasRunning||(room.race.phase!=='lobby'&&room.race.phase!=='finished'))this.ctx.waitUntil(this.save());
  }
- webSocketError(ws:WebSocket){this.webSocketClose(ws);}
+ webSocketError(ws:WebSocket){this.disconnect(ws,1011,'Connection error');}
 
  async alarm(){
-  const room=this.room;
-  if(!room){
-   await this.expireNow();
+  const now=Date.now(),room=this.room;
+  if(this.replay){
+   if(this.replay.expired)await this.expireNow();
+   else await this.ctx.storage.setAlarm(this.replay.state.expiresAt);
    return;
   }
-  const now=Date.now();
-  if(room.race.phase==='lobby'&&this.lobbyDeadline&&now>=this.lobbyDeadline){
-   await this.expireNow();
+  if(this.pairing&&now>=this.pairing.expiresAt){
+   this.pairing=undefined;
+   await this.ctx.storage.delete('pairing');
+  }
+  if(!room||now>=room.expiresAt||(room.race.phase==='lobby'&&this.lobbyDeadline&&now>=this.lobbyDeadline)){
+   if(room||!this.pairing)await this.expireNow();
+   else await this.scheduleAlarm();
    return;
   }
-  if(now<room.expiresAt){
-   if(room.live==='running'&&now>=this.liveDeadline){
-    this.finishLive('time-limit');
-    await this.save();
-   }
-   await this.ctx.storage.setAlarm(room.expiresAt);
-   return;
+  if(this.peerSweepAt&&now>=this.peerSweepAt)this.sweepPeers(now);
+  if(room.live==='running'&&now>=this.liveDeadline){
+   this.finishLive('time-limit');
+   await this.save();
   }
-  await this.expireNow();
+  await this.scheduleAlarm();
  }
 }

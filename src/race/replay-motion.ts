@@ -20,7 +20,7 @@ export function bundledMotion(data:ReplayPositions):ReplayMotion{
 type PositionSeries={ts_ns:number[];x:(number|null)[];y:(number|null)[]};
 type TelemetrySeries={ts_ns:number[];speed:(number|null)[];gear:(number|null)[];throttle:(number|null)[];brake:(number|null)[]};
 type Window<T>={drivers:Record<string,T>};
-type Entry<T>={data?:T;retryAt?:number};
+type Entry<T>={controller:AbortController;data?:T;retryAt?:number};
 const NS_PER_MS=1_000_000;
 const NS_PER_SECOND=1_000_000_000;
 
@@ -47,13 +47,19 @@ export async function archiveMotion(race:ReplayTiming,signal:AbortSignal,redraw:
  const windowIndex=(time:number)=>Math.floor(stamp(time)/ARCHIVE_WINDOW_NS);
 
  function load<K,T>(cache:Map<K,Entry<T>>,key:K,url:string){
+  if(active.aborted)return;
   const current=cache.get(key);
   if(current&&(!current.retryAt||current.retryAt>Date.now()))return;
-  const pending:Entry<T>={};
+  const pending:Entry<T>={controller:new AbortController()};
   cache.delete(key);cache.set(key,pending);
-  if(cache.size>6)cache.delete(cache.keys().next().value!);
-  void get<T>(base+url,active).then(data=>{pending.data=data;}).catch(()=>{pending.retryAt=Date.now()+5000;})
-   .finally(()=>{if(!active.aborted)redraw();});
+  if(cache.size>6){
+   const oldest=cache.keys().next().value!;
+   cache.get(oldest)?.controller.abort();
+   cache.delete(oldest);
+  }
+  const request=AbortSignal.any([active,pending.controller.signal]);
+  void get<T>(base+url,request).then(data=>{pending.data=data;},()=>{pending.retryAt=Date.now()+5000;})
+   .then(()=>{if(!request.aborted)redraw();}).catch(error=>{console.error('Replay redraw failed',error);});
  }
  function positionSlice(slice:number){
   load(positions,slice,'positions?slice='+slice);
@@ -72,8 +78,9 @@ export async function archiveMotion(race:ReplayTiming,signal:AbortSignal,redraw:
   const x=data.x[index],y=data.y[index],tx=data.x[right],ty=data.y[right];
   if(x===null||y===null||!Number.isFinite(x)||!Number.isFinite(y)||(x===0&&y===0)||Math.abs(now-data.ts_ns[index])>3*NS_PER_SECOND)return null;
   const span=data.ts_ns[right]-data.ts_ns[index];
-  const f=span>0&&span<2*NS_PER_SECOND?Math.max(0,(now-data.ts_ns[index])/span):0;
-  return [tx===null?x:x+(tx-x)*f,ty===null?y:y+(ty-y)*f,0];
+  if(tx===null||ty===null||!Number.isFinite(tx)||!Number.isFinite(ty)||(tx===0&&ty===0)||!(span>0&&span<2*NS_PER_SECOND))return [x,y,0];
+  const f=Math.max(0,Math.min(1,(now-data.ts_ns[index])/span));
+  return [x+(tx-x)*f,y+(ty-y)*f,0];
  }
 
  // When an outline is absent, retain the archived timing and car telemetry.
@@ -92,9 +99,9 @@ export async function archiveMotion(race:ReplayTiming,signal:AbortSignal,redraw:
    if(track.length)positionSlice(slice);
    telemetrySlice(slice,number);
    const cadence=stamp(time)%ARCHIVE_WINDOW_NS;
-   if(cadence>ARCHIVE_WINDOW_NS*.68&&windowIndex(race.duration)>slice&&positions.get(slice)?.data){
-    if(track.length)positionSlice(slice+1);
-    telemetrySlice(slice+1,number);
+   if(cadence>ARCHIVE_WINDOW_NS*.68&&windowIndex(race.duration)>slice){
+    if(track.length&&positions.get(slice)?.data)positionSlice(slice+1);
+    if(telemetry.get(slice+':'+number)?.data)telemetrySlice(slice+1,number);
    }
   },
   loading(time){
@@ -102,6 +109,6 @@ export async function archiveMotion(race:ReplayTiming,signal:AbortSignal,redraw:
    const entry=positions.get(windowIndex(time));
    return entry?.data?'':entry?.retryAt?'Car positions unavailable. Play or seek to retry.':'Loading recorded car positions…';
   },
-  dispose:()=>controller.abort(),
+  dispose(){controller.abort();positions.clear();telemetry.clear();},
  };
 }

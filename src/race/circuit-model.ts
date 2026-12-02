@@ -133,6 +133,7 @@ export function loadCircuit(scene:T.Scene,track:Track,anisotropy:number,surfaceW
  `;
  let reflectionMs=import.meta.env.MCP_APP==='true'?50:33.33;
  let circuitRoot:T.Group|undefined;
+ let sourceResources:MeshResources|undefined;
  let batches:T.BatchedMesh[]=[];
  let distantInstances:ReturnType<typeof batchDistantInstances>|undefined;
  const wetMaterials:{material:T.MeshStandardMaterial;dry:number}[]=[];let lastWet=-1;
@@ -148,11 +149,25 @@ export function loadCircuit(scene:T.Scene,track:Track,anisotropy:number,surfaceW
  const previousEye=new T.Vector3(Infinity,0,0);
  let previousCamera:T.PerspectiveCamera|null=null,previousDetail=-1,previousRange=-1,previousCrowdLimit=-1,detailRevision=-1;
  const draco=import.meta.env.MCP_APP==='true'?null:new DRACOLoader().setDecoderPath({js:decoderJS,wasm:decoderWasm}).setWorkerLimit(2);
- const source=import.meta.env.MCP_APP==='true'?takeCircuit(track.id,loadingAssets.signal):gzipBytes(venue.web,loadingAssets.signal).then(b=>new GLTFLoader().setDRACOLoader(draco!).parseAsync(b,''));
+ const source=embedded?takeCircuit(track.id,loadingAssets.signal):gzipBytes(venue.web,loadingAssets.signal).then(bytes=>{
+  loadingAssets.signal.throwIfAborted();
+  return new GLTFLoader().setDRACOLoader(draco!).parseAsync(bytes,'');
+ });
+ function disposeCircuitRoot(){
+  if(!circuitRoot)return;
+  circuitRoot.removeFromParent();
+  const assets=(sourceResources??new MeshResources()).collect(circuitRoot);
+  for(const batch of batches){assets.geometries.delete(batch.geometry);batch.dispose();}
+  for(const texture of [lineMap,terrainNormal,normal,canopyLight,...signals.textures])if(texture)assets.textures.delete(texture);
+  assets.dispose();circuitRoot.clear();circuitRoot=undefined;sourceResources=undefined;
+  batches=[];distantInstances=undefined;britishShow=undefined;sphereShow=undefined;
+  distant.length=casters.length=highCasters.length=receivers.length=detailProps.length=0;
+  spectatorLods.length=circuitLods.length=wetMaterials.length=0;previousCamera=null;
+ }
  const loaded=source.then(gltf=>{
-  draco?.dispose();
   const original=new MeshResources().collect(gltf.scene);
   if(disposed){original.dispose();return;}
+  sourceResources=original;
   circuitRoot=gltf.scene;
   // Partition Blender EXT_mesh_gpu_instancing by spatial tile for culling and shadows.
   gltf.scene.updateMatrixWorld(true);
@@ -160,7 +175,7 @@ export function loadCircuit(scene:T.Scene,track:Track,anisotropy:number,surfaceW
   const farCrowns=new Map<string,T.BufferGeometry>(),lodSources:T.Mesh[]=[];
   gltf.scene.traverse(o=>{
    if(!(o instanceof T.Mesh)||!(o.name.startsWith('LOD_Canopy')||o.name.startsWith('LOD_DistantCanopy')||o.name.startsWith('LOD_Grandstand')||o.name.startsWith('LOD_Staff')))return;
-   const geometry=o.geometry.clone(),position=geometry.getAttribute('position');
+   const geometry=o.geometry.clone(),position=geometry.getAttribute('position');original.geometries.add(geometry);
    if(position.normalized){
     // Apply the MCP export's placement in metres without clipping it back to [-1,1].
     const floats=new T.Float32BufferAttribute(new Float32Array(position.count*3),3);
@@ -756,8 +771,8 @@ export function loadCircuit(scene:T.Scene,track:Track,anisotropy:number,surfaceW
    distantInstances=batchDistantInstances(gltf.scene);
   }
   const active=new MeshResources().collect(gltf.scene);
-  for(const geometry of farCrowns.values())original.geometries.add(geometry);
   original.dispose(active);
+  sourceResources=undefined;
   scene.add(gltf.scene);
   // Finalize the appended batches as well. The venue stays in survey space for
   // its entire lifetime. Main, mirror and shadow renders can reuse these matrices.
@@ -765,7 +780,10 @@ export function loadCircuit(scene:T.Scene,track:Track,anisotropy:number,surfaceW
   gltf.scene.updateMatrixWorld=()=>{};
   if(!lakeBounds.isEmpty()){reflection=lakeReflection(lakeBounds,()=>reflectionMs);scene.add(reflection);}
   previousCullCamera.x=Infinity;previousCamera=null;ready=true;
- }).catch(e=>{draco?.dispose();if(disposed)return;error=String(e);console.error('Blender circuit asset failed',e);});
+ }).catch(e=>{
+  if(disposed)return;
+  disposeCircuitRoot();error=String(e);console.error('Blender circuit asset failed',e);
+ }).finally(()=>draco?.dispose());
  return {setReflectionCadence(ms:number){reflectionMs=ms;},loaded,heightAt,spherePosition,people,signals,puddles,britanniaCentre,get britishShow(){return britishShow;},get sphereShow(){return sphereShow;},get ready(){return ready;},get error(){return error;},viewDetail(camera:T.PerspectiveCamera|null,detail=1,drawDistance=1,viewHeight=0){
   if(!camera&&!manualDetail)return;
   if(manualDetail!==!!camera){
@@ -837,10 +855,6 @@ export function loadCircuit(scene:T.Scene,track:Track,anisotropy:number,surfaceW
   for(const mesh of receivers)mesh.receiveShadow=near(mesh,balanced?shadowExtent+8:shadowExtent*1.5+15);
   for(const mesh of distant)mesh.visible=near(mesh,balanced?640:950);
  },dispose:()=>{if(disposed)return;disposed=true;loadingAssets.abort();
-  if(circuitRoot){
-   circuitRoot.removeFromParent();const assets=new MeshResources().collect(circuitRoot);
-   for(const batch of batches){assets.geometries.delete(batch.geometry);batch.dispose();}
-   assets.dispose();circuitRoot=undefined;
-  }
-  puddles.dispose();signals.dispose();lineMap.dispose();terrainNormal.dispose();normal.dispose();canopyLight?.dispose();if(reflection){reflection.removeFromParent();reflection.geometry.dispose();reflection.dispose();}}};
+  ready=false;disposeCircuitRoot();
+  puddles.dispose();signals.dispose();lineMap.dispose();terrainNormal.dispose();normal.dispose();canopyLight?.dispose();if(reflection){reflection.removeFromParent();reflection.geometry.dispose();reflection.dispose();reflection=undefined;}}};
 }

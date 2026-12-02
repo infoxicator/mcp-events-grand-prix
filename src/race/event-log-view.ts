@@ -2,6 +2,8 @@ import {driverActions,type RaceLogEntry,type RaceLogKind} from './event-log';
 import {AI_CONTROL_LABELS} from './ai-controls';
 import type {Connection} from './network';
 import {PERSONAS} from './types';
+import {copyText} from '../clipboard';
+import {setAttributeIfChanged,setTextIfChanged} from './hud-dom';
 
 type FilterKey='all'|RaceLogKind;
 
@@ -84,30 +86,7 @@ function describe(entry:RaceLogEntry){
  };
 }
 
-async function copyPayloadText(text:string){
- try{
-  if(navigator.clipboard?.writeText){
-   await navigator.clipboard.writeText(text);
-   return true;
-  }
- }catch{}
- try{
-  const field=document.createElement('textarea');
-  field.value=text;
-  field.setAttribute('readonly','');
-  field.style.position='fixed';
-  field.style.opacity='0';
-  document.body.append(field);
-  field.select();
-  const ok=document.execCommand('copy');
-  field.remove();
-  return ok;
- }catch{
-  return false;
- }
-}
-
-function renderRow(entry:RaceLogEntry,onHeightChange:()=>void,onCopy:(button:HTMLButtonElement,json:string)=>void){
+function renderRow(entry:RaceLogEntry,onHeightChange:()=>void,onCopy:(button:HTMLButtonElement,payload:HTMLElement)=>void){
  const item=document.createElement('li');
  item.className='event-log-row';
  item.dataset.kind=entry.data.kind;
@@ -184,11 +163,11 @@ function renderRow(entry:RaceLogEntry,onHeightChange:()=>void,onCopy:(button:HTM
    copyBtn.className='event-log-copy';
    copyBtn.textContent='Copy JSON';
    const json=JSON.stringify(entry.data,null,2);
-   copyBtn.onclick=()=>onCopy(copyBtn,json);
    bar.append(heading,copyBtn);
    const payload=document.createElement('pre');
    payload.className='event-log-payload';
    payload.textContent=json;
+   copyBtn.onclick=()=>onCopy(copyBtn,payload);
    drawer.append(bar,payload);
    card.append(drawer);
   }
@@ -237,28 +216,23 @@ export function mountEventLog(panel:HTMLElement,connection:Connection){
  const rows=new Map<number,HTMLLIElement>();
  let filter:FilterKey='all';
  let unseen=0;
+ let scrollFrame=0;
 
  const matches=(entry:RaceLogEntry)=>filter==='all'||entry.data.kind===filter;
- const isAtTop=()=>list.scrollTop<=4;
-
  function syncScrollState(){
-  const scrolled=list.scrollTop>4;
-  const more=list.scrollHeight-list.clientHeight-list.scrollTop>8;
-  body.dataset.scrolled=String(scrolled);
-  body.dataset.more=String(more);
+  const top=list.scrollTop;
+  const scrolled=top>4;
+  const more=list.scrollHeight-list.clientHeight-top>8;
+  setAttributeIfChanged(body,'data-scrolled',String(scrolled));
+  setAttributeIfChanged(body,'data-more',String(more));
   if(!scrolled)unseen=0;
-  if(unseen>0){
-   jumpBtn.hidden=false;
-   jumpBtn.dataset.unread='true';
-   jumpBtn.textContent=`↑ ${unseen} new`;
-  }else if(list.scrollTop>48){
-   jumpBtn.hidden=false;
-   jumpBtn.dataset.unread='false';
-   jumpBtn.textContent='↑ Latest';
-  }else{
-   jumpBtn.hidden=true;
-   jumpBtn.dataset.unread='false';
-  }
+  jumpBtn.toggleAttribute('hidden',unseen===0&&top<=48);
+  setAttributeIfChanged(jumpBtn,'data-unread',String(unseen>0));
+  setTextIfChanged(jumpBtn,unseen>0?`↑ ${unseen} new`:'↑ Latest');
+ }
+ function scheduleScrollState(){
+  if(scrollFrame)return;
+  scrollFrame=requestAnimationFrame(()=>{scrollFrame=0;syncScrollState();});
  }
 
  function updateCountsAndEmpty(){
@@ -269,30 +243,40 @@ export function mountEventLog(panel:HTMLElement,connection:Connection){
    else radioCount++;
   }
   const allCount=strategyCount+radioCount+driverCount;
-  countEls.get('all')!.textContent=String(allCount);
-  countEls.get('strategy')!.textContent=String(strategyCount);
-  countEls.get('radio')!.textContent=String(radioCount);
-  countEls.get('driver')!.textContent=String(driverCount);
+  setTextIfChanged(countEls.get('all')!,String(allCount));
+  setTextIfChanged(countEls.get('strategy')!,String(strategyCount));
+  setTextIfChanged(countEls.get('radio')!,String(radioCount));
+  setTextIfChanged(countEls.get('driver')!,String(driverCount));
   driverButton.hidden=driverCount===0;
-  totalEl.textContent=allCount===1?'1 event':`${allCount} events`;
+  setTextIfChanged(totalEl,allCount===1?'1 event':`${allCount} events`);
 
   const hasRows=rows.size>0;
   empty.hidden=hasRows;
   list.hidden=!hasRows;
-  if(!hasRows)empty.textContent=filter==='all'?'No race events yet.':`No ${filters[filter].toLowerCase()} events yet.`;
+  if(!hasRows)setTextIfChanged(empty,filter==='all'?'No race events yet.':`No ${filters[filter].toLowerCase()} events yet.`);
  }
 
  const resets=new Map<HTMLButtonElement,ReturnType<typeof setTimeout>>();
  let disposed=false;
- async function onCopy(button:HTMLButtonElement,json:string){
-  const copied=await copyPayloadText(json);
-  if(disposed||!panel.contains(button))return;
-  button.textContent=copied?'Copied':'Copy failed';
+ async function onCopy(button:HTMLButtonElement,payload:HTMLElement){
+  if(button.disabled||disposed)return;
   clearTimeout(resets.get(button));
-  resets.set(button,setTimeout(()=>{resets.delete(button);button.textContent='Copy JSON';},1400));
+  button.disabled=true;
+  const copied=await copyText(payload.textContent??'');
+  button.disabled=false;
+  if(disposed||!panel.contains(button))return;
+  if(!copied){
+   const selection=window.getSelection();
+   if(selection){
+    const range=document.createRange();range.selectNodeContents(payload);
+    selection.removeAllRanges();selection.addRange(range);
+   }
+  }
+  button.textContent=copied?'Copied':'Copy the selected JSON';
+  resets.set(button,setTimeout(()=>{resets.delete(button);button.textContent='Copy JSON';},2200));
  }
  function addRow(entry:RaceLogEntry){
-  const row=renderRow(entry,syncScrollState,onCopy);
+  const row=renderRow(entry,scheduleScrollState,onCopy);
   rows.set(entry.id,row);
   list.prepend(row);
  }
@@ -308,7 +292,7 @@ export function mountEventLog(panel:HTMLElement,connection:Connection){
   for(const entry of entries.values())if(matches(entry))addRow(entry);
   list.scrollTop=0;
   updateCountsAndEmpty();
-  syncScrollState();
+  scheduleScrollState();
  }
 
  for(const button of buttons)button.onclick=()=>{
@@ -320,13 +304,13 @@ export function mountEventLog(panel:HTMLElement,connection:Connection){
  jumpBtn.onclick=()=>{
   unseen=0;
   list.scrollTo({top:0,behavior:'smooth'});
-  syncScrollState();
+  scheduleScrollState();
  };
 
- const onScroll=()=>syncScrollState();
+ const onScroll=()=>scheduleScrollState();
  list.addEventListener('scroll',onScroll,{passive:true});
 
- const resizeObserver=typeof ResizeObserver!=='undefined'?new ResizeObserver(()=>syncScrollState()):null;
+ const resizeObserver=typeof ResizeObserver!=='undefined'?new ResizeObserver(scheduleScrollState):null;
  resizeObserver?.observe(list);
 
  connection.onEventLog=update=>{
@@ -336,46 +320,37 @@ export function mountEventLog(panel:HTMLElement,connection:Connection){
    render();
    return;
   }
-  const follow=isAtTop();
-  const prevHeight=list.scrollHeight;
-  const prevTop=list.scrollTop;
-  let changed=false;
-  let added=0;
-
-  if(update.discarded!==undefined&&entries.has(update.discarded)){
-   entries.delete(update.discarded);
+  const discarded=update.discarded!==undefined&&entries.delete(update.discarded);
+  const incoming=update.entries.filter(entry=>isVisible(entry)&&!entries.has(entry.id));
+  if(!discarded&&!incoming.length)return;
+  const added=incoming.filter(matches);
+  const prevTop=added.length?list.scrollTop:0;
+  const prevHeight=prevTop>4?list.scrollHeight:0;
+  if(discarded&&update.discarded!==undefined){
    rows.get(update.discarded)?.remove();
    rows.delete(update.discarded);
-   changed=true;
   }
-  for(const entry of update.entries){
-   if(!isVisible(entry)||entries.has(entry.id))continue;
-   entries.set(entry.id,entry);
-   changed=true;
-   if(matches(entry)){
-    addRow(entry);
-    added++;
-   }
-  }
-  if(!changed)return;
-  if(added>0){
-   if(follow)list.scrollTop=0;
+  for(const entry of incoming)entries.set(entry.id,entry);
+  for(const entry of added)addRow(entry);
+  if(added.length){
+   if(prevTop<=4)list.scrollTop=0;
    else{
     list.scrollTop=prevTop+Math.max(0,list.scrollHeight-prevHeight);
-    unseen+=added;
+    unseen+=added.length;
    }
   }
   updateCountsAndEmpty();
-  syncScrollState();
+  scheduleScrollState();
  };
 
  connection.subscribeEventLog(true);
  updateCountsAndEmpty();
- syncScrollState();
+ scheduleScrollState();
 
  return {
   dispose(){
    disposed=true;for(const timer of resets.values())clearTimeout(timer);resets.clear();
+   cancelAnimationFrame(scrollFrame);
    list.removeEventListener('scroll',onScroll);
    resizeObserver?.disconnect();
    connection.subscribeEventLog(false);

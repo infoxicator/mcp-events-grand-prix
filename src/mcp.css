@@ -505,6 +505,6 @@
  .mcp-choice-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
  .mcp-choice{padding:6px 8px 6px 29px}
  .mcp-choice small{display:none}
- .mcp-menu[open]{padding:10px}
+ .mcp-menu[open]{padding:max(10px,env(safe-area-inset-top)) max(10px,env(safe-area-inset-right)) max(10px,env(safe-area-inset-bottom)) max(10px,env(safe-area-inset-left))}
  .mcp-card-head{margin-bottom:10px}
 }

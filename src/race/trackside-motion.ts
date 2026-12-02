@@ -119,7 +119,7 @@ export function tracksideMotion(night:boolean){
      if(region>2.5&&region<3.5&&tone>.95){float flash=smoothstep(.996,.999,sin(actorTime*1.71+tone*85.));vColor.rgb+=vec3(2.8)*flash;}
     #endif`);
   };
-  material.customProgramCacheKey=()=>'trackside-'+(marshal?name:seated?'spectator':'crew');
+  material.customProgramCacheKey=()=>'trackside-'+(marshal||name==='PitWallEngineer'||name==='GarageUniform'||name==='PitCrewUniform'?name:seated?'spectator':'crew');
  }
  return {bind,update(time:number,a:T.Vector3,b:T.Vector3,openingA:boolean,openingB:boolean,finished:boolean,signal:string){
   clock.value=time;carA.value.set(a.x,a.z);carB.value.set(b.x,b.z);

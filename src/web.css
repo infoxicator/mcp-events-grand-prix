@@ -1,8 +1,8 @@
 body { margin: 0; background: #080d10; color: #e4ebe7; font-family: 'Space Grotesk', system-ui, sans-serif; }
-.web-recovery { max-width: 34rem; margin: 12vh auto; padding: 1.5rem; }
+.web-recovery { max-width: 34rem; margin: 12vh auto; padding: 1.5rem max(1.5rem,env(safe-area-inset-right)) 1.5rem max(1.5rem,env(safe-area-inset-left)); }
 .web-recovery h1 { font-size: clamp(2rem, 8vw, 3.5rem); margin: 0 0 .5rem; }
 .web-recovery a, .track-tour a { color: #d9ff92; }
 .track-tour { position: relative; min-height: 100dvh; }
 .track-tour-scene { position: absolute; inset: 0; }
-.track-tour header { position: absolute; z-index: 1; inset: 0 0 auto; padding: 1rem; background: linear-gradient(#080d10e8, transparent); }
+.track-tour header { position: absolute; z-index: 1; inset: 0 0 auto; padding: max(1rem,env(safe-area-inset-top)) max(1rem,env(safe-area-inset-right)) 1rem max(1rem,env(safe-area-inset-left)); background: linear-gradient(#080d10e8, transparent); }
 .track-tour h1 { font-size: clamp(1.5rem, 6vw, 3rem); margin: .5rem 0 .25rem; }

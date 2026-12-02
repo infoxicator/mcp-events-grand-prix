@@ -1,3 +1,5 @@
+import {raceServiceErrorMessage} from './service-error';
+import {sameCredential} from './room-protocol';
 import {startReplayInput,type ReplayBenchmarkAccess,type ReplayStrategyEvent,type StartReplayInput} from './replay-benchmark';
 import {replayRaceName,type ReplayRace} from '../src/race/replay';
 import {eventInput,radioInput,type LiveStrategyRead,type RadioInput} from './strategy-events';
@@ -42,6 +44,7 @@ export interface RaceGateway {
 }
 
 const tokenFrom=(link:string)=>new URLSearchParams(new URL(link).hash.slice(1)).get('token')!;
+const toolError=(text:string)=>({isError:true,content:[{type:'text' as const,text}]});
 const invalidInvite=()=>({isError:true,content:[{type:'text' as const,text:'Invalid or expired race invitation.'}]});
 
 export function createRaceMcp(origin:string,gateway:RaceGateway){
@@ -59,7 +62,7 @@ export function createRaceMcp(origin:string,gateway:RaceGateway){
    title:'Read race strategy telemetry',description:'Read telemetry for a grand_prix.strategy_required event. Historical benchmarks require the active event_id and show telemetry through that checkpoint. In a simulated live race, omit event_id for a live check or pass the ID from the event.',
    inputSchema:eventInput,annotations:{readOnlyHint:true,openWorldHint:false},
   },async({room,event_id,team})=>{
-   const event=await gateway.strategyEvent!(room,event_id,team);
+   const event=await gateway.strategyEvent!(room,event_id,team).catch(()=>null);
    if(!event)return {isError:true,content:[{type:'text',text:'This race is no longer active.'}]};
    const telemetry='mode' in event?event:{...event,driver:PERSONAS[event.team].name};
    return {content:[{type:'text',text:JSON.stringify(telemetry)}],structuredContent:telemetry};
@@ -68,7 +71,7 @@ export function createRaceMcp(origin:string,gateway:RaceGateway){
    title:'Send race strategy radio',description:'Send a strategy order or answer a driver question over team radio. If the event includes driverQuestion, submit its room, event_id, team, action=hold, and your spoken reply as radio. Pass room and event_id from the webhook (or omit event_id to issue a proactive call against live race state). You can call this directly from the webhook summary without reading full telemetry first. Actions: hold, attack, defend, harvest, save-fuel, yield, swap, swap-back, push, manage, box, extend, or cover. Compose orthogonal overrides (pace, ers, zone, box, box_lap, budget_kj, sector, target_car, release_attack_if_behind_gt_s, revisit_condition) for realistic multi-part F1 radio calls (e.g., box + pace=push + budget_kj for an in-lap push, or extend + manage + harvest). Check tyres.availableSets, tyres.dryCompoundRuleSatisfied, fuel.marginAboveSampleKg, pit.estimatedRejoinPosition, and pit.teammateInPitLane. Return one short radio line.',
    inputSchema:radioInput,annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:false},
   },async(input)=>{
-   const result=await gateway.submitStrategy!(input);
+   const result=await gateway.submitStrategy!(input).catch(()=>({error:'Unable to send race strategy radio.'}));
    return 'error' in result?{isError:true,content:[{type:'text',text:result.error}]}
     :{content:[{type:'text',text:result.mode==='historical-replay'?`Recorded for ${result.driver}: ${result.line}`:`${PERSONAS[result.team].name} received: ${result.line}`}],structuredContent:result};
   });
@@ -79,7 +82,9 @@ export function createRaceMcp(origin:string,gateway:RaceGateway){
    title:'List historical Formula One races',description:'List recorded Grand Prix races available for playback and model strategy benchmarks.',
    inputSchema:z.object({year:z.number().int().optional().describe('Limit the catalog to a single season.')}),annotations:{readOnlyHint:true,openWorldHint:false},
   },async({year})=>{
-   const races=(await gateway.replayCatalog!()).filter(race=>year===undefined||race.year===year);
+   const catalog=await gateway.replayCatalog!().catch(()=>null);
+   if(!catalog)return toolError('The historical replay catalog is unavailable.');
+   const races=catalog.filter(race=>year===undefined||race.year===year);
    const summary=year===undefined&&races.length>25
     ?races.length+' historical races across '+new Set(races.map(race=>race.year)).size+' seasons. Specify a year for the race IDs in that season.'
     :races.map(r=>replayRaceName(r)+' (race '+r.id+')').join('\n');
@@ -97,7 +102,7 @@ export function createRaceMcp(origin:string,gateway:RaceGateway){
      structuredContent:{...access,mode:'historical-replay',event:STRATEGY_EVENT,delivery:'webhook'},
     };
    }catch(error){
-    return {isError:true,content:[{type:'text',text:error instanceof Error?error.message:'Could not open the historical replay.'}]};
+    return toolError(raceServiceErrorMessage(error,'Could not open the historical replay.'));
    }
   });
  }
@@ -123,10 +128,12 @@ export function createRaceMcp(origin:string,gateway:RaceGateway){
 
  async function strategyRace(circuit:CircuitId,invite?:LiveInvitation,laps?:number,driver:StrategyDriver='autopilot',multiplayer=false){
   if(!gateway.startChatPractice)return {isError:true,content:[{type:'text' as const,text:'ChatGPT strategy races are unavailable on this server.'}]};
-  const joined=invite?await gateway.joinChatPractice?.(invite,driver):null;
-  if(invite&&!joined)return invalidInvite();
-  const created=joined??await gateway.startChatPractice(circuit,laps,driver);
-  return strategySeatResult(created,circuit,joined?'b':'a',laps,driver,multiplayer);
+  try{
+   const joined=invite?await gateway.joinChatPractice?.(invite,driver):null;
+   if(invite&&!joined)return invalidInvite();
+   const created=joined??await gateway.startChatPractice(circuit,laps,driver);
+   return strategySeatResult(created,circuit,joined?'b':'a',laps,driver,multiplayer);
+  }catch(error){return toolError(raceServiceErrorMessage(error,'Unable to open a strategy seat.'));}
  }
 
  if(gateway.startChatPractice){
@@ -166,7 +173,7 @@ export function createRaceMcp(origin:string,gateway:RaceGateway){
    _meta:{ui:{visibility:['app']}},
    annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:false},
   },async({room,key,circuit,laps,driver,multiplayer})=>{
-   const configured=await gateway.configureChatPractice!(room,key,circuit,laps,driver);
+   const configured=await gateway.configureChatPractice!(room,key,circuit,laps,driver).catch(()=>null);
    if(!configured)return {isError:true,content:[{type:'text' as const,text:'This strategy lobby can no longer be updated.'}]};
    return strategySeatResult(configured,circuit,'a',laps,driver,multiplayer);
   });
@@ -180,7 +187,7 @@ export function createRaceMcp(origin:string,gateway:RaceGateway){
    _meta:{ui:{visibility:['app']}},
    annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:false},
   },async({room})=>{
-   const claimed=await gateway.claimChatPractice!(room);
+   const claimed=await gateway.claimChatPractice!(room).catch(()=>null);
    if(!claimed)return {isError:true,content:[{type:'text' as const,text:'This strategy seat can no longer be claimed.'}]};
    const seat=strategySeatResult(claimed,claimed.circuit,'a',claimed.laps,claimed.driver);
    // App-only result: the seat also rides in structuredContent and the text block, for hosts that drop _meta or both.
@@ -196,7 +203,7 @@ export function createRaceMcp(origin:string,gateway:RaceGateway){
    _meta:{ui:{visibility:['app']}},
    annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:false},
   },async({room,key})=>{
-   const stopped=await gateway.stopChatPractice!(room,key);
+   const stopped=await gateway.stopChatPractice!(room,key).catch(()=>false);
    return {isError:!stopped,content:[{type:'text',text:stopped?'ChatGPT strategy race stopped.':'Could not stop this strategy race.'}]};
   });
  }
@@ -240,12 +247,13 @@ export function createRaceMcp(origin:string,gateway:RaceGateway){
     }
     const parsed=parseInvitation(invite,origin);
     room=await gateway.get(parsed.room);
-    if(!room||!room.links[parsed.team]||tokenFrom(room.links[parsed.team])!==parsed.credential)return invalidInvite();
+    if(!room||!room.links[parsed.team]||!sameCredential(parsed.credential,tokenFrom(room.links[parsed.team])))return invalidInvite();
     assigned=parsed.team;
    }catch{return invalidInvite();}
   }else{
    if(solo)assigned='a';
-   room=await gateway.create(solo?'jev-vs-jev':(matchup??'jev-vs-jev'),circuit,Boolean(solo));
+   try{room=await gateway.create(solo?'jev-vs-jev':(matchup??'jev-vs-jev'),circuit,Boolean(solo));}
+   catch(error){return toolError(raceServiceErrorMessage(error,'Unable to create a race.'));}
   }
 
   const links=room.links,own=assigned==='a'||assigned==='b'?assigned:null,opponent:Team=own==='b'?'a':'b';
@@ -266,7 +274,7 @@ export function createRaceMcp(origin:string,gateway:RaceGateway){
   title:'Race telemetry',description:'Read telemetry and connected seats for a public mock race.',
   inputSchema:z.object({room:z.string().uuid()}),annotations:{readOnlyHint:true},
  },async({room})=>{
-  const found=await gateway.get(room);
+  const found=await gateway.get(room).catch(()=>null);
   return found?{content:[{type:'text',text:JSON.stringify(found.state)}],structuredContent:{...found.state}}
    :{isError:true,content:[{type:'text',text:'Race not found or expired.'}]};
  });
@@ -274,7 +282,8 @@ export function createRaceMcp(origin:string,gateway:RaceGateway){
   registerAppResource(server,'MCP Grand Prix pit wall',uri,{mimeType:RESOURCE_MIME_TYPE},async()=>{
    // Vite's relative base keeps imports inside the asset bundle relative to
    // the module URL. The template itself runs on the MCP host's sandbox origin.
-   const text=(await gateway.html()).replace(/(src|href)="\.\/assets\//g,`$1="${origin}/mcp/assets/`);
+   const html=await gateway.html().catch(()=>{throw new Error('The race widget is unavailable.');});
+   const text=html.replace(/(src|href)="\.\/assets\//g,`$1="${origin}/mcp/assets/`);
    const connectDomains=[origin,origin.replace(/^http/,'ws')],resourceDomains=[origin];
    return {contents:[{uri,mimeType:RESOURCE_MIME_TYPE,text,_meta:{
     ui:{prefersBorder:false,csp:{connectDomains,resourceDomains}},

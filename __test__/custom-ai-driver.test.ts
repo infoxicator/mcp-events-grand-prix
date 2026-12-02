@@ -194,7 +194,7 @@ describe('AI driving experiments',()=>{
   await vi.waitFor(()=>expect(room.decisions.a?.source).toBe(engine));
   expect(room.decisions.a?.control).toEqual({style:'raw',steer:'hard-left',throttle:'half',brake:'none'});
   room.advance(12);
-  expect(car.steering).toBeLessThan(-.15);
+  expect(car.steering).toBeGreaterThan(.15);
   expect(car.throttle).toBe(.5);
   expect(car.brake).toBe(0);
 
@@ -204,7 +204,7 @@ describe('AI driving experiments',()=>{
   },{interval:10});
   const initialSpeed=car.speed;
   room.advance(24);
-  expect(car.steering).toBeGreaterThan(.15);
+  expect(car.steering).toBeLessThan(-.15);
   expect(car.throttle).toBe(0);
   expect(car.brake).toBe(1);
   expect(car.speed).toBeLessThan(initialSpeed);

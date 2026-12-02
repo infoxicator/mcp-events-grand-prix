@@ -1,6 +1,7 @@
 import type {Connection} from './network';
 import {DRIVER_RADIO_TEXT_LIMIT} from './strategy-events';
 import type {DriverConsultRadio, DriverQuestionAccepted, Team} from './types';
+import {setAttributeIfChanged,setTextIfChanged} from './hud-dom';
 
 type ChatQuestion = Pick<DriverQuestionAccepted, 'room' | 'team' | 'event_id' | 'text'>;
 export type SendDriverQuestion = (question: ChatQuestion) => Promise<void>;
@@ -86,9 +87,9 @@ export function mountDriverRadio(panel: HTMLElement, seat: Team, connection: () 
    clearChat();
    notice = 'This radio question expired. Press Send to ask again.';
   }
-  panel.hidden = !authorized || (!racing && (!log || !messages.length));
-  if (!racing) toggle?.setAttribute('aria-expanded','false');
-  form.hidden = sendDriverQuestion===null || !racing || toggle?.getAttribute('aria-expanded') === 'false';
+  panel.toggleAttribute('hidden',!authorized||(!racing&&(!log||!messages.length)));
+  if(!racing&&toggle)setAttributeIfChanged(toggle,'aria-expanded','false');
+  form.toggleAttribute('hidden',sendDriverQuestion===null||!racing||toggle?.getAttribute('aria-expanded')==='false');
   if (panel.hidden) return;
   if (log && (messages.length !== rows.size || (messages.length && !rows.has(messages[messages.length - 1].id)))) updateLog(messages);
 
@@ -103,16 +104,16 @@ export function mountDriverRadio(panel: HTMLElement, seat: Team, connection: () 
    }
   }
 
-  input.disabled = conn.status !== 'CONNECTED' || sendDriverQuestion === null;
-  input.readOnly = Boolean(chat);
+  input.toggleAttribute('disabled',conn.status!=='CONNECTED'||sendDriverQuestion===null);
+  input.toggleAttribute('readonly',Boolean(chat));
   const value = input.value.trim();
   const transmitting = Boolean(sent) || chat?.timer !== undefined;
-  submit.disabled = input.disabled || !value || value.length > DRIVER_RADIO_TEXT_LIMIT || transmitting || Boolean(chat?.sending);
+  submit.toggleAttribute('disabled',input.disabled||!value||value.length>DRIVER_RADIO_TEXT_LIMIT||transmitting||Boolean(chat?.sending));
   let feedback = notice;
   if (chat?.sending) feedback = 'Sending to chat…';
   else if (transmitting) feedback = 'Transmitting…';
-  if (feedback !== status.textContent) status.textContent = feedback;
-  status.hidden = !feedback;
+  setTextIfChanged(status,feedback);
+  status.toggleAttribute('hidden',!feedback);
  }
 
  function complete(text: string) {

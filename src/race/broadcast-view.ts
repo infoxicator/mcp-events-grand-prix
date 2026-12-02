@@ -1,6 +1,7 @@
 import type {Connection} from './network';
 import {raceAudio} from './race-audio';
 import {webURL} from './web-links';
+import {blocksRaceHotkey} from './drive-controls';
 
 export function broadcastView(viewport:HTMLElement,initial:boolean,watchURL:string,connection:Connection,openLink?:(url:string)=>void){
  const toolbar=viewport.querySelector<HTMLElement>('.camera-controls')!,anchor=document.createComment('camera controls');
@@ -33,7 +34,7 @@ export function broadcastView(viewport:HTMLElement,initial:boolean,watchURL:stri
  let clean=false;
  function set(next:boolean,focus=true){
   if(openLink)return;
-  clean=next;exit.hidden=!next;document.body.classList.toggle('clean-feed',next);menu.open=false;
+  clean=next;exit.hidden=!next;enter.setAttribute('aria-pressed',String(next));document.body.classList.toggle('clean-feed',next);menu.open=false;
   if(next){panel.prepend(toolbar);menu.querySelector('.broadcast-options')!.prepend(audioButton);
    for(let node:HTMLElement|null=viewport;node&&node!==document.body;node=node.parentElement){
     for(const sibling of node.parentElement!.children)if(sibling!==node&&sibling instanceof HTMLElement&&!sibling.inert){
@@ -53,7 +54,7 @@ export function broadcastView(viewport:HTMLElement,initial:boolean,watchURL:stri
   nav.target='_blank';nav.rel='noopener';nav.textContent='World feed ↗';
  }
  function key(e:KeyboardEvent){
-  if(openLink||e.defaultPrevented||e.altKey||e.ctrlKey||e.metaKey||e.repeat||document.querySelector('dialog[open]')||e.target instanceof HTMLInputElement||e.target instanceof HTMLSelectElement||e.target instanceof HTMLTextAreaElement)return;
+  if(openLink||e.repeat||blocksRaceHotkey(e))return;
   if(e.key==='Escape'&&clean){if(menu.open){menu.open=false;summary.focus();}else set(false);e.preventDefault();}
   if(e.key.toLowerCase()==='b'){set(!clean);e.preventDefault();}
   if(clean&&e.key.toLowerCase()==='c'){menu.open=!menu.open;summary.focus();e.preventDefault();}

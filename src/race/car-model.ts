@@ -61,7 +61,8 @@ function getSharedMaps(){
  return sharedMaps;
 }
 function loadWireShell(){
- return sharedWireShell??=gzipBytes(wireURL).then(bytes=>JSON.parse(new TextDecoder().decode(bytes)) as InspectionShell);
+ return sharedWireShell??=gzipBytes(wireURL).then(bytes=>JSON.parse(new TextDecoder().decode(bytes)) as InspectionShell)
+  .catch(error=>{sharedWireShell=undefined;throw error;});
 }
 function loadTemplate(url:string){
  return embeddedGLB(url,true).then(g=>{
@@ -76,8 +77,10 @@ function loadTemplate(url:string){
  });
 }
 function assets(withInternals:boolean){
- const high=withInternals?(inspectionHighTemplate??=loadTemplate(highURL)):(raceHighTemplate??=loadTemplate(raceHighURL));
- const low=raceLowTemplate??=loadTemplate(raceLowURL);
+ const high=withInternals
+  ?(inspectionHighTemplate??=loadTemplate(highURL).catch(error=>{inspectionHighTemplate=undefined;throw error;}))
+  :(raceHighTemplate??=loadTemplate(raceHighURL).catch(error=>{raceHighTemplate=undefined;throw error;}));
+ const low=raceLowTemplate??=loadTemplate(raceLowURL).catch(error=>{raceLowTemplate=undefined;throw error;});
  return Promise.all([high,low]);
 }
 export function prepareRaceCars(){
@@ -164,7 +167,7 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
    // The main camera, mirror and lake reflection can select different rigs
    // in one frame. Refresh the newly selected rig before Three submits it.
    const selected=this.levels[this.getCurrentLevel()]?.object;
-   if(selected?.userData.deferredPose)selected.updateMatrixWorld(true);
+   if(selected&&(updateRig(this.getCurrentLevel())||selected.userData.deferredPose))selected.updateMatrixWorld(true);
   };
  }
  let shell:InspectionShell|undefined,poses:InspectionPoses|undefined,posed=false;
@@ -287,7 +290,8 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
  const mirrorFallback=import.meta.env.MCP_APP==='true'||track.id==='silverstone'?new T.DataTexture(new Uint8Array([255,255,255,255]),1,1):null;
  if(mirrorFallback){mirrorFallback.needsUpdate=true;owned.textures.add(mirrorFallback);}
  const mirrorFaces=new Set<T.Mesh>(),mirrors:T.MeshPhysicalMaterial[]=[];
- type RigNodes={model:T.Group;hubs:(T.Object3D|undefined)[];knuckles:(T.Object3D|undefined)[];hands:T.Object3D|undefined;suit:T.Object3D|undefined;helmet:T.Object3D|undefined;steering:T.Object3D|undefined;drs:T.Object3D|undefined};
+ type RigNodes={model:T.Group;revision:number;hubs:(T.Object3D|undefined)[];knuckles:(T.Object3D|undefined)[];hands:T.Object3D|undefined;suit:T.Object3D|undefined;helmet:T.Object3D|undefined;steering:T.Object3D|undefined;drs:T.Object3D|undefined};
+ const rigFrame={car:undefined as CarTelemetry|undefined,revision:0,studio:false,cockpitDetail:false,service:false,seconds:0,spin:0};
  const rigidUpdates:ReturnType<typeof rigidCarParts>[]=[];
  const rigs:T.Group[]=[],rigNodes:RigNodes[]=[],dashTextures:T.CanvasTexture[]=[],dashContexts:CanvasRenderingContext2D[]=[],lights:T.InstancedMesh[]=[];
  const deformations:((panels:PanelDamage)=>void)[]=[];
@@ -308,8 +312,9 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
    wireSurfaces.push(surface);wireLines.push(grid);
   }
  }
- let loadingWireShell=false;
+ let loadingWireShell=false,wireBuilt=false;
  function setFinish(next:Finish){
+  if(dead)return;
   finish=next;
   if(next==='colour'&&!finishMats)return;
   // The race views never display triangle edges. Extract them only when
@@ -319,10 +324,20 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
    ensureTyreRadii();
    if(team==='a'&&!shell&&!loadingWireShell){
     loadingWireShell=true;
-    void loadWireShell().then(data=>{shell=data;attachWireShell();}).catch(()=>{loadingWireShell=false;});
+    void loadWireShell().then(data=>{
+     if(dead)return;
+     shell=data;
+     for(let i=wireLines.length-1;i>=0;i--){
+      const line=wireLines[i];
+      if(!(line.parent instanceof T.Mesh)||!usesShell(line.parent))continue;
+      line.removeFromParent();line.geometry.dispose();wireLines.splice(i,1);
+     }
+     if(finish==='wireframe')setFinish(finish);
+    }).catch(()=>{loadingWireShell=false;});
    }else if(shell&&!wireSurfaces.length)attachWireShell();
   }
-  if(next==='wireframe'&&ready&&!wireLines.length&&fm){
+  if(next==='wireframe'&&ready&&!wireBuilt&&fm){
+   wireBuilt=true;
    for(const mesh of originals.keys()){
     if(isPrint(mesh)||usesShell(mesh))continue;
     const wheel=wheelSurface(mesh),floorGrid=mesh.name==='Floor_Carbon';
@@ -343,6 +358,7 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
   for(const [mesh,geo] of pairs)mesh.geometry=active?geo.inspection:geo.rest;
   for(const line of wireLines.splice(0)){line.removeFromParent();line.geometry.dispose();}
   for(const surface of wireSurfaces.splice(0)){surface.removeFromParent();surface.geometry.dispose();}
+  wireBuilt=false;
   setFinish(finish);
  }
  const bodyGroups=new Set(['Chassis','Floor','ConformalDecals','NumberA','NumberB','DRS']);
@@ -770,7 +786,7 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
   }
   rigs.push(model);lod.addLevel(model,index===0?0:32);
   rigNodes.push({
-   model,
+   model,revision:-1,
    knuckles:wheelStations.map(s=>model.getObjectByName(s.name+'Knuckle')),
    hubs:wheelStations.map(s=>model.getObjectByName(s.name)),
    hands:model.getObjectByName('Hands'),
@@ -796,7 +812,7 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
    lamps.instanceColor!.setUsage(T.DynamicDrawUsage);
    steering.add(lamps);instruments.push(lamps);originals.set(lamps,materialLED);lights.push(lamps);
   }
- });ready=true;setFinish(finish);}).catch(e=>{error=String(e);console.error('Car asset failed',e);});
+ });ready=true;setFinish(finish);}).catch(e=>{if(!dead){ready=false;error=String(e);console.error('Car asset failed',e);}});
  const hingeDelta=new T.Vector3(),hingeRotation=new T.Quaternion();
  function placeAtHinge(node:T.Mesh){
   const {hinge,restOrigin,restOrientation}=node.userData;
@@ -804,10 +820,53 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
   hingeDelta.copy(restOrigin).sub(hinge).applyQuaternion(hingeRotation);
   node.position.copy(hinge).add(hingeDelta);
  }
+ function updateRig(r:number){
+  const rig=rigNodes[r],{car:c,revision,studio,cockpitDetail,service,seconds,spin}=rigFrame;
+  if(!rig||!c||rig.revision===revision)return false;
+  rig.revision=revision;
+  const {model,hubs,knuckles,hands,suit,steering,drs}=rig;
+  for(let i=0;i<wheelStations.length;i++){
+   const station=wheelStations[i],hub=hubs[i];if(!hub)continue;
+   // The sprung chassis moves around the hubs. Express the road-space pose
+   // in the moving chassis frame so neither pitch nor roll lifts a tyre.
+   const height=CAR_DIMENSIONS.tyreRadius-suspension.compression[i]+suspension.heights[i];
+   const uncovered=service&&cornerService(seconds,i).off;
+   if(hub.userData.uncovered!==uncovered){
+    for(const part of hub.children){
+     const replacedCover=team==='b'&&part.name.endsWith('_WheelDish');
+     const smallFitting=import.meta.env.MCP_APP==='true'&&r>0&&/_(ButtonBlue|ButtonRed|ButtonYellow|Centrelock gunmetal)$/.test(part.name);
+     part.visible=!replacedCover&&!smallFitting&&(!uncovered||part.name.includes('BrakeDisc'));
+    }
+    hub.userData.uncovered=uncovered;
+   }
+   hub.position.set(station.x,height-suspension.heave,station.z).applyQuaternion(inverseBody);
+   hub.rotation.set(0,i<2?(c.steering??0):0,0);hub.quaternion.premultiply(inverseBody);
+   const knuckle=knuckles[i];
+   if(knuckle){knuckle.position.copy(hub.position);knuckle.quaternion.copy(hub.quaternion);}
+   hub.rotateX(spin);
+  }
+  if(hands)hands.visible=!studio;
+  if(suit)suit.visible=!studio;
+  if(cockpitDetail){
+   for(const {node,side,digit} of fingerRigs.get(model)??[]){
+    const pose=fingerCurl(side,digit,c.steering??0,c.distance,c.speed);node.rotation.y=pose.curl;node.rotation.z=pose.spread;
+   }
+   for(const {side,meshes} of compression.get(model)??[]){
+    const pressure=T.MathUtils.clamp(.32+side*(c.steering??0)*1.65-Math.min(0,c.acceleration??0)*.014,0,1);
+    for(const mesh of meshes)mesh.morphTargetInfluences![0]=pressure;
+   }
+  }
+  if(steering){steering.rotation.z=-(c.steering??0)*3.6;
+   poseForearms(model,steering,!studio);
+  }
+  if(drs)drs.rotation.x=suspension.flap;
+  return true;
+ }
  let lastInk='';
- let dashKey='',lastDash=-1,lastLodLevel=-1,lastCockpitDetail:boolean|undefined;
+ let dashKey='',lastDash=-1,lastCockpitDetail:boolean|undefined;
  return {root,chassis,loaded,setLodRange(range:number){if(lod.levels[1])lod.levels[1].distance=range;},get ready(){return ready;},get error(){return error;},setFinish,setMirrorVisible(visible:boolean){for(const mirror of mirrorFaces)mirror.visible=visible;},setMirror(texture:T.Texture|null){for(const m of mirrors){const map=texture??mirrorFallback;if(m.map!==map){const recompile=!!m.map!==!!map;m.map=map;m.emissiveMap=map;m.emissive.set(texture?'#ffffff':'#000000');m.emissiveIntensity=.7;m.roughness=texture?.16:.08;m.metalness=texture?.40:.9;m.clearcoat=.72;m.ior=1.47;if(recompile)m.needsUpdate=true;}}},
  update(c:CarTelemetry,onboard=false,studio=false,now=performance.now(),showDash=onboard||studio,flag=c.flag,highQuality=true){
+  if(dead)return;
   jackLift(c,lift);
   const liftHeight=(lift.front+lift.rear)*.5;
   if(contact){contact.visible=!studio&&highQuality;contact.material.uniforms.strength.value=.57*(1.-T.MathUtils.clamp(liftHeight/.12,0,1));}
@@ -868,48 +927,9 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
   discHeat.value=studio?0:Math.max(brakeHeat,service?.46*Math.exp(-seconds/4):0);
   const spin=studio?0:c.distance/CAR_DIMENSIONS.tyreRadius;
   for(const u of tyreUniforms){u.grooves.value=compound==='wet'?2:compound==='intermediate'?1:0;u.spin.value=spin;u.load.value=suspension.compression[u.wheel];u.shutter.value=studio?0:Math.min(1.3,Math.abs(c.speed)/(240*CAR_DIMENSIONS.tyreRadius));}
-  const activeLevel=studio?0:Math.max(0,Math.min(rigNodes.length-1,lod.getCurrentLevel()));
-  const updateAll=lastLodLevel!==activeLevel;
-  lastLodLevel=activeLevel;
-  for(let r=0;r<rigNodes.length;r++){
-   if(!updateAll&&r!==activeLevel)continue;
-   const {model,hubs,knuckles,hands,suit,steering,drs}=rigNodes[r];
-   for(let i=0;i<wheelStations.length;i++){
-    const station=wheelStations[i],hub=hubs[i];if(!hub)continue;
-    // The sprung chassis moves around the hubs. Express the road-space pose
-    // in the moving chassis frame so neither pitch nor roll lifts a tyre.
-    const height=CAR_DIMENSIONS.tyreRadius-suspension.compression[i]+suspension.heights[i];
-    const uncovered=service&&cornerService(seconds,i).off;
-    if(hub.userData.uncovered!==uncovered){
-     for(const part of hub.children){
-      const replacedCover=team==='b'&&part.name.endsWith('_WheelDish');
-      const smallFitting=import.meta.env.MCP_APP==='true'&&r>0&&/_(ButtonBlue|ButtonRed|ButtonYellow|Centrelock gunmetal)$/.test(part.name);
-      part.visible=!replacedCover&&!smallFitting&&(!uncovered||part.name.includes('BrakeDisc'));
-     }
-     hub.userData.uncovered=uncovered;
-    }
-    hub.position.set(station.x,height-suspension.heave,station.z).applyQuaternion(inverseBody);
-    hub.rotation.set(0,i<2?(c.steering??0):0,0);hub.quaternion.premultiply(inverseBody);
-    const knuckle=knuckles[i];
-    if(knuckle){knuckle.position.copy(hub.position);knuckle.quaternion.copy(hub.quaternion);}
-    hub.rotateX(spin);
-   }
-   if(hands)hands.visible=!studio;
-   if(suit)suit.visible=!studio;
-   if(cockpitDetail){
-    for(const {node,side,digit} of fingerRigs.get(model)??[]){
-     const pose=fingerCurl(side,digit,c.steering??0,c.distance,c.speed);node.rotation.y=pose.curl;node.rotation.z=pose.spread;
-    }
-    for(const {side,meshes} of compression.get(model)??[]){
-     const pressure=T.MathUtils.clamp(.32+side*(c.steering??0)*1.65-Math.min(0,c.acceleration??0)*.014,0,1);
-     for(const mesh of meshes)mesh.morphTargetInfluences![0]=pressure;
-    }
-   }
-   if(steering){steering.rotation.z=-(c.steering??0)*3.6;
-    poseForearms(model,steering,!studio);
-   }
-   if(drs)drs.rotation.x=suspension.flap;
-  }
+  rigFrame.car=c;rigFrame.revision++;rigFrame.studio=studio;rigFrame.cockpitDetail=cockpitDetail;
+  rigFrame.service=service;rigFrame.seconds=seconds;rigFrame.spin=spin;
+  updateRig(studio?0:lod.getCurrentLevel());
   if(dashContexts.length&&showDash){
    const stamp=Math.floor(now*15/1000);
    if(stamp!==lastDash){
@@ -936,7 +956,7 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
   }
  },dispose(){
   if(dead)return;
-  dead=true;
+  dead=true;ready=false;rigFrame.car=undefined;
   owned.collect(root);
   root.removeFromParent();
   for(const material of originals.values())for(const m of Array.isArray(material)?material:[material])owned.material(m);

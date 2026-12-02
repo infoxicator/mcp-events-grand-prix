@@ -39,6 +39,14 @@ export interface DriveControls {
 }
 
 const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+const textControl='input, select, textarea, [role="textbox"], [contenteditable]:not([contenteditable="false"])';
+function isTypingTarget(target:EventTarget|null){
+ return target instanceof Element&&(target instanceof HTMLElement&&target.isContentEditable||Boolean(target.closest(textControl)));
+}
+export function blocksRaceHotkey(event:KeyboardEvent){
+ return event.defaultPrevented||event.isComposing||event.metaKey||event.ctrlKey||event.altKey||
+  isTypingTarget(event.target)||Boolean(document.querySelector('dialog[open]'));
+}
 
 function applyDeadzone(raw: number, deadzone = 0.07, linearity = 1.38): number {
  const abs = Math.abs(raw);
@@ -79,12 +87,12 @@ export function createDriveControls(callbacks: DriveActionCallbacks): DriveContr
   lookBack: false,
  };
 
- function isTypingTarget(target: EventTarget | null): boolean {
-  return (
-   target instanceof HTMLInputElement ||
-   target instanceof HTMLSelectElement ||
-   target instanceof HTMLTextAreaElement
-  );
+ function releaseInputs(){
+  keys.clear();
+  keyThrottle=keyBrake=keySteer=0;
+  touch.throttle=touch.brake=touch.steer=0;
+  touch.ersOvertake=touch.lookBack=false;
+  clearPulses();
  }
 
  const PREVENT_CODES = new Set([
@@ -98,10 +106,8 @@ export function createDriveControls(callbacks: DriveActionCallbacks): DriveContr
  window.addEventListener(
   'keydown',
   e => {
-   if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
-   if (document.querySelector('dialog[open]')) return;
-   if (e.code === 'Space' && e.target instanceof HTMLButtonElement) return;
-   if (isTypingTarget(e.target)) return;
+   if (blocksRaceHotkey(e)) return;
+   if (e.code === 'Space' && e.target instanceof Element && e.target.closest('button, summary, [role="button"]')) return;
    if (PREVENT_CODES.has(e.code)) e.preventDefault();
 
    const firstPress = !e.repeat && !keys.has(e.code);
@@ -177,14 +183,13 @@ export function createDriveControls(callbacks: DriveActionCallbacks): DriveContr
 
  window.addEventListener(
   'blur',
-  () => {
-   keys.clear();
-   keyThrottle = 0;
-   keyBrake = 0;
-   keySteer = 0;
-  },
+  releaseInputs,
   {signal},
  );
+ document.addEventListener('visibilitychange',()=>{if(document.hidden)releaseInputs();},{signal});
+ document.addEventListener('focusin',event=>{
+  if(isTypingTarget(event.target)||document.querySelector('dialog[open]'))releaseInputs();
+ },{signal});
 
  window.addEventListener(
   'gamepadconnected',
@@ -235,6 +240,8 @@ export function createDriveControls(callbacks: DriveActionCallbacks): DriveContr
  function poll(dt: number, active: boolean): DriveControlState {
   const step = clamp(dt, 0.001, 0.05);
   const pad = findGamepad();
+  const typing=isTypingTarget(document.activeElement);
+  active=active&&!typing;
 
   // Handle gamepad edge-triggered buttons even when paused (so Start unpauses)
   let padDrs = false;
@@ -247,7 +254,7 @@ export function createDriveControls(callbacks: DriveActionCallbacks): DriveContr
   let padOvertake = false;
 
   if (pad) {
-   if (edgeButton(pad, 9)) callbacks.onMenu(); // Start / Options
+   if(edgeButton(pad,9)&&!typing&&!document.querySelector('dialog[open]:not(#drive-pause)'))callbacks.onMenu();
    if (active) {
     padDrs = edgeButton(pad, 3); // Y / Triangle
     padShiftUp = edgeButton(pad, 5); // RB / R1
@@ -269,6 +276,11 @@ export function createDriveControls(callbacks: DriveActionCallbacks): DriveContr
    padSteer = applyDeadzone(-(pad.axes[0] ?? 0));
    padOvertake = Boolean(pad.buttons[0]?.pressed); // A / Cross (hold)
    padLookBack = Boolean(pad.buttons[11]?.pressed); // R3
+  }
+
+  if(!active){
+   releaseInputs();
+   return {inputs:{throttle:0,brake:0,steer:0,ersOvertake:false,drsToggle:false,shiftUp:false,shiftDown:false},lookBack:false,gamepadName:activeGamepadName};
   }
 
   // Digital keyboard inputs with fast, progressive ramp
@@ -377,7 +389,7 @@ export function createDriveControls(callbacks: DriveActionCallbacks): DriveContr
 
  function dispose() {
   ac.abort();
-  keys.clear();
+  releaseInputs();
   prevButtons.clear();
  }
 

@@ -68,20 +68,31 @@ function pitReplay(live?: LivePit) {
 export function mountStrategy() {
  const app = document.querySelector<HTMLElement>('#app')!;
  const options = Object.entries(strategyScenarios).map(([id,s]) => `<option value="${id}">${s.name}</option>`).join('');
- app.innerHTML = '<main class="strategy"><a href="/">MCP Grand Prix</a><h1>Strategy lab</h1><p><a href="/?replay">Historical races</a></p><label>Scenario <select><option value="corner">Corner judgement</option><option value="battery">One boost, two rivals</option><option value="pit-replay">Pit strategy benchmark</option>'+options+'</select></label> <button type="button" id="live-strategy" hidden></button> <button type="button" id="cancel-strategy" hidden>Cancel benchmark</button><p role="status" hidden></p><section></section></main>';
+ app.innerHTML = `<main class="strategy">
+  <nav aria-label="Race modes"><a href="/">MCP Grand Prix</a><a href="/?replay">Historical races</a></nav>
+  <h1>Strategy lab</h1>
+  <div class="strategy-actions"><label>Scenario <select><option value="corner">Corner judgement</option><option value="battery">One boost, two rivals</option><option value="pit-replay">Pit strategy benchmark</option>${options}</select></label>
+  <button type="button" id="live-strategy" hidden></button><button type="button" id="cancel-strategy" hidden>Cancel benchmark</button></div>
+  <p class="strategy-status" role="status" hidden></p><section></section>
+ </main>`;
  const select = app.querySelector('select')!;
  const panel = app.querySelector('section')!;
  const liveButton=app.querySelector<HTMLButtonElement>('#live-strategy')!;
  const cancel=app.querySelector<HTMLButtonElement>('#cancel-strategy')!;
  const status=app.querySelector<HTMLElement>('[role="status"]')!;
+ const lifetime=new AbortController();
+ const scenarioMarkup=new Map<string,string>();
  let models:{jev:string|null;chatgpt:string|null}|undefined;
  let running:AbortController|undefined;
  function updateActions(){
   const isJev=select.value==='corner';
   const isBenchmark=isJev||select.value==='battery'||select.value==='pit-replay';
-  liveButton.hidden=!isBenchmark||!(isJev?models?.jev:models?.chatgpt)||!!running;
-  liveButton.textContent=isJev?'Run live Jev benchmark':'Run live ChatGPT benchmark';
+  liveButton.hidden=!isBenchmark||!(isJev?models?.jev:models?.chatgpt);
+  liveButton.disabled=Boolean(running);
+  liveButton.textContent=running?'Benchmark running…':isJev?'Run live Jev benchmark':'Run live ChatGPT benchmark';
   cancel.hidden=!running;
+  if(running)panel.setAttribute('aria-busy','true');
+  else panel.removeAttribute('aria-busy');
  }
  const showScenario=(html:string)=>{
   panel.innerHTML=html;
@@ -93,18 +104,26 @@ export function mountStrategy() {
   }
  };
  const render = () => {
+  const cached=scenarioMarkup.get(select.value);
+  if(cached!==undefined){showScenario(cached);return;}
   const scenario = strategyScenarios[select.value as keyof typeof strategyScenarios];
-  showScenario(scenario ? `<h2>${scenario.name}</h2>${scenario.cases().map(result => `<article><h3>${result.name}</h3><blockquote>${result.call.message}</blockquote><p>${result.outcome}</p><p>Reassess when ${result.call.revisit.toLowerCase()}.</p></article>`).join('')}` : select.value === 'pit-replay' ? pitReplay() : select.value === 'battery' ? battery() : corner());
+  const html=scenario ? `<h2>${scenario.name}</h2>${scenario.cases().map(result => `<article><h3>${result.name}</h3><blockquote>${result.call.message}</blockquote><p>${result.outcome}</p><p>Reassess when ${result.call.revisit.toLowerCase()}.</p></article>`).join('')}` : select.value === 'pit-replay' ? pitReplay() : select.value === 'battery' ? battery() : corner();
+  scenarioMarkup.set(select.value,html);showScenario(html);
  };
  select.addEventListener('change', () => {
   running?.abort();
   running=undefined;
   status.hidden=true;
+  cancel.disabled=false;
   render();
   updateActions();
- });
- cancel.onclick=()=>running?.abort();
+ },{signal:lifetime.signal});
+ cancel.onclick=()=>{
+  if(!running||cancel.disabled)return;
+  cancel.disabled=true;running.abort();
+ };
  liveButton.onclick=async()=>{
+  if(running||lifetime.signal.aborted||liveButton.hidden||liveButton.disabled)return;
   const benchmark=select.value;
   const request=new AbortController();
   running=request;
@@ -116,19 +135,26 @@ export function mountStrategy() {
    if(!response.ok)throw new Error('Live benchmark failed. Check the local provider configuration and try again.');
    const data=await response.json();
    if(running!==request)return;
+   request.signal.throwIfAborted();
    showScenario(benchmark==='corner'?corner(data):benchmark==='battery'?battery(data):pitReplay(data));
    status.textContent='Live benchmark complete.';
   } catch(error) {
    if(running===request)status.textContent=request.signal.aborted?'Benchmark cancelled.':error instanceof Error?error.message:'Live benchmark failed.';
   } finally {
-   if(running===request){running=undefined;updateActions();}
+   if(running===request){
+    const restoreFocus=document.activeElement===cancel||document.activeElement===document.body;
+    running=undefined;cancel.disabled=false;updateActions();
+    if(restoreFocus)liveButton.focus({preventScroll:true});
+   }
   }
  };
- const modelsRequest=new AbortController();
- void fetch('/api/strategy/models',{signal:modelsRequest.signal}).then(async response=>{
+ void fetch('/api/strategy/models',{signal:lifetime.signal}).then(async response=>{
   if(response.ok)models=await response.json();
-  updateActions();
+  if(!lifetime.signal.aborted)updateActions();
  }).catch(()=>{});
  render();
- return ()=>{modelsRequest.abort();running?.abort();app.replaceChildren();};
+ return ()=>{
+  lifetime.abort();const active=running;running=undefined;active?.abort();
+  cancel.onclick=null;liveButton.onclick=null;app.replaceChildren();
+ };
 }

@@ -33,7 +33,8 @@ export function teammateInBox(race:Race,track:Track,entry:GridEntry,d:number,box
  const other=mate.seat?race.cars[mate.seat]:race.field[index];
  if(!other||other.finishTime!==null||!other.pit||other.pit==='none')return false;
  const ahead=boxGap(track,other.distance,box);
- return ahead<7 && (other.pit==='stopped'||ahead>own+.00001||(Math.abs(ahead-own)<=.00001&&!priority));
+ if(other.pit==='stopped')return Math.abs(ahead)<=1;
+ return ahead<7 && (ahead>own+.00001||(Math.abs(ahead-own)<=.00001&&!priority));
 }
 export const STACK_GAP=7.5;
 export interface GarageVisit{entry:GridEntry;car:PitTelemetry;gap:number}
@@ -56,7 +57,7 @@ export function garageVisits(track:Track,cars:Record<Team,PitTelemetry>,field:re
   visits.set(entry.team,{entry,car,gap});
  }
  add(playerEntry('a'),cars.a);add(playerEntry('b'),cars.b);
- for(const [i,c] of field.entries())if(c.pit&&c.pit!=='none'){
+ for(const [i,c] of field.entries())if(opponents[i]&&c.pit&&c.pit!=='none'){
   add(opponents[i],{...c,heading:c.pitHeading,pitTime:track.PIT_STOP_SECONDS-(c.service??0)});
  }
  return visits;

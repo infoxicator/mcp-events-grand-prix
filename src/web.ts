@@ -4,7 +4,7 @@ import {prepareRoom} from './race/network';
 import {isMatchup} from './race/matchup';
 import {isCircuit} from './race/track';
 import type {HostedRoom} from './race/types';
-import {createWebRoom,webURL} from './race/web-links';
+import {createWebRoom,httpLink,webURL} from './race/web-links';
 
 function parseRoute(params:URLSearchParams){
  const view=(['replay','drive','strategy','track','solo','watch'] as const).find(flag=>params.has(flag))??'race';
@@ -16,7 +16,7 @@ function parseRoute(params:URLSearchParams){
   online:params.has('online')||params.has('multiplayer')||params.get('engineer')==='joined'};
 }
 
-async function acquireRoom(route:ReturnType<typeof parseRoute>,params:URLSearchParams):Promise<HostedRoom>{
+async function acquireRoom(route:ReturnType<typeof parseRoute>,params:URLSearchParams,signal:AbortSignal):Promise<HostedRoom>{
  const {view,circuit,laps,existing,online}=route;
  const requestedMatchup=params.get('matchup');
  if(existing||!['drive','solo','watch'].includes(view))return prepareRoom();
@@ -29,8 +29,10 @@ async function acquireRoom(route:ReturnType<typeof parseRoute>,params:URLSearchP
  if(view==='drive'){
   if(params.has('multiplayer'))flags.multiplayer='';
  }
- const links=await createWebRoom(location.origin,flags);
- const url=new URL(links.owner);
+ const links=await createWebRoom(location.origin,flags,signal);
+ signal.throwIfAborted();
+ const url=httpLink(links.owner,location.origin);
+ if(!url)throw new Error('Invalid race room link.');
  if(view==='drive'||view==='watch')url.searchParams.set(view,'');
  if(view!=='watch')url.searchParams.set('team',view==='drive'&&params.get('team')==='b'?'b':'a');
  for(const key of ['driver','engineer','autostart','camera','view','broadcast','intro']){
@@ -40,21 +42,38 @@ async function acquireRoom(route:ReturnType<typeof parseRoute>,params:URLSearchP
  return prepareRoom();
 }
 
-async function mount(){
+async function mount(signal:AbortSignal){
  const params=new URLSearchParams(location.search),route=parseRoute(params);
  switch(route.view){
-  case 'replay':return (await import('./race/replay-view')).mountReplay(params);
-  case 'strategy':return (await import('./race/strategy-view')).mountStrategy();
-  case 'track':return (await import('./race/flythrough')).mountTrackTour(document.getElementById('app')!,route.circuit);
-  case 'drive':return (await import('./race/drive-view')).mountDrive(await acquireRoom(route,params)).dispose;
-  default:return (await import('./race/ui')).mountRace(await acquireRoom(route,params)).dispose;
+  case 'replay':{
+   const {mountReplay}=await import('./race/replay-view');
+   signal.throwIfAborted();return mountReplay(params);
+  }
+  case 'strategy':{
+   const {mountStrategy}=await import('./race/strategy-view');
+   signal.throwIfAborted();return mountStrategy();
+  }
+  case 'track':{
+   const {mountTrackTour}=await import('./race/flythrough');
+   signal.throwIfAborted();return mountTrackTour(document.getElementById('app')!,route.circuit);
+  }
+  case 'drive':{
+   const {mountDrive}=await import('./race/drive-view');
+   const room=await acquireRoom(route,params,signal);
+   signal.throwIfAborted();return mountDrive(room).dispose;
+  }
+  default:{
+   const {mountRace}=await import('./race/ui');
+   const room=await acquireRoom(route,params,signal);
+   signal.throwIfAborted();return mountRace(room).dispose;
+  }
  }
 }
 
 let disposeView:(()=>void)|undefined;
-let leftPage=false;
+const lifetime=new AbortController(),{signal}=lifetime;
 window.addEventListener('pagehide',()=>{
- leftPage=true;
+ lifetime.abort();
  disposeView?.();
  disposeView=undefined;
 },{once:true});
@@ -62,11 +81,11 @@ window.addEventListener('pageshow',event=>{
  // A restored document still contains the disposed view and its closed connection.
  if(event.persisted)location.reload();
 });
-mount().then(dispose=>{
- if(leftPage)dispose();
+mount(signal).then(dispose=>{
+ if(signal.aborted)dispose();
  else disposeView=dispose;
 }).catch(()=>{
- if(leftPage)return;
+ if(signal.aborted)return;
  const app=document.getElementById('app')!;
  app.innerHTML='<main class="web-recovery"><h1>Race unavailable</h1><p>This race may have expired or the link may be incomplete.</p><a>Back to the pit wall</a></main>';
  app.querySelector('a')!.href=webURL(location.origin,{}).href;

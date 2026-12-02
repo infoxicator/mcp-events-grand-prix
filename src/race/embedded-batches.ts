@@ -19,9 +19,9 @@ export function batchCircuit(root:T.Group){
   // Armco, whose per-piece caster state is already handled by the batch.
   if(import.meta.env.MCP_APP!=='true'&&root.userData.extraShadowCasters&&!/^(Armco|Asphalt|RepairCourse|Grass|Gravel|LeafLitter|RoughMeadow|RunoffPaint|Astroturf)$/.test(m.name))return;
   if(!/^(Armco|Asphalt|RepairCourse|Concrete|Steel|White|Red|Green|Dark|Glass|Windows|WarmWindows|RoofSheet|DistantRidge|Grass|Gravel|Sign|Gold|Ice|Barrier|Stage|Roof|ParkHorizon|CityGround|Kerb|RunoffPaint|LeafLitter|RoughMeadow|BarrierPrint|Astroturf|UpperCurtain|UpperStone|UpperRibbon|TarSeam|Fence|CopperRoof|Travertine|RecessGlass|StoreGlass|ImpactIvory|ImpactRed)$/.test(m.name))return;
-  if(o instanceof T.InstancedMesh&&(o.instanceColor||o.morphTexture))return;
+  if(o instanceof T.InstancedMesh&&(!o.count||o.instanceColor||o.morphTexture))return;
   const layout=attributeLayout(o.geometry);
-  const key=m.uuid+layout+Boolean(o.geometry.index)+o.renderOrder;
+  const key=`${m.uuid}/${layout}/${Boolean(o.geometry.index)}/${o.renderOrder}/${o.layers.mask}`;
   const meshes=buckets.get(key)??[];meshes.push(o);buckets.set(key,meshes);
  });
  const batchMaterials=new Set<T.Material>(),matrix=new T.Matrix4(),inverse=root.matrixWorld.clone().invert();

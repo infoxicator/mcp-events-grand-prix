@@ -68,7 +68,7 @@ export function createRacingLine(track: Track, heightAt: (d: number) => number) 
  const cornerSpeeds = new Float32Array(BACKWARDS_SAMPLES + 1);
 
  function update(car: Car, mode: RacingLineMode, wetness: number) {
-  if (mode === 'off' || car.pit !== 'none') {
+  if (mode === 'off' || car.pit !== 'none' || car.finishTime !== null || !Number.isFinite(car.distance)) {
    mesh.visible = false;
    return;
   }

@@ -11,6 +11,8 @@ export const RECONNECT_BASE_MS = 500;
 export const RECONNECT_MAX_MS = 30_000;
 export const MAX_RECONNECT_ATTEMPTS = 6;
 export const MAX_HANDSHAKE_FAILURES = 3;
+const CONNECT_TIMEOUT_MS = 45_000;
+const JOIN_TIMEOUT_MS = 12_000;
 
 export interface ConnectOptions{
  role?:PeerRole;
@@ -51,15 +53,22 @@ export function connect(team:Team|null,room:HostedRoom,options?:ConnectOptions):
  let reconnect:ReturnType<typeof setTimeout>|undefined;
  let hiddenTimer:ReturnType<typeof setTimeout>|undefined;
  let finishTimer:ReturnType<typeof setTimeout>|undefined;
+ let handshakeTimer:ReturnType<typeof setTimeout>|undefined;
+ let agent:ReturnType<typeof setInterval>|undefined;
+ let ping:ReturnType<typeof setInterval>|undefined;
+ let probe:AbortController|undefined;
  type RoomChoice=Extract<ClientMessage,{type:'matchup'|'circuit'}>;
  const unconfirmed=new Map<RoomChoice['type'],RoomChoice>();
  let pendingAfterReopen:ClientMessage|null=null;
  let audioReply:((ok:boolean)=>void)|undefined;
+ let audioClaim:Promise<boolean>|undefined;
 
  function clearTimers(){
   clearTimeout(reconnect);reconnect=undefined;
   clearTimeout(hiddenTimer);hiddenTimer=undefined;
   clearTimeout(finishTimer);finishTimer=undefined;
+  clearTimeout(handshakeTimer);handshakeTimer=undefined;
+  probe?.abort();probe=undefined;
  }
  function transmit(message:ClientMessage){
   if(ws?.readyState===WebSocket.OPEN)ws.send(JSON.stringify(message));
@@ -84,7 +93,7 @@ export function connect(team:Team|null,room:HostedRoom,options?:ConnectOptions):
    open();
    return;
   }
-  transmit(message);
+  if(joined)transmit(message);
  }
  function confirmChoices(state:RaceState){
   if(!c.canReset)return;
@@ -97,9 +106,10 @@ export function connect(team:Team|null,room:HostedRoom,options?:ConnectOptions):
  }
  function stopPermanently(status:string){
   terminal=true;
-  clearTimers();
+  stopLifecycle();
   c.status=status;
   if(ws&&(ws.readyState===WebSocket.OPEN||ws.readyState===WebSocket.CONNECTING))ws.close(1000);
+  c.team=null;c.role=undefined;c.canReset=false;
  }
  function scheduleFinishClose(){
   if(finishTimer!==undefined||closed||terminal||pausedFinished)return;
@@ -146,30 +156,27 @@ export function connect(team:Team|null,room:HostedRoom,options?:ConnectOptions):
    scheduleReconnect();
    return;
   }
+  const request=probe=new AbortController();
+  const timeout=setTimeout(()=>request.abort(),4000);
   try{
    const infoUrl=new URL(`/api/rooms/${room.room}/info`,room.origin??location.origin);
-   const res=await fetch(infoUrl,{cache:'no-store'});
-   if(closed||terminal||pausedHidden||pausedFinished)return;
+   const res=await fetch(infoUrl,{cache:'no-store',signal:request.signal});
+   if(probe!==request||closed||terminal||pausedHidden||pausedFinished)return;
    if(res.status===404||res.status===410||res.status===403){
     stopPermanently('RACE EXPIRED');
     return;
    }
-  }catch{/* Network offline or transient error: fall through to bounded backoff. */}
+  }catch{/* Offline or transient error. */}
+  finally{clearTimeout(timeout);}
+  if(probe!==request)return;
+  probe=undefined;
   if(handshakeFailures>=MAX_HANDSHAKE_FAILURES){c.status='DISCONNECTED';return;}
   scheduleReconnect();
  }
- const c:Connection={claimAudio:()=>new Promise(resolve=>{
-  if(ws?.readyState!==WebSocket.OPEN){resolve(false);return;}
-  const timer=setTimeout(()=>{audioReply=undefined;c.releaseAudio();resolve(false);},2500);
-  audioReply=ok=>{clearTimeout(timer);audioReply=undefined;resolve(ok);};c.send({type:'audio',claim:true});
- }),releaseAudio:()=>c.send({type:'audio',claim:false}),subscribeEventLog:subscribe=>{
-  eventLog=subscribe;
-  if(joined)transmit({type:'event-log',subscribe});
- },state:null,team:null,canReset:false,status:'CONNECTING',latency:0,received:0,onReplay:()=>{},send,close:()=>{
-  closed=true;
+
+ function stopLifecycle(){
   clearTimers();
-  if(agent!==undefined)clearInterval(agent);
-  clearInterval(ping);
+  pauseTraffic();
   if(typeof removeEventListener==='function'){
    removeEventListener('pagehide',c.close);
    removeEventListener('beforeunload',c.close);
@@ -178,33 +185,63 @@ export function connect(team:Team|null,room:HostedRoom,options?:ConnectOptions):
    document.removeEventListener('visibilitychange',onVisibility);
    document.removeEventListener('mcp-visibility',onVisibility);
   }
+ }
+
+ const c:Connection={claimAudio:()=>{
+  if(!joined||ws?.readyState!==WebSocket.OPEN)return Promise.resolve(false);
+  if(audioClaim)return audioClaim;
+  audioClaim=new Promise(resolve=>{
+   const timer=setTimeout(()=>{audioReply?.(false);c.releaseAudio();},2500);
+   audioReply=ok=>{clearTimeout(timer);audioClaim=audioReply=undefined;resolve(ok);};
+   c.send({type:'audio',claim:true});
+  });
+  return audioClaim;
+ },releaseAudio:()=>c.send({type:'audio',claim:false}),subscribeEventLog:subscribe=>{
+  eventLog=subscribe;
+  if(joined)transmit({type:'event-log',subscribe});
+ },state:null,team:null,canReset:false,status:'CONNECTING',latency:0,received:0,onReplay:()=>{},send,close:()=>{
+  if(closed)return;
+  closed=true;
+  stopLifecycle();
   audioReply?.(false);c.onAudioLost?.();
   if(ws){ws.onopen=ws.onmessage=ws.onerror=ws.onclose=null;ws.close(1000);ws=null;}
   c.team=null;c.role=undefined;c.canReset=false;c.status='DISCONNECTED';
   c.onSnapshot=c.onEventLog=c.onQuestionAccepted=c.onQuestionError=c.onAudioLost=undefined;c.onReplay=()=>{};
  }};
+
  function open(){
   if(closed||terminal||pausedHidden||pausedFinished)return;
+  if(ws&&(ws.readyState===WebSocket.OPEN||ws.readyState===WebSocket.CONNECTING))return;
   if(isHidden()){pausedHidden=true;c.status='PAUSED';return;}
   clearTimeout(reconnect);reconnect=undefined;
-  opened=false;
+  probe?.abort();probe=undefined;
+  opened=false;joined=false;
   const u=new URL(`/api/rooms/${room.room}/ws`,room.origin??location.origin);
   u.protocol=u.protocol==='https:'?'wss:':'ws:';
   if(room.mcpToken)u.searchParams.set('mcp_token',room.mcpToken);
   const socket=ws=new WebSocket(u);
+  const expireHandshake=()=>{
+   if(ws===socket&&!joined)socket.close(4000,'Join timed out');
+  };
+  handshakeTimer=setTimeout(expireHandshake,CONNECT_TIMEOUT_MS);
   socket.onopen=()=>{
    if(ws!==socket||closed||terminal){socket.close(1000);return;}
    opened=true;
-   handshakeFailures=0;
-   c.status='CONNECTED';
+   clearTimeout(handshakeTimer);
+   handshakeTimer=setTimeout(expireHandshake,JOIN_TIMEOUT_MS);
    transmit({type:'join',team,token:room.token,...(options?.role?{role:options.role}:{})});
+   resumeTraffic();
   };
   socket.onmessage=e=>{
-   if(ws!==socket||closed)return;
-   const m=JSON.parse(e.data) as ServerMessage;
+   if(ws!==socket||closed||terminal||typeof e.data!=='string')return;
+   let m:ServerMessage;
+   try{m=JSON.parse(e.data) as ServerMessage;}catch{return;}
+   if(!m||typeof m!=='object')return;
    if(m.type==='audio')audioReply?.(m.granted);
    if(m.type==='joined'){
     joined=true;
+    clearTimeout(handshakeTimer);handshakeTimer=undefined;
+    handshakeFailures=0;
     retry=baseRetryMs;
     attempts=0;
     if(eventLog)transmit({type:'event-log',subscribe:true});
@@ -215,16 +252,17 @@ export function connect(team:Team|null,room:HostedRoom,options?:ConnectOptions):
     if(pendingAfterReopen){
      const queued=pendingAfterReopen;
      pendingAfterReopen=null;
-     transmit(queued);
+     if(queued.type!=='reset'||c.canReset)transmit(queued);
     }
    }
    if(m.type==='state'){
-    if(c.state&&(c.state.matchup!==m.matchup||c.state.race.circuit!==m.race.circuit)){awaiting=false;lastDecide=0;nextDecisionAt=0;}
+    if(m.room!==room.room||!m.race)return;
+    if(c.state&&(m.race.tick<c.state.race.tick||c.state.matchup!==m.matchup||c.state.race.circuit!==m.race.circuit)){awaiting=false;lastDecide=0;nextDecisionAt=0;}
     confirmChoices(m);
     c.state=m;c.received=performance.now();c.onSnapshot?.(m,c.received);
     if(isRaceEnded(m))scheduleFinishClose();
     else if(finishTimer!==undefined){clearTimeout(finishTimer);finishTimer=undefined;}
-    if(waitingForSeat&&team&&!m.connected[team]&&!isHidden()&&!isRaceEnded(m)){
+    if(waitingForSeat&&team&&!(options?.role==='engineer'?m.engineerConnected?.[team]:m.connected[team])&&!isHidden()&&!isRaceEnded(m)){
      waitingForSeat=false;
      claimingSeat=true;
      socket.close(1000,'Claiming seat');
@@ -245,6 +283,9 @@ export function connect(team:Team|null,room:HostedRoom,options?:ConnectOptions):
   };
   socket.onclose=event=>{
    if(ws!==socket)return;
+   ws=null;
+   pauseTraffic();
+   clearTimeout(handshakeTimer);handshakeTimer=undefined;
    joined=false;waitingForSeat=false;audioReply?.(false);c.onAudioLost?.();
    c.team=null;c.role=undefined;c.canReset=false;reconcileOnJoin=false;awaiting=false;
    if(claimingSeat&&!closed&&!terminal){
@@ -255,31 +296,31 @@ export function connect(team:Team|null,room:HostedRoom,options?:ConnectOptions):
    }
    if(closed||terminal){c.status=terminal?c.status:'DISCONNECTED';return;}
    if(pausedHidden){c.status='PAUSED';return;}
-   if(pausedFinished){c.status='RACE FINISHED';return;}
    if(event.code===ROOM_EXPIRED_CLOSE_CODE||event.reason?.toLowerCase().includes('expired')){
     stopPermanently('RACE EXPIRED');return;
    }
+   if(pausedFinished){c.status='RACE FINISHED';return;}
    if(event.code===1008){
     stopPermanently(room.live?'INVALID LIVE INVITATION':'DISCONNECTED');return;
    }
    if(event.code===1000){
     stopPermanently('DISCONNECTED');return;
    }
-   if(isRaceEnded(c.state)){
+   if(isRaceEnded(c.state)&&!pendingAfterReopen){
     pausedFinished=true;c.status='RACE FINISHED';return;
    }
    c.status='RECONNECTING';
-   if(!opened){
+   if(!opened||event.reason==='Join timed out'){
     handshakeFailures++;
     void probeRoomBeforeRetry();
     return;
    }
    scheduleReconnect();
   };
-  socket.onerror=()=>{if(ws===socket&&socket.readyState===WebSocket.OPEN)socket.close();};
+  socket.onerror=()=>{if(ws===socket&&socket.readyState===WebSocket.OPEN)socket.close(4000,'Connection error');};
  }
  function requestDecision(){
-  if(closed||terminal||pausedHidden||isHidden())return;
+  if(closed||terminal||!joined||pausedHidden||pausedFinished||isHidden())return;
   if(options?.role==='engineer')return;
   if(c.state&&options?.shouldDecide&&!options.shouldDecide(c.state))return;
   const now=performance.now();
@@ -287,15 +328,25 @@ export function connect(team:Team|null,room:HostedRoom,options?:ConnectOptions):
    awaiting=true;lastRequest=now;lastDecide=now;c.send({type:'decide'});
   }
  }
- const agent=team&&options?.role!=='engineer'?setInterval(requestDecision,100):undefined;
- const ping=setInterval(()=>{
-  if(closed||terminal||pausedHidden||pausedFinished||isHidden()||isRaceEnded(c.state))return;
-  sendPing();
- },pingMs);
+ function pauseTraffic(){
+  clearInterval(agent);agent=undefined;
+  clearInterval(ping);ping=undefined;
+ }
+ function resumeTraffic(){
+  if(team&&options?.role!=='engineer')agent=setInterval(requestDecision,100);
+  ping=setInterval(()=>{
+   if(closed||terminal||pausedHidden||pausedFinished||isHidden()||isRaceEnded(c.state))return;
+   sendPing();
+  },pingMs);
+ }
  const onVisibility=()=>{
   if(closed||terminal)return;
   if(isHidden()){
-   clearTimeout(reconnect);reconnect=undefined;
+   if(reconnect!==undefined||probe){
+    clearTimeout(reconnect);reconnect=undefined;
+    probe?.abort();probe=undefined;
+    pausedHidden=true;c.status='PAUSED';
+   }
    if(isRaceEnded(c.state))suspendForHidden();
    else if(hiddenTimer===undefined)hiddenTimer=setTimeout(suspendForHidden,hiddenCloseMs);
    return;
@@ -332,7 +383,15 @@ export async function prepareRoom():Promise<HostedRoom>{
   return {room,token,links:null,live:true};
  }
  let token=new URLSearchParams(location.hash.slice(1)).get('token')??'',links=null;
- if(!id){links=await fetch('/api/default').then(r=>r.json());const route=q.get('team')==='a'?'a':q.get('team')==='b'?'b':'owner';token=new URLSearchParams(new URL(links[route]).hash.slice(1)).get('token')!;return {room:links.room,token,links};}
+ if(!id){
+  const created=await fetch('/api/default',{cache:'no-store'});
+  if(!created.ok)throw new Error(created.status===429?'Race creation limit reached. Try again shortly.':'Unable to open the default race.');
+  links=await created.json();
+  const route=q.get('team')==='a'?'a':q.get('team')==='b'?'b':'owner';
+  token=new URLSearchParams(new URL(links[route]).hash.slice(1)).get('token')??'';
+  return {room:links.room,token,links};
+ }
+ if(!isRoomId(id))throw new Error('Invalid race link.');
  const headers:HeadersInit=token?{Authorization:`Bearer ${token}`}:{};
  const res=await fetch(`/api/rooms/${id}/info`,{headers});
  if(!res.ok)throw new Error('This race has expired. Open a fresh race.');

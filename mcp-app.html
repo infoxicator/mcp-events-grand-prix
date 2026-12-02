@@ -2,7 +2,7 @@
 <html lang="en">
 <head>
 <meta charset="UTF-8">
-<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
 <title>MCP Grand Prix · MCP App</title>
 </head>
 <body>
@@ -21,7 +21,7 @@
    <span class="mcp-mp-dot" aria-hidden="true"></span>
    <div>
     <strong id="mcp-multiplayer-title">Team B invitation</strong>
-    <p id="mcp-multiplayer-status">Share with your Mercedes strategist.</p>
+    <p id="mcp-multiplayer-status" role="status">Share with your Mercedes strategist.</p>
    </div>
   </div>
   <div class="mcp-field-actions">
@@ -46,7 +46,7 @@
     </div>
     <div class="mcp-head-right">
      <span class="mcp-mode-pill" id="mcp-mode-pill">ChatGPT strategy</span>
-     <button id="mcp-back-feed" type="button" class="mcp-icon-close" aria-label="Close race setup" hidden>×</button>
+     <button id="mcp-back-feed" type="button" class="mcp-icon-close" aria-label="Close race setup" hidden disabled>×</button>
     </div>
    </div>
    <div class="mcp-setup-fields">
@@ -112,7 +112,7 @@
       <p class="mcp-join-driver">Team B will use <strong id="mcp-join-driver">Autopilot</strong>. <button id="mcp-change-join-driver" type="button">Change driver</button></p>
       <label for="mcp-join">Race invitation</label>
       <div class="mcp-field-actions">
-       <input id="mcp-join" name="invite" placeholder="Paste invitation" autocomplete="off" maxlength="2048" required>
+       <input id="mcp-join" name="invite" placeholder="Paste invitation" autocomplete="off" maxlength="2048" aria-describedby="mcp-join-error" required>
        <button type="submit">Join Team B</button>
       </div>
      </form>

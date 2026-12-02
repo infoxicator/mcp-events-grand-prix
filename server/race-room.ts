@@ -1,3 +1,4 @@
+import {asClientMessage,canJoinLive,sameCredential} from './room-protocol';
 import type {LivePhase} from '../src/race/live';
 import {observeStrategy,projectFuelAtFlag,sectorGaps} from '../src/race/strategy-observation';
 import {strategistDue} from '../src/race/strategy-radio';
@@ -16,7 +17,7 @@ import {applyHazard,compounds,parseHazard,wetnessBand} from '../src/race/race-co
 import {driverActions,type RaceLogData,type RaceLogEntry,type RaceLogKind,type RaceLogUpdate} from '../src/race/event-log';
 import {RAW_BRAKE,RAW_STEER,RAW_THROTTLE,type AiControl,type AiControlStyle} from '../src/race/ai-controls';
 import {DRIVER_RADIO_TEXT_LIMIT,WEBHOOK_STRATEGY_RESPONSE_MS,type DriverQuestion,type StrategyEventNotice} from '../src/race/strategy-events';
-export interface Peer{send:(m:ServerMessage,raw?:string)=>void;team:Team|null;role?:PeerRole;owner:boolean;joined:boolean;eventLog?:boolean;lastSeen:number;lastDecision:number;sequence:number;accepted:number;busy:boolean;}
+export interface Peer{send:(m:ServerMessage,raw?:string)=>void;team:Team|null;role?:PeerRole;owner:boolean;joined:boolean;eventLog?:boolean;lastSeen:number;lastDecision:number;sequence:number;accepted:number;busy:boolean;request?:AbortController;disconnect?:()=>void;}
 const LOG_LIMIT:Record<RaceLogKind,number>={strategy:60,driver:120,radio:60};
 const RIVAL_PIT_COOLDOWN_S=20;
 const STRATEGY_COALESCE_S=15;
@@ -66,7 +67,7 @@ export class RaceRoom {
  private pendingBox:Partial<Record<Team,{lap:number;instruction:Instruction;source:'mock'|'live'|'fallback';responseMs:number;strategist?:'chatgpt'}>>={};
  private awaitingChatReply=new Set<Team>();
  private driverQuestionOffered=new Set<Team>();
- private radioRevision={a:0,b:0};private manualUntil={a:0,b:0};private engineerBusy={a:false,b:false};private generation=0;private sequence=0;private jevDriver;private lunaDriver:ReturnType<typeof createLunaDriver>|null=null;private customDrivers:Partial<Record<Team,{engine:'jev'|'luna';controlStyle:AiControlStyle;decide:ReturnType<typeof createRaceDriver>}>>={};private engineer;mode:'mock'|'mixed'|'live';players:Record<Team,DriverInfo>;
+ private radioRevision={a:0,b:0};private manualUntil={a:0,b:0};private engineering:Partial<Record<Team,AbortController>>={};private generation=0;private sequence=0;private jevDriver;private lunaDriver:ReturnType<typeof createLunaDriver>|null=null;private customDrivers:Partial<Record<Team,{engine:'jev'|'luna';controlStyle:AiControlStyle;decide:ReturnType<typeof createRaceDriver>}>>={};private engineer;mode:'mock'|'mixed'|'live';players:Record<Team,DriverInfo>;
  driverMode:Record<Team,DriverControlMode>={a:'jev',b:'jev'};
  engineerMode:Record<Team,EngineerControlMode>={a:'mock',b:'mock'};
  private humanInputs:Partial<Record<Team,{input:HumanControlInput;at:number}>>={};
@@ -148,58 +149,90 @@ export class RaceRoom {
  configureStrategyLobby(circuit:CircuitId,laps:number,driver:StrategyDriver):boolean{
   if(!this.strategyPractice||this.live!=='running'||this.race.phase!=='lobby')return false;
   const changedRace=this.race.circuit!==circuit||this.race.laps!==laps;
-  this.driverMode.a=driver;
-  this.drive=this.driverMode.a==='human'||this.driverMode.b==='human';
-  if(driver!=='human')delete this.humanInputs.a;
-  if(driver==='autopilot'||driver==='human'||(this.customDrivers.a&&this.customDrivers.a.engine!==driver)){
-   this.clearCustomDriver('a');
-  }
-  if(driver==='jev'||driver==='luna'){
-   if(!this.customDrivers.a){
-    this.players={...this.players,a:{engine:driver,name:engineLabel(driver),model:driver==='luna'?'gpt-6-luna':'jev-latest',provider:'mock',mock:true,intervalMs:600}};
-    this.recomputeMode();
-   }
-  }
+  this.setStrategyDriverMode('a',driver);
   if(changedRace){
    this.race=createRace(laps,circuit);
   }
   this.broadcast();
   return true;
  }
- private reset(){this.generation++;this.clearCustomDrivers();this.race=createRace(this.race.laps,this.race.circuit);this.decisions={a:null,b:null};this.intents={a:0,b:0};this.engineerCalls={a:0,b:0};this.engineerWindow={};this.lastRivalPitEventAt={};this.lastStrategyOfferAt={};this.gapHistory={a:[],b:[]};this.observedFieldStops={a:new Map(),b:new Map()};this.lastSector={};this.pendingBox={};this.radioRevision={a:0,b:0};this.awaitingChatReply.clear();this.latestChatRadio=undefined;this.driverQuestionOffered.clear();this.driverConsultRadio=undefined;this.strategyEvents?.clearDriverQuestion();this.guestStrategyEvents?.clearDriverQuestion();this.history=[];this.replay=[];this.bestReplayScore=0;this.manualUntil={a:0,b:0};this.humanInputs={};this.captureUntil=0;this.clearEventLog();this.broadcast();}
+ setStrategyDriverMode(team:Team,driver:StrategyDriver){
+  if(this.driverMode[team]!==driver){
+   this.cancelDrive(team);
+   this.decisions[team]=null;
+   this.nextDrive[team]=0;
+   delete this.humanInputs[team];
+  }
+  this.driverMode[team]=driver;
+  this.drive=this.driverMode.a==='human'||this.driverMode.b==='human';
+  if(driver==='autopilot'||driver==='human'||(this.customDrivers[team]&&this.customDrivers[team].engine!==driver)){
+   this.clearCustomDriver(team);
+  }
+  if((driver==='jev'||driver==='luna')&&!this.customDrivers[team]){
+   this.players={...this.players,[team]:{engine:driver,name:engineLabel(driver),model:driver==='luna'?'gpt-6-luna':'jev-latest',provider:'mock',mock:true,intervalMs:600}};
+   this.recomputeMode();
+  }
+ }
+ private reset(){this.cancelPendingWork();this.clearCustomDrivers();this.race=createRace(this.race.laps,this.race.circuit);this.decisions={a:null,b:null};this.intents={a:0,b:0};this.engineerCalls={a:0,b:0};this.engineerWindow={};this.lastRivalPitEventAt={};this.lastStrategyOfferAt={};this.gapHistory={a:[],b:[]};this.observedFieldStops={a:new Map(),b:new Map()};this.lastSector={};this.pendingBox={};this.radioRevision={a:0,b:0};this.awaitingChatReply.clear();this.latestChatRadio=undefined;this.driverQuestionOffered.clear();this.driverConsultRadio=undefined;this.strategyEvents?.clearDriverQuestion();this.guestStrategyEvents?.clearDriverQuestion();this.history=[];this.replay=[];this.bestReplayScore=0;this.manualUntil={a:0,b:0};this.humanInputs={};this.captureUntil=0;this.clearEventLog();this.broadcast();}
 
  connected(){if(this.live||this.watchMode)return {a:true,b:true};let a=false,b=this.solo;for(const p of this.peers){if(p.role==='engineer')continue;if(p.team==='a')a=true;else if(p.team==='b')b=true;if(a&&b)break;}return {a,b};}
  engineerConnected(){let a=false,b=false;for(const p of this.peers){if(p.role!=='engineer')continue;if(p.team==='a')a=true;else if(p.team==='b')b=true;}return {a,b};}
  state():RaceState{
   const aiControlStyle:NonNullable<RaceState['aiControlStyle']>={};
   for(const team of TEAMS){const driver=this.customDrivers[team];if(driver)aiControlStyle[team]=driver.controlStyle;}
+  const engineerConnected=this.engineerConnected();
   const stepLockWaiting=this.race.phase==='racing'&&!this.stepTicks&&TEAMS.some(team=>this.isStepLocked(team)&&!this.stepReady.has(team));
-  return {aiControlStyle,stepLockWaiting,type:'state',room:this.id,race:this.race,replayAvailable:this.history.length>0,connected:this.connected(),decisions:this.decisions,intents:this.intents,engineerCalls:this.engineerCalls,driverStats:this.driverStats,matchup:this.matchup,players:this.players,mode:this.mode,serverTime:Date.now(),physicsHz:120,snapshotHz:30,speed:this.speed,paidCalls:this.paidCalls,...(this.watchMode?{watch:true}:{}),...(this.solo?{solo:true}:{}),...(this.drive||this.driverMode.a!=='jev'||this.driverMode.b!=='jev'||this.engineerMode.a!=='mock'||this.engineerMode.b!=='mock'||this.engineerConnected().a||this.engineerConnected().b?{drive:this.drive,driverMode:{...this.driverMode},engineerMode:{...this.engineerMode},engineerConnected:this.engineerConnected()}:{}),live:this.live,strategyPractice:this.strategyPractice,strategyWebhook:this.strategyWebhook,chatStrategy:this.chatStrategy,latestChatRadio:this.latestChatRadio,driverConsultRadio:this.driverConsultRadio,guestChatStrategy:this.guestChatStrategy,guestStrategyWebhook:this.guestStrategyWebhook};}
- info(authorization?:string|null){return {room:this.id,expiresAt:this.expiresAt,canShareLinks:authorization===`Bearer ${this.tokens.owner}`};}
+  return {aiControlStyle,stepLockWaiting,type:'state',room:this.id,race:this.race,replayAvailable:this.history.length>0,connected:this.connected(),decisions:this.decisions,intents:this.intents,engineerCalls:this.engineerCalls,driverStats:this.driverStats,matchup:this.matchup,players:this.players,mode:this.mode,serverTime:Date.now(),physicsHz:120,snapshotHz:30,speed:this.speed,paidCalls:this.paidCalls,...(this.watchMode?{watch:true}:{}),...(this.solo?{solo:true}:{}),...(this.drive||this.driverMode.a!=='jev'||this.driverMode.b!=='jev'||this.engineerMode.a!=='mock'||this.engineerMode.b!=='mock'||engineerConnected.a||engineerConnected.b?{drive:this.drive,driverMode:{...this.driverMode},engineerMode:{...this.engineerMode},engineerConnected}:{}),live:this.live,strategyPractice:this.strategyPractice,strategyWebhook:this.strategyWebhook,chatStrategy:this.chatStrategy,latestChatRadio:this.latestChatRadio,driverConsultRadio:this.driverConsultRadio,guestChatStrategy:this.guestChatStrategy,guestStrategyWebhook:this.guestStrategyWebhook};}
+ info(authorization?:string|null){return {room:this.id,expiresAt:this.expiresAt,canShareLinks:sameCredential(authorization,`Bearer ${this.tokens.owner}`)};}
  links():RoomLinks{const root=`${this.origin}/?room=${this.id}`;return {room:this.id,expiresAt:this.expiresAt,owner:`${root}#token=${this.tokens.owner}`,a:`${root}&team=a#token=${this.tokens.a}`,b:this.solo?'':`${root}&team=b#token=${this.tokens.b}`,spectator:`${root}&spectate`};}
  invitation(team:Team){return invitationCode(this.id,team,this.tokens[team]);}
- add(send:Peer['send']):Peer{const p:Peer={send,team:null,owner:false,joined:false,lastSeen:Date.now(),lastDecision:0,sequence:0,accepted:0,busy:false};this.peers.add(p);return p;}
- remove(p:Peer){if(this.audible===p)this.audible=null;this.peers.delete(p);this.broadcast();}
- join(p:Peer,team:Team|null,token:string,role?:PeerRole){if(p.joined)return;
+ add(send:Peer['send'],disconnect?:()=>void):Peer{const p:Peer={send,disconnect,team:null,owner:false,joined:false,lastSeen:Date.now(),lastDecision:0,sequence:0,accepted:0,busy:false};this.peers.add(p);return p;}
+ remove(p:Peer){
+  if(!this.peers.delete(p))return;
+  p.request?.abort();
+  if(this.audible===p)this.audible=null;
+  if(!p.joined)return;
+  if(p.team){
+   if(p.role==='engineer'){
+    if(this.engineerMode[p.team]==='joined')this.engineerMode[p.team]='mock';
+    this.manualUntil[p.team]=0;
+    delete this.engineerWindow[p.team];
+   }else{
+    delete this.humanInputs[p.team];
+    if(!this.live)this.decisions[p.team]=null;
+   }
+  }
+  this.broadcast();
+ }
+ join(p:Peer,team:Team|null,token:string,role?:PeerRole){if(p.joined||!this.peers.has(p))return;
   if(this.live){
-   const driverSeat=this.strategyPractice&&team&&this.strategyDriverKeys?.[team]&&token===this.strategyDriverKeys[team]?team:null;
-   if(!driverSeat&&(!this.viewerKey||token!==this.viewerKey)){p.send({type:'error',message:'Invalid live invitation'});return;}
+   const driverSeat=this.strategyPractice&&team&&sameCredential(token,this.strategyDriverKeys?.[team])?team:null;
+   if(!canJoinLive(this,{type:'join',team,token,role})){p.send({type:'error',message:'Invalid live invitation'});return;}
    p.joined=true;
-   if(driverSeat){p.team=driverSeat;p.role='driver';p.send({type:'joined',team:driverSeat,role:'driver',canReset:false});p.send(this.state());return;}
+   if(driverSeat){
+    for(const existing of this.peers){
+     if(existing!==p&&existing.team===driverSeat){this.remove(existing);existing.disconnect?.();}
+    }
+    p.team=driverSeat;p.role='driver';p.send({type:'joined',team:driverSeat,role:'driver',canReset:false});p.send(this.state());return;
+   }
    p.send({type:'joined',team:null,canReset:false});p.send(this.state());return;
   }
   p.joined=true;
-  p.owner=token===this.tokens.owner;
+  p.owner=sameCredential(token,this.tokens.owner);
   if(role==='engineer'){
-   const allowed=Boolean(team&&(token===this.tokens[team]||p.owner));
+   const allowed=Boolean(team&&(sameCredential(token,this.tokens[team])||p.owner));
    const taken=Boolean(team&&this.engineerConnected()[team]);
    p.team=allowed&&!taken?team:null;
    p.role=p.team?'engineer':undefined;
-   if(p.team)this.engineerMode[p.team]='joined';
+   if(p.team){
+    this.engineerMode[p.team]='joined';
+    this.cancelEngineer(p.team);
+    delete this.engineerWindow[p.team];
+   }
    p.send({type:'joined',team:p.team,canReset:p.owner,...(p.role?{role:p.role}:{}),...(team&&!p.team?{reason:taken?'ENGINEER SEAT TAKEN · SPECTATING':'INVALID TEAM INVITATION'}:{})});
    this.broadcast();return;
   }
-  const allowed=team&&(token===this.tokens[team]||p.owner),taken=team&&this.connected()[team];p.team=allowed&&!taken?team:null;p.role=p.team&&role==='driver'?'driver':undefined;p.send({type:'joined',team:p.team,canReset:p.owner,...(p.role?{role:p.role}:{}),...(team&&!p.team?{reason:this.solo&&team==='b'?'COMPUTER-CONTROLLED SEAT':taken?'SEAT TAKEN · SPECTATING':'INVALID TEAM INVITATION'}:{})});this.broadcast();}
+  const allowed=team&&(sameCredential(token,this.tokens[team])||p.owner),taken=team&&this.connected()[team];p.team=allowed&&!taken?team:null;p.role=p.team&&role==='driver'?'driver':undefined;p.send({type:'joined',team:p.team,canReset:p.owner,...(p.role?{role:p.role}:{}),...(team&&!p.team?{reason:this.solo&&team==='b'?'COMPUTER-CONTROLLED SEAT':taken?'SEAT TAKEN · SPECTATING':'INVALID TEAM INVITATION'}:{})});this.broadcast();}
  broadcast(){let state:RaceState|undefined,raw:string|undefined;for(const p of this.peers){if(!p.joined)continue;if(!state){state=this.state();raw=JSON.stringify(state);}p.send(state,raw);}}
  private publishEventLog(update:RaceLogUpdate){
   for(const peer of this.peers)if(peer.joined&&peer.eventLog)peer.send(update);
@@ -262,18 +295,19 @@ export class RaceRoom {
   return transmission;
  }
  private async think(team:Team,window:{lap:number;change:string;controlRevision:number},reason:string){
-  if(this.engineerBusy[team]||(this.live&&this.live!=='running'))return;
-  this.engineerBusy[team]=true;
+  if(this.engineering[team]||(this.live&&this.live!=='running'))return;
+  const request=this.engineering[team]=new AbortController();
   this.engineerWindow[team]=window;
   const generation=this.generation,revision=this.radioRevision[team];
   this.engineerCalls[team]++;
   try{
    const result=await this.engineer(structuredClone(this.race),team,[...this.gapHistory[team]],
-    (telemetry,source)=>this.log(team,{kind:'strategy',agent:'pit-wall',stage:'requested',source,reasons:[reason],telemetry}));
-   if(generation!==this.generation)return;
+    (telemetry,source)=>this.log(team,{kind:'strategy',agent:'pit-wall',stage:'requested',source,reasons:[reason],telemetry}),request.signal);
+   if(request.signal.aborted||generation!==this.generation)return;
    if(!this.live&&result.source!=='mock')this.paidCalls++;
    if(revision===this.radioRevision[team]&&window.lap===this.race.cars[team].lap&&window.change===this.strategyChange(team)&&this.race.phase==='racing')this.radio(team,result.instruction,result.source,result.responseMs);
-  }finally{this.engineerBusy[team]=false;}
+  }catch{/* A failed provider turn must leave the race clock running. */}
+  finally{if(this.engineering[team]===request)delete this.engineering[team];}
  }
  private strategyChange(team:Team){
   const car=this.race.cars[team],rival=this.race.cars[other(team)];
@@ -728,9 +762,29 @@ export class RaceRoom {
   this.strategyEvents?.clear();
   this.guestStrategyEvents?.clear();
   this.clearCustomDrivers();
-  for(const team of TEAMS)this.cancelDrive(team);
-  this.generation++;
+  this.cancelPendingWork();
   this.broadcast();
+ }
+
+ dispose(){
+  this.clearCustomDrivers();
+  this.strategyEvents?.clear();
+  this.guestStrategyEvents?.clear();
+  this.cancelPendingWork();
+ }
+
+ private cancelEngineer(team:Team){
+  this.engineering[team]?.abort();
+  delete this.engineering[team];
+ }
+
+ private cancelPendingWork(){
+  this.generation++;
+  for(const team of TEAMS){
+   this.cancelDrive(team);
+   this.cancelEngineer(team);
+  }
+  for(const peer of this.peers)peer.request?.abort();
  }
 
  driveLive(now:number){
@@ -804,6 +858,10 @@ export class RaceRoom {
   }catch{
    decision={...this.fallbackDecision(team,sequence,`${engineLabel(engine)} request failed · using local fallback.`),retryAfterMs:1000};
   }
+  if(custom&&decision.api?.requestId){
+   const {requestId,...api}=decision.api;
+   decision={...decision,api};
+  }
   if(signal.aborted||generation!==this.generation||this.live!=='running'||this.race.phase!=='racing'
    ||this.race.cars[team].finishTime!==null||(custom&&this.driverMode[team]!==custom.engine))return;
   if(decision.attempted){
@@ -871,7 +929,10 @@ export class RaceRoom {
   this.driveLive(now);
  }
 
- advance(steps:number,nowMs=Date.now()){if(this.live&&this.live!=='running'||this.race.phase==='lobby'||this.race.phase==='finished'||nowMs>this.expiresAt||!this.connected().a||!this.connected().b)return;
+ advance(steps:number,nowMs=Date.now()){
+  if(!steps||(this.live&&this.live!=='running')||this.race.phase==='lobby'||this.race.phase==='finished'||nowMs>=this.expiresAt)return;
+  const connected=this.connected();
+  if(!connected.a||!connected.b)return;
   for(let n=0;n<steps;n++){const oldLeader=this.race.leader;
    const locked=this.race.phase==='racing'&&TEAMS.some(team=>this.isStepLocked(team));
    if(locked&&!this.stepTicks&&!this.beginStepLockSlice(this.stepLockTeams(),nowMs))break;
@@ -894,6 +955,7 @@ export class RaceRoom {
    stepRace(this.race,controls,undefined,this.appliedAiControls);
    if((this.race.phase as Race['phase'])==='finished'){
     this.clearCustomDrivers();
+    this.broadcast();
     break;
    }
    if(this.race.phase==='racing'){
@@ -927,7 +989,11 @@ export class RaceRoom {
    }
   }
  }
- async message(p:Peer,msg:ClientMessage){p.lastSeen=Date.now();if(msg.type==='join'){this.join(p,msg.team,msg.token,msg.role);return;}if(!p.joined)return;
+ async message(p:Peer,input:unknown){
+  if(!this.peers.has(p)||Date.now()>=this.expiresAt)return;
+  const msg=asClientMessage(input);
+  if(!msg){p.send({type:'error',message:'Invalid message'});return;}
+  p.lastSeen=Date.now();if(msg.type==='join'){this.join(p,msg.team,msg.token,msg.role);return;}if(!p.joined)return;
   if(msg.type==='event-log'){
    p.eventLog=msg.subscribe===true;
    if(p.eventLog)p.send({type:'event-log',reset:true,entries:Object.values(this.eventLog).flat().sort((a,b)=>a.id-b.id)});
@@ -961,14 +1027,12 @@ export class RaceRoom {
     return;
    }
    if(this.strategyPractice&&this.live==='running'){
-    if(msg.type==='start'&&msg.startKey&&msg.startKey===this.strategyDriverKeys?.a&&this.strategyWebhook==='connected'){
+    if(msg.type==='start'&&msg.startKey&&sameCredential(msg.startKey,this.strategyDriverKeys?.a)&&this.strategyWebhook==='connected'){
      this.start();
      return;
     }
     if(msg.type==='driver-mode'&&p.team&&p.role==='driver'&&(msg.mode==='human'||msg.mode==='autopilot')&&this.driverMode[p.team]!==msg.mode){
-     this.driverMode[p.team]=msg.mode;
-     if(msg.mode!=='human')delete this.humanInputs[p.team];
-     this.clearCustomDriver(p.team);
+     this.setStrategyDriverMode(p.team,msg.mode);
      if(this.race.phase==='racing'){
       event(this.race,'radio',p.team,msg.mode==='human'?'MANUAL CONTROL · YOU ARE DRIVING':'AUTOPILOT ENGAGED');
      }
@@ -1004,6 +1068,8 @@ export class RaceRoom {
    const team=p.team??'a';
    if(p.role!=='engineer'&&(msg.mode==='human'||msg.mode==='jev'||msg.mode==='autopilot')&&this.driverMode[team]!==msg.mode){
     this.driverMode[team]=msg.mode;
+    this.decisions[team]=null;
+    p.request?.abort();
     if(msg.mode!=='human')delete this.humanInputs[team];
     if(this.race.phase==='racing'){
      const label=msg.mode==='human'?'MANUAL CONTROL · YOU ARE DRIVING':msg.mode==='jev'?'JEV IN CONTROL':'AUTOPILOT ENGAGED';
@@ -1017,6 +1083,7 @@ export class RaceRoom {
    const team=p.team??'a';
    if((msg.mode==='mock'||msg.mode==='joined')&&this.engineerMode[team]!==msg.mode){
     this.engineerMode[team]=msg.mode;
+    if(msg.mode==='joined')this.cancelEngineer(team);
     if(msg.mode==='mock'){this.manualUntil[team]=0;delete this.engineerWindow[team];}
     this.broadcast();
    }
@@ -1044,10 +1111,30 @@ export class RaceRoom {
   if(msg.type==='radio'&&p.team){const i=msg.instruction;if(i&&['push','balanced','manage'].includes(i.pace)&&['deploy','balanced','harvest'].includes(i.ers)&&compounds.includes(i.tyre)&&['attack','defend','hold'].includes(i.tactic)&&typeof i.box==='boolean'&&typeof i.line==='string'&&i.line.length<=180){this.manualUntil[p.team]=Date.now()+3000;this.radio(p.team,{pace:i.pace,ers:i.ers,box:i.box,tyre:i.tyre,tactic:i.tactic,line:i.line},p.role==='engineer'||'joined'===this.engineerMode[p.team]?'live':'mock');this.broadcast();}return;}
   if(!p.team||p.role==='engineer')return;const team=p.team;
   if(msg.type==='decide'&&this.driverMode[team]==='jev'&&!p.busy&&Date.now()-p.lastDecision>=150&&this.race.phase==='racing'){
-   p.busy=true;p.lastDecision=Date.now();const gen=this.generation,revision=this.radioRevision[team];
-   try{const decision=await (this.players[team].engine==='luna'?this.lunaDriver!:this.jevDriver)(structuredClone(this.race),team,++p.sequence);if(gen!==this.generation||!this.peers.has(p))return;if(decision.attempted){this.paidCalls++;this.driverStats[team].attempts++;}if(decision.attempted&&(decision.source==='jev'||decision.source==='luna'))this.driverStats[team].successes++;if(decision.source==='fallback'&&decision.attempted)this.driverStats[team].fallbacks++;if(revision===this.radioRevision[team])this.decisions[team]=decision;p.send({type:'decision',decision});}finally{p.busy=false;}
+   const request=p.request=new AbortController();
+   p.busy=true;p.lastDecision=Date.now();
+   const gen=this.generation,revision=this.radioRevision[team],sequence=++this.driverSequence[team];
+   p.sequence=sequence;
+   try{
+    const driver=this.players[team].engine==='luna'?this.lunaDriver??this.jevDriver:this.jevDriver;
+    const decision=await driver(structuredClone(this.race),team,sequence,request.signal);
+    if(request.signal.aborted||gen!==this.generation||!this.peers.has(p)||this.race.phase!=='racing'||this.driverMode[team]!=='jev')return;
+    if(decision.attempted){
+     this.paidCalls++;
+     this.driverStats[team].attempts++;
+     if(decision.source==='jev'||decision.source==='luna')this.driverStats[team].successes++;
+     if(decision.source==='fallback')this.driverStats[team].fallbacks++;
+    }
+    if(revision===this.radioRevision[team]){
+     this.decisions[team]=decision;
+     p.send({type:'decision',decision});
+    }
+   }finally{
+    if(p.request===request)delete p.request;
+    p.busy=false;
+   }
   }
-  if(msg.type==='intent'&&this.driverMode[team]==='jev'){const d=this.decisions[team];if(d&&d.sequence===msg.sequence&&msg.sequence>p.accepted){
+  if(msg.type==='intent'&&this.driverMode[team]==='jev'){const d=this.decisions[team];if(d&&d.sequence===msg.sequence&&p.sequence===msg.sequence&&msg.sequence>p.accepted){
    p.accepted=msg.sequence;this.applyIntent(team,d);
   }}
  }

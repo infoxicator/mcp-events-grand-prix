@@ -7,7 +7,8 @@ export const safetyWheelStations=[{x:-.93,z:1.49},{x:.93,z:1.49},{x:-.93,z:-1.49
 
 export function createSafetyCar(night=false){
  const car=new T.Group();
- car.name='Safety car';
+ car.name='Safety car';car.visible=false;
+ const loading=new AbortController();
  const wheels:T.Group[]=[];let disposed=false,ready=false,error:string|undefined;
  const alloy=new T.MeshStandardMaterial({color:'#9399a3',metalness:.86,roughness:.27});
  const rubber=new T.MeshStandardMaterial({color:'#101214',roughness:.82});
@@ -20,7 +21,7 @@ export function createSafetyCar(night=false){
   car.add(mesh);
   return mesh;
  }
- void embeddedGLB(gtURL,true).then(g=>{
+ void embeddedGLB(gtURL,true,loading.signal).then(g=>{
   if(disposed){new MeshResources().collect(g.scene).dispose();return;}
   g.scene.traverse(o=>{if(o instanceof T.Mesh){o.castShadow=true;o.receiveShadow=true;}});
   car.add(g.scene);ready=true;
@@ -47,8 +48,14 @@ export function createSafetyCar(night=false){
    const a=j*Math.PI/5;spoke.position.set(Math.sign(w.x)*.117,.145*Math.cos(a),.145*Math.sin(a));spoke.rotation.x=a+.08;hub.add(spoke);
   }
  }
- return {car,get ready(){return ready;},get error(){return error;},dispose(){disposed=true;},flash(time:number,distance:number,green=false,highQuality=true){
+ return {car,get ready(){return ready;},get error(){return error;},dispose(){
+  if(disposed)return;
+  disposed=true;ready=false;loading.abort();car.removeFromParent();
+  strobe?.dispose();new MeshResources().collect(car).dispose();car.clear();wheels.length=0;beacon.length=0;
+ },flash(time:number,distance:number,green=false,highQuality=true){
+  if(disposed)return;
+  const pulse=Math.floor(time*12);
   amber.color.setRGB(green?.05:4.1,green?3.4:1.64,.07);
-  if(strobe){strobe.visible=highQuality;strobe.color.copy(amber.color);strobe.intensity=Math.floor(time*12)%2?0:2.6;}
-  beacon.forEach((cell,i)=>{cell.visible=(Math.floor(time*12)+(i<4?0:2))%4<2;});for(const w of wheels)w.rotation.x=distance/.33;}};
+  if(strobe){strobe.visible=highQuality;strobe.color.copy(amber.color);strobe.intensity=pulse%2?0:2.6;}
+  beacon.forEach((cell,i)=>{cell.visible=(pulse+(i<4?0:2))%4<2;});for(const w of wheels)w.rotation.x=distance/.33;}};
 }

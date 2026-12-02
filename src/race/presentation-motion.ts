@@ -51,6 +51,7 @@ export function createInterpolator(delay=.35){
  let outCars:Race['cars']|undefined;
  let outControl:NonNullable<Race['control']>|undefined,outSafety:NonNullable<NonNullable<Race['control']>['safetyCar']>|undefined;
  const outField:NonNullable<Race['field']>=[];
+ const fieldSlots:NonNullable<Race['field']>=[];
  function blendFieldInto(a:Race,b:Race,t:number){
   if(t<=0||a===b)return a.field;
   if(t>=1)return b.field;
@@ -60,9 +61,10 @@ export function createInterpolator(delay=.35){
   for(let i=0;i<src.length;i++){
    const x=src[i],y=dst?.[i];
    if(!y){outField[i]=x;continue;}
-   let slot=outField[i];
-   if(!slot||slot===x)slot=outField[i]={...x};
+   let slot=fieldSlots[i];
+   if(!slot)slot=fieldSlots[i]={...x};
    else Object.assign(slot,x);
+   outField[i]=slot;
    slot.service=x.pit==='stopped'&&y.pit==='stopped'?lerp(x.service,y.service,t):x.service;
    slot.distance=lerp(x.distance,y.distance,t);
    slot.offset=lerp(x.offset,y.offset,t);
