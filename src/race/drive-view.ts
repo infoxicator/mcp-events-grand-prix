@@ -164,22 +164,22 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
 
     <div class="drive-quick-actions">
      <button type="button" class="drive-eng-pill" id="drive-eng-pill" data-state="mock" aria-label="Show Pit Wall instruments">
-      <i class="dot"></i><span id="drive-eng-label">Engineer</span>
+      <i class="dot" aria-hidden="true"></i><span id="drive-eng-label">Pit Wall</span>
      </button>
-     <button type="button" class="drive-chip-btn" id="drive-cam-btn" title="Cycle camera (C)">CAM: <b id="drive-cam-label">T-CAM</b> <kbd>C</kbd></button>
-     <button type="button" class="drive-chip-btn" id="drive-line-btn" title="Dynamic Racing Line (L)">LINE: <b id="drive-line-label">FULL</b> <kbd>L</kbd></button>
-     <button type="button" class="drive-chip-btn" id="drive-audio-btn" title="Toggle V6 Hybrid Audio">SOUND: <b id="drive-audio-label">ON</b></button>
+     <button type="button" class="drive-chip-btn" id="drive-cam-btn" title="Cycle camera (C)"><b id="drive-cam-label">T-CAM</b> <kbd>C</kbd></button>
+     <button type="button" class="drive-chip-btn" id="drive-line-btn" title="Cycle racing line (L)">Line <b id="drive-line-label">Full</b> <kbd>L</kbd></button>
+     <button type="button" class="drive-chip-btn" id="drive-audio-btn" title="Toggle engine sound" aria-label="Sound" aria-pressed="true">Sound <b id="drive-audio-label">on</b></button>
      <button type="button" class="drive-chip-btn" id="drive-results-open" hidden>Race results</button>
      <button type="button" class="drive-chip-btn" id="drive-live-exit" hidden>Back to live</button>
-     <button type="button" class="drive-chip-btn" id="drive-menu-btn" title="Menu / Lobby (ESC)">MENU <kbd>ESC</kbd></button>
+     <button type="button" class="drive-chip-btn" id="drive-menu-btn" title="Cockpit menu (Esc)" aria-controls="drive-pause" aria-expanded="false">Menu <kbd>Esc</kbd></button>
     </div>
    </div>
 
    <div class="drive-radio-stack" id="drive-radio-stack">
     <div class="drive-strategy-strip" id="drive-strategy-strip">
-     <span class="dst-tag" id="dst-pace">PACE: BALANCED</span>
-     <span class="dst-tag" id="dst-ers">ERS: BALANCED</span>
-     <span class="dst-tag" id="dst-tactic">HOLD</span>
+     <span class="dst-tag"><span>Pace</span> <b id="dst-pace">Balanced</b></span>
+     <span class="dst-tag"><span>ERS</span> <b id="dst-ers">Balanced</b></span>
+     <span class="dst-tag" id="dst-tactic" hidden>Hold</span>
      <span class="dst-box" id="dst-box" hidden>BOX THIS LAP</span>
     </div>
 
@@ -207,7 +207,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
    <div class="drive-left-stack">
    <div class="drive-timing" id="drive-timing">
     <div class="drive-timing-head">
-     <div class="drive-pos"><small>POS</small><strong id="drive-pos-val">P1</strong></div>
+     <div class="drive-pos"><strong id="drive-pos-val">P1</strong></div>
      <div class="drive-lap-box"><span>LAP</span><b id="drive-lap-val">1 / 3</b></div>
     </div>
     <div class="drive-clock-row">
@@ -234,10 +234,10 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
      </svg>
     </div>
    <div class="drive-mfd" id="drive-mfd">
-    <div class="drive-mfd-tabs">
-     <button type="button" data-mfd="car" class="active">CAR</button>
-     <button type="button" data-mfd="pit">PIT</button>
-     <button type="button" data-mfd="room">PIT WALL</button>
+    <div class="drive-mfd-tabs" role="group" aria-label="Cockpit instruments">
+     <button type="button" data-mfd="car" aria-controls="mfd-car" aria-pressed="true" class="active">CAR</button>
+     <button type="button" data-mfd="pit" aria-controls="mfd-pit" aria-pressed="false">PIT</button>
+     <button type="button" data-mfd="room" aria-controls="mfd-room" aria-pressed="false">PIT WALL</button>
     </div>
     <div class="drive-mfd-body">
      <div class="drive-mfd-page" id="mfd-car">
@@ -245,7 +245,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
        <div class="drive-tyre-card" data-health="good"><small>TYRE LIFE</small><b id="mfd-tyre-life">100%</b></div>
        <div class="drive-tyre-card" data-health="good"><small>TEMP</small><b id="mfd-tyre-temp">85°C</b></div>
       </div>
-      <div class="drive-mfd-row"><span>ERS Mode <kbd>1</kbd> <kbd>2</kbd></span><b id="mfd-ers-val">BALANCED</b></div>
+      <div class="drive-mfd-row"><span>ERS <kbd>1</kbd> <kbd>2</kbd></span><b id="mfd-ers-val">BALANCED</b></div>
       <div class="drive-mfd-row">
        <span>Brake Bias <kbd>[</kbd><kbd>]</kbd></span>
        <div class="drive-mini-stepper">
@@ -255,22 +255,22 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
        </div>
       </div>
       <div class="drive-mfd-row"><span>Damage</span><b id="mfd-dmg-val">0%</b></div>
-      <div class="drive-mfd-row"><span>Warnings / Pen</span><b id="mfd-warn-val">0 / 0s</b></div>
+      <div class="drive-mfd-row"><span>Warnings / Penalty</span><b id="mfd-warn-val">0 / 0s</b></div>
      </div>
 
      <div class="drive-mfd-page" id="mfd-pit" hidden>
-      <div class="drive-mfd-row"><span>Active Compound</span><b id="mfd-cur-tyre">SOFT</b></div>
-      <div class="drive-mfd-row"><span>Next Compound</span><b id="mfd-next-tyre">HARD</b></div>
+      <div class="drive-mfd-row"><span>Tyres</span><b id="mfd-cur-tyre">SOFT</b></div>
+      <div class="drive-mfd-row"><span>Next tyres</span><b id="mfd-next-tyre">HARD</b></div>
       <div class="drive-compound-picks" id="mfd-compound-picks">
        ${COMPOUNDS.map((c) => `<button type="button" data-c="${c}" class="${c === nextCompound ? 'selected' : ''}">${COMPOUND_SHORT[c]}</button>`).join('')}
       </div>
-      <button type="button" class="drive-box-btn" id="mfd-box-btn">REQUEST BOX THIS LAP <kbd>P</kbd></button>
-      <div class="drive-mfd-row"><span>Est. Pit Stop</span><b id="mfd-pit-est">2.6s</b></div>
+      <button type="button" class="drive-box-btn" id="mfd-box-btn">Box this lap <kbd>P</kbd></button>
+      <div class="drive-mfd-row"><span>Est. stop</span><b id="mfd-pit-est">2.6s</b></div>
      </div>
 
      <div class="drive-mfd-page" id="mfd-room" hidden>
       <div class="drive-mfd-row"><span>Driver</span><b id="mfd-driver-val">YOU</b></div>
-      <div class="drive-mfd-row"><span>Engineer</span><b id="mfd-eng-val">MOCKED</b></div>
+      <div class="drive-mfd-row"><span>Engineer</span><b id="mfd-eng-val">Automatic</b></div>
       <div class="drive-mfd-actions">
        <button type="button" class="drive-mfd-link" id="mfd-engineer-menu">Engineer settings</button>
       </div>
@@ -352,45 +352,43 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
       <div class="drive-eyebrow">${PERSONAS[seat].name} #${PERSONAS[seat].number}</div>
       <h1 id="lobby-title">Drive</h1>
      </div>
-     <div class="drive-head-links">
-      <a class="drive-exit-link" id="lobby-broadcast-link" data-room-view="spectator" href="${roomLink('spectator')}" target="_blank">World Feed ↗</a>
-      <a class="drive-exit-link" href="${home}" data-app-home>All Modes</a>
-     </div>
+     ${embedded
+      ? `<a class="drive-exit-link" id="lobby-broadcast-link" data-room-view="spectator" href="${roomLink('spectator')}" target="_blank">World Feed ↗</a>`
+      : `<a class="drive-exit-link" data-room-view="pit-wall" href="${roomLink('pit-wall')}" target="_blank">Classic Pit Wall ↗</a>`}
     </div>
 
     <div class="drive-setup-grid">
      <div>
       <div class="drive-group">
        <div class="drive-group-label">Driver</div>
-       <div class="drive-seg" id="lobby-driver-seg">
-        <button type="button" data-dmode="human" class="selected">You (Drive)</button>
-        <button type="button" data-dmode="jev">Jev (AI)</button>
+       <div class="drive-seg" id="lobby-driver-seg" role="group" aria-label="Driver">
+        <button type="button" data-dmode="human" class="selected">Manual</button>
+        <button type="button" data-dmode="jev">Jev AI</button>
         <button type="button" data-dmode="autopilot">Autopilot</button>
        </div>
-       <p class="drive-mode-desc" id="lobby-driver-desc">Drive the car yourself with keyboard, gamepad, or touch controls.</p>
       </div>
 
       <div class="drive-group">
        <div class="drive-group-label">Engineer</div>
-       <div class="drive-seg" id="lobby-eng-seg">
-        <button type="button" data-emode="mock" class="selected">Automatic engineer</button>
+       <div class="drive-seg" id="lobby-eng-seg" role="group" aria-label="Engineer">
+        <button type="button" data-emode="mock" class="selected">Automatic</button>
         <button type="button" data-emode="joined">Joined engineer</button>
        </div>
-       <div class="drive-eng-box" id="lobby-eng-box">
-        <div class="drive-eng-status" id="lobby-eng-status">Automatic strategist will call pace, ERS &amp; pit stops over team radio.</div>
+       <div class="drive-eng-box" id="lobby-eng-box" hidden>
+        <div class="drive-eng-status" id="lobby-eng-status">Waiting for engineer</div>
         <div class="drive-eng-actions">
-         <a class="drive-secondary-btn small" id="lobby-open-pitwall" data-room-view="engineer" href="${roomLink('engineer')}" target="_blank">Open Strategy Pit Wall ↗</a>
-         <button type="button" class="drive-secondary-btn small" id="lobby-copy-eng">Copy Engineer Link</button>
+         <a class="drive-secondary-btn small" id="lobby-open-pitwall" data-room-view="engineer" href="${roomLink('engineer')}" target="_blank">Open Pit Wall ↗</a>
+         <button type="button" class="drive-secondary-btn small" id="lobby-copy-eng" aria-label="Copy engineer link">Copy link</button>
         </div>
        </div>
       </div>
 
       <div class="drive-group">
        <div class="drive-group-label">Circuit</div>
-       <div class="drive-seg" id="lobby-circuit-seg">
-        <button type="button" data-circuit="monza" class="selected">Monza · Day</button>
-        <button type="button" data-circuit="silverstone">Silverstone · Day</button>
-        <button type="button" data-circuit="las-vegas">Las Vegas · Night</button>
+       <div class="drive-seg" id="lobby-circuit-seg" role="group" aria-label="Circuit">
+        <button type="button" data-circuit="monza" class="selected">Monza <small>Day</small></button>
+        <button type="button" data-circuit="silverstone">Silverstone <small>Day</small></button>
+        <button type="button" data-circuit="las-vegas">Las Vegas <small>Night</small></button>
        </div>
       </div>
      </div>
@@ -453,7 +451,6 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
 
     <div class="drive-cta-row">
      <button type="button" class="drive-primary-btn" id="drive-start-btn" disabled>Connecting to room…</button>
-     <a class="drive-secondary-btn" data-room-view="pit-wall" href="${roomLink('pit-wall')}" target="_blank">Classic Pit Wall ↗</a>
     </div>
    </div>
   </div>
@@ -461,23 +458,26 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   <p id="drive-action-status" role="status" hidden></p>
   <!-- LIVE MENU -->
   <dialog class="drive-overlay" id="drive-pause" aria-labelledby="drive-menu-title">
-   <div class="drive-card compact">
+   <div class="drive-card">
     <div class="drive-card-head">
      <div>
-      <h2 id="drive-menu-title">Cockpit menu</h2><p>Race continues while this menu is open.</p>
+      <h2 id="drive-menu-title">Cockpit menu</h2><p>Race stays live.</p>
      </div>
      <button type="button" class="drive-exit-link" id="pause-close-btn">Close menu</button>
     </div>
 
     <div class="drive-group">
-     <div class="drive-group-label">Strategy Engineer</div>
-     <div class="drive-seg" id="pause-eng-seg">
-      <button type="button" data-emode="mock">Automatic engineer</button>
-      <button type="button" data-emode="joined">Joined Strategy Engineer</button>
+     <div class="drive-group-label">Engineer</div>
+     <div class="drive-seg" id="pause-eng-seg" role="group" aria-label="Engineer">
+      <button type="button" data-emode="mock">Automatic</button>
+      <button type="button" data-emode="joined">Joined engineer</button>
      </div>
-     <div class="drive-eng-actions" style="margin-top:8px">
-      <a class="drive-secondary-btn small" data-room-view="engineer" href="${roomLink('engineer')}" target="_blank">Open Strategy Pit Wall ↗</a>
-      <button type="button" class="drive-secondary-btn small" id="pause-copy-eng">Copy Engineer Link</button>
+     <div class="drive-eng-box" id="pause-eng-box" hidden>
+      <div class="drive-eng-status" id="pause-eng-status">Waiting for engineer</div>
+      <div class="drive-eng-actions">
+       <a class="drive-secondary-btn small" data-room-view="engineer" href="${roomLink('engineer')}" target="_blank">Open Pit Wall ↗</a>
+       <button type="button" class="drive-secondary-btn small" id="pause-copy-eng" aria-label="Copy engineer link">Copy link</button>
+      </div>
      </div>
     </div>
 
@@ -499,19 +499,18 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
      <button type="button" class="drive-exit-link" id="res-close">Close results</button>
     </div>
     <div class="drive-summary-stats">
-     <div class="drive-stat-box"><small>FINISH POS</small><b id="res-pos">P1</b></div>
-     <div class="drive-stat-box"><small>BEST LAP</small><b id="res-best">—:—.———</b></div>
-     <div class="drive-stat-box"><small>PIT STOPS</small><b id="res-stops">0</b></div>
-     <div class="drive-stat-box"><small>PENALTIES</small><b id="res-pen">0s</b></div>
+     <div class="drive-stat-box"><small>Finish</small><b id="res-pos">P1</b></div>
+     <div class="drive-stat-box"><small>Best lap</small><b id="res-best">—:—.———</b></div>
+     <div class="drive-stat-box"><small>Stops</small><b id="res-stops">0</b></div>
+     <div class="drive-stat-box"><small>Penalties</small><b id="res-pen">0s</b></div>
     </div>
-    <p class="drive-classification-note" id="res-classification-count"></p>
     <div class="drive-classification" tabindex="0" role="region" aria-label="Race classification"><table class="drive-results-table">
-     <thead><tr><th>POS</th><th>DRIVER</th><th>TYRE</th><th>TIME / STATUS</th></tr></thead>
+     <thead><tr><th>POS</th><th>DRIVER <span id="res-classification-count" aria-hidden="true"></span></th><th>TYRE</th><th>TIME / STATUS</th></tr></thead>
      <tbody id="res-tbody"></tbody>
     </table></div>
     <div class="drive-cta-row">
-     <button type="button" class="drive-primary-btn" id="res-again-btn">Race Again ↗</button>
-     <button type="button" class="drive-secondary-btn" id="res-replay-btn">↶ Instant Replay</button>
+     <button type="button" class="drive-primary-btn" id="res-again-btn">Race again</button>
+     <button type="button" class="drive-secondary-btn" id="res-replay-btn">Instant replay</button>
      <a class="drive-secondary-btn" data-room-view="spectator" href="${roomLink('spectator')}" target="_blank">World Feed ↗</a>
     </div>
     <p id="drive-results-status" class="drive-modal-status" role="status" hidden></p>
@@ -701,7 +700,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
    return;
   }
   conn.send({type: 'engineer-mode', mode});
-  showAlert(mode === 'joined' ? 'STRATEGY ENGINEER: LIVE PIT WALL' : 'STRATEGY ENGINEER: MOCKED AUTO', 'info', 2500);
+  showAlert(mode === 'joined' ? 'Joined engineer' : 'Automatic engineer', 'info', 2500);
  }
 
  let copyingEngineerLink=false;
@@ -733,14 +732,20 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   }
  }
 
- function bindSeg(containerId: string, onPick: (val: string) => void) {
+ function setChoice(button: HTMLButtonElement, selected: boolean, activeClass = 'selected') {
+  button.classList.toggle(activeClass, selected);
+  button.setAttribute('aria-pressed', String(selected));
+ }
+ function bindSeg(containerId: string, onPick: (val: string) => void, selectOnClick = true) {
   const container = el(containerId);
+  const buttons = container.querySelectorAll('button');
+  buttons.forEach((b) => setChoice(b, b.classList.contains('selected')));
   container.addEventListener('click', (ev) => {
    const btn = (ev.target as HTMLElement).closest('button');
    if (!btn) return;
    const val = btn.dataset.val ?? btn.dataset.dmode ?? btn.dataset.emode ?? btn.dataset.circuit;
    if (!val) return;
-   container.querySelectorAll('button').forEach((b) => b.classList.toggle('selected', b === btn));
+   if (selectOnClick) buttons.forEach((b) => setChoice(b, b === btn));
    onPick(val);
   });
  }
@@ -754,8 +759,8 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  bindSeg('lobby-driver-seg', (val) => setDriverMode(val as DriverControlMode));
 
  // Engineer mode switchers (Lobby, Pause, Topbar, MFD)
- bindSeg('lobby-eng-seg', (val) => setEngineerMode(val as EngineerControlMode));
- bindSeg('pause-eng-seg', (val) => setEngineerMode(val as EngineerControlMode));
+ bindSeg('lobby-eng-seg', (val) => setEngineerMode(val as EngineerControlMode), false);
+ bindSeg('pause-eng-seg', (val) => setEngineerMode(val as EngineerControlMode), false);
  el('drive-eng-pill').onclick = () => {
   mfdTab = 'room';
   syncMfdTabs();
@@ -799,7 +804,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  bindSeg('opt-line', (v) => {
   racingLineMode = v as RacingLineMode;
   scene?.setRacingLine(racingLineMode, seat);
-  el('drive-line-label').textContent = racingLineMode.toUpperCase();
+  el('drive-line-label').textContent = racingLineMode;
  });
  bindSeg('opt-pit', (v) => { pitAssist = v === 'on'; });
 
@@ -863,27 +868,27 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   audioEnabled = !audioEnabled;
   if (audioEnabled) audio.unlock();
   audio.setEnabled(audioEnabled);
-  el('drive-audio-label').textContent = audioEnabled ? 'ON' : 'OFF';
+  el('drive-audio-label').textContent = audioEnabled ? 'on' : 'off';
+  el('drive-audio-btn').setAttribute('aria-pressed', String(audioEnabled));
  }
  el('drive-audio-btn').onclick = () => toggleAudio();
 
  function cycleCamera() {
   cameraKind = CAMERA_CYCLE[(CAMERA_CYCLE.indexOf(cameraKind) + 1) % CAMERA_CYCLE.length];
   el('drive-cam-label').textContent = CAMERA_LABELS[cameraKind];
-  showAlert(`CAMERA: ${CAMERA_LABELS[cameraKind]}`, 'info', 1400);
+  showAlert(CAMERA_LABELS[cameraKind], 'info', 1400);
  }
  function cycleRacingLine() {
   racingLineMode = LINE_CYCLE[(LINE_CYCLE.indexOf(racingLineMode) + 1) % LINE_CYCLE.length];
   scene?.setRacingLine(racingLineMode, seat);
-  el('drive-line-label').textContent = racingLineMode.toUpperCase();
-  showAlert(`RACING LINE: ${racingLineMode.toUpperCase()}`, 'info', 1400);
+  el('drive-line-label').textContent = racingLineMode;
+  showAlert(`Racing line · ${racingLineMode.toUpperCase()}`, 'info', 1400);
  }
 
  // MFD Tabs & Pit Controls
  function syncMfdTabs() {
   el('drive-mfd').querySelectorAll<HTMLButtonElement>('.drive-mfd-tabs button').forEach((b) => {
-   b.classList.toggle('active', b.dataset.mfd === mfdTab);
-   b.setAttribute('aria-pressed',String(b.dataset.mfd===mfdTab));
+   setChoice(b, b.dataset.mfd === mfdTab, 'active');
   });
   el('mfd-car').hidden = mfdTab !== 'car';
   el('mfd-pit').hidden = mfdTab !== 'pit';
@@ -1129,43 +1134,29 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   controlPromoting=promoting;
   // Topbar driver mode switcher
   el('drive-mode-switcher').querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
-   b.classList.toggle('active', b.dataset.dmode === dMode);
+   setChoice(b, b.dataset.dmode === dMode, 'active');
   });
-  el('lobby-driver-seg').querySelectorAll<HTMLButtonElement>('button').forEach(b=>b.classList.toggle('selected',b.dataset.dmode===dMode));
-  const desc =
-   dMode === 'human'
-    ? 'Drive the car yourself with WASD/Arrows, Gamepad (dual rumble), or Touch.'
-    : dMode === 'jev'
-     ? 'Jev drives. Press G to take over.'
-     : 'Autopilot follows the racing line and engineer calls.';
-  if (el('lobby-driver-desc').textContent !== desc) el('lobby-driver-desc').textContent = desc;
+  el('lobby-driver-seg').querySelectorAll<HTMLButtonElement>('button').forEach(b=>setChoice(b,b.dataset.dmode===dMode));
 
   // Engineer mode switchers
-  for (const id of ['lobby-eng-seg', 'pause-eng-seg']) {
-   el(id).querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
-    b.classList.toggle('selected', b.dataset.emode === eMode);
-   });
-  }
-  const engPill = el('drive-eng-pill');
   const engState = eMode === 'mock' ? 'mock' : engOnline ? 'connected' : 'waiting';
-  engPill.dataset.state = engState;
-  el('drive-eng-label').textContent =
-   'Pit Wall';
-
-  el('lobby-eng-status').textContent =
-   eMode === 'mock'
-    ? 'Automatic calls for pace, energy and pit stops.'
-    : engOnline
-     ? '● Strategy Engineer connected on Pit Wall — live radio active.'
-     : '○ Waiting for Strategy Engineer to join via the Pit Wall link below.';
-  el('lobby-eng-status').dataset.state = engState;
+  for (const panel of ['lobby', 'pause']) {
+   el(`${panel}-eng-seg`).querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
+    setChoice(b, b.dataset.emode === eMode);
+   });
+   el(`${panel}-eng-box`).hidden = eMode !== 'joined';
+   const status = el(`${panel}-eng-status`);
+   status.textContent = engOnline ? 'Engineer connected' : 'Waiting for engineer';
+   status.dataset.state = engState;
+  }
+  el('drive-eng-pill').dataset.state = engState;
 
   el('mfd-driver-val').textContent = DRIVER_LABELS[dMode];
-  el('mfd-eng-val').textContent = engState === 'mock' ? 'Automatic' : engState === 'connected' ? 'LIVE CONNECTED' : 'WAITING';
+  el('mfd-eng-val').textContent = engState === 'mock' ? 'Automatic' : engState === 'connected' ? 'Connected' : 'Waiting';
 
   // Circuit seg
   el('lobby-circuit-seg').querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
-   b.classList.toggle('selected', b.dataset.circuit === s.race.circuit);
+   setChoice(b, b.dataset.circuit === s.race.circuit);
    b.disabled=!conn.canReset||promoting;
   });
  }
@@ -1221,7 +1212,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
      : !startReady
       ? 'Waiting for ChatGPT to subscribe…'
       : startCommand.pending?'Starting race…'
-       : startCommand.failed?'Start timed out · Retry ↗':`START ${track.name.toUpperCase()} GRAND PRIX (${r.laps} LAPS) ↗`);
+       : startCommand.failed?'Retry start':`Start race · ${r.laps} ${r.laps === 1 ? 'lap' : 'laps'}`);
    el('lobby-pad-badge').hidden=!!room.local&&!latestGamepadName;
    setTextIfChanged(el('lobby-pad-badge'),latestGamepadName?`Gamepad: ${latestGamepadName}`:conn.status);
   }
@@ -1300,9 +1291,11 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   });
 
   // Strategy strip
-  setTextIfChanged(el('dst-pace'),`PACE: ${car.instruction.pace.toUpperCase()}`);
-  setTextIfChanged(el('dst-ers'),`ERS: ${(localErsMode ?? car.instruction.ers).toUpperCase()}`);
-  setTextIfChanged(el('dst-tactic'),car.instruction.tactic.toUpperCase());
+  setTextIfChanged(el('dst-pace'),car.instruction.pace);
+  setTextIfChanged(el('dst-ers'),localErsMode ?? car.instruction.ers);
+  const tactic = el('dst-tactic');
+  tactic.hidden = car.instruction.tactic === 'hold';
+  setTextIfChanged(tactic,car.instruction.tactic);
   const boxBadge = el('dst-box');
   const liveCar=s.race.cars[seat];
   boxBadge.hidden = !liveCar.instruction.box && liveCar.pit === 'none';
@@ -1380,7 +1373,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   if(boxBtn.dataset.confirmed!==String(confirmed)){
    boxBtn.classList.toggle('armed',confirmed);
    boxBtn.dataset.confirmed=String(confirmed);
-   boxBtn.innerHTML=confirmed?'Cancel confirmed box call <kbd>P</kbd>':'Request box this lap <kbd>P</kbd>';
+   boxBtn.innerHTML=confirmed?'Cancel box <kbd>P</kbd>':'Box this lap <kbd>P</kbd>';
   }
   boxBtn.disabled=!canRequestPit();
   boxBtn.title=s.live?'Pit calls come from your strategist.':'';
@@ -1429,7 +1422,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
    resultsRendered=true;
    setTextIfChanged(el('res-title'),`${order[0].entry.name} wins ${track.name}!`);
    setTextIfChanged(el('res-pos'),`P${place}`);
-   setTextIfChanged(el('res-classification-count'),`Scroll to see all ${order.length} cars`);
+   setTextIfChanged(el('res-classification-count'),`${order.length} cars`);
    setTextIfChanged(el('res-best'),car.bestLap > 0 ? formatLap(car.bestLap) : '—:—.———');
    setTextIfChanged(el('res-stops'),String(car.stops));
    setTextIfChanged(el('res-pen'),`${car.penalty}s`);

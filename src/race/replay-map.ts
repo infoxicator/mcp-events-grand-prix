@@ -63,10 +63,17 @@ export function createReplayMap(canvas:HTMLCanvasElement,race:ReplayTiming,posit
   context.beginPath();context.arc(atX,atY,focus?7:4.5,0,Math.PI*2);
   context.fillStyle=driver.color;context.fill();
   context.strokeStyle=focus?'#fff':'#131a20';context.lineWidth=focus?2:1;context.stroke();
-  context.font=focus?'700 12px system-ui':'600 10px system-ui';
+  // Label the selected car only. On the grid, several markers can share a few pixels.
+  if(!focus)return;
+  const labelWidth=32;
+  const placeLeft=atX+9+labelWidth>w-4;
+  const labelX=placeLeft?atX-9:atX+9;
+  const labelY=atY<23?atY+20:atY-8;
+  context.textAlign=placeLeft?'right':'left';
+  context.font='700 12px system-ui';
   context.strokeStyle='#11171c';context.lineWidth=3;
-  context.strokeText(driver.code,atX+9,atY-5);
-  context.fillStyle='#f3fafa';context.fillText(driver.code,atX+9,atY-5);
+  context.strokeText(driver.code,labelX,labelY,labelWidth);
+  context.fillStyle='#f3fafa';context.fillText(driver.code,labelX,labelY,labelWidth);
  };
  const strokes=[['#4b5c62',15],['#292f35',12],['#81969a',1]] as const;
  return {draw(time,selected){

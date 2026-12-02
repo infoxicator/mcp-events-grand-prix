@@ -157,7 +157,7 @@ function renderRow(entry:RaceLogEntry,onHeightChange:()=>void,onCopy:(button:HTM
    const bar=document.createElement('div');
    bar.className='event-log-drawer-bar';
    const heading=document.createElement('span');
-   heading.textContent='Advanced event details';
+   heading.textContent='Event data';
    const copyBtn=document.createElement('button');
    copyBtn.type='button';
    copyBtn.className='event-log-copy';
@@ -181,21 +181,18 @@ function renderRow(entry:RaceLogEntry,onHeightChange:()=>void,onCopy:(button:HTM
 export function mountEventLog(panel:HTMLElement,connection:Connection){
  panel.innerHTML=`<header class="event-log-head">
    <div class="event-log-title-wrap">
-    <span class="event-log-dot" aria-hidden="true"></span>
     <h2 id="event-log-title">Event log</h2>
     <span class="event-log-total" aria-live="polite">0 events</span>
    </div>
    <div class="event-log-controls">
     <button type="button" class="event-log-jump" hidden>↑ Latest</button>
     <div class="event-log-filters" role="group" aria-label="Filter race events">
-     ${(Object.entries(filters) as [FilterKey,string][]).map(([key,label])=>`<button type="button" data-filter="${key}" aria-pressed="${key==='all'}"${key==='driver'?' hidden':''}><span class="event-log-filter-label">${label}</span><span class="event-log-filter-count" aria-hidden="true">0</span></button>`).join('')}
+     ${(Object.entries(filters) as [FilterKey,string][]).map(([key,label])=>`<button type="button" data-filter="${key}" aria-pressed="${key==='all'}"${key==='driver'?' hidden':''}><span class="event-log-filter-label">${label}</span>${key==='all'?'':'<span class="event-log-filter-count" aria-hidden="true" hidden></span>'}</button>`).join('')}
     </div>
    </div>
   </header>
   <div class="event-log-body" data-scrolled="false" data-more="false">
-   <div class="event-log-empty">
-    <span>No race events yet.</span>
-   </div>
+   <p class="event-log-empty">No events yet</p>
    <ol class="event-log-entries" aria-label="Recent race events"></ol>
   </div>`;
 
@@ -208,7 +205,8 @@ export function mountEventLog(panel:HTMLElement,connection:Connection){
  const countEls=new Map<FilterKey,HTMLElement>();
  for(const button of buttons){
   const key=button.dataset.filter as FilterKey;
-  countEls.set(key,button.querySelector<HTMLElement>('.event-log-filter-count')!);
+  const count=button.querySelector<HTMLElement>('.event-log-filter-count');
+  if(count)countEls.set(key,count);
  }
 
  const driverButton=buttons.find(b=>b.dataset.filter==='driver')!;
@@ -243,17 +241,19 @@ export function mountEventLog(panel:HTMLElement,connection:Connection){
    else radioCount++;
   }
   const allCount=strategyCount+radioCount+driverCount;
-  setTextIfChanged(countEls.get('all')!,String(allCount));
-  setTextIfChanged(countEls.get('strategy')!,String(strategyCount));
-  setTextIfChanged(countEls.get('radio')!,String(radioCount));
-  setTextIfChanged(countEls.get('driver')!,String(driverCount));
+  const counts={strategy:strategyCount,radio:radioCount,driver:driverCount};
+  for(const [kind,count] of Object.entries(counts) as [RaceLogKind,number][]){
+   const label=countEls.get(kind)!;
+   setTextIfChanged(label,String(count));
+   label.toggleAttribute('hidden',count===0);
+  }
   driverButton.hidden=driverCount===0;
   setTextIfChanged(totalEl,allCount===1?'1 event':`${allCount} events`);
 
   const hasRows=rows.size>0;
   empty.hidden=hasRows;
   list.hidden=!hasRows;
-  if(!hasRows)setTextIfChanged(empty,filter==='all'?'No race events yet.':`No ${filters[filter].toLowerCase()} events yet.`);
+  if(!hasRows)setTextIfChanged(empty,filter==='all'?'No events yet':`No ${filters[filter].toLowerCase()} events`);
  }
 
  const resets=new Map<HTMLButtonElement,ReturnType<typeof setTimeout>>();

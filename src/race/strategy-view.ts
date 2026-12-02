@@ -1,3 +1,6 @@
+import '@fontsource/space-grotesk/600.css';
+import '@fontsource/space-grotesk/700.css';
+import '@fontsource/space-mono/400.css';
 import {pitStrategyReplay} from './pit-strategy-replay';
 import {strategyScenarios} from './strategy-scenarios';
 import {batteryReleaseState, batteryReplay, batterySeeds, batteryState, cornerReplay} from './strategy-benchmarks';
@@ -24,7 +27,7 @@ const chart = (label: string, series: {name: string; points: [number, number][];
 function corner(live?: LiveCorner) {
  const runs = live?.runs ?? [cornerReplay(false, 'adaptive'), cornerReplay(true, 'adaptive'), cornerReplay(false, 'reference'), cornerReplay(true, 'reference')];
  const name = (r: typeof runs[number]) => `${r.controller === 'adaptive' ? live ? 'Jev' : 'Local driver' : 'Reference'} · ${r.inside ? 'inside occupied' : 'inside clear'}`;
- return `<h2>Driver judgement</h2><p>Monza · Rettifilo · Same speed, tyres, grip and push call. Dots mark first braking.</p>${live ? `<p>Jev · ${escapeText(live.model)} · 200 ms per decision. The local driver supplies controls when a response is late or unavailable.</p>` : ''}${chart('Track distance × lateral offset', runs.map(r => ({name:name(r),points:r.path.map(p=>[p.distance,p.offset]),mark:r.firstBrake === null ? undefined : [r.firstBrake.distance,r.firstBrake.offset]})))}<table><thead><tr><th>Run</th><th>Brake at</th><th>Contact</th><th>Limits / off-track time</th><th>Deadlines missed</th>${live ? '<th>Jev controls applied</th><th>Responses unavailable</th>' : ''}<th>Time to marker</th></tr></thead><tbody>${runs.map(r=>`<tr><td>${name(r)}</td><td>${r.firstBrake?.distance.toFixed(0)??'—'} m</td><td>${r.contacts}</td><td>${r.limits} / ${seconds(r.secondsOutside)}</td><td>${r.missed}</td>${live ? `<td>${r.applied}</td><td>${r.unavailable}</td>` : ''}<td>${r.finished ? seconds(r.time) : 'Incomplete'}</td></tr>`).join('')}</tbody></table>`;
+ return `<h2>Driver judgement</h2><p>Monza · Identical inputs at Rettifilo. Dots mark the first brake application.</p>${live ? `<p>Jev · ${escapeText(live.model)} · 200 ms per decision, with local controls as fallback.</p>` : ''}${chart('Track distance × lateral offset', runs.map(r => ({name:name(r),points:r.path.map(p=>[p.distance,p.offset]),mark:r.firstBrake === null ? undefined : [r.firstBrake.distance,r.firstBrake.offset]})))}<table><thead><tr><th>Run</th><th>Brake at</th><th>Contact</th><th>Limits / off-track time</th><th>Deadlines missed</th>${live ? '<th>Jev controls applied</th><th>Responses unavailable</th>' : ''}<th>Time to marker</th></tr></thead><tbody>${runs.map(r=>`<tr><td>${name(r)}</td><td>${r.firstBrake?.distance.toFixed(0)??'—'} m</td><td>${r.contacts}</td><td>${r.limits} / ${seconds(r.secondsOutside)}</td><td>${r.missed}</td>${live ? `<td>${r.applied}</td><td>${r.unavailable}</td>` : ''}<td>${r.finished ? seconds(r.time) : 'Incomplete'}</td></tr>`).join('')}</tbody></table>`;
 }
 
 function battery(live?: LiveBattery) {
@@ -36,22 +39,22 @@ function battery(live?: LiveBattery) {
    return [selected,batteryReplay(state,seed,selected.call.priority==='attack'?'defend':'attack',undefined,true)] as const;
   })};
  });
- return `<h2>One boost, two rivals</h2><p>Two laps remaining · 1 boost available · 0.16 boost projected recharge</p>${live ? `<p>ChatGPT · ${escapeText(live.model)} · same local driver and seed in each pair</p>` : ''}${variants.map(({closing,pairs,responseMs})=>{
+ return `<p class="strategy-summary">2 laps left · 1 boost available · 0.16 projected recharge</p>${live ? `<p>ChatGPT · ${escapeText(live.model)} · same local driver and seed in each pair</p>` : ''}${variants.map(({closing,pairs,responseMs})=>{
   const [selected, alternate] = pairs[0];
   const differentPlace = pairs.filter(([a,b]) => a.place !== b.place);
   const positionWins = differentPlace.filter(([a,b]) => a.place < b.place).length;
   const gapWins = pairs.filter(([a,b]) => a.place === b.place && a.finishGap < b.finishGap).length;
-  return `<article><h3>Fourth closing at ${closing} m/s</h3><blockquote>${escapeText(selected.call.message)}</blockquote>${responseMs===undefined ? '' : `<p>Call recorded before deployment · ${responseMs} ms</p>`}<p>Budget ${selected.call.energy} boost · target sector ${(selected.call.sector??0)+1} · valid through lap ${selected.call.expiresLap}. Reassess if ${escapeText(selected.call.revisit.toLowerCase())}.</p><p>Alternative radio · ${alternate.call.message}</p><p>Selected call improved position in ${positionWins} of ${pairs.length} pairs and improved the gap to the starting P2 car in ${gapWins} of ${pairs.length - differentPlace.length} equal-place pairs.</p>${chart('Gap in seconds · three prior sectors, then six replay sectors · seed ' + selected.seed, [selected,alternate].flatMap(r=>['ahead','behind'].map(key=>({name:r.call.priority+' '+key,points:r.gaps.map((p,i)=>[i,p[key as 'ahead'|'behind']] as [number,number])}))),true)}<table><thead><tr><th>Seed</th><th>Call</th><th>Deployment</th><th>Finish</th><th>Gap to starting P2 / P4</th></tr></thead><tbody>${pairs.flatMap(pair=>pair.map(r=>`<tr><td>${r.seed}</td><td>${r.call.priority}</td><td>${r.deployment ? 'L'+r.deployment.lap+' · S'+r.deployment.sector+' · '+r.deployment.metres+' m' : 'Held'}</td><td>P${r.place}</td><td>${seconds(r.finishGap)} / ${seconds(r.rearGap)}</td></tr>`)).join('')}</tbody></table></article>`;
- }).join('')}${live?'':`<article><h3>Fourth drops out of range</h3><blockquote>${release.call.message}</blockquote><p>Lap ${release.revision?.lap}, sector ${release.revision?.sector} · ${release.calls[1]?.message}</p><p>${release.deployment ? `Deployed at ${release.deployment.metres} m in sector ${release.deployment.sector} · P${release.place}` : 'Boost held'}</p></article>`}`;
+  return `<article><h2>Fourth closing at ${closing} m/s</h2><blockquote>${escapeText(selected.call.message)}</blockquote>${responseMs===undefined ? '' : `<p>Call recorded before deployment · ${responseMs} ms</p>`}<p>Budget ${selected.call.energy} boost · target sector ${(selected.call.sector??0)+1} · valid through lap ${selected.call.expiresLap}. Reassess if ${escapeText(selected.call.revisit.toLowerCase())}.</p><p>Alternative radio · ${alternate.call.message}</p><p>Better finish in ${positionWins}/${pairs.length} pairs · smaller gap to starting P2 in ${gapWins}/${pairs.length - differentPlace.length} tied finishes.</p>${chart('Gap in seconds · three prior sectors, then six replay sectors · seed ' + selected.seed, [selected,alternate].flatMap(r=>['ahead','behind'].map(key=>({name:r.call.priority+' '+key,points:r.gaps.map((p,i)=>[i,p[key as 'ahead'|'behind']] as [number,number])}))),true)}<table><thead><tr><th>Seed</th><th>Call</th><th>Deployment</th><th>Finish</th><th>Gap to starting P2 / P4</th></tr></thead><tbody>${pairs.flatMap(pair=>pair.map(r=>`<tr><td>${r.seed}</td><td>${r.call.priority}</td><td>${r.deployment ? 'L'+r.deployment.lap+' · S'+r.deployment.sector+' · '+r.deployment.metres+' m' : 'Held'}</td><td>P${r.place}</td><td>${seconds(r.finishGap)} / ${seconds(r.rearGap)}</td></tr>`)).join('')}</tbody></table></article>`;
+ }).join('')}${live?'':`<article><h2>Fourth drops out of range</h2><blockquote>${release.call.message}</blockquote><p>Lap ${release.revision?.lap}, sector ${release.revision?.sector} · ${release.calls[1]?.message}</p><p>${release.deployment ? `Deployed at ${release.deployment.metres} m in sector ${release.deployment.sector} · P${release.place}` : 'Boost held'}</p></article>`}`;
 }
 
 function pitReplay(live?: LivePit) {
- return `<h2>Pit strategy benchmark</h2><p>Same tyre age and pace. Rear gap changes the traffic at pit exit. Elapsed times are compared at the start of sector three after the rival and Jev have both stopped.</p>${live ? `<p>ChatGPT · ${escapeText(live.model)}</p>` : ''}${[26,15].map(gap=>{
+ return `<p class="strategy-summary">Compare pit plans at two rear gaps, timed at sector 3 after both stops.</p>${live ? `<p>ChatGPT · ${escapeText(live.model)}</p>` : ''}${[26,15].map(gap=>{
   const now=pitStrategyReplay(gap,'box');
   const later=pitStrategyReplay(gap,'extend');
   const late=pitStrategyReplay(gap,'box',true);
   const decision=live?.variants.find(result=>result.rearGap===gap);
-  return `<article><h3>Rear gap ${gap} s</h3><blockquote>${escapeText(decision?.call.radio??now.recommendation.message)}</blockquote>${decision ? `<p>Selected ${decision.call.priority} · ${decision.responseMs} ms · received at ${decision.run.receivedAt.toFixed(0)} m</p>` : ''}
+  return `<article><h2>Rear gap ${gap} s</h2><blockquote>${escapeText(decision?.call.radio??now.recommendation.message)}</blockquote>${decision ? `<p>Selected ${decision.call.priority} · ${decision.responseMs} ms · received at ${decision.run.receivedAt.toFixed(0)} m</p>` : ''}
   <figure><svg viewBox="0 0 600 100" role="img" aria-label="Approach to pit entry with radio delivery before and after the commitment marker">
   <path d="M40 48H560 M450 48Q480 62 560 76" stroke="#7b8799" fill="none"/>
   <path d="M300 32V64" stroke="#ffb466" stroke-width="3"/>
@@ -61,18 +64,24 @@ function pitReplay(live?: LivePit) {
   <figcaption><span style="color:#60e5c1">On-time radio ${now.receivedAt.toFixed(0)} m</span> / <span style="color:#ed9df0">Late radio ${late.receivedAt.toFixed(0)} m</span></figcaption></figure>
   <table><thead><tr><th>Plan</th><th>Before commitment</th><th>Before pit entry</th><th>Stop</th><th>Rejoin</th><th>Elapsed</th></tr></thead><tbody>
   ${(decision?[now,later,late,decision.run]:[now,later,late]).map(r=>`<tr><td>${r===decision?.run?'Live · ':''}${r.plan}${r.entry.inTime?'':' (late)'}</td><td>${r.entry.inTime?'Yes':'No'}</td><td>${r.entry.beforeEntry?'Yes':'No'}</td><td>Lap ${r.stopLap}</td><td>${r.splits.some(lap=>lap.traffic)?'Traffic':'Clear air'} · ${seconds(r.splits[r.stopLap-1].rejoinGap??0)} gap</td><td>${seconds(r.elapsed)}</td></tr>`).join('')}
-  </tbody></table><p>Rejoin gap is negative when Jev merges behind the rival.</p><p>Boxing now is ${seconds(Math.abs(now.elapsed-later.elapsed))} ${now.elapsed<later.elapsed?'faster':'slower'} than extending.</p></article>`;
+  </tbody></table><p>Negative gap = rejoined behind the rival.</p><p>Boxing now is ${seconds(Math.abs(now.elapsed-later.elapsed))} ${now.elapsed<later.elapsed?'faster':'slower'} than extending.</p></article>`;
  }).join('')}`;
 }
 
 export function mountStrategy() {
  const app = document.querySelector<HTMLElement>('#app')!;
  const options = Object.entries(strategyScenarios).map(([id,s]) => `<option value="${id}">${s.name}</option>`).join('');
- app.innerHTML = `<main class="strategy">
-  <nav aria-label="Race modes"><a href="/">MCP Grand Prix</a><a href="/?replay">Historical races</a></nav>
+ app.innerHTML = `
+ <header class="mode-topbar">
+  <a class="mode-topbar-brand" href="/"><span class="mode-topbar-mark" aria-hidden="true"></span><span>MCP <b>Grand Prix</b></span></a>
+  <nav aria-label="Race modes"><a href="/?watch">Watch</a><a href="/?strategy" aria-current="page">Strategy lab</a><a href="/?replay">Historical races</a><a href="/?drive">Drive</a></nav>
+ </header>
+ <main class="strategy">
   <h1>Strategy lab</h1>
-  <div class="strategy-actions"><label>Scenario <select><option value="corner">Corner judgement</option><option value="battery">One boost, two rivals</option><option value="pit-replay">Pit strategy benchmark</option>${options}</select></label>
-  <button type="button" id="live-strategy" hidden></button><button type="button" id="cancel-strategy" hidden>Cancel benchmark</button></div>
+  <div class="strategy-actions">
+   <label>Scenario <select><option value="corner">Corner judgement</option><option value="battery">One boost, two rivals</option><option value="pit-replay">Pit strategy benchmark</option>${options}</select></label>
+   <div class="strategy-live-actions"><button type="button" id="live-strategy" hidden></button><button type="button" id="cancel-strategy" hidden>Cancel benchmark</button></div>
+  </div>
   <p class="strategy-status" role="status" hidden></p><section></section>
  </main>`;
  const select = app.querySelector('select')!;
@@ -128,7 +137,7 @@ export function mountStrategy() {
   const request=new AbortController();
   running=request;
   status.hidden=false;
-  status.textContent=benchmark==='corner'?'Running both corner approaches. Jev receives a decision window every 200 ms.':'Waiting for ChatGPT’s calls.';
+  status.textContent=benchmark==='corner'?'Running both approaches · 200 ms per Jev decision.':'Waiting for ChatGPT’s calls.';
   updateActions();
   try {
    const response=await fetch('/api/strategy/live?benchmark='+encodeURIComponent(benchmark),{method:'POST',signal:request.signal});

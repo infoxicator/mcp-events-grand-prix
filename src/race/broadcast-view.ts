@@ -7,11 +7,11 @@ export function broadcastView(viewport:HTMLElement,initial:boolean,watchURL:stri
  const toolbar=viewport.querySelector<HTMLElement>('.camera-controls')!,anchor=document.createComment('camera controls');
  toolbar.before(anchor);
  const enter=document.createElement('button');enter.id='clean-broadcast';enter.textContent='Clean broadcast';
- const feedActions=document.querySelector('.feed-actions')!;
+ const feedActions=document.querySelector('.feed-primary')!;
  enter.hidden=!!openLink;
  feedActions.prepend(enter);
  const menu=document.createElement('details');menu.className='broadcast-menu';
- menu.innerHTML='<summary>Broadcast controls</summary><section><div class="broadcast-options"><button class="feed-replay" disabled>Instant replay</button><button class="audio-toggle">Enable sound</button><label>Volume <input aria-label="Sound level" type="range" min="0" max="1" step=".05"></label></div><a class="private-watch">Watch a new race</a><a class="drive-entry" href="/?drive">Drive</a></section>';
+ menu.innerHTML='<summary>Broadcast controls</summary><section><div class="broadcast-options"><button class="feed-replay" disabled>Instant replay</button><button class="audio-toggle">Enable sound</button><label>Volume <input aria-label="Sound level" type="range" min="0" max="1" step=".05"></label></div><div class="broadcast-links"><a class="private-watch">Watch a new race</a><a class="drive-entry" href="/?drive">Drive</a></div></section>';
  const exit=document.createElement('button');exit.id='exit-fullscreen';exit.textContent='Exit fullscreen';exit.hidden=true;
  viewport.append(menu,exit);const summary=menu.querySelector('summary')!,panel=menu.querySelector('section')!;
  const privateWatch=menu.querySelector<HTMLAnchorElement>('.private-watch')!;
@@ -20,7 +20,7 @@ export function broadcastView(viewport:HTMLElement,initial:boolean,watchURL:stri
  const watch=document.createElement('a');
  watch.className='watch-entry';
  watch.textContent='Watch a new race';
- document.querySelector('#waiting p')!.after(watch);
+ document.querySelector('#start-race')!.after(watch);
  const watchLinks=[watch,privateWatch];
  const nav=document.querySelector<HTMLAnchorElement>('a[data-view="broadcast"]')!;
  const landing=!location.search;

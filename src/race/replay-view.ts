@@ -38,12 +38,17 @@ export function mountReplay(params:URLSearchParams){
  let view=params.get('view')==='3d'?'3d':params.get('view')==='telemetry'||benchmark?'telemetry':'3d';
  document.title='Historical race replay · MCP Grand Prix';
  app.innerHTML=`
-  <header class="history-header"><a class="history-home" href="/"><i aria-hidden="true"></i>MCP <b>Grand Prix</b></a>
-   <nav aria-label="Race modes"><a href="/?watch">Watch</a><a href="/?strategy">Strategy lab</a><a href="/?replay" aria-current="page">Historical races</a></nav>
+  <header class="mode-topbar">
+   <a class="mode-topbar-brand" href="/"><span class="mode-topbar-mark" aria-hidden="true"></span><span>MCP <b>Grand Prix</b></span></a>
+   <nav aria-label="Race modes"><a href="/?watch">Watch</a><a href="/?strategy">Strategy lab</a><a href="/?replay" aria-current="page">Historical races</a><a href="/?drive">Drive</a></nav>
   </header>
   <main class="history-main">
-   <div class="history-heading"><div><p id="replay-circuit">FORMULA ONE</p><h1 id="replay-title">Historical race replay</h1></div>
-    <label for="replay-race">Race<select id="replay-race" aria-label="Race" disabled></select></label>
+   <div class="history-heading">
+    <div class="history-heading-meta">
+     <p id="replay-circuit" hidden></p>
+     <label class="history-race-picker" for="replay-race"><span aria-hidden="true">Change race</span><select id="replay-race" aria-label="Race" disabled></select></label>
+    </div>
+    <h1 id="replay-title">Historical race replay</h1>
    </div>
    <p id="replay-message" role="status">Loading race catalogue…</p>
    <div id="replay-content" hidden>
@@ -55,10 +60,15 @@ export function mountReplay(params:URLSearchParams){
       <div class="history-canvas"><div id="replay-canvas"></div><p id="replay-map-status" role="status" hidden></p></div>
       <div class="history-controls" id="replay-controls">
        <div class="history-progress"><time id="replay-elapsed"></time><input id="replay-seek" type="range" min="0" step="1" aria-label="Race time"><time id="replay-duration"></time></div>
-       <div class="history-buttons"><button type="button" id="replay-reset" aria-label="Restart playback">↺</button><button type="button" id="replay-back" aria-label="Back 30 seconds">−30s</button>
-        <button type="button" id="replay-play" class="history-primary">Play</button><button type="button" id="replay-forward" aria-label="Forward 30 seconds">+30s</button>
-        <label for="replay-speed">Speed <select id="replay-speed" aria-label="Playback speed"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="16">16×</option><option value="32">32×</option><option value="64">64×</option></select></label>
-        <label for="replay-lap-select">Lap <select id="replay-lap-select" aria-label="Lap"></select></label>
+       <div class="history-buttons">
+        <div class="history-transport" role="group" aria-label="Playback">
+         <button type="button" id="replay-reset" aria-label="Restart playback" title="Restart">↺</button><button type="button" id="replay-back" aria-label="Back 30 seconds">−30s</button>
+         <button type="button" id="replay-play" class="history-primary">Play</button><button type="button" id="replay-forward" aria-label="Forward 30 seconds">+30s</button>
+        </div>
+        <div class="history-playback-options">
+         <select id="replay-speed" aria-label="Playback speed" title="Playback speed"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="16">16×</option><option value="32">32×</option><option value="64">64×</option></select>
+         <select id="replay-lap-select" aria-label="Lap" title="Jump to lap"></select>
+        </div>
        </div>
       </div>
      </section>
@@ -77,10 +87,10 @@ export function mountReplay(params:URLSearchParams){
      <section class="history-panel history-control"><h2>Race control</h2><ul id="replay-reports"></ul></section>
     </div>
     <section class="history-panel history-benchmark" aria-label="Model benchmark">
-     <div class="history-benchmark-header"><div><h2>Model strategy benchmark</h2><p id="replay-benchmark-description">Compare pit timing, tyre choice and response time with a recorded race.</p></div>
+     <div class="history-benchmark-header"><div><h2>Model strategy benchmark</h2><p id="replay-benchmark-description">Compare pit calls with the recorded race.</p></div>
       <button type="button" id="replay-next" class="history-primary" hidden>Start benchmark</button>
      </div>
-     <details id="replay-setup"><summary>Connect a model</summary><p>In a chat with this MCP server connected, run the prompt below. Open the benchmark link after the model subscribes.</p>
+     <details id="replay-setup"><summary>Connect a model</summary><p>Paste into a chat with MCP Grand Prix connected, then open the returned link.</p>
       <div class="history-prompt"><input id="replay-prompt" type="text" aria-label="Model benchmark prompt" readonly><button type="button" id="replay-copy">Copy prompt</button></div>
      </details>
      <div id="replay-benchmark-run" hidden>
@@ -272,6 +282,7 @@ export function mountReplay(params:URLSearchParams){
    raceSelect.value=id;
    label('title',replayRaceName(race));
    label('circuit',race.circuit.toUpperCase()+'  /  '+race.date);
+   element('circuit').hidden=false;
    label('duration',formatTime(race.duration));
    driverSelect.replaceChildren(...race.drivers.map(driver=>option(driver.code+' · '+driver.name,String(driver.number))));
    driverSelect.value=String(selected);
@@ -283,7 +294,7 @@ export function mountReplay(params:URLSearchParams){
    updateURL();mountCanvas();draw(true);
    if(bench){
     const modelDriver=race.drivers.find(driver=>driver.number===bench!.driver)!;
-    label('benchmark-description','Pit strategy for '+modelDriver.name+'. Compare pit timing, tyre choice and response time with the historical record.');
+    label('benchmark-description','Pit calls for '+modelDriver.name+' vs. the recorded race.');
     renderBenchmark(bench);
    }
   }catch(error){
@@ -298,7 +309,7 @@ export function mountReplay(params:URLSearchParams){
   next.disabled=benchBusy||!state.connected||Boolean(state.window)||state.done;
   next.hidden=state.done;
   label('next',benchBusy?'Advancing…':results.length?'Next decision':'Start benchmark');
-  let status=state.connected?'Model connected. Advance when ready.':'Waiting for the model to subscribe.';
+  let status=state.connected?'Model connected.':'Waiting for the model to subscribe.';
   if(state.window){
    const remaining=Math.max(0,Math.ceil((state.window.expiresAt-Date.now())/1000));
    const delivery=state.window.delivery==='failed'?'Delivery failed. Advance after this decision expires.':state.window.delivery==='sending'?'Sending event':'Awaiting model radio';

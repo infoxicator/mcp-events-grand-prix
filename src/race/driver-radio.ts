@@ -21,13 +21,12 @@ export function mountDriverRadio(panel: HTMLElement, seat: Team, connection: () 
  {collapsible = false, sendDriverQuestion}: {collapsible?: boolean; sendDriverQuestion?: SendDriverQuestion | null} = {}) {
  panel.innerHTML = `
   ${collapsible
-   ? (sendDriverQuestion===null?'': '<button type="button" class="radio-talk" aria-controls="driver-radio-form" aria-expanded="false"><i aria-hidden="true"></i>Team radio</button>')
+   ? (sendDriverQuestion===null?'': '<button type="button" class="radio-talk" aria-label="Team radio" aria-controls="driver-radio-form" aria-expanded="false"><i aria-hidden="true"></i>Radio</button>')
    : '<h2 id="drive-team-radio-title">Team radio</h2><div class="drive-team-radio-log" role="log" aria-labelledby="drive-team-radio-title"></div>'}
   ${sendDriverQuestion===null?'<p class="drive-team-radio-status" role="status">This host doesn’t support sending team radio questions to chat.</p>':''}
   <form id="driver-radio-form" hidden>
-   <label for="drive-radio-question">Ask the strategist</label>
    <div class="drive-team-radio-row">
-    <input id="drive-radio-question" type="text" maxlength="${DRIVER_RADIO_TEXT_LIMIT}" autocomplete="off" placeholder="How are my tyres?" required>
+    <input id="drive-radio-question" type="text" maxlength="${DRIVER_RADIO_TEXT_LIMIT}" autocomplete="off" aria-label="Ask the strategist" placeholder="Question…" required>
     <button type="submit" disabled>Send</button>
    </div>
    <p class="drive-team-radio-status" role="status" hidden></p>

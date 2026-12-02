@@ -50,7 +50,19 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
  el('app').innerHTML=`
  <header class="topbar"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span><span class="brand-wordmark">MCP <b>Grand Prix</b></span></a><nav aria-label="Race modes"><a data-view="broadcast">Watch</a><a id="strategy-link" href="/?strategy">Strategy lab</a><a id="historical-link" href="/?replay">Historical races</a><a id="drive-link" href="/?drive">Drive</a></nav><div class="top-status"><i></i><span id="connection" role="status">CONNECTING</span><span class="mock-badge" id="mode">AUTOPILOT</span></div></header>
  <main><div class="race-heading"><h1 class="eyebrow"><span id="country-flag" aria-label="Italy">🇮🇹</span> <span id="grand-prix-name">ITALIAN GRAND PRIX</span></h1><div class="track-meta"><b id="circuit-name">MONZA</b><span id="circuit-details">5.793 KM <em>•</em> 11 CORNERS <em>•</em> 3 LAPS</span><small id="circuit-weather">DRY 28°C</small></div></div>
- <section class="race-feed"><div class="feed-top"><span><i class="live-dot"></i> LIVE FEED <span id="view-label">${isEngineer?'STRATEGY PIT WALL / '+PERSONAS[team!].name:team?'ONBOARD / '+PERSONAS[team].name:'WORLD FEED'}</span></span><div class="feed-actions"><fieldset class="matchup-label" id="owner-setup" hidden><legend>Owner setup</legend><select id="circuit-select" disabled aria-label="Circuit"><option value="monza">Monza / Day</option><option value="las-vegas">Las Vegas / Night</option><option value="silverstone">Silverstone / Day</option></select><select id="matchup-select" disabled aria-label="Driver matchup"><option value="jev-vs-jev">Jev vs Jev</option><option value="jev-vs-luna">Jev vs Luna</option></select></fieldset><a id="solo-race" href="/?solo&local">Open solo lobby ↗</a><button id="title-button">Title sequence</button><button id="share-toggle" hidden>Share race</button><button id="join-toggle">Join by invitation</button>${isEngineer?'<a href="#engineer-console">Engineer controls</a>':''}</div></div>
+ <section class="race-feed"><div class="feed-top">
+  <span><i class="live-dot"></i> LIVE FEED <span id="view-label">${isEngineer?'STRATEGY PIT WALL / '+PERSONAS[team!].name:team?'ONBOARD / '+PERSONAS[team].name:'WORLD FEED'}</span></span>
+  <div class="feed-actions">
+   <div class="feed-primary" role="group" aria-label="Broadcast controls"></div>
+   <div class="matchup-label" id="owner-setup" role="group" aria-label="Owner setup" hidden>
+    <select id="circuit-select" disabled aria-label="Circuit"><option value="monza">Monza / Day</option><option value="las-vegas">Las Vegas / Night</option><option value="silverstone">Silverstone / Day</option></select>
+    <select id="matchup-select" disabled aria-label="Driver matchup"><option value="jev-vs-jev">Jev vs Jev</option><option value="jev-vs-luna">Jev vs Luna</option></select>
+   </div>
+   <div class="feed-secondary" role="group" aria-label="Race links and actions">
+    <a id="solo-race" href="/?solo&local">Solo lobby ↗</a><button id="title-button">Title sequence</button><button id="share-toggle" hidden>Share race</button><button id="join-toggle">Join by invitation</button>${isEngineer?'<a href="#engineer-console">Engineer controls</a>':''}
+   </div>
+  </div>
+ </div>
  <div id="viewport" class="viewport"><div class="vignette"></div><div class="hud-grid"><div class="hud-side"><div class="broadcast-bug">MCP <span>GP</span><small id="circuit-bug">MONZA / ITALY</small></div>
  <div class="race-conditions" id="race-conditions" role="status" hidden></div>
  <div id="battle" class="battle" hidden><span id="battle-label">Battle</span><b>Ferrari <i>vs</i> Mercedes</b><strong id="battle-gap"></strong></div></div><div class="tower-stack"><div class="timing-tower"><div class="tower-header"><button id="grid-toggle" aria-expanded="false" aria-controls="timing-rows">Show full grid</button><b id="lap-counter">LAP 1 <small>/ 3</small></b></div><div id="timing-rows"></div><div class="tower-footer"><span id="race-phase">WAITING FOR TEAMS</span><span id="clock">00:00</span></div></div><div id="event-flash" class="event-flash" hidden></div></div></div>
@@ -67,10 +79,19 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
   <span id="feed-map-status" role="status">Preparing 3D view…</span>
  </div>
  <aside id="connection-recovery" class="connection-recovery" role="status" hidden><span></span> <a href="/">Back to pit wall</a> <button type="button">Retry</button></aside>
- <div id="waiting" class="waiting" ${room.live?'hidden':''}><span class="eyebrow">RACE CONTROL</span><h2>Race lobby</h2><p role="status">Connecting to the race…</p><button id="start-race" hidden disabled>Start this race</button><div><a target="_blank" rel="noopener">Launch Ferrari ↗</a><a target="_blank" rel="noopener">Launch Mercedes ↗</a></div></div>
+ <div id="waiting" class="waiting" ${room.live?'hidden':''}><h2>Race lobby</h2><p role="status">Connecting…</p><button id="start-race" hidden disabled>Start this race</button><div class="lobby-seats"><a target="_blank" rel="noopener">Launch Ferrari ↗</a><a target="_blank" rel="noopener">Launch Mercedes ↗</a></div></div>
  <div id="lights" class="lights" hidden><div>${'<i></i>'.repeat(5)}</div></div>
 
- <div class="studio-controls"><button id="studio-seat" aria-label="Switch showroom car">Car ${params.get('subject')==='b'?'63':'44'}</button><button data-finish="colour">Colour</button><button data-finish="clay">Clay</button><button data-finish="wireframe">Wireframe</button><button id="turntable">Pause rotation</button><button id="exit-studio">Back to race</button></div>
+ <div class="studio-controls" role="group" aria-label="Showroom controls">
+  <button id="studio-seat" aria-label="Switch showroom car">Car ${params.get('subject')==='b'?'63':'44'}</button>
+  <div class="studio-finishes" role="group" aria-label="Car finish">
+   <button data-finish="colour" aria-pressed="true">Colour</button>
+   <button data-finish="clay" aria-pressed="false">Clay</button>
+   <button data-finish="wireframe" aria-pressed="false">Wireframe</button>
+  </div>
+  <button id="turntable">Pause rotation</button>
+  <button id="exit-studio">Back to race</button>
+ </div>
 
  <details id="provisional" hidden><summary id="provisional-summary">Provisional standings</summary><div id="provisional-rows"></div></details>
  <dialog id="results" class="results" aria-labelledby="winner"><h2 id="winner">Race results</h2><p id="result-count"></p><div id="result-rows" tabindex="0" role="region" aria-label="Race classification"></div><div class="results-actions"><button id="results-replay">↶ Replay the battle</button><button id="new-race">Race again ↗</button><button id="close-results">Close results</button></div><p id="results-status" role="status" hidden></p></dialog>
@@ -86,14 +107,14 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
     <button type="button" id="eng-mode-toggle" class="eng-toggle">Use automatic engineer</button>
    </div>
   </div>
-  <p class="eng-instructions">Presets send immediately. Use the form to compose a custom call.</p><div class="eng-presets">
+  <div class="eng-presets" role="group" aria-label="Quick radio calls">
    <button type="button" data-preset="push">Push · Attack</button>
    <button type="button" data-preset="box-hard">Box · Hard</button>
    <button type="button" data-preset="box-soft">Box · Soft</button>
    <button type="button" data-preset="box-inter">Box · Inter</button>
-   <button type="button" data-preset="manage">Manage Tyres</button>
+   <button type="button" data-preset="manage">Manage tyres</button>
    <button type="button" data-preset="defend">Defend</button>
-   <button type="button" data-preset="stay-out">Stay Out</button>
+   <button type="button" data-preset="stay-out">Stay out</button>
   </div>
   <form id="eng-form" class="eng-form">
    <label>PACE<select id="eng-pace"><option value="push">Push</option><option value="balanced" selected>Balanced</option><option value="manage">Manage</option></select></label>
@@ -101,11 +122,11 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
    <label>TACTIC<select id="eng-tactic"><option value="attack">Attack</option><option value="defend">Defend</option><option value="hold" selected>Hold</option></select></label>
    <label>TYRE<select id="eng-tyre"><option value="soft">Soft</option><option value="medium">Medium</option><option value="hard" selected>Hard</option><option value="intermediate">Inter</option><option value="wet">Wet</option></select></label>
    <label class="eng-check"><input type="checkbox" id="eng-box"/><span>Box this lap</span></label>
-   <div class="eng-msg-row"><input id="eng-line" type="text" maxlength="180" aria-label="Radio message" placeholder="Optional radio message"/><button type="submit" id="eng-send">Transmit radio ↗</button></div>
+   <div class="eng-msg-row"><input id="eng-line" type="text" maxlength="180" aria-label="Radio message" placeholder="Optional message"/><button type="submit" id="eng-send">Send radio</button></div>
   </form>
-  <div class="eng-log" id="eng-radio-log"><span class="eng-empty">No team radio transmissions yet.</span></div>
+  <div class="eng-log" id="eng-radio-log"><span class="eng-empty">No radio yet</span></div>
  </section>`:``}
- <div class="bottom-line" id="replay-tools"><button id="replay-button" disabled>Instant replay</button><span id="replay-status" role="status">No replay available yet</span></div>
+ <div class="bottom-line" id="replay-tools"><button id="replay-button" disabled>Instant replay</button><span id="replay-status" role="status" hidden></span></div>
  ${!room.live&&!options.openLink?`<fieldset class="race-control-buttons" id="race-control-buttons" hidden disabled>
   <legend>Race control</legend>
   <div class="rc-shell">
@@ -150,7 +171,7 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
  retry.hidden=!!options.openLink;
  retry.onclick=()=>location.reload();
  const waitingTitle=waiting.querySelector('h2')!,waitingMessage=waiting.querySelector('p')!;
- const launchSeats=waiting.querySelector('div')!;
+ const launchSeats=waiting.querySelector<HTMLElement>('.lobby-seats')!;
  const base=room.origin??location.origin;
  const spectator=room.links?.spectator;
  el('app').querySelector<HTMLAnchorElement>('[data-view="broadcast"]')!.href=
@@ -286,7 +307,14 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
  });
  const cameras=document.querySelectorAll<HTMLButtonElement>('[data-camera]');function setCamera(next:CameraMode){camera=next;el('viewport').dataset.camera=next;scene?.setMode(next);cameras.forEach(b=>{const selected=b.dataset.camera===next;b.classList.toggle('selected',selected);b.setAttribute('aria-pressed',String(selected));});el('app').classList.toggle('showroom-view',next==='showroom');}cameras.forEach(b=>b.onclick=()=>setCamera(b.dataset.camera as CameraMode));const requested=params.get('camera');setCamera(['broadcast','side','trackside','pits','helicopter','flythrough','sphere','strip','wing','maggotts','fanzone','detail','showroom','chase','cockpit-a','cockpit-b','tcam-a','tcam-b'].includes(requested??'')?requested as CameraMode:camera);
  let studioSeat:'a'|'b'=params.get('subject')==='b'?'b':'a';el('studio-seat').onclick=()=>{studioSeat=studioSeat==='a'?'b':'a';scene?.setStudioSeat(studioSeat);el('studio-seat').textContent=studioSeat==='a'?'Car 44':'Car 63';};
- document.querySelectorAll<HTMLButtonElement>('[data-finish]').forEach(b=>b.onclick=()=>{scene?.setFinish(b.dataset.finish as 'colour'|'clay'|'wireframe');document.querySelectorAll('[data-finish]').forEach(x=>x.classList.toggle('selected',x===b));});let spinning=true;const syncTurntable=(next:boolean)=>{spinning=next;el('turntable').textContent=spinning?'Pause rotation':'Rotate';};el('turntable').onclick=()=>{syncTurntable(!spinning);scene?.setTurntable(spinning);};viewport.addEventListener('turntablechange',event=>{const running=(event as CustomEvent<{running?:boolean}>).detail?.running;if(typeof running==='boolean')syncTurntable(running);});el('exit-studio').onclick=()=>setCamera('broadcast');
+ let studioFinish:Parameters<NonNullable<typeof scene>['setFinish']>[0]='colour';
+ const finishes=viewport.querySelectorAll<HTMLButtonElement>('[data-finish]');
+ for(const button of finishes)button.onclick=()=>{
+  studioFinish=button.dataset.finish as typeof studioFinish;
+  scene?.setFinish(studioFinish);
+  for(const finish of finishes)finish.setAttribute('aria-pressed',String(finish===button));
+ };
+ let spinning=true;const syncTurntable=(next:boolean)=>{spinning=next;el('turntable').textContent=spinning?'Pause rotation':'Rotate';};el('turntable').onclick=()=>{syncTurntable(!spinning);scene?.setTurntable(spinning);};viewport.addEventListener('turntablechange',event=>{const running=(event as CustomEvent<{running?:boolean}>).detail?.running;if(typeof running==='boolean')syncTurntable(running);});el('exit-studio').onclick=()=>setCamera('broadcast');
  (el('circuit-select') as HTMLSelectElement).onchange=()=>c.send({type:'circuit',circuit:(el('circuit-select') as HTMLSelectElement).value as CircuitId});
  (el('matchup-select') as HTMLSelectElement).onchange=()=>c.send({type:'matchup',matchup:(el('matchup-select') as HTMLSelectElement).value as Matchup});
  const titleCard=el('title-card') as HTMLDialogElement;
@@ -318,8 +346,8 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
   }
   resultsReplay.disabled=!ready||replayCommand.pending;
   el('replay-tools').toggleAttribute('hidden',replayActive);
-  text('replay-status',replayCommand.failed?'The replay did not load. Try again.':'No replay available yet');
-  el('replay-status').toggleAttribute('hidden',replayActive||ready&&!replayCommand.failed);
+  text('replay-status',replayCommand.failed?'Replay failed. Try again.':'');
+  el('replay-status').toggleAttribute('hidden',replayActive||!replayCommand.failed);
   liveExit.toggleAttribute('hidden',!replayActive);
  }
  const endReplay=()=>{if(replayActive)setCamera(liveCamera);replayActive=false;syncReplayControls();};
@@ -531,7 +559,7 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
     const radioId=String(calls[0]?.id??'');
     if(engLogEl.dataset.latest!==radioId){
      engLogEl.dataset.latest=radioId;
-     engLogEl.innerHTML=calls.length?calls.map(x=>`<div class="eng-radio-row" data-src="${escapeHtml(x.source)}"><b>${escapeHtml(x.speaker)}</b><small>${escapeHtml(x.source.toUpperCase())}</small><span>${escapeHtml(x.text)}</span></div>`).join(''):'<span class="eng-empty">No team radio transmissions yet.</span>';
+     engLogEl.innerHTML=calls.length?calls.map(x=>`<div class="eng-radio-row" data-src="${escapeHtml(x.source)}"><b>${escapeHtml(x.speaker)}</b><small>${escapeHtml(x.source.toUpperCase())}</small><span>${escapeHtml(x.text)}</span></div>`).join(''):'<span class="eng-empty">No radio yet</span>';
     }
    }
   }
@@ -594,13 +622,13 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
   }else tcam.hide();
   if(!waiting.hidden){
    const heading=inLobby?'Race lobby':'Waiting for teams';
-   let message=s.solo?'Waiting for Ferrari to connect.':'Waiting for both teams to connect.';
+   let message=inLobby?(s.solo?'Waiting for Ferrari.':'Waiting for both teams.'):(s.solo?'Ferrari is offline.':'A team is offline.');
    if(seatsReady){
-    if(!canStart)message='Waiting for the host to start the race.';
+    if(!canStart)message='Waiting for the host.';
     else if(!startReady)message='Waiting for ChatGPT to subscribe.';
-    else if(feedView==='loading')message='Preparing the 3D grid…';
-    else if(startCommand.pending)message='Waiting for the start lights…';
-    else if(startCommand.failed)message='The race did not start. Try again.';
+    else if(feedView==='loading')message='Loading the 3D grid…';
+    else if(startCommand.pending)message='Waiting for the lights…';
+    else if(startCommand.failed)message='Start failed. Try again.';
     else message=feedView==='map'?'Grid ready in map view.':'Grid ready.';
    }
    if(waitingTitle.textContent!==heading)waitingTitle.textContent=heading;
@@ -684,7 +712,12 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
    }
    renderFailed=false;
    if(embeddedFeed){mapAfter=now+12_000;showFeed('loading');}
-   if(!telemetryOnly)try{scene=createScene(viewport,track,params.get('quality')==='high'?'high':'auto');}
+   if(!telemetryOnly)try{
+    scene=createScene(viewport,track,params.get('quality')==='high'?'high':'auto');
+    scene.setStudioSeat(studioSeat);
+    scene.setFinish(studioFinish);
+    scene.setTurntable(spinning);
+   }
    catch(error){
     renderFailed=true;
     viewport.querySelector(':scope > canvas[aria-label]')?.remove();

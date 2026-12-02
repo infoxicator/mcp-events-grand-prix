@@ -40,7 +40,7 @@ test.describe('Local-First Drive Mode with On-Demand Room Promotion', () => {
   const radio = page.getByRole('region', {name: 'Race radio'});
   await expect(radio.getByRole('heading', {name: 'Hamilton'})).toBeVisible();
   await expect(radio.locator('canvas.radio-wave')).toBeVisible();
-  await expect(radio.locator('.radio-speaker')).toHaveText('Strategy engineer · Mocked');
+  await expect(radio.locator('.radio-speaker')).toHaveText('Engineer · Simulated');
 
   // 1) Drive manually with W + D (0ms local physics)
   await page.keyboard.down('KeyW');
@@ -129,7 +129,7 @@ test.describe('Local-First Drive Mode with On-Demand Room Promotion', () => {
 
   // Driver cockpit HUD receives the live Strategy Engineer radio call & flashing BOX THIS LAP badge
   await expect(radio).toBeVisible({timeout: 8000});
-  await expect(radio.locator('.radio-speaker')).toHaveText('Strategy engineer · Live pit wall');
+  await expect(radio.locator('.radio-speaker')).toHaveText('Engineer · Live');
   await expect(radio.locator('.radio-transcript')).toContainText('Hard tyres');
   await expect(page.locator('#dst-box')).toBeVisible();
 

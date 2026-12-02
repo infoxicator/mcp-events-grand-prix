@@ -23,6 +23,7 @@ const driverLabel=(driver:string|undefined)=>driver==='human'?'Manual':driver===
 
 const app=new App({name:'MCP Grand Prix',version:'1.0.0'},{},{autoResize:false});
 const element=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id)! as T;
+const raceApp=element('app');
 const status=element('mcp-status'),menu=element<HTMLDialogElement>('mcp-menu'),runningMenu=element<HTMLDialogElement>('mcp-running-menu'),menuToggle=element<HTMLButtonElement>('mcp-menu-toggle'),
  menuClose=element<HTMLButtonElement>('mcp-menu-close'),
  crew=element('mcp-crew'),modePill=element('mcp-mode-pill'),
@@ -215,10 +216,9 @@ function updateMultiplayerBar(snapshot:Connection['state']|undefined){
  multiplayerBar.toggleAttribute('hidden',!showBar);
  if(!showBar)return;
  const joined=Boolean(snapshot?.guestChatStrategy);
+ multiplayerBar.toggleAttribute('data-joined',joined);
  setText(multiplayerTitle,joined?'Team B joined · Mercedes #63':'Team B invitation');
- setText(multiplayerStatus,joined
-  ?'Mercedes #63 is connected with their own ChatGPT strategist.'
-  :'Share so Team B can race Mercedes #63 with their own ChatGPT strategist.');
+ setText(multiplayerStatus,joined?'Strategist connected':'Share with Team B.');
 }
 
 function setText(node:HTMLElement,text:string){if(node.textContent!==text)node.textContent=text;}
@@ -257,12 +257,15 @@ function updateStatus(){
   const strategy=strategySeat==='b'?snapshot?.guestChatStrategy:snapshot?.chatStrategy;
   const webhook=strategySeat==='b'?snapshot?.guestStrategyWebhook:snapshot?.strategyWebhook;
   const strategyDriverName=PERSONAS[strategySeat??strategy?.team??'a'].name;
+  const connected=knownLive==='running'&&webhook==='connected';
+  modePill.toggleAttribute('data-connected',connected||knownLive==='running'&&webhook==='delivered');
+  crew.toggleAttribute('data-compact',connected&&strategy?.state!=='applied'&&strategy?.state!=='fallback');
   if(strategySeat){
    if(knownLive!=='running')setText(crew,'Strategy session ended.');
    else if(strategy?.state==='applied')setText(crew,`ChatGPT radio delivered to ${strategyDriverName}`);
    else if(strategy?.state==='fallback')setText(crew,`Pit wall covered ${strategyDriverName}’s strategy window`);
-   else if(webhook==='failed')setText(crew,'ChatGPT did not acknowledge the event. The pit wall can cover it.');
-   else if(webhook==='delivered')setText(crew,'ChatGPT acknowledged telemetry · Waiting for radio');
+   else if(webhook==='failed')setText(crew,'No ChatGPT acknowledgement · Pit wall available');
+   else if(webhook==='delivered')setText(crew,'Telemetry received · Waiting for radio');
    else if(webhook==='connected')setText(crew,'ChatGPT strategy connected');
    else setText(crew,'In this Work chat, ask ChatGPT to subscribe to this race’s strategy events.');
   }
@@ -408,6 +411,7 @@ async function showLive(revision:number,invite:LiveInvitation,phase:LivePhase='r
  live=invite;
  knownLive=phase;
  strategyPractice=nextPractice;
+ raceApp.toggleAttribute('data-strategy-practice',strategyPractice);
  strategySeat=nextSeat;
  practiceKey=nextKey;
  strategyDriver=nextDriver;
@@ -545,6 +549,8 @@ async function applyResult(revision:number,result:Result,options:{collapseMenu?:
  clearRaceView();
  live=null;
  strategyPractice=false;
+ raceApp.removeAttribute('data-strategy-practice');
+ modePill.removeAttribute('data-connected');
  strategySeat=undefined;
  practiceKey=undefined;
  multiplayerActive=false;

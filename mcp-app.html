@@ -21,7 +21,7 @@
    <span class="mcp-mp-dot" aria-hidden="true"></span>
    <div>
     <strong id="mcp-multiplayer-title">Team B invitation</strong>
-    <p id="mcp-multiplayer-status" role="status">Share with your Mercedes strategist.</p>
+    <p id="mcp-multiplayer-status" role="status">Share with Team B.</p>
    </div>
   </div>
   <div class="mcp-field-actions">
@@ -53,21 +53,21 @@
     <form id="mcp-setup">
      <fieldset class="mcp-choice-grid" data-group="circuit" disabled>
       <legend>Circuit</legend>
-      <label class="mcp-choice"><input type="radio" name="circuit" value="monza" checked><strong>Monza · Day</strong><small>High-speed temple · 5.793 km</small></label>
-      <label class="mcp-choice"><input type="radio" name="circuit" value="silverstone"><strong>Silverstone · Day</strong><small>British Grand Prix · 5.891 km</small></label>
-      <label class="mcp-choice"><input type="radio" name="circuit" value="las-vegas"><strong>Las Vegas · Night</strong><small>Floodlit Strip · 6.201 km</small></label>
+      <label class="mcp-choice"><input type="radio" name="circuit" value="monza" checked><strong>Monza · Day</strong></label>
+      <label class="mcp-choice"><input type="radio" name="circuit" value="silverstone"><strong>Silverstone · Day</strong></label>
+      <label class="mcp-choice"><input type="radio" name="circuit" value="las-vegas"><strong>Las Vegas · Night</strong></label>
      </fieldset>
      <fieldset class="mcp-choice-grid mcp-laps-grid" data-group="laps" disabled>
       <legend>Number of laps</legend>
-      <label class="mcp-choice"><input type="radio" name="laps" value="5" checked><strong>5 laps</strong><small>Quick strategy sprint</small></label>
-      <label class="mcp-choice"><input type="radio" name="laps" value="10"><strong>10 laps</strong><small>Full pit-window battle</small></label>
+      <label class="mcp-choice"><input type="radio" name="laps" value="5" checked><strong>5 laps</strong></label>
+      <label class="mcp-choice"><input type="radio" name="laps" value="10"><strong>10 laps</strong></label>
      </fieldset>
      <fieldset class="mcp-choice-grid" data-group="driver" disabled>
       <legend>Your driver</legend>
-      <label class="mcp-choice"><input type="radio" name="driver" value="autopilot" checked><strong>Autopilot</strong><small>Follows strategist calls</small></label>
-      <label class="mcp-choice"><input type="radio" name="driver" value="human"><strong>Manual</strong><small>You drive with keyboard, gamepad, or touch</small></label>
-      <label class="mcp-choice"><input type="radio" name="driver" value="jev"><strong>Jev System 1</strong><small>Requires an API key</small></label>
-      <label class="mcp-choice"><input type="radio" name="driver" value="luna"><strong>Luna</strong><small>Requires an API key</small></label>
+      <label class="mcp-choice"><input type="radio" name="driver" value="autopilot" checked><strong>Autopilot</strong></label>
+      <label class="mcp-choice"><input type="radio" name="driver" value="human"><strong>Manual</strong></label>
+      <label class="mcp-choice"><input type="radio" name="driver" value="jev"><strong>Jev System 1</strong></label>
+      <label class="mcp-choice"><input type="radio" name="driver" value="luna"><strong>Luna</strong></label>
      </fieldset>
      <div id="mcp-driver-key-panel" class="mcp-key-panel" hidden>
       <div class="mcp-key-head">
@@ -95,14 +95,11 @@
       <div id="mcp-driving-mode-help" class="mcp-mode-help" role="note">
        <p id="mcp-driving-mode-desc">AI chooses pace and line while the car handles steering and traffic.</p>
       </div>
-      <small class="mcp-key-note">Kept in memory for this game only — never persisted or sent to ChatGPT.</small>
+      <small class="mcp-key-note">Session only · never stored</small>
      </div>
      <label class="mcp-addon-toggle" for="mcp-multiplayer">
       <input id="mcp-multiplayer" type="checkbox" disabled>
-      <span class="mcp-addon-copy">
-       <strong>Add Multiplayer <em class="mcp-addon-tag">Team B</em></strong>
-       <small>Invite Team B to race Mercedes #63 with their own ChatGPT strategist</small>
-      </span>
+      <strong>Invite a rival (Team B)</strong>
      </label>
      <p id="mcp-setup-note" class="mcp-setup-note" role="status" hidden></p>
     </form>
@@ -131,9 +128,9 @@
     <button id="mcp-menu-close" type="button" class="mcp-icon-close" aria-label="Close race menu">×</button>
    </div>
    <div class="mcp-menu-actions" aria-label="Race actions">
-    <button id="mcp-owner" type="button" class="mcp-danger" hidden>Stop race</button>
     <button id="mcp-web" type="button" disabled>Open spectator ↗</button>
     <button id="mcp-fullscreen" type="button" hidden>Expand</button>
+    <button id="mcp-owner" type="button" class="mcp-danger" hidden>Stop race</button>
    </div>
    <p id="mcp-action-error" class="mcp-field-error" role="alert" hidden></p>
   </div>

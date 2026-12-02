@@ -1,11 +1,12 @@
 import {createScene} from './scene';
 import {getTrack,type CircuitId} from './track';
 import {webURL} from './web-links';
+import './style.css';
 
 export function mountTrackTour(root:HTMLElement,circuit:CircuitId) {
  const track=getTrack(circuit);
  const tour=document.createElement('main');tour.className='track-tour';
- tour.innerHTML='<div class="track-tour-scene"></div><header><a>Back to cameras</a><h1></h1><p></p></header>';
+ tour.innerHTML='<div class="track-tour-scene"></div><header><a class="track-tour-back"><span aria-hidden="true">←</span> Back to cameras</a><div class="track-tour-details"><h1></h1><p></p></div></header>';
  tour.querySelector('a')!.href=webURL(location.origin,{solo:'',local:'',circuit}).href;
  tour.querySelector('h1')!.textContent=track.name;
  tour.querySelector('p')!.textContent=`${(track.OFFICIAL_LENGTH/1000).toFixed(3)} km · Circuit tour`;
