@@ -1,0 +1,180 @@
+import {afterEach, describe, expect, it, vi} from 'vitest';
+import {createDriveAudio} from '../src/race/drive-audio';
+import {
+ cameraProfile, engineBands, engineBlend, gearboxPitch, kerbFrequency, musicMix, spatialMix, startLights, still,
+} from '../src/race/audio/mix';
+import {createSampleBank, fallbackMotor} from '../src/race/audio/samples';
+import {carAudioSample, raceWeather} from '../src/race/audio/telemetry';
+import {createRace, stepRace} from '../src/race/physics';
+import {getTrack} from '../src/race/track';
+
+afterEach(() => vi.unstubAllGlobals());
+
+describe('racing audio mix', () => {
+ it('crossfades neighboring engine bands at equal power and shifts to the overrun stem on lift', () => {
+  const rpm = 7250;
+  const onPower = engineBlend(rpm, 1);
+  expect(onPower.map(x => x.gain)).toEqual([0, Math.SQRT1_2, expect.closeTo(Math.SQRT1_2), 0, 0]);
+  for (const speed of [0, 3600, 5480, 5500, 5510, 8990, 9000, 12500, 13400, 15000]) {
+   for (const throttle of [0, .27, .61, 1]) {
+    const mix = engineBlend(speed, throttle);
+    expect(mix.reduce((power, x) => power + x.gain ** 2, 0)).toBeCloseTo(1, 10);
+    expect(mix.every(({rate}) => rate > 0 && rate <= 2.45)).toBe(true);
+   }
+  }
+  expect(engineBlend(9000, 0)[4].gain).toBeCloseTo(1);
+  expect(engineBlend(3600, 0)[0].gain).toBeCloseTo(1);
+  const below = engineBlend(8999, 1), above = engineBlend(9001, 1);
+  expect(below[2].gain).toBeCloseTo(above[2].gain, 5);
+ });
+
+ it('tunes each active engine loop to the same effective RPM and links gearbox pitch to wheel speed', () => {
+  const rpm = 10000, approach = 1.18;
+  for (const [i, layer] of engineBlend(rpm, .41, approach).entries()) {
+   if (layer.gain > .001) expect(layer.rate * engineBands[i].rpm).toBeCloseTo(rpm * approach);
+  }
+  expect(gearboxPitch(48, 4)).toBeGreaterThan(gearboxPitch(37, 4));
+  expect(gearboxPitch(48, 4)).toBeGreaterThan(gearboxPitch(48, 6));
+ });
+
+ it('changes the exhaust, drivetrain, wind and reverb perspective with the camera', () => {
+  const cockpit = cameraProfile('cockpit-b'), chase = cameraProfile('chase-a'), trackside = cameraProfile('trackside');
+  expect(cockpit.cutoff).toBeLessThan(chase.cutoff);
+  expect(cockpit.drivetrain).toBeGreaterThan(chase.drivetrain);
+  expect(cockpit.cabin).toBeGreaterThan(trackside.cabin);
+  expect(trackside.world).toBeGreaterThan(cockpit.world);
+  expect(cameraProfile('nose-b').wind).toBeGreaterThan(cameraProfile('tcam-a').wind);
+  expect(cameraProfile('side')).toEqual(trackside);
+  expect(cameraProfile('helicopter').spatial).toBe(true);
+  expect(chase.spatial).toBe(false);
+ });
+
+ it('models relative radial speed in three dimensions, left and right, and distance filtering', () => {
+  const listener = {position: still, right: {x: 1, y: 0, z: 0}};
+  const speed = {x: 0, y: 0, z: -78};
+  const approaching = spatialMix(listener, {x: 0, y: 0, z: 20}, speed);
+  const receding = spatialMix(listener, {x: 0, y: 0, z: -20}, speed);
+  const following = spatialMix(listener, {x: 0, y: 0, z: 20}, speed, speed);
+  const vertical = spatialMix(listener, {x: 0, y: -25, z: 0}, {x: 0, y: 40, z: 0});
+  expect(approaching.pitch).toBeCloseTo(343 / (343 - 78));
+  expect(receding.pitch).toBeLessThan(1);
+  expect(following.pitch).toBeCloseTo(1);
+  expect(vertical.pitch).toBeGreaterThan(1);
+  expect(spatialMix(listener, {x: 10, y: 0, z: 8}, still).pan).toBeGreaterThan(.5);
+  const distant = spatialMix(listener, {x: -50, y: 20, z: 30}, still);
+  expect(distant.pan).toBeLessThan(-.5);
+  expect(distant.gain).toBeLessThan(approaching.gain);
+  expect(distant.cutoff).toBeLessThan(approaching.cutoff);
+ });
+
+ it('uses physical wheel tracks, rib pitch and wet-race telemetry', () => {
+  const track = getTrack('monza'), race = createRace();
+  const car = race.cars.a;
+  const corner = track.CORNERS.find(x => x.speed < 78)!;
+  car.distance = corner.d;
+  car.offset = track.trackHalfWidth(car.distance) - .37;
+  car.speed = 48;
+  car.wheelspin = .31;
+  car.lockup = .65;
+  car.lateralG = 3.2;
+  race.wetRace = true;
+  const sample = carAudioSample(car, race, track);
+  expect(kerbFrequency(car.speed)).toBeCloseTo(80);
+  expect(kerbFrequency(-1)).toBe(0);
+  expect(sample.kerbRight).toBeGreaterThan(.012);
+  expect(sample.kerbLeft).toBe(0);
+  expect(sample.runoff).toBeUndefined();
+  expect(sample.wheelspin).toBe(.31);
+  expect(sample.lockup).toBe(.65);
+  expect(sample.lateralSlip).toBeGreaterThan(0);
+  expect(sample.wetness).toBeGreaterThan(0);
+  race.control = {revision: 1, change: 'Rain', rain: 'heavy', wetness: .94};
+  expect(raceWeather(race, 0).rain).toBe(.94);
+  car.offset *= -1;
+  expect(carAudioSample(car, race, track).kerbLeft).toBeGreaterThan(.012);
+ });
+
+ it('carries excess drive force from live physics into the tyre mix', () => {
+  const uncontrolled = createRace(), assisted = createRace();
+  uncontrolled.phase = assisted.phase = 'racing';
+  for (let i = 0; i < 36; i++) {
+   const pedal = {throttle: 1, brake: 0, steering: 0};
+   stepRace(uncontrolled, {a: {...pedal, tc: 'off'}});
+   stepRace(assisted, {a: {...pedal, tc: 'full'}});
+  }
+  const track = getTrack('monza');
+  expect(carAudioSample(uncontrolled.cars.a, uncontrolled, track).wheelspin).toBeGreaterThan(.2);
+  expect(carAudioSample(assisted.cars.a, assisted, track).wheelspin).toBe(0);
+ });
+
+ it('moves from the grid through the lights to race and podium, with final lap, replay and ducking', () => {
+  const grid = {phase: 'lobby', finalLap: false, replay: false, visible: true} as const;
+  const racing = {...grid, phase: 'racing'} as const;
+  expect(musicMix(grid, true, 0)).toEqual({cue: 'music-grid', gain: .43, loop: true});
+  expect(musicMix({...grid, phase: 'lights'}, true, 0)).toMatchObject({cue: 'music-lights', loop: false});
+  expect(musicMix({...grid, phase: 'finished'}, true, 0)).toMatchObject({cue: 'music-finish', loop: false});
+  const regular = musicMix(racing, true, 0)!;
+  const finalLap = musicMix({...racing, finalLap: true}, true, 0)!;
+  const replay = musicMix({...grid, phase: 'finished', replay: true}, true, 0)!;
+  expect(regular.cue).toBe('music-race');
+  expect(regular.gain).toBeLessThan(musicMix(grid, true, 0)!.gain / 3);
+  expect(finalLap.gain).toBeGreaterThan(regular.gain);
+  expect(replay.cue).toBe(regular.cue);
+  expect(replay.gain).toBeGreaterThan(finalLap.gain);
+  expect(musicMix(racing, true, .9)!.gain).toBeLessThan(regular.gain * .33);
+  expect(musicMix({...racing, paused: true}, true, 0)?.cue).toBe('music-grid');
+  expect(musicMix({...racing, visible: false}, true, 0)).toBeNull();
+  expect(musicMix(racing, false, 0)).toBeNull();
+  expect([5, 4.5, 3.5, 2.5, 1.5, .5].map(startLights)).toEqual([0, 1, 2, 3, 4, 5]);
+ });
+});
+
+describe('audio fallback', () => {
+ it('opens only for playback and tolerates an environment without a device', () => {
+  vi.stubGlobal('window', {});
+  const audio = createDriveAudio();
+  expect(() => {
+   audio.setEnabled(false);
+   audio.setEnabled(true);
+   audio.unlock();
+   audio.playStartBeep(false);
+   audio.playImpact(.8);
+   audio.dispose();
+   audio.dispose();
+  }).not.toThrow();
+ });
+
+ it('reuses an in-progress request and contains decode failures', async () => {
+  const decodeAudioData = vi.fn(async () => { throw new Error('Unsupported decoder'); });
+  const fetch = vi.fn(async () => new Response(new Uint8Array([0, 1, 2, 3])));
+  vi.stubGlobal('fetch', fetch);
+  const bank = createSampleBank({decodeAudioData} as unknown as AudioContext);
+  const pending = bank.load('engine-idle');
+  expect(bank.get('engine-idle')).toBeUndefined();
+  expect(bank.load('engine-idle')).toBe(pending);
+  await expect(pending).resolves.toBeUndefined();
+  expect(fetch).toHaveBeenCalledOnce();
+  expect(decodeAudioData).toHaveBeenCalledOnce();
+  bank.dispose();
+  await expect(bank.load('tyre')).resolves.toBeUndefined();
+  expect(fetch).toHaveBeenCalledOnce();
+ });
+
+ it('keeps the emergency pressure-pulse bed audible and safely below full scale', () => {
+  let signal = new Float32Array();
+  const device = {
+   sampleRate: 44100,
+   createBuffer: (_channels: number, length: number) => {
+    signal = new Float32Array(length);
+    return {getChannelData: () => signal};
+   },
+  };
+  fallbackMotor(device as unknown as AudioContext);
+  expect(signal).toHaveLength(10584);
+  const peak = Math.max(...signal), trough = Math.min(...signal);
+  expect(peak).toBeGreaterThan(.18);
+  expect(trough).toBeLessThan(-.12);
+  expect(peak).toBeLessThan(1);
+  expect(trough).toBeGreaterThan(-1);
+ });
+});

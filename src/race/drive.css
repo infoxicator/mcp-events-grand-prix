@@ -476,6 +476,7 @@ body.drive-active {
  border-color: var(--accent);
  color: #ffffff;
 }
+#drive-music-btn[aria-pressed="false"] { opacity: .60; }
 
 /* ======================== BOTTOM-LEFT: MINIMAP & MFD ======================== */
 .drive-left-stack {

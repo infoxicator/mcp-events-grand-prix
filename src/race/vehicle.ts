@@ -1,6 +1,7 @@
 /** Transparent, calibrated 2025-style model; coefficients are estimates, not team data.
  * SI throughout: kg, m/s, N, W. Combined tyre force is bounded by a friction ellipse. */
 export const VEHICLE={dryMass:800,wheelbase:3.6,tyreRadius:.36,airDensity:1.225,dragArea:1.1,downforceArea:6.2,enginePower:570000,ersPower:120000,batteryJoules:4000000,cgHeight:.3,frontWeight:.455,rollingCoefficient:.014,mu:1.9,maxBrakeG:4.85};
+export const gearboxRatioTenths: readonly number[]=[0,135,102,82,69,60,53,47,42];
 export function forces(speed:number,mass:number,grip:number,drs=false,tow=0,dirtyAir=0,damage=0){
  const q=.5*VEHICLE.airDensity*speed*speed;
  const drag=q*VEHICLE.dragArea*(drs?.77:1)*(1-tow*.18)*(1+.65*damage);
@@ -36,5 +37,6 @@ export function drivetrain(speed:number,mass:number,grip:number,boost:boolean|nu
  const rearLoad=.545*mass*9.81+.58*f.downforce+mass*8*VEHICLE.cgHeight/VEHICLE.wheelbase;
  const lateralRear=mass*Math.abs(lateralAcceleration)*.55;
  const traction=Math.sqrt(Math.max(0,(rearLoad*f.mu)**2-lateralRear**2));
- return {maxDrive:Math.min(power/Math.max(12,speed),traction),...f};
+ const requestedForce=power/Math.max(12,speed);
+ return {maxDrive:Math.min(requestedForce,traction),requestedForce,traction,...f};
 }

@@ -1,5 +1,6 @@
 import type {Connection} from './network';
 import {raceAudio} from './race-audio';
+import {bindMusicToggle} from './audio/preferences';
 
 export function broadcastView(viewport:HTMLElement,initial:boolean,watchURL:string,connection:Connection,openLink?:(url:string)=>void){
  const toolbar=viewport.querySelector<HTMLElement>('.camera-controls')!,anchor=document.createComment('camera controls');
@@ -8,11 +9,13 @@ export function broadcastView(viewport:HTMLElement,initial:boolean,watchURL:stri
  const feedActions=document.querySelector('.feed-actions')!;
  feedActions.prepend(enter);
  const menu=document.createElement('details');menu.className='broadcast-menu';
- menu.innerHTML='<summary>Broadcast controls</summary><section><div class="broadcast-options"><button class="return-wall">Pit Wall</button><button class="feed-replay">Replay</button><button class="audio-toggle">Enable sound</button><label>Volume <input aria-label="Sound level" type="range" min="0" max="1" step=".05"></label></div><a class="private-watch">Watch a new mock race at 1×</a><a class="drive-entry" href="/?drive">Drive an F1 car</a></section>';
+ menu.innerHTML='<summary>Broadcast controls</summary><section><div class="broadcast-options"><button class="return-wall">Pit Wall</button><button class="feed-replay">Replay</button><button class="audio-toggle">Enable sound</button><button type="button" class="music-toggle">Music</button><label>Volume <input aria-label="Sound level" type="range" min="0" max="1" step=".05"></label></div><a class="private-watch">Watch a new mock race at 1×</a><a class="drive-entry" href="/?drive">Drive an F1 car</a></section>';
  viewport.append(menu);const summary=menu.querySelector('summary')!,panel=menu.querySelector('section')!;
  const privateWatch=menu.querySelector<HTMLAnchorElement>('.private-watch')!;
  const audioButton=menu.querySelector<HTMLButtonElement>('.audio-toggle')!;
+ const musicButton=menu.querySelector<HTMLButtonElement>('.music-toggle')!;
  const audio=raceAudio(audioButton,menu.querySelector('input')!,connection);
+ const unbindMusic=bindMusicToggle(musicButton,audio.setMusic);
  const watch=document.createElement('a');
  watch.className='watch-entry';
  watch.textContent='Watch a solo mock race at 1×';
@@ -28,13 +31,13 @@ export function broadcastView(viewport:HTMLElement,initial:boolean,watchURL:stri
  let clean=false;
  function set(next:boolean,focus=true){
   clean=next;document.body.classList.toggle('clean-feed',next);menu.open=false;
-  if(next){panel.prepend(toolbar);menu.querySelector('.broadcast-options')!.prepend(audioButton);
+  if(next){panel.prepend(toolbar);menu.querySelector('.broadcast-options')!.prepend(audioButton,musicButton);
    for(let node:HTMLElement|null=viewport;node&&node!==document.body;node=node.parentElement){
     for(const sibling of node.parentElement!.children)if(sibling!==node&&sibling instanceof HTMLElement&&!sibling.inert){
      sibling.inert=true;inactive.push(sibling);
     }
    }
-  }else{anchor.after(toolbar);enter.after(audioButton);for(const e of inactive)e.inert=false;inactive.length=0;}
+  }else{anchor.after(toolbar);enter.after(audioButton,musicButton);for(const e of inactive)e.inert=false;inactive.length=0;}
   if(focus)(next?summary:enter).focus();
  }
  enter.onclick=()=>set(true);menu.querySelector<HTMLButtonElement>('.return-wall')!.onclick=()=>set(false);
@@ -54,5 +57,5 @@ export function broadcastView(viewport:HTMLElement,initial:boolean,watchURL:stri
   if(clean&&e.key.toLowerCase()==='c'){menu.open=!menu.open;summary.focus();e.preventDefault();}
  }
  window.addEventListener('keydown',key,{signal});set(initial,false);
- return {get clean(){return clean;},audio,setWatchURL,dispose(){set(false,false);audio.dispose();ac.abort();enter.remove();audioButton.remove();menu.remove();watch.remove();anchor.remove();}};
+ return {get clean(){return clean;},audio,setWatchURL,dispose(){set(false,false);audio.dispose();unbindMusic();ac.abort();enter.remove();audioButton.remove();musicButton.remove();menu.remove();watch.remove();anchor.remove();}};
 }

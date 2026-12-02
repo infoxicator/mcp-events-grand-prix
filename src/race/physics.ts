@@ -5,7 +5,7 @@ import {FIELD_STEP_TICKS, classification, opponents, gridSlot, playerEntry, star
 import {advanceField,clearRacingLine,trafficAhead} from './field-physics';
 import {pitBox,pitRoute,teammateInBox,STACK_GAP} from './pit-service';
 import {getTrack,type Track,type CircuitId} from './track';
-import {VEHICLE,brakeCapacity,cornerLimit,drivetrain} from './vehicle';
+import {VEHICLE,brakeCapacity,cornerLimit,drivetrain,gearboxRatioTenths} from './vehicle';
 import {dryCompounds,followNeutralisedQueue,neutralisedQueue,sectorWetnessOf,speedRestriction,stepRaceControl,wetGrip} from './race-control';
 import { TEAMS,type Team,type Race,type Car,type Instruction,type DriverIntent,type Compound,type PanelDamage,type ErsMode,type HumanControlInput } from './types';
 import {AI_LANES,type AiControl,type AiPedal} from './ai-controls';
@@ -158,6 +158,7 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
  resolveTraffic(cars,contactNames,track,s.time,DT,notify);
  for(const team of TEAMS){const c=s.cars[team],rival=prior[other(team)];
   c.ersPowerKw=0;
+  c.wheelspin=0;
   if(c.finishTime!==null)continue;
   const before=c.distance,PIT_STOP=pitBox(track,team);
   const sectorWet=sectorWetnessOf(s.control,c.sector);
@@ -310,6 +311,12 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
   const throttleUpRate=inputs?.steerRate!==undefined?9*DT:5*DT;
   c.throttle+=clamp(requestedThrottle-c.throttle,-12*DT,throttleUpRate);c.brake+=clamp(requestedBrake-c.brake,-12*DT,12*DT);
   if(c.brake>.05){c.throttle=0;c.drs=false;}
+  // The traction model caps drive force. Expose the excess demand for tyre audio.
+  if(inputs&&inputs.tc!=='full'&&!pit&&c.throttle>.45&&c.speed<54&&!outOfFuel){
+   const excess=drive.requestedForce*c.throttle/Math.max(1,drive.traction)-.92;
+   const intervention=inputs.tc==='off'?0:.25;
+   c.wheelspin=clamp((excess-intervention)*(.40+.35*sectorWet),0,1)*clamp((54-c.speed)/15,0,1);
+  }
   // The target-speed controller already brakes against available grip. It can
   // still lock a tyre when an aggressive driver asks for peak pressure on low grip.
   const brakeAgg=pedal==='overdrive'||pedal==='brake-hard'?1:pedal==='push'?.9:clamp(c.intent.brakeAggression,0,1);
@@ -349,7 +356,7 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
   const thresholds=[26,36,46,56,66,76,86];let gear=1;for(const threshold of thresholds)if(c.speed>threshold)gear++;
   if(inputs?.gear!==undefined)gear=clamp(Math.round(inputs.gear),1,8);
   c.gear=gear;
-  const ratio=[0,135,102,82,69,60,53,47,42][gear];c.rpm=clamp(c.speed/(2*Math.PI*.36)*60*ratio/10,4000,13000);
+  c.rpm=clamp(c.speed/(2*Math.PI*VEHICLE.tyreRadius)*60*gearboxRatioTenths[gear]/10,4000,13000);
   if(inputs?.gear!==undefined&&c.rpm>=12950&&c.acceleration>0){c.speed=Math.max(0,c.speed-c.acceleration*DT*.85);}
   const chargeBefore=c.ers;
   if(boostPower>0&&c.throttle>0){const used=boostPower*DT*c.throttle;c.ersUsed+=used;c.ersDeployed=(c.ersDeployed??0)+used;c.ers=clamp(c.ers-used/VEHICLE.batteryJoules*100,0,100);}

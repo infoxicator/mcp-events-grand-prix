@@ -55,7 +55,7 @@ let lastAiDriver:'jev'|'luna'|null=null;
 let telemetry=false,setupBusy=false,stopBusy=false,joinBusy=false,hasActiveRace=false,menuAutoCollapsed=false;
 let mountSequence=0,driveOutput:AudioContext|null=null;
 function prepareDriveOutput(){
- if(driveOutput||telemetry||document.hidden)return;
+ if(driveOutput||telemetry||document.hidden||!navigator.userActivation?.isActive)return;
  try{driveOutput=new AudioContext();}catch{/* Playback can retry on the next user gesture. */}
 }
 function releaseDriveOutput(){
@@ -416,7 +416,6 @@ async function showLive(invite:LiveInvitation,phase:LivePhase='running',strategy
 
   if(nextDriveView&&strategySeat&&strategyKey){
    const driverView=import('./race/drive-view');
-   prepareDriveOutput();
    const output=driveOutput;driveOutput=null;
    try{
     const {mountDrive}=await driverView;

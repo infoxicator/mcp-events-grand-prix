@@ -6,6 +6,7 @@ import {damageRepairSeconds, drsAllowed, DT} from './physics';
 import {formatLap, type GearboxMode, type TractionControl} from './drive-physics';
 import {createDriveControls} from './drive-controls';
 import {createDriveAudio} from './drive-audio';
+import {bindMusicToggle} from './audio/preferences';
 import {createScene, type CameraMode} from './scene';
 import {mountTcamTelemetry} from './tcam-telemetry';
 import {connect, createInterpolator, type Connection} from './network';
@@ -108,7 +109,6 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  let alertText = '';
  let alertTone: 'info' | 'green' | 'amber' | 'red' | 'purple' = 'info';
  let alertUntil = 0;
- let prevLightsLit = 0;
  let prevPhase: Race['phase'] | undefined;
  let prevDriverMode: DriverControlMode | undefined;
  let initialModesSent = false;
@@ -170,7 +170,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
      </button>
      <button type="button" class="drive-chip-btn" id="drive-cam-btn" title="Cycle camera (C)">CAM: <b id="drive-cam-label">T-CAM</b> <kbd>C</kbd></button>
      <button type="button" class="drive-chip-btn" id="drive-line-btn" title="Dynamic Racing Line (L)">LINE: <b id="drive-line-label">FULL</b> <kbd>L</kbd></button>
-     <button type="button" class="drive-chip-btn" id="drive-audio-btn" title="Toggle V6 Hybrid Audio">SOUND: <b id="drive-audio-label">ON</b></button>
+     <button type="button" class="drive-chip-btn" id="drive-audio-btn" title="Toggle V6 Hybrid Audio" aria-pressed="true">SOUND: <b id="drive-audio-label">ON</b></button>
      <button type="button" class="drive-chip-btn" id="drive-menu-btn" title="Menu / Lobby (ESC)">MENU <kbd>ESC</kbd></button>
     </div>
    </div>
@@ -455,7 +455,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
 
     <div class="drive-cta-row">
      <button type="button" class="drive-primary-btn" id="drive-start-btn" disabled>Connecting to room…</button>
-     <a class="drive-secondary-btn" href="${pitWallUrl()}" target="_blank">Classic Pit Wall ↗</a>
+     <a class="drive-secondary-btn" id="lobby-pitwall-link" href="${pitWallUrl()}" target="_blank">Classic Pit Wall ↗</a>
     </div>
    </div>
   </div>
@@ -535,7 +535,17 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   app.querySelectorAll<HTMLElement>('[data-dmode="jev"]').forEach((node) => { node.hidden = true; });
  }
  const eventLog = embedded ? mountEventLog(el('race-event-log'), conn) : null;
- const radio = radioOverlay(el('drive-radio-banner'), el('radio-announcement'));
+ const audio = createDriveAudio(options.audioOutput);
+ const radio = radioOverlay(el('drive-radio-banner'), el('radio-announcement'), audio.speakRadio);
+ const musicButton = document.createElement('button');
+ musicButton.type = 'button';
+ musicButton.id = 'drive-music-btn';
+ musicButton.className = 'drive-chip-btn';
+ el('lobby-pitwall-link').before(musicButton);
+ const unbindMusic = bindMusicToggle(musicButton, audio.setMusic);
+ const unlockAudio = (event: Event) => { if (event.isTrusted) audio.unlock(); };
+ app.addEventListener('pointerdown', unlockAudio, true);
+ musicButton.addEventListener('click', unlockAudio);
  const driverRadio = room.live ? mountDriverRadio(el('drive-team-radio'), seat, () => conn, {sendDriverQuestion: options.sendDriverQuestion}) : null;
  const viewport = el('drive-viewport');
  const hudEl = el('drive-hud');
@@ -584,8 +594,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   onRacingLineToggle: () => cycleRacingLine(),
   onAudioToggle: () => toggleAudio(),
  });
- const audio = createDriveAudio(options.audioOutput);
- let audioEnabled = true;
+
 
  let currentCircuit: CircuitId = options.circuit ?? (isCircuit(params.get('circuit')) ? params.get('circuit') as CircuitId : 'monza');
  let track = getTrack(currentCircuit);
@@ -789,7 +798,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   else conn.send({type: 'start'});
  };
  el('drive-start-btn').onclick = () => {
-  if (audioEnabled) audio.unlock();
+  audio.unlock();
   sendStart();
  };
  el('drive-menu-btn').onclick = () => { menuOpen = !menuOpen; pauseEl.hidden = !menuOpen; };
@@ -811,10 +820,11 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  el('drive-cam-btn').onclick = () => cycleCamera();
  el('drive-line-btn').onclick = () => cycleRacingLine();
  function toggleAudio() {
-  audioEnabled = !audioEnabled;
-  if (audioEnabled) audio.unlock();
-  audio.setEnabled(audioEnabled);
-  el('drive-audio-label').textContent = audioEnabled ? 'ON' : 'OFF';
+  const enabled = !audio.isEnabled();
+  audio.setEnabled(enabled);
+  if (enabled) audio.unlock();
+  el('drive-audio-btn').setAttribute('aria-pressed', String(enabled));
+  el('drive-audio-label').textContent = enabled ? 'ON' : 'OFF';
  }
  el('drive-audio-btn').onclick = () => toggleAudio();
 
@@ -885,6 +895,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
 
  // Extra hotkeys (G: cycle driver mode, L: racing line, P: pit box)
  const onKeyDown = (e: KeyboardEvent) => {
+  if (!e.repeat) unlockAudio(e);
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return;
   if (e.repeat) return;
   if (e.code === 'KeyG') {
@@ -1106,6 +1117,8 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   lobbyEl.hidden = !inLobby;
   resultsEl.hidden = !isFinished;
   hudEl.hidden = inLobby;
+  const musicAnchor = el(inLobby ? 'lobby-pitwall-link' : !pauseEl.hidden ? 'pause-close-btn' : isFinished ? 'res-replay-btn' : 'drive-menu-btn');
+  if (musicButton.nextElementSibling !== musicAnchor) musicAnchor.before(musicButton);
   driverRadio?.sync(replayActive);
 
   syncControlButtons(s);
@@ -1137,8 +1150,6 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   lightsEl.hidden = r.phase !== 'lights';
   if (r.phase === 'lights') {
    const lit = clamp(Math.ceil(5 - r.countdown), 0, 5);
-   if (lit > prevLightsLit && audioEnabled) audio.playStartBeep(false);
-   prevLightsLit = lit;
    for (let i = 0; i < lightPods.length; i++) lightPods[i].classList.toggle('lit', i < lit);
    setTextIfChanged(el('drive-launch-label'),dMode === 'human'
      ? 'GET READY — FLOOR GAS ON LIGHTS OUT!'
@@ -1147,10 +1158,8 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
       : 'AUTOPILOT ARMED — LIGHTS SEQUENCE');
   } else {
    if (prevPhase === 'lights' && r.phase === 'racing') {
-    if (audioEnabled) audio.playStartBeep(true);
     showAlert('LIGHTS OUT AND AWAY WE GO!', 'green', 2400);
    }
-   prevLightsLit = 0;
   }
   prevPhase = r.phase;
 
@@ -1359,7 +1368,6 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
    const car = s?.race.cars[seat];
    if (car && drsAllowed(car, track)) {
     manualDrs = !manualDrs;
-    if (audioEnabled) audio.playDrsBeep();
    }
   }
   if (inp.brake > 0.05) manualDrs = false;
@@ -1394,13 +1402,13 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   // Render 3D world from authoritative interpolated room state (or Instant Replay)
   if (s) {
    let renderedRace = interpolate(s, conn.received, now);
-   if (replayActive && replayFrames.length > 1) {
-    const pos = ((now - replayStartAt) / 1000) * 0.65 * (1 / (8 * DT));
-    if (pos >= replayFrames.length - 1) {
+   if (replayActive) {
+    const pos = Math.max(0, (now - replayStartAt) / 1000 * .65 / (8 * DT));
+    const idx = Math.floor(pos);
+    if (idx >= replayFrames.length) {
      replayActive = false;
     } else {
-     const idx = Math.floor(pos);
-     renderedRace = blendRace(replayFrames[idx], replayFrames[idx + 1], pos - idx);
+     renderedRace = blendRace(replayFrames[idx], replayFrames[Math.min(idx + 1, replayFrames.length - 1)], pos - idx);
     }
    }
 
@@ -1409,36 +1417,14 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
    el('drive-rear-chip').hidden = !polled.lookBack || menuOpen;
    const desiredCam = resolveSceneCamera(); if (scene.activeCamera !== desiredCam) scene.setMode(desiredCam); scene.render(renderedRace, now);
 
-   // Update V6 Hybrid Audio & Gamepad Rumble
-   const car = renderedRace.cars[seat];
-   if (audioEnabled && renderedRace.phase === 'racing' && !menuOpen) {
-    const offTrack = Math.abs(car.offset) > track.trackHalfWidth(car.distance) + 0.5;
-    audio.update({
-     rpm: car.rpm,
-     throttle: car.throttle,
-     brake: car.brake,
-     speed: car.speed,
-     gear: car.gear,
-     wheelspin: 0,
-     lockup: car.lockup ?? 0,
-     offTrack,
-     onKerb: offTrack,
-     ersDeploying: (car.ersPowerKw ?? 0) > 5,
-     onRevLimiter: car.rpm >= 12750,
-     active: true,
-    });
-    if (currentDriverMode(s) === 'human') {
-     controls.rumble(
-      offTrack || car.lockup ? 0.5 : 0,
-      car.lockup ? 0.7 : offTrack ? 0.35 : 0,
-      80,
-     );
-    }
-   } else {
-    audio.update({
-     rpm: 4000, throttle: 0, brake: 0, speed: 0, gear: 1,
-     wheelspin: 0, lockup: 0, offTrack: false, onKerb: false, ersDeploying: false, onRevLimiter: false, active: false,
-    });
+   audio.update(renderedRace, seat, track, {
+    camera: cameraKind, visible: !document.hidden, connected: conn.status === 'CONNECTED',
+    replay: replayActive, paused: menuOpen,
+   });
+   if (renderedRace.phase === 'racing' && !menuOpen && currentDriverMode(s) === 'human') {
+    const car = renderedRace.cars[seat];
+    const offTrack = car.pit === 'none' && Math.abs(car.offset) > track.trackHalfWidth(car.distance) + .5;
+    controls.rumble(offTrack || car.lockup ? .5 : 0, car.lockup ? .7 : offTrack ? .35 : 0, 80);
    }
 
    if (now - lastHudAt >= 50) {
@@ -1450,19 +1436,18 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
 
  function onVisibility(){
   if(disposed)return;
+  audio.setVisible(!document.hidden && !hidden());
   if(hidden()){
    cancelAnimationFrame(frameId);frameId=0;
-   if(audioEnabled)audio.setEnabled(false);
   }else if(!frameId){
-   lastFrameAt=performance.now();if(audioEnabled)audio.setEnabled(true);
+   lastFrameAt=performance.now();
    frameId=requestAnimationFrame(tick);
   }
  }
- if(embedded){
-  document.addEventListener('visibilitychange',onVisibility);
-  document.addEventListener('mcp-visibility',onVisibility);
- }
+ document.addEventListener('visibilitychange',onVisibility);
+ if(embedded)document.addEventListener('mcp-visibility',onVisibility);
  onVisibility();
+ if (options.audioOutput) audio.unlock();
 
  return {
   get connection() { return conn; },
@@ -1470,6 +1455,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
    if(!embedded)return;
    cancelAnimationFrame(frameId);frameId=0;
    scene?.dispose();scene=undefined;
+   audio.setVisible(false);
   },
   dispose: () => {
    if(disposed)return;
@@ -1480,6 +1466,9 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
    window.removeEventListener('keydown', onKeyDown);
    eventLog?.dispose();
    clearTimeout(copyTimer);controls.dispose();
+   app.removeEventListener('pointerdown', unlockAudio, true);
+   musicButton.removeEventListener('click', unlockAudio);
+   unbindMusic();
    audio.dispose();
    tcam.dispose();radio.dispose();driverRadio?.dispose();replayFrames.length=0;
    Reflect.deleteProperty(window,'__raceState');Reflect.deleteProperty(window,'__driveDebug');
