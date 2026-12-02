@@ -7,12 +7,17 @@ export function webURL(origin:string, flags:Record<string,string>, token?:string
  return url;
 }
 
-export function roomURL(room:HostedRoom, view:'spectator'|'pit-wall'|'engineer', team:Team) {
+export function watchURL(origin:string,circuit:string) {
+ return webURL(origin,{watch:'',circuit});
+}
+
+export function roomURL(room:HostedRoom, view:'spectator'|'pit-wall'|'engineer', team:Team, circuit=room.local?.circuit) {
  const origin=room.origin??location.origin;
+ if(room.local&&view==='spectator')return watchURL(origin,circuit??room.local.circuit);
  if(room.live)return webURL(origin,{live:room.room},room.token);
- if(view==='spectator')return (room.links?.spectator?httpLink(room.links.spectator,origin):undefined)??webURL(origin,{room:room.room,spectate:''});
+ if(view!=='engineer')return (room.links?.spectator?httpLink(room.links.spectator,origin):undefined)??webURL(origin,{room:room.room,spectate:''});
  const url=(room.links?.[team]?httpLink(room.links[team],origin):undefined)??webURL(origin,{room:room.room,team},room.token);
- if(view==='engineer')url.searchParams.set('engineer','');
+ url.searchParams.set('engineer','');
  return url;
 }
 

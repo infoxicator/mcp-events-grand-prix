@@ -9,13 +9,15 @@ test('historical race picker plays recorded telemetry and switches 2D and 3D vie
  await expect(map).toBeVisible();
  const grid=await map.evaluate(canvas=>(canvas as HTMLCanvasElement).toDataURL());
  await expect(page.locator('#replay-standings tr')).toHaveCount(20);
- await expect(page.getByText('Charles Leclerc · Ferrari')).toBeVisible();
+ const telemetry=page.getByRole('region',{name:'Driver telemetry'});
+ const currentDriver=telemetry.getByRole('combobox',{name:'Driver telemetry'}).locator('option:checked');
+ await expect(currentDriver).toHaveText('Charles Leclerc · Ferrari');
  await page.getByLabel('Lap',{exact:true}).selectOption('16');
  await expect(page.locator('#replay-lap')).toHaveText('Lap 16 / 53');
  expect(await map.evaluate(canvas=>(canvas as HTMLCanvasElement).toDataURL())).not.toBe(grid);
  await expect(page.locator('#replay-driver-speed')).toHaveText(/\d+ km\/h/);
  await page.getByRole('button',{name:'Lando Norris',exact:true}).click();
- await expect(page.getByText('Lando Norris · McLaren')).toBeVisible();
+ await expect(currentDriver).toHaveText('Lando Norris · McLaren');
  await page.getByLabel('Playback speed').selectOption('64');
  await page.getByRole('button',{name:'Play',exact:true}).click();
  const start=await page.locator('#replay-elapsed').textContent();
@@ -30,7 +32,7 @@ test('historical race picker plays recorded telemetry and switches 2D and 3D vie
  await expect(page.getByRole('img',{name:'3D view of recorded race positions'})).toHaveCount(0);
  await page.getByLabel('Race',{exact:true}).selectOption('9558');
  await expect(page.getByRole('heading',{name:'2024 British Grand Prix'})).toBeVisible();
- await expect(page.getByText('Lewis Hamilton · Mercedes')).toBeVisible();
+ await expect(currentDriver).toHaveText('Lewis Hamilton · Mercedes');
  await page.getByLabel('Lap',{exact:true}).selectOption('30');
  await expect(page.locator('#replay-weather')).toContainText('Rain');
  await page.getByText('Connect a model',{exact:true}).click();

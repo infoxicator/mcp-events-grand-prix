@@ -75,8 +75,8 @@ export function mountReplay(params:URLSearchParams){
      <section class="history-panel history-timing"><h2>Timing tower</h2><div class="history-scroll">
       <table><thead><tr><th scope="col">Pos</th><th scope="col">Driver</th><th scope="col">Interval</th><th scope="col">Tyre</th></tr></thead><tbody id="replay-standings"></tbody></table>
      </div></section>
-     <section class="history-panel history-driver">
-      <div class="history-driver-title"><div><p>DRIVER TELEMETRY</p><h2 id="replay-driver-name"></h2></div><label for="replay-driver">Driver <select id="replay-driver" aria-label="Driver telemetry"></select></label></div>
+     <section class="history-panel history-driver" aria-labelledby="replay-driver-heading">
+      <header class="history-driver-title"><h2 id="replay-driver-heading">Driver telemetry</h2><select id="replay-driver" aria-labelledby="replay-driver-heading"></select></header>
       <dl class="history-readings">
        <div><dt>Speed</dt><dd id="replay-driver-speed"></dd></div><div><dt>Gear</dt><dd id="replay-gear"></dd></div>
        <div><dt>Throttle</dt><dd id="replay-throttle"></dd></div><div><dt>Brake</dt><dd id="replay-brake"></dd></div>
@@ -239,7 +239,6 @@ export function mountReplay(params:URLSearchParams){
   }
   const driver=ordered.find(d=>d.number===selected)!;
   const input=driver.status==='running'?positions.telemetry(selected,time):null;
-  label('driver-name',driver.name+' · '+driver.team);
   label('driver-speed',input?input.speed+' km/h':'—');
   label('gear',input?(input.gear===0?'N':String(input.gear)):'—');
   label('throttle',input?input.throttle+'%':'—');
@@ -284,7 +283,7 @@ export function mountReplay(params:URLSearchParams){
    label('circuit',race.circuit.toUpperCase()+'  /  '+race.date);
    element('circuit').hidden=false;
    label('duration',formatTime(race.duration));
-   driverSelect.replaceChildren(...race.drivers.map(driver=>option(driver.code+' · '+driver.name,String(driver.number))));
+   driverSelect.replaceChildren(...race.drivers.map(driver=>option(driver.name+' · '+driver.team,String(driver.number))));
    driverSelect.value=String(selected);
    lapSelect.replaceChildren(...Array.from({length:race.laps},(_,i)=>option('Lap '+(i+1),String(i+1))));
    slider.max=String(race.duration);

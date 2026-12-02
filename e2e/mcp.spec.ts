@@ -157,6 +157,27 @@ test('MCP can start from a live map when the circuit model is unavailable',async
  await expect(app.getByRole('img',{name:'Live circuit map'})).toBeVisible();
 });
 
+test('MCP opens the invited seat in a browser and retains only Team A',async({page,request,baseURL})=>{
+ const host=new URL(baseURL!);
+ host.port=String(Number(host.port)+1);
+ host.searchParams.set('player','both');
+ host.searchParams.set('autoplay','1');
+ await page.goto(host.href);
+ const app=page.frameLocator('#app-frame').frameLocator('iframe');
+ const invite=app.getByRole('link',{name:/Open invited seat in browser/});
+ await expect(app.locator('body')).toHaveAttribute('data-connected','true');
+ const room=await app.locator('body').getAttribute('data-room');
+ const connected=async()=>((await request.get('/api/rooms/'+room+'/status').then(response=>response.json())) as RaceState).connected;
+ const [browser]=await Promise.all([page.context().waitForEvent('page'),invite.click()]);
+ try{
+  await expect(browser.locator('body')).toHaveAttribute('data-view','b');
+  await expect.poll(connected).toEqual({a:true,b:true});
+  await expect(app.getByRole('button',{name:'Leave team A'})).toBeVisible();
+  await app.getByRole('button',{name:'Leave team A'}).click();
+  await expect.poll(connected).toEqual({a:false,b:true});
+ }finally{await browser.close();}
+});
+
 test('MCP upgrades the live map to 3D when a slow circuit download finishes',async({page})=>{
  let release!:()=>void;
  const download=new Promise<void>(resolve=>{release=resolve;});

@@ -42,6 +42,18 @@ test.describe('Local-First Drive Mode with On-Demand Room Promotion', () => {
   await expect(radio.locator('canvas.radio-wave')).toBeVisible();
   await expect(radio.locator('.radio-speaker')).toHaveText('Engineer · Simulated');
 
+  const localRoom=await page.evaluate(()=>(window as Window&{__raceState?:{room:string}}).__raceState?.room);
+  await page.getByRole('button',{name:/^Menu/}).click();
+  const menu=page.getByRole('dialog',{name:'Cockpit menu'});
+  const [watch]=await Promise.all([context.waitForEvent('page'),menu.getByRole('link',{name:/World Feed/}).click()]);
+  try{
+   await watch.waitForURL(url=>url.searchParams.has('watch')&&url.searchParams.get('circuit')==='monza');
+   expect(new URL(watch.url()).searchParams.has('room')).toBe(false);
+   expect(await page.evaluate(()=>(window as Window&{__raceState?:{room:string}}).__raceState?.room)).toBe(localRoom);
+   await expect(page.locator('#drive-conn-pill')).toHaveText('LOCAL');
+  }finally{await watch.close();}
+  await menu.getByRole('button',{name:'Close menu'}).click();
+
   // 1) Drive manually with W + D (0ms local physics)
   await page.keyboard.down('KeyW');
   await page.waitForTimeout(1600);

@@ -109,6 +109,22 @@ it('releases the engineer and ignores malformed or stale peer messages',async()=
  expect(room.engineerConnected().a).toBe(false);
 });
 
+it('lets the browser claim a released Team B while the widget retains Team A',()=>{
+ const room=makeRoom();
+ try{
+  const a=room.add(()=>{}),b=room.add(()=>{}),messages:ServerMessage[]=[];
+  room.join(a,'a',room.tokens.a);
+  room.join(b,'b',room.tokens.b);
+  expect(room.connected()).toEqual({a:true,b:true});
+  room.remove(b);
+  expect(room.connected()).toEqual({a:true,b:false});
+  const browser=room.add(message=>messages.push(message));
+  room.join(browser,'b',room.tokens.b);
+  expect(messages[0]).toMatchObject({type:'joined',team:'b'});
+  expect(room.connected()).toEqual({a:true,b:true});
+ }finally{room.dispose();}
+});
+
 it('keeps driver decision acknowledgements scoped to the current seat and race',async()=>{
  const room=makeRoom(),owner=room.add(()=>{}),old=room.add(()=>{});
  room.join(owner,null,room.tokens.owner);

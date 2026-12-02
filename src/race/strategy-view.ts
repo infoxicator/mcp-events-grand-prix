@@ -27,7 +27,7 @@ const chart = (label: string, series: {name: string; points: [number, number][];
 function corner(live?: LiveCorner) {
  const runs = live?.runs ?? [cornerReplay(false, 'adaptive'), cornerReplay(true, 'adaptive'), cornerReplay(false, 'reference'), cornerReplay(true, 'reference')];
  const name = (r: typeof runs[number]) => `${r.controller === 'adaptive' ? live ? 'Jev' : 'Local driver' : 'Reference'} · ${r.inside ? 'inside occupied' : 'inside clear'}`;
- return `<h2>Driver judgement</h2><p>Monza · Identical inputs at Rettifilo. Dots mark the first brake application.</p>${live ? `<p>Jev · ${escapeText(live.model)} · 200 ms per decision, with local controls as fallback.</p>` : ''}${chart('Track distance × lateral offset', runs.map(r => ({name:name(r),points:r.path.map(p=>[p.distance,p.offset]),mark:r.firstBrake === null ? undefined : [r.firstBrake.distance,r.firstBrake.offset]})))}<table><thead><tr><th>Run</th><th>Brake at</th><th>Contact</th><th>Limits / off-track time</th><th>Deadlines missed</th>${live ? '<th>Jev controls applied</th><th>Responses unavailable</th>' : ''}<th>Time to marker</th></tr></thead><tbody>${runs.map(r=>`<tr><td>${name(r)}</td><td>${r.firstBrake?.distance.toFixed(0)??'—'} m</td><td>${r.contacts}</td><td>${r.limits} / ${seconds(r.secondsOutside)}</td><td>${r.missed}</td>${live ? `<td>${r.applied}</td><td>${r.unavailable}</td>` : ''}<td>${r.finished ? seconds(r.time) : 'Incomplete'}</td></tr>`).join('')}</tbody></table>`;
+ return `<p>Monza · Identical inputs at Rettifilo. Dots mark the first brake application.</p>${live ? `<p>Jev · ${escapeText(live.model)} · 200 ms per decision, with local controls as fallback.</p>` : ''}${chart('Track distance × lateral offset', runs.map(r => ({name:name(r),points:r.path.map(p=>[p.distance,p.offset]),mark:r.firstBrake === null ? undefined : [r.firstBrake.distance,r.firstBrake.offset]})))}<table><thead><tr><th>Run</th><th>Brake at</th><th>Contact</th><th>Limits / off-track time</th><th>Deadlines missed</th>${live ? '<th>Jev controls applied</th><th>Responses unavailable</th>' : ''}<th>Time to marker</th></tr></thead><tbody>${runs.map(r=>`<tr><td>${name(r)}</td><td>${r.firstBrake?.distance.toFixed(0)??'—'} m</td><td>${r.contacts}</td><td>${r.limits} / ${seconds(r.secondsOutside)}</td><td>${r.missed}</td>${live ? `<td>${r.applied}</td><td>${r.unavailable}</td>` : ''}<td>${r.finished ? seconds(r.time) : 'Incomplete'}</td></tr>`).join('')}</tbody></table>`;
 }
 
 function battery(live?: LiveBattery) {
@@ -90,6 +90,10 @@ export function mountStrategy() {
  const cancel=app.querySelector<HTMLButtonElement>('#cancel-strategy')!;
  const status=app.querySelector<HTMLElement>('[role="status"]')!;
  const lifetime=new AbortController();
+ function updateScrollCue(scroll:HTMLElement){
+  scroll.parentElement!.classList.toggle('can-scroll-right',scroll.scrollLeft+scroll.clientWidth+1<scroll.scrollWidth);
+ }
+ const resizeTables=new ResizeObserver(()=>panel.querySelectorAll<HTMLElement>('.strategy-table-scroll').forEach(updateScrollCue));
  const scenarioMarkup=new Map<string,string>();
  let models:{jev:string|null;chatgpt:string|null}|undefined;
  let running:AbortController|undefined;
@@ -104,12 +108,17 @@ export function mountStrategy() {
   else panel.removeAttribute('aria-busy');
  }
  const showScenario=(html:string)=>{
+  resizeTables.disconnect();
   panel.innerHTML=html;
   for(const table of panel.querySelectorAll('table')){
+   const frame=document.createElement('div');
+   frame.className='strategy-table-frame';
    const scroll=document.createElement('div');
    scroll.className='strategy-table-scroll';scroll.tabIndex=0;
    scroll.setAttribute('role','region');scroll.setAttribute('aria-label','Strategy comparison');
-   table.before(scroll);scroll.append(table);
+   table.before(frame);frame.append(scroll);scroll.append(table);
+   scroll.addEventListener('scroll',()=>updateScrollCue(scroll),{passive:true});
+   resizeTables.observe(scroll);resizeTables.observe(table);
   }
  };
  const render = () => {
@@ -164,6 +173,7 @@ export function mountStrategy() {
  render();
  return ()=>{
   lifetime.abort();const active=running;running=undefined;active?.abort();
+  resizeTables.disconnect();
   cancel.onclick=null;liveButton.onclick=null;app.replaceChildren();
  };
 }

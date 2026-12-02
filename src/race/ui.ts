@@ -11,7 +11,7 @@ import {createScene,type CameraMode} from './scene';
 import {connect,createInterpolator,type Connection} from './network';
 import {blendRace} from './presentation-motion';
 import type {Matchup} from './matchup';
-import {createWebRoom,escapeHtml,httpLink,pendingRaceCommand,webURL} from './web-links';
+import {createWebRoom,escapeHtml,httpLink,pendingRaceCommand,watchURL,webURL} from './web-links';
 import {PERSONAS,TEAMS,type ChatStrategyRadio,type Compound,type ErsMode,type HostedRoom,type Instruction,type Radio,type Team,type Race,type RaceState} from './types';
 import {pitCommitmentPoint} from './strategy-calls';
 import {getTrack,type CircuitId} from './track';
@@ -126,7 +126,7 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
   </form>
   <div class="eng-log" id="eng-radio-log"><span class="eng-empty">No radio yet</span></div>
  </section>`:``}
- <div class="bottom-line" id="replay-tools"><button id="replay-button" disabled>Instant replay</button><span id="replay-status" role="status" hidden></span></div>
+ <div class="bottom-line" id="replay-tools" hidden><button id="replay-button" disabled>Instant replay</button><span id="replay-status" role="status" hidden></span></div>
  ${!room.live&&!options.openLink?`<fieldset class="race-control-buttons" id="race-control-buttons" hidden disabled>
   <legend>Race control</legend>
   <div class="rc-shell">
@@ -285,10 +285,10 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
  }
  let presented=false;
  let scene:ReturnType<typeof createScene>|undefined;let speedTrap=0;
- const watchURL=(circuit:string)=>webURL(room.origin??location.origin,{watch:'',circuit}).href;
+ const newWatchURL=(circuit:string)=>watchURL(room.origin??location.origin,circuit).href;
  const presentation=broadcastView(viewport,!team&&window.top===window&&
-  (params.has('watch')||params.has('broadcast')),watchURL(params.get('circuit')??track.id),c,options.openLink);
- function updateCircuit(){presentation.setWatchURL(watchURL(track.id));
+  (params.has('watch')||params.has('broadcast')),newWatchURL(params.get('circuit')??track.id),c,options.openLink);
+ function updateCircuit(){presentation.setWatchURL(newWatchURL(track.id));
  const mapPoints=Array.from({length:Math.ceil(LENGTH/25)},(_,i)=>pointAt(i*25));el('map-track').setAttribute('d',mapPoints.map((p,i)=>`${i?'L':'M'}${p.x.toFixed(1)},${p.z.toFixed(1)}`).join(' ')+'Z');
  el('map-sector').setAttribute('d',SECTORS.slice(1,-1).map(d=>{const p=pointAt(d),t=tangentAt(d);return `M${p.x-t.z*48},${p.z+t.x*48}L${p.x+t.z*48},${p.z-t.x*48}`;}).join(' '));
  const commitment=pointAt(pitCommitmentPoint(track.PIT_ENTRY));
@@ -345,7 +345,7 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
    setTextIfChanged(button,replayActive?'Back to live':replayCommand.pending?'Loading replay…':'Instant replay');
   }
   resultsReplay.disabled=!ready||replayCommand.pending;
-  el('replay-tools').toggleAttribute('hidden',replayActive);
+  el('replay-tools').hidden=replayActive||!c.state?.replayAvailable;
   text('replay-status',replayCommand.failed?'Replay failed. Try again.':'');
   el('replay-status').toggleAttribute('hidden',replayActive||!replayCommand.failed);
   liveExit.toggleAttribute('hidden',!replayActive);

@@ -456,10 +456,8 @@
 }
 :is(#owner-setup select,.broadcast-options button,#start-race,#replay-button):disabled{opacity:.55;cursor:default}
 #replay-tools{display:flex;align-items:center;justify-content:flex-end;gap:7px;padding:5px 0 0}
-#replay-tools:has(#replay-button:disabled):not(:has(#replay-status:not([hidden]))){padding-top:3px}
 #replay-button:disabled{min-height:24px;background:transparent;color:#aab8c5;opacity:.65}
 #replay-status{font-size:11px;color:#ffbdc7}
-[data-mcp-app=true] #replay-tools:has(#replay-button:disabled):not(:has(#replay-status:not([hidden]))){display:none}
 .tower-stack{
  position:absolute;top:14px;left:16px;z-index:6;display:flex;flex-direction:column;gap:8px;
  width:clamp(242px,20%,276px);max-height:calc(100% - 76px);pointer-events:none;

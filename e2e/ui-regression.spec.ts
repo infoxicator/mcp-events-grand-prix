@@ -24,7 +24,8 @@ test('the narrow landing shows every mode and a modal keeps fullscreen shortcuts
  await page.goto('/');
  const nav=page.getByRole('navigation');
  for(const name of ['Watch','Drive','Historical races','Strategy lab'])await expect(nav.getByRole('link',{name,exact:true})).toBeVisible();
- await expect(page.getByRole('button',{name:'Instant replay'}).first()).toBeDisabled();
+ await expect(page.locator('#replay-tools')).toBeHidden();
+ await expect(page.locator('#replay-button')).toBeDisabled();
  await page.getByRole('button',{name:'Title sequence'}).click();
  const title=page.getByRole('dialog',{name:/MCP GRAND PRIX/});
  await expect(title).toBeVisible();
@@ -56,7 +57,31 @@ test('classic pit wall promotes a private drive to a valid online room',async({p
  const [pitWall]=await Promise.all([context.waitForEvent('page'),page.getByRole('link',{name:'Classic Pit Wall',exact:false}).click()]);
  await expect(pitWall.locator('#viewport')).toBeVisible();
  await expect(pitWall.locator('body')).toHaveAttribute('data-circuit','silverstone');
+ await expect(pitWall.locator('body')).toHaveAttribute('data-view','spectator');
+ await expect(page.locator('#drive-start-btn')).toBeEnabled();
  expect(new URL(pitWall.url()).searchParams.get('room')).toBe(new URL(page.url()).searchParams.get('room'));
+ expect(new URL(pitWall.url()).searchParams.has('team')).toBe(false);
+ expect(new URL(pitWall.url()).hash).toBe('');
+});
+
+test('an unpinned online cockpit waits for the room circuit before attaching a 3D canvas',async({page,request})=>{
+ const links=await request.get('/api/default').then(response=>response.json());
+ const state=await request.get('/api/rooms/'+links.room+'/status').then(response=>response.json()) as RaceState;
+ state.race=createRace(3,'las-vegas');
+ let sendSnapshot!:()=>void;
+ await page.routeWebSocket('**/api/rooms/*/ws',socket=>socket.onMessage(raw=>{
+  if(JSON.parse(String(raw)).type!=='join')return;
+  socket.send(JSON.stringify({type:'joined',team:'a',role:'driver',canReset:false}));
+  sendSnapshot=()=>socket.send(JSON.stringify(state));
+ }));
+ const drive=new URL(links.a);drive.searchParams.set('drive','');
+ await page.goto(drive.href);
+ const canvas=page.locator('#drive-viewport > canvas[aria-label]');
+ await expect.poll(()=>Boolean(sendSnapshot)).toBe(true);
+ await expect(page.locator('#drive-lobby')).toBeVisible();
+ expect(await canvas.count()).toBe(0);
+ sendSnapshot();
+ await expect(canvas).toHaveAttribute('aria-label',/Las Vegas/);
 });
 
 test('invalid rooms offer recovery and a circuit tour exits to its own cameras',async({page})=>{

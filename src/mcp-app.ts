@@ -702,7 +702,12 @@ web.onclick=()=>{
  const url=live?liveSpectatorURL(origin,live):hosted?.links?.spectator;
  if(url)void openLink(url);
 };
-joinWeb.onclick=event=>{event.preventDefault();void openLink(joinWeb.href);};
+joinWeb.onclick=event=>{
+ event.preventDefault();
+ if(linkBusy||disposed||joinWeb.hidden)return;
+ releaseOpponent();
+ void openLink(joinWeb.href);
+};
 releaseSeat.onclick=releaseOpponent;
 menuToggle.onclick=()=>{
  const phase=view?.connection.state?.race.phase;

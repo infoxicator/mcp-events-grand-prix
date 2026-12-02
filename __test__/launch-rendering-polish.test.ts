@@ -29,7 +29,9 @@ import {createReplayScene} from '../src/race/replay-three';
 import {archiveMotion,type ReplayMotion} from '../src/race/replay-motion';
 import {ARCHIVE_WINDOW_NS,type ReplayDriver,type ReplayPoint,type ReplayTiming} from '../src/race/replay';
 
-const gpu=vi.hoisted(()=>({uploads:vi.fn(),renderers:[] as FakeRenderer[]}));
+const gpu=vi.hoisted(()=>({
+ uploads:vi.fn(),renderers:[] as FakeRenderer[],fieldUpdates:vi.fn(),crewUpdates:vi.fn(),weatherUpdates:vi.fn(()=>0),lensDraws:vi.fn(),
+}));
 vi.mock('three',async importOriginal=>{
  const three=await importOriginal<typeof T>();
  class PMREM {
@@ -59,14 +61,14 @@ vi.mock('../src/race/constructor-trim',async importOriginal=>{
  return {...actual,constructorKit:vi.fn(actual.constructorKit)};
 });
 vi.mock('../src/race/field-model',()=>({createField:()=>({
- root:new T.Group(),signage:new T.Group(),inkMap:new T.Texture(),loaded:Promise.resolve(),ready:true,update(){},dispose(){},
+ root:new T.Group(),signage:new T.Group(),inkMap:new T.Texture(),loaded:Promise.resolve(),ready:true,update:gpu.fieldUpdates,dispose(){},
 })}));
-vi.mock('../src/race/pit-crew',()=>({pitCrew:()=>({ready:true,loaded:Promise.resolve(),update(){},dispose(){},warmNextFabric(){}})}));
+vi.mock('../src/race/pit-crew',()=>({pitCrew:()=>({ready:true,loaded:Promise.resolve(),update:gpu.crewUpdates,dispose(){},warmNextFabric(){}})}));
 vi.mock('../src/race/liveries',async importOriginal=>{
  const actual=await importOriginal<typeof import('../src/race/liveries')>();
  return {...actual,liveryAtlas:()=>new T.Texture(),helmetLivery:()=>new T.Texture()};
 });
-vi.mock('../src/race/race-weather',()=>({createRaceWeather:()=>({update:()=>0,renderLens(){},dispose(){}})}));
+vi.mock('../src/race/race-weather',()=>({createRaceWeather:()=>({update:gpu.weatherUpdates,renderLens:gpu.lensDraws,dispose(){}})}));
 
 class FakePath {
  static created=0;
@@ -298,6 +300,58 @@ describe('rendering lifecycles',()=>{
   expect(load).toHaveBeenCalledOnce();
   expect(initUniforms).toHaveBeenCalledOnce();
   recessed.dispose();
+ });
+
+ it('renders only the selected showroom car and pauses track effects until leaving',async()=>{
+  vi.stubEnv('MCP_APP','false');
+  setDocument();
+  vi.stubGlobal('devicePixelRatio',1);vi.stubGlobal('location',{search:''});vi.stubGlobal('matchMedia',()=>({matches:false}));
+  vi.stubGlobal('ResizeObserver',class {observe(){} disconnect(){}});
+  vi.spyOn(T.TextureLoader.prototype,'load').mockReturnValue(new T.Texture());
+  vi.mocked(gzipBytes).mockResolvedValue(new ArrayBuffer(8));
+  const cars=['a','b'].map(()=>{
+   const root=new T.Group(),chassis=new T.Group();root.add(chassis);
+   return {root,chassis,ready:true,loaded:Promise.resolve(),error:null,setFinish(){},setMirror(){},setMirrorVisible(){},setLodRange(){},update:vi.fn(),dispose(){}};
+  });
+  vi.mocked(createCar).mockImplementation(team=>cars[team==='a'?0:1] as ReturnType<typeof createCar>);
+  const venue=vi.fn(),crowd=vi.fn(),puddles=vi.fn();
+  vi.mocked(loadCircuit).mockReturnValue({ready:true,loaded:Promise.resolve(),heightAt:()=>0,update:venue,viewDetail(){},dispose(){},
+   puddles:{visible:{value:0},update:puddles},people:{update:crowd},signals:{update:()=>'GREEN'},
+  } as unknown as ReturnType<typeof loadCircuit>);
+  const container={clientWidth:800,clientHeight:450,append(){},classList:{toggle(){},remove(){}}} as unknown as HTMLElement;
+  const view=createScene(container,getTrack('monza'));
+  try{
+   const [carA,carB]=cars,trackScene=carA.root.parent;
+   const addedA=vi.fn(),addedB=vi.fn();
+   carA.root.addEventListener('added',addedA);
+   carB.root.addEventListener('added',addedB);
+   const race=snapshot(4,false).race;
+   view.setMode('showroom');
+   await settle();
+   view.render(race,1000);
+   await settle();
+   const updates=[venue,crowd,puddles,gpu.fieldUpdates,gpu.crewUpdates,gpu.weatherUpdates,gpu.lensDraws];
+   for(const update of updates)update.mockClear();
+   view.render(race,1016);
+   view.render(race,1032);
+   expect(view.ready).toBe(true);
+   expect(addedA).toHaveBeenCalledOnce();
+   expect(carA.update).toHaveBeenCalledTimes(2);
+   expect(carB.update).not.toHaveBeenCalled();
+   const studio=carA.root.parent;
+   expect(studio).not.toBe(trackScene);
+   view.setStudioSeat('b');
+   view.render(race,1048);
+   view.render(race,1064);
+   expect(addedB).toHaveBeenCalledOnce();
+   expect(carB.root.parent).toBe(studio);
+   expect(carA.root.parent).toBe(trackScene);
+   for(const update of updates)expect(update).not.toHaveBeenCalled();
+   view.setMode('side');
+   view.render(race,1080);
+   expect(carB.root.parent).toBe(trackScene);
+   for(const update of [venue,crowd,gpu.fieldUpdates,gpu.crewUpdates,gpu.weatherUpdates,gpu.lensDraws])expect(update).toHaveBeenCalled();
+  }finally{view.dispose();}
  });
 
  it('releases venue source geometry detached before a loader failure',async()=>{

@@ -37,7 +37,17 @@ body:has(.strategy) { overflow: auto; background: #0a0d12; color-scheme: dark; }
 .strategy figure { margin: 10px 0; padding: 9px 10px; border: 1px solid var(--line); border-radius: 5px; background: #10141c; }
 .strategy figure svg { display: block; width: 100%; max-height: 240px; }
 .strategy figcaption { margin-top: 4px; color: var(--muted); font-size: 12px; }
-.strategy-table-scroll { max-width: 100%; overflow-x: auto; margin-block: 10px; border: 1px solid var(--line); border-radius: 5px; scrollbar-width: thin; }
+.strategy-table-frame { position: relative; margin-block: 10px; }
+.strategy-table-frame.can-scroll-right::after {
+ content: '';
+ position: absolute;
+ inset: 1px 1px 1px auto;
+ width: 22px;
+ border-radius: 0 4px 4px 0;
+ background: linear-gradient(90deg, transparent, #0a0d12b3);
+ pointer-events: none;
+}
+.strategy-table-scroll { max-width: 100%; overflow-x: auto; border: 1px solid var(--line); border-radius: 5px; scrollbar-width: thin; }
 .strategy table { width: 100%; min-width: 33rem; border-collapse: collapse; font-size: 13px; font-variant-numeric: tabular-nums; }
 .strategy td, .strategy th { padding: 7px 9px; border-bottom: 1px solid var(--line); text-align: left; }
 .strategy th { background: #202630; color: var(--muted); font: 11px/1.4 'Space Mono', monospace; }

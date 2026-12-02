@@ -517,14 +517,15 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   try{
    renderer.setRenderTarget(null);
    drawFrame(race,now,undefined,true);
-   scene.updateMatrixWorld();
+   const renderScene=activeMode==='showroom'?studio!.scene:scene;
+   renderScene.updateMatrixWorld();
    const frustum=new T.Frustum().setFromProjectionMatrix(new T.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
    const view=new T.Group();
-   scene.traverseVisible(o=>{
+   renderScene.traverseVisible(o=>{
     if(o instanceof T.LOD&&o.autoUpdate)o.update(camera);
     if(o instanceof T.Mesh&&o.layers.test(camera.layers)&&(!o.frustumCulled||o.intersectsFrustum(frustum)))view.children.push(o);
    });
-   renderer.compile(view,camera,scene);
+   renderer.compile(view,camera,renderScene);
    // Upload each visible material's maps while its programs link. The first
    // broadcast frame uses the same circuit and livery textures as the cockpit.
    const maps=new Set<T.Texture>(),materials=new Set<T.Material>();
@@ -639,7 +640,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
     if(contextLost||gl.isContextLost())return;
     presentationReady=true;
     renderer.domElement.style.visibility='';
-   }else if(!crew){
+   }else if(!crew&&selectedMode!=='showroom'){
     // The pit equipment can finish loading after the first race frame.
     crew=pitCrew(scene,track,field.inkMap);
    }else if(selectedMode==='broadcast'||activeMode.startsWith('tcam')||activeMode.startsWith('cockpit'))warmMirror();
@@ -651,7 +652,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    return;
   }
   if(!warmSubmitted){
-   if(warmStep<2){
+   if(warmStep<2&&selectedMode!=='showroom'){
     warmRivalMirror(warmStep++===0?cars.a.root:cars.b.root);return;
    }
    if(warmStep===2){
@@ -686,9 +687,66 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
  const inBox=(v:GarageVisit|undefined)=>v&&(v.car.pit==='stopped'||(v.car.pit==='entry'&&v.gap>=-20&&v.gap<1)||(v.car.pit==='exit'&&v.gap>=0&&v.gap<14));
  const seats=['a','b'] as const;
  const recentImpact=(car:RenderCar,time:number)=>car.lastImpact&&time>=car.lastImpact.time&&time-car.lastImpact.time<.45;
+ function drawShowroom(race:RenderRace,now:number,prepare:boolean){
+  if(activeMode!=='showroom'&&safetyCar)safetyCar.car.visible=false;
+  activeMode='showroom';
+  mirrorDeferred=false;mirrorMs=0;surfaceWater.value=0;
+  renderer.info.reset();container.classList.toggle('visor-edge',false);
+  if(camera.view?.enabled)camera.clearViewOffset();
+  if(!studio){
+   studio=createShowroom(renderer,reviewPose?-.34*stageProgress:0,reviewView);
+   studio.setStageFinish(finish);
+  }
+  const featuredCar=cars[studioSeat];
+  if(featuredCar.root.parent!==studio.scene){
+   studio.scene.add(featuredCar.root);
+   featuredCar.root.visible=true;
+   featuredCar.root.position.set(0,0,0);featuredCar.root.rotation.set(0,0,0);
+   featuredCar.setMirror(null);
+  }
+  featuredCar.update({...race.cars[studioSeat],steering:0,drs:false},true,true,now);
+  const angle=params.get('angle')??'front';
+  const key=reviewView?(reviewView==='hero'?finish:reviewView):angle==='front'?finish:angle==='wheel'?'front-corner':angle==='diffuser'?'diffuser-wire':angle==='steering'?'steering':null;
+  let roll=0;
+  if(key){
+   const shot=referenceCameras[key];
+   target.fromArray(shot.target);
+   desired.fromArray(shot.direction).normalize().multiplyScalar(shot.distance);
+   if(!reviewView&&!params.has('angle'))desired.applyAxisAngle(upAxis,turntable.update(now,!reducedMotion.matches));
+   camera.position.copy(target).add(desired);
+   roll=T.MathUtils.degToRad(shot.roll);
+   camera.fov=2*T.MathUtils.radToDeg(Math.atan(shot.width/(2*shot.distance*camera.aspect)));
+   const width=1000*camera.aspect;
+   camera.setViewOffset(width,1000,shot.shift[0]*width,-shot.shift[1]*width,width,1000);
+  }else{
+   const pos=angle==='halo'?[-1,1.08,-1.1]:angle==='airbox'?[-.6,1.2,.65]:angle==='sidepod'?[-1.8,.85,1.9]:angle==='rear'?[-2.7,3.4,-6.6]:angle==='side'?[-8.6,1.2,0]:[-6,3.88,4.47];
+   const aim=angle==='halo'?[-.25,.70,-.48]:angle==='airbox'?[0,.94,-.6]:angle==='sidepod'?[-.55,.54,.35]:[0,.42,0];
+   camera.position.fromArray(pos);target.fromArray(aim);
+   camera.fov=['rear','side'].includes(angle)?T.MathUtils.clamp(2*T.MathUtils.radToDeg(Math.atan(Math.tan(Math.PI/10)*4/(3*camera.aspect))),23,66):36;
+  }
+  if((orbitPitch||orbitYaw||zoom!==1)&&!reviewView){orbit.setFromVector3(desired.copy(camera.position).sub(target));orbit.theta+=orbitYaw;orbit.phi=T.MathUtils.clamp(orbit.phi-orbitPitch,.09,Math.PI*.496);orbit.radius*=zoom;camera.position.copy(desired.setFromSpherical(orbit)).add(target);}
+  camera.lookAt(target);camera.rotateZ(roll);
+  cameraLabel=`MCP GP / STUDIO / ${finish.toUpperCase()}`;
+  camera.near=reviewView==='steering'||angle==='steering'?referenceCameras.steering.near:.06;
+  camera.updateProjectionMatrix();camera.updateMatrixWorld();
+  if(prepare)return;
+  const mainStart=cameraDebug?performance.now():0;
+  beauty.scene=studio.scene;
+  if(bloom)bloom.strength=.042;
+  renderer.shadowMap.autoUpdate=true;
+  try{
+   if(embedded)renderer.render(beauty.scene,camera);
+   else composer!.render();
+  }finally{renderer.shadowMap.autoUpdate=false;}
+  if(cameraDebug)mainMs=performance.now()-mainStart;
+ }
  function drawFrame(race:RenderRace,now:number,warmMode?:CameraMode,prepare=false){
+  if((warmMode??selectedMode)==='showroom'){
+   drawShowroom(race,now,prepare);
+   return;
+  }
   if(presentationReady)crew?.warmNextFabric(renderer);
-  const safety=race.phase==='racing'&&selectedMode!=='showroom'?race.control?.safetyCar:undefined;
+  const safety=race.phase==='racing'?race.control?.safetyCar:undefined;
   if(safety){
    if(!safetyCar){safetyCar=createSafetyCar(!embedded&&night);scene.add(safetyCar.car);}
    const point=pointAt(safety.distance,safety.offset),tangent=tangentAt(safety.distance);
@@ -713,15 +771,15 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   const mode=warmMode??(selectedMode==='broadcast'?(featured?'pits':director.update(now,!!(recentImpact(race.cars.a,race.time)||recentImpact(race.cars.b,race.time)))):selectedMode);
   const previousMode=activeMode,cameraCut=mode!==previousMode;
   if(cameraCut){aerial.reset();side.reset();chase.reset();driverHead.reset();activeMode=mode;}
-  if(previousMode==='showroom'&&mode!=='showroom'&&cars[studioSeat].root.parent===studio?.scene)scene.add(cars[studioSeat].root);
-  surfaceWater.value=mode==='showroom'?0:race.control?.wetness??0;
+  if(previousMode==='showroom'&&cars[studioSeat].root.parent===studio?.scene)scene.add(cars[studioSeat].root);
+  surfaceWater.value=race.control?.wetness??0;
   renderer.info.reset();container.classList.toggle('visor-edge',params.has('visor')&&mode.startsWith('cockpit'));
   for(const id of seats){const c=race.cars[id],p=carPosition(c,id==='a'?carPosA:carPosB),t=tangentAt(c.distance,carTangent);cars[id].root.position.copy(p);cars[id].root.position.y=p.y+.026;cars[id].root.rotation.set(Math.atan2(circuit.heightAt(c.distance-3)-circuit.heightAt(c.distance+3),6),Math.atan2(t.x,t.z)+(c.heading??0),0,'YXZ');const flag=race.control?.safetyCar||(race.control?.yellowUntil??0)>race.time?'yellow':(race.cars[id==='a'?'b':'a'].distance-c.distance>track.LENGTH?'blue':'green');
    const cockpit=mode===`cockpit-${id}`;
    // The elevated T-cam has a separate telemetry overlay. Under iframe
    // pressure, skip the small dashboard and fittings behind the helmet.
-   const dash=cockpit||(mode===`tcam-${id}`&&(!embedded||embeddedTier===0))||mode==='detail'||mode==='showroom';
-   cars[id].update(c,cockpit,mode==='showroom',now,dash,flag,!embedded&&!balanced);}
+   const dash=cockpit||(mode===`tcam-${id}`&&(!embedded||embeddedTier===0))||mode==='detail';
+   cars[id].update(c,cockpit,false,now,dash,flag,!embedded&&!balanced);}
   const onboard=mode.startsWith('cockpit')||mode.startsWith('tcam');
   const playerCam=onboard||mode.startsWith('chase-')||mode.startsWith('nose-');
   const leader=race.cars.a.distance>=race.cars.b.distance?'a':'b';
@@ -782,36 +840,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   }
   if(sun instanceof T.DirectionalLight){sun.position.set(p.x-80,p.y+(night?120:89),p.z-50);sun.target.position.copy(p);}
   if(camera.view?.enabled)camera.clearViewOffset();
-  if(mode==='showroom'){
-   if(!studio){
-    studio=createShowroom(renderer,reviewPose?-.34*stageProgress:0,reviewView);
-    studio.setStageFinish(finish);
-   }
-   const featuredCar=cars[studioSeat];studio.scene.add(featuredCar.root);featuredCar.root.visible=true;
-   featuredCar.root.position.set(0,0,0);featuredCar.root.rotation.set(0,0,0);featuredCar.update({...race.cars[studioSeat],steering:0,drs:false},true,true,now);
-   const angle=params.get('angle')??'front';
-   const key=reviewView?(reviewView==='hero'?finish:reviewView):angle==='front'?finish:angle==='wheel'?'front-corner':angle==='diffuser'?'diffuser-wire':angle==='steering'?'steering':null;
-   let roll=0;
-   if(key){
-    const shot=referenceCameras[key];
-    target.fromArray(shot.target);
-    desired.fromArray(shot.direction).normalize().multiplyScalar(shot.distance);
-    if(!reviewView&&!params.has('angle'))desired.applyAxisAngle(upAxis,turntable.update(now,!reducedMotion.matches));
-    camera.position.copy(target).add(desired);
-    roll=T.MathUtils.degToRad(shot.roll);
-    camera.fov=2*T.MathUtils.radToDeg(Math.atan(shot.width/(2*shot.distance*camera.aspect)));
-    const width=1000*camera.aspect;
-    camera.setViewOffset(width,1000,shot.shift[0]*width,-shot.shift[1]*width,width,1000);
-   }else{
-    const pos=angle==='halo'?[-1,1.08,-1.1]:angle==='airbox'?[-.6,1.2,.65]:angle==='sidepod'?[-1.8,.85,1.9]:angle==='rear'?[-2.7,3.4,-6.6]:angle==='side'?[-8.6,1.2,0]:[-6,3.88,4.47];
-    const aim=angle==='halo'?[-.25,.70,-.48]:angle==='airbox'?[0,.94,-.6]:angle==='sidepod'?[-.55,.54,.35]:[0,.42,0];
-    camera.position.fromArray(pos);target.fromArray(aim);
-    camera.fov=['rear','side'].includes(angle)?T.MathUtils.clamp(2*T.MathUtils.radToDeg(Math.atan(Math.tan(Math.PI/10)*4/(3*camera.aspect))),23,66):36;
-   }
-   if((orbitPitch||orbitYaw||zoom!==1)&&!reviewView){orbit.setFromVector3(desired.copy(camera.position).sub(target));orbit.theta+=orbitYaw;orbit.phi=T.MathUtils.clamp(orbit.phi-orbitPitch,.09,Math.PI*.496);orbit.radius*=zoom;camera.position.copy(desired.setFromSpherical(orbit)).add(target);}
-   camera.lookAt(target);camera.rotateZ(roll);
-   cameraLabel=`MCP GP / STUDIO / ${finish.toUpperCase()}`;
-  }else if(mode.startsWith('cockpit')||mode.startsWith('tcam')){
+  if(mode.startsWith('cockpit')||mode.startsWith('tcam')){
    const id=mode.endsWith('-a')?'a':'b',v=race.cars[id];
    const tc=mode.startsWith('tcam'),{height,back,pitch,fov,offset}=onboardLens(tc);
    const mount=cars[id].chassis;
@@ -915,7 +944,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   // The cockpit lens resolves the wheel centimetres away. From the aircraft
   // that same near plane aliases centimetre-separated road, paint and verge
   // layers into the same depth value. Set the range for the actual shot.
-  camera.near=mode==='helicopter'?8:mode==='strip'||mode==='sphere'||mode==='maggotts'?3:mode==='flythrough'?1:mode==='side'?.5:mode==='showroom'&&(reviewView==='steering'||params.get('angle')==='steering')?referenceCameras.steering.near:.06;
+  camera.near=mode==='helicopter'?8:mode==='strip'||mode==='sphere'||mode==='maggotts'?3:mode==='flythrough'?1:mode==='side'?.5:.06;
   camera.updateProjectionMatrix();camera.updateMatrixWorld();
   const signal=circuit.signals.update(race,camera.position,now);
   circuit.people.update(elapsed,cars.a.root.position,cars.b.root.position,race.phase==='racing'&&race.cars.a.distance<track.LENGTH,race.phase==='racing'&&race.cars.b.distance<track.LENGTH,chequered,signal);
@@ -938,7 +967,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   // pressure, keep fine fittings on cars that still occupy enough pixels.
   const detailHeight=embedded?renderer.domElement.height/(1+embeddedTier*.32):standaloneTier>=2?renderer.domElement.height:0;
   if(embedded)for(const id of seats){
-   const protectedView=id===focus&&(onboard||mode==='detail'||mode==='showroom'||mode==='pits');
+   const protectedView=id===focus&&(onboard||mode==='detail'||mode==='pits');
    const range=protectedView?Infinity:Math.min(30/(1+embeddedTier*.23),Math.max(12,detailHeight/(2*Math.tan(camera.fov*Math.PI/360))*2/58));
    cars[id].setLodRange(range);
   }
@@ -953,10 +982,10 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    scene.backgroundBlurriness=rainfall*.80;
    scene.backgroundIntensity=night?1:rainfall>=.9?.94:.8-rainfall*.19;
   }
-  const limitDetail=balanced&&mode!=='showroom';
+  const limitDetail=balanced;
   circuit.update(british?(reducedMotion.matches?0:elapsed):race.time,p,camera.position,extent,limitDetail,highQuality);
   if(embedded){
-   renderer.shadowMap.autoUpdate=!balanced||cameraCut||mode==='showroom'||now<lastShadow||now-lastShadow>=64+embeddedTier*12;
+   renderer.shadowMap.autoUpdate=!balanced||cameraCut||now<lastShadow||now-lastShadow>=64+embeddedTier*12;
    // The previous map covers the car during a close cut, or a nearby
    // incident cut from the aerial lens. Refresh on the next presented frame.
    if(cameraCut&&sun.shadow.map&&(
@@ -978,14 +1007,13 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   const mirrorInterval=embedded?6:balanced?2+standaloneTier:1;
   let refreshMirror=onboard&&(!embedded||mirrorReady&&!cameraCut)&&(!!warmMode||mirrorFrame++%mirrorInterval===0);
   let refreshSun=false,refreshSpot=false;
-  const studioView=mode==='showroom';
   const safetyOnTrack=!embedded&&!!safetyCar?.car.visible;
   if(embedded){
    if(onboard&&mirrorReady&&!cameraCut){
     if(mirrorDeferred){refreshMirror=true;mirrorDeferred=false;}
     else if(refreshMirror&&renderer.shadowMap.autoUpdate){refreshMirror=false;mirrorDeferred=true;}
    }else mirrorDeferred=false;
-  }else if(!studioView){
+  }else{
    const forced=standaloneShadowDirty||cameraCut||now<lastShadow||!sun.shadow.map||shadowMotion!.cut(camera);
    const close=onboard||mode==='detail'||mode==='pits';
    const cadence=highQuality?0:standaloneTier===0?32:(close?48:64)+(standaloneTier-1)*21;
@@ -1005,7 +1033,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
      refreshMirror=false;mirrorDeferred=true;
     }
    }else mirrorDeferred=false;
-  }else mirrorDeferred=false;
+  }
   if(seedMirror||refreshMirror){
    const hideMirrorCrew=embedded||crewProjectionHeight>0;
    const mirrorStart=cameraDebug?performance.now():0;
@@ -1042,15 +1070,14 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   }
   const venueDetail=embedded?.54/(1+embeddedTier*.20):.54/(1+Math.max(0,standaloneTier-1)*.20);
   circuit.viewDetail(limitDetail?camera:null,venueDetail,.8,detailHeight);
-  if(studioView){cars.a.setMirror(null);cars.b.setMirror(null);}
-  else field.update(race.field,camera,p,extent,false,limitDetail,embedded?renderer.shadowMap.autoUpdate:refreshSun||refreshSpot,detailHeight,race.time);
+  field.update(race.field,camera,p,extent,false,limitDetail,embedded?renderer.shadowMap.autoUpdate:refreshSun||refreshSpot,detailHeight,race.time);
   if(prepare){lastShadow=-Infinity;return;}
   const mainStart=cameraDebug?performance.now():0;
-  if(racingLine){if(racingLineMode!=='off'&&mode!=='showroom')racingLine.update(race.cars[racingLineSeat] as any,racingLineMode,race.control?.wetness??0);else racingLine.mesh.visible=false;}
+  if(racingLine){if(racingLineMode!=='off')racingLine.update(race.cars[racingLineSeat] as any,racingLineMode,race.control?.wetness??0);else racingLine.mesh.visible=false;}
   if(highQuality)circuit.puddles.update(renderer,scene,camera,p,now,surfaceWater.value,cameraCut);
   else circuit.puddles.visible.value=0;
-  beauty.scene=studioView?studio!.scene:scene;
-  if(bloom)bloom.strength=studioView?.042:night?.30:.08;
+  beauty.scene=scene;
+  if(bloom)bloom.strength=night?.30:.08;
   if(embedded)renderer.render(beauty.scene,camera);
   else{
    if(refreshSun){
@@ -1065,7 +1092,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    }
    sun.shadow.autoUpdate=refreshSun;
    if(spot)spot.shadow.needsUpdate=refreshSpot;
-   renderer.shadowMap.autoUpdate=studioView||refreshSun||refreshSpot;
+   renderer.shadowMap.autoUpdate=refreshSun||refreshSpot;
    try{composer!.render();}
    finally{renderer.shadowMap.autoUpdate=false;}
    if(refreshSun){
@@ -1096,7 +1123,14 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   if(selectedMode!=='showroom'){releaseOrbit();turntable.pauseClock();}
   director.reset();aerial.reset();side.reset();chase.reset();
   cars[studioSeat].setFinish(selectedMode==='showroom'?finish:'colour');
- },setStudioSeat:(seat:'a'|'b')=>{if(seat!==studioSeat){scene.add(cars[studioSeat].root);cars[studioSeat].setFinish('colour');studioSeat=seat;cars[seat].setFinish(selectedMode==='showroom'?finish:'colour');}},setFinish:(next:Finish)=>{finish=next;if(selectedMode==='showroom')cars[studioSeat].setFinish(next);studio?.setStageFinish(next);},setTurntable:(on:boolean)=>{turntable.setRunning(on);},setLookBack:(on:boolean)=>{lookBack=on;},setHideCar:(team:'a'|'b'|null)=>{hiddenCar=team;if(!team){cars.a.root.visible=true;cars.b.root.visible=true;}},setRacingLine:(m:RacingLineMode,seat:'a'|'b'='a')=>{racingLineMode=m;racingLineSeat=seat;if(m!=='off'&&!racingLine){racingLine=createRacingLine(track,circuit.heightAt);scene.add(racingLine.mesh);}if(racingLine&&m==='off')racingLine.mesh.visible=false;},get label(){return cameraLabel;},get info(){return {...renderer.info.render,...(cameraDebug?{mirrorMs,mainMs,flypastSeconds:redArrows?.flightSeconds,britishProgramme:circuit.britishShow?.programme,bulldogGaze:circuit.britishShow?.gaze,reflectionWidth:circuit.puddles.width,bloomWidth:bloom?.enabled?bloom.renderTargetBright.width:0,stormSkyActive:!!stormSky&&scene.background===stormSky,lensBeads:weather.beads,rainDrops:weather.drops,sprayPackets:weather.spray,cameraMode:activeMode,selectedCamera:selectedMode,cameraLabel,cameraFov:camera.fov,cameraPosition:camera.position.toArray(),cameraQuaternion:camera.quaternion.toArray(),cameraTarget:target.toArray()}:{}),sparks:sparks?.active??0,safetyCarReady:safetyCar?.ready??false,safetyCarOnTrack:safetyCar?.car.visible??false,circuit:track.id,modelsReady:presentationReady,modelError:reflectionError??cars.a.error??cars.b.error??circuit.error??crew?.error??safetyCar?.error??field.error,finish};},dispose:()=>{
+ },setStudioSeat:(seat:'a'|'b')=>{
+  if(seat===studioSeat)return;
+  const previousCar=cars[studioSeat];
+  if(previousCar.root.parent!==scene)scene.add(previousCar.root);
+  previousCar.setFinish('colour');
+  studioSeat=seat;
+  cars[seat].setFinish(selectedMode==='showroom'?finish:'colour');
+ },setFinish:(next:Finish)=>{finish=next;if(selectedMode==='showroom')cars[studioSeat].setFinish(next);studio?.setStageFinish(next);},setTurntable:(on:boolean)=>{turntable.setRunning(on);},setLookBack:(on:boolean)=>{lookBack=on;},setHideCar:(team:'a'|'b'|null)=>{hiddenCar=team;if(!team){cars.a.root.visible=true;cars.b.root.visible=true;}},setRacingLine:(m:RacingLineMode,seat:'a'|'b'='a')=>{racingLineMode=m;racingLineSeat=seat;if(m!=='off'&&!racingLine){racingLine=createRacingLine(track,circuit.heightAt);scene.add(racingLine.mesh);}if(racingLine&&m==='off')racingLine.mesh.visible=false;},get label(){return cameraLabel;},get info(){return {...renderer.info.render,...(cameraDebug?{mirrorMs,mainMs,flypastSeconds:redArrows?.flightSeconds,britishProgramme:circuit.britishShow?.programme,bulldogGaze:circuit.britishShow?.gaze,reflectionWidth:circuit.puddles.width,bloomWidth:bloom?.enabled?bloom.renderTargetBright.width:0,stormSkyActive:!!stormSky&&scene.background===stormSky,lensBeads:weather.beads,rainDrops:weather.drops,sprayPackets:weather.spray,cameraMode:activeMode,selectedCamera:selectedMode,cameraLabel,cameraFov:camera.fov,cameraPosition:camera.position.toArray(),cameraQuaternion:camera.quaternion.toArray(),cameraTarget:target.toArray()}:{}),sparks:sparks?.active??0,safetyCarReady:safetyCar?.ready??false,safetyCarOnTrack:safetyCar?.car.visible??false,circuit:track.id,modelsReady:presentationReady,modelError:reflectionError??cars.a.error??cars.b.error??circuit.error??crew?.error??safetyCar?.error??field.error,finish};},dispose:()=>{
   if(disposed)return;
   disposed=true;presentationReady=false;loadingAssets.abort();cancelWarmFrame();resize.disconnect();
   mirrorQueue.length=mirrorPrograms.length=0;mirrorSeen.clear();mirrorLights.children.length=0;

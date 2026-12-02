@@ -129,7 +129,12 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  let promotedPending: {driverMode: DriverControlMode; engineerMode: EngineerControlMode; start: boolean} | null = null;
  const interpolate = createInterpolator(0.045);
 
- const roomLink=(view:Parameters<typeof roomURL>[1])=>view==='spectator'&&options.spectatorURL?options.spectatorURL:roomURL(room,view,seat).href;
+ const requestedCircuit=params.get('circuit');
+ // Unpinned online cockpits get their circuit from the first room snapshot.
+ let currentCircuit=options.circuit??(isCircuit(requestedCircuit)?requestedCircuit:room.local?.circuit);
+ let track=getTrack(currentCircuit??'monza');
+ const roomLink=(view:Parameters<typeof roomURL>[1])=>!room.local&&view==='spectator'&&options.spectatorURL
+  ?options.spectatorURL:roomURL(room,view,seat,currentCircuit).href;
  const origin=room.origin??location.origin;
  const home=webURL(origin,{}).href;
  const teamRadio=room.live?'<section class="drive-team-radio" id="drive-team-radio" aria-label="Team radio" hidden></section>':'';
@@ -575,8 +580,6 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  const audio = createDriveAudio(options.audioOutput);
  let audioEnabled = true;
 
- let currentCircuit: CircuitId = options.circuit ?? (isCircuit(params.get('circuit')) ? params.get('circuit') as CircuitId : 'monza');
- let track = getTrack(currentCircuit);
  let sceneFailed=false;
  const hidden=()=>embedded&&(document.hidden||document.documentElement.dataset.mcpHidden==='true');
  function makeScene(){
@@ -590,7 +593,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
    console.warn('Could not initialize the cockpit view',error);
   }
  }
- let scene=hidden()?undefined:makeScene();
+ let scene=currentCircuit&&!hidden()?makeScene():undefined;
  let presentedScene:typeof scene,hiddenCar:Team|null=null;
 
  function rebuildMinimap() {
@@ -613,7 +616,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
    fieldG.append(dot);
   }
  }
- rebuildMinimap();
+ if(currentCircuit)rebuildMinimap();
 
  function showAlert(text: string, tone: typeof alertTone = 'info', durationMs = 3400) {
   alertText = text;
@@ -660,7 +663,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   const localCfg = room.local;
   promotingRoom = (async () => {
    reportAction('Opening a new online race on this circuit…',true);
-   const links=await createWebRoom(origin,{drive:'',circuit:currentCircuit,laps:String(localCfg.laps)},lifetime.signal);
+   const links=await createWebRoom(origin,{drive:'',circuit:currentCircuit??localCfg.circuit,laps:String(localCfg.laps)},lifetime.signal);
    if(disposed)throw new Error('Drive view closed');
    const ownerUrl=httpLink(links.owner,origin);
    if(!ownerUrl)throw new Error('Invalid online race link');
@@ -771,10 +774,10 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  el('pause-copy-eng').onclick = () => void copyEngineerLink(el('pause-copy-eng') as HTMLButtonElement);
  let openingRoomLink=false;
  for(const link of roomLinks)link.onclick=event=>{
-  if(!room.local&&!options.openLink)return;
-  event.preventDefault();
   const view=targetView(link);
-  if(options.openLink){options.openLink(roomLink(view));return;}
+  if(options.openLink){event.preventDefault();options.openLink(link.href);return;}
+  if(!room.local||view==='spectator')return;
+  event.preventDefault();
   if(openingRoomLink||disposed)return;
   openingRoomLink=true;
   const tab=window.open('about:blank','_blank');
@@ -1048,8 +1051,9 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
    track = getTrack(currentCircuit);
    scene?.dispose();
    sceneFailed=false;
-   scene=hidden()?undefined:makeScene();
+   scene=undefined;
    rebuildMinimap();
+   syncRoomLinks();
   }
 
   // Sync manual gear on mode transition into human
@@ -1439,7 +1443,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  function tick(now: number) {
   frameId=0;
   if(disposed||hidden())return;
-  if(!scene&&!sceneFailed)scene=makeScene();
+  if(currentCircuit&&!scene&&!sceneFailed)scene=makeScene();
   frameId=requestAnimationFrame(tick);
   const dt = Math.min(0.05, (now - lastFrameAt) / 1000);
   lastFrameAt = now;

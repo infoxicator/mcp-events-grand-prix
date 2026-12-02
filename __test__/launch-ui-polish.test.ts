@@ -3,11 +3,32 @@ import {afterEach,describe,expect,it,vi} from 'vitest';
 import {copyField} from '../src/clipboard';
 import {blocksRaceHotkey,createDriveControls} from '../src/race/drive-controls';
 import {updateHudGauge,updateLitSegments} from '../src/race/tcam-telemetry';
-import {httpLink,pendingRaceCommand} from '../src/race/web-links';
+import {httpLink,pendingRaceCommand,roomURL} from '../src/race/web-links';
+import type {HostedRoom} from '../src/race/types';
 
 afterEach(()=>vi.unstubAllGlobals());
 
 describe('race UI loading and recovery',()=>{
+ const origin='https://race.test';
+ const online:HostedRoom={room:'race',token:'owner',origin,links:{
+  room:'race',expiresAt:0,owner:'/?room=race#token=owner',
+  a:'/?room=race&team=a#token=driver-a',b:'/?room=race&team=b#token=driver-b',spectator:'/?room=race&spectate',
+ }};
+
+ it('opens a separate Watch race on the current local Drive circuit',()=>{
+  const local:HostedRoom={room:'local',token:'',links:null,origin,local:{
+   circuit:'monza',laps:3,speed:1,solo:true,drive:true,watch:false,
+  }};
+  expect(roomURL(local,'spectator','a','silverstone').href).toBe(origin+'/?watch=&circuit=silverstone');
+  expect(roomURL(online,'spectator','a','silverstone').href).toBe(origin+'/?room=race&spectate');
+ });
+
+ it('opens Classic Pit Wall with a spectator link and preserves the engineer invitation',()=>{
+  expect(roomURL(online,'pit-wall','a').href).toBe(origin+'/?room=race&spectate');
+  expect(roomURL({...online,links:null},'pit-wall','b').href).toBe(origin+'/?room=race&spectate=');
+  expect(roomURL(online,'engineer','a').href).toBe(origin+'/?room=race&team=a&engineer=#token=driver-a');
+ });
+
  it('sends a race command once until it is acknowledged or times out',()=>{
   let time=0;
   const command=pendingRaceCommand(()=>time);

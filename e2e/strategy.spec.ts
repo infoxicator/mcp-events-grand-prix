@@ -1,11 +1,17 @@
 import {expect,test} from '@playwright/test';
 
 test('strategy screen displays each call and its consequence',async({page})=>{
+ await page.setViewportSize({width:390,height:700});
  await page.goto('/?strategy');
  await expect(page.getByRole('heading',{name:'Strategy lab'})).toBeVisible();
  const scenario=page.getByLabel('Scenario');
  await expect(page.getByRole('img',{name:'Track distance × lateral offset'})).toBeVisible();
  await expect(page.getByRole('columnheader',{name:'Deadlines missed'})).toBeVisible();
+ const table=page.getByRole('region',{name:'Strategy comparison'});
+ const frame=table.locator('..');
+ await expect(frame).toHaveClass(/can-scroll-right/);
+ await table.evaluate(scroll=>{scroll.scrollLeft=scroll.scrollWidth;});
+ await expect(frame).not.toHaveClass(/can-scroll-right/);
 
  for(const [id,call,outcome] of [
   ['battery','Hold the boost for defence','Deployment'],
