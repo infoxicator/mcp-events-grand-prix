@@ -30,9 +30,6 @@
 .mcp-brand .brand-mark::before{transform:scale(.85) skewX(-28deg)}
 .mcp-header p{margin:4px 0 0;font-size:12px;line-height:1.45;color:#a5afbf}
 .mcp-header-actions{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
-.mcp-header .mcp-danger{border-color:#8f3a3d;background:#3a191b;color:#ffd2c9}
-.mcp-header .mcp-danger:hover:not(:disabled){background:#4e2023;border-color:#b84c50;color:#fff}
-.mcp-header .mcp-danger[hidden]{display:none}
 
 /* Multiplayer Team B banner */
 .mcp-multiplayer-bar {
@@ -226,7 +223,7 @@
 .mcp-choice-grid:disabled .mcp-choice{cursor:not-allowed}
 .mcp-choice-grid:disabled .mcp-choice:hover{border-color:#303847;background:#0e1219}
 .mcp-choice-grid:disabled .mcp-choice:has(:checked):hover{border-color:#f04857;background:#261c24}
-.mcp-choice input{position:absolute;inset:12px auto auto 11px;margin:0;accent-color:#ff3448}
+.mcp-choice input{position:absolute;inset:50% auto auto 9px;width:14px;height:14px;margin:0;transform:translateY(-50%);accent-color:#ff3448}
 .mcp-choice strong{font-size:13px;line-height:1.25;color:#f6f8fa}
 .mcp-choice small{font-size:11px;line-height:1.38;color:#a8b1c0}
 
@@ -290,46 +287,6 @@
  line-height:1.42;
  color:#cbd5e1;
 }
-.mcp-mode-guide {
- font-size:11px;
- color:#a8b5c4;
-}
-.mcp-mode-guide summary {
- cursor:pointer;
- font-weight:600;
- color:#c7d3e0;
- list-style:none;
- display:inline-flex;
- align-items:center;
- gap:5px;
-}
-.mcp-mode-guide summary::-webkit-details-marker{display:none}
-.mcp-mode-guide summary::before {
- content:'▸';
- color:#ff5c6c;
- transition:transform .14s ease;
-}
-.mcp-mode-guide[open] summary::before{transform:rotate(90deg)}
-.mcp-mode-list {
- margin:7px 0 0;
- padding:8px 10px;
- display:grid;
- gap:7px;
- border:1px solid #28303b;
- border-radius:4px;
- background:#0c1016;
-}
-.mcp-mode-list dt {
- font-size:11px;
- font-weight:700;
- color:#f2f6fa;
-}
-.mcp-mode-list dd {
- margin:2px 0 0;
- font-size:11px;
- line-height:1.4;
- color:#a5b3c2;
-}
 .mcp-key-note {
  font-size:11px;
  line-height:1.38;
@@ -391,12 +348,13 @@
  color:#9cb2b0;
 }
 
-/* Accept & Stop race CTAs */
+/* Setup action */
 .mcp-setup-actions {
  display:flex;
- align-items:stretch;
- gap:8px;
- margin-top:2px;
+ flex:none;
+ margin-top:4px;
+ padding-top:8px;
+ border-top:1px solid #3b4657;
 }
 .mcp-accept {
  flex:1 1 0;
@@ -527,3 +485,26 @@
 .mcp-choice,.mcp-addon-toggle{border-radius:4px}
 .mcp-choice:has(:checked){box-shadow:inset 3px 0 #ff3448}
 .mcp-menu .mcp-primary{background:#cb1629;border-color:#ef3b49;color:white}
+
+.mcp-menu:not([open]){display:none}
+.mcp-menu[open]{margin:0;width:100%;height:100dvh;max-width:none;max-height:none;border:0;border-radius:0;color:#f5f7fa}
+.mcp-menu::backdrop{background:#080b1080}
+.mcp-menu .mcp-menu-dialog{position:relative}
+#mcp-menu[open]{grid-template-rows:minmax(0,1fr);overflow:hidden}
+#mcp-menu .mcp-menu-dialog{display:flex;flex-direction:column;max-height:100%;min-height:0}
+#mcp-menu .mcp-card-head{flex:none}
+.mcp-setup-fields{min-height:0;overflow:auto;overscroll-behavior:contain;margin-inline:-4px;padding:4px}
+#mcp-running-menu .mcp-menu-dialog{max-width:430px}
+#mcp-running-menu .mcp-menu-actions{margin-top:0}
+.mcp-field-error{color:#ffc7ba;font-size:12px;margin:6px 0}
+#mcp-link-error{margin-inline:16px}
+.mcp-join-driver{font-size:12px;margin:4px 0 8px}
+.mcp-join-driver button{margin-left:4px;padding:3px 6px}
+[data-mcp-app=true] #app .feed-top{padding-inline:8px}
+@media(max-width:440px){
+ .mcp-choice-grid{grid-template-columns:repeat(2,minmax(0,1fr))}
+ .mcp-choice{padding:6px 8px 6px 29px}
+ .mcp-choice small{display:none}
+ .mcp-menu[open]{padding:10px}
+ .mcp-card-head{margin-bottom:10px}
+}

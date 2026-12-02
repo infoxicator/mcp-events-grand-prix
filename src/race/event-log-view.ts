@@ -178,7 +178,7 @@ function renderRow(entry:RaceLogEntry,onHeightChange:()=>void,onCopy:(button:HTM
    const bar=document.createElement('div');
    bar.className='event-log-drawer-bar';
    const heading=document.createElement('span');
-   heading.textContent='Event payload · JSON';
+   heading.textContent='Advanced event details';
    const copyBtn=document.createElement('button');
    copyBtn.type='button';
    copyBtn.className='event-log-copy';
@@ -215,8 +215,7 @@ export function mountEventLog(panel:HTMLElement,connection:Connection){
   </header>
   <div class="event-log-body" data-scrolled="false" data-more="false">
    <div class="event-log-empty">
-    <strong>Waiting for strategist and radio events</strong>
-    <span>Pit wall calls, strategy telemetry, and team radio will stream here live.</span>
+    <span>No race events yet.</span>
    </div>
    <ol class="event-log-entries" aria-label="Recent race events"></ol>
   </div>`;
@@ -226,8 +225,6 @@ export function mountEventLog(panel:HTMLElement,connection:Connection){
  const body=panel.querySelector<HTMLElement>('.event-log-body')!;
  const list=panel.querySelector<HTMLOListElement>('.event-log-entries')!;
  const empty=panel.querySelector<HTMLElement>('.event-log-empty')!;
- const emptyTitle=empty.querySelector('strong')!;
- const emptySubtitle=empty.querySelector('span')!;
  const buttons=Array.from(panel.querySelectorAll<HTMLButtonElement>('.event-log-filters button'));
  const countEls=new Map<FilterKey,HTMLElement>();
  for(const button of buttons){
@@ -282,21 +279,7 @@ export function mountEventLog(panel:HTMLElement,connection:Connection){
   const hasRows=rows.size>0;
   empty.hidden=hasRows;
   list.hidden=!hasRows;
-  if(!hasRows){
-   if(allCount===0){
-    emptyTitle.textContent='Waiting for strategist and radio events';
-    emptySubtitle.textContent='Pit wall calls, strategy telemetry, and team radio will stream here live.';
-   }else if(filter==='strategy'){
-    emptyTitle.textContent='No strategist events yet';
-    emptySubtitle.textContent='Switch to All or wait for the next pit wall strategy trigger.';
-   }else if(filter==='driver'){
-    emptyTitle.textContent='No live AI driver decisions yet';
-    emptySubtitle.textContent='Jev System 1 and Luna driving changes will stream here once racing starts.';
-   }else{
-    emptyTitle.textContent='No radio events yet';
-    emptySubtitle.textContent='Switch to All or wait for the next team radio transmission.';
-   }
-  }
+  if(!hasRows)empty.textContent=filter==='all'?'No race events yet.':`No ${filters[filter].toLowerCase()} events yet.`;
  }
 
  const resets=new Map<HTMLButtonElement,ReturnType<typeof setTimeout>>();

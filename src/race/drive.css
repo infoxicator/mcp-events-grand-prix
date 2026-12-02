@@ -17,6 +17,8 @@ body.drive-active {
  overflow: hidden;
  background: #0b1017;
  --accent: #e5253a;
+ --numeric: Oxanium,'Space Grotesk',sans-serif;
+ --silver: #a9b3c2;
  --accent-soft: rgba(229, 37, 58, 0.24);
  --glass: rgba(11, 15, 22, 0.78);
  --glass-strong: rgba(11, 15, 22, 0.92);
@@ -1520,20 +1522,17 @@ body.drive-active {
  border-radius: 10px;
 }
 .drive-mode[data-embedded="true"] .drive-home-link,
-.drive-mode[data-embedded="true"] .drive-head-links,
 .drive-mode[data-embedded="true"] #drive-eng-pill,
 .drive-mode[data-embedded="true"] .drive-group:has(#lobby-eng-seg),
 .drive-mode[data-embedded="true"] .drive-group:has(#lobby-circuit-seg),
 .drive-mode[data-embedded="true"] .drive-group:has(#pause-eng-seg),
-.drive-mode[data-embedded="true"] #drive-lobby .drive-cta-row > a,
-.drive-mode[data-embedded="true"] #drive-pause .drive-cta-row > a,
 .drive-mode[data-embedded="true"] #drive-pause #pause-reset-btn,
-.drive-mode[data-embedded="true"] #drive-results .drive-exit-link,
 .drive-mode[data-embedded="true"] #drive-results #res-again-btn,
-.drive-mode[data-embedded="true"] #drive-results .drive-cta-row > a {
+.drive-mode[data-embedded="true"] [data-room-view="pit-wall"],
+.drive-mode[data-embedded="true"] .drive-mfd-actions > :not([data-room-view="spectator"]) {
  display: none;
 }
-.drive-mode[data-embedded="true"] + .race-event-log {
+.drive-mode[data-embedded="true"] ~ .race-event-log {
  width: min(100%, 1216px);
  margin: 0 auto 18px;
 }
@@ -1608,3 +1607,95 @@ body.drive-active {
 @media(max-height:750px){.drive-left-stack .drive-minimap{height:min(100%,80px);width:90px}.drive-st-row{padding-block:2px}.drive-timing-head{padding-block:6px}}
 @media(pointer:coarse){.drive-left-stack{bottom:134px}.drive-left-stack .drive-timing{max-height:38dvh}.drive-left-stack .drive-mfd{max-height:28dvh}}
 @media(max-width:700px){.drive-left-stack{width:145px}.drive-topbar{left:172px;max-height:110px;overflow:auto;pointer-events:auto}.drive-topbar .drive-quick-actions{flex-wrap:wrap}.drive-radio-stack{top:126px}.drive-tacho{width:203px}}
+
+.drive-key-reference,.drive-assists-panel{font-size:.875rem;color:#c7d2df}
+.drive-key-reference>summary,.drive-assists-panel>summary{cursor:pointer;padding:7px 0}
+#drive-lobby .drive-card{min-height:0}
+#drive-lobby .drive-cta-row{position:sticky;bottom:-24px;z-index:2;padding:10px 0;background:#131821;border-top:1px solid var(--border)}
+.drive-classification{max-height:min(38dvh,385px);overflow:auto;scrollbar-gutter:stable;margin-bottom:12px}
+.drive-results-table{margin:0;color:#e6edf7;background:#141a24}
+.drive-results-table thead{position:sticky;top:0;background:#202936}
+.drive-classification-note{margin:0 0 6px;color:#c5cfdd;font-size:12px}
+.drive-card-head p{margin:5px 0 0;color:#c5cfdd;font-size:13px}
+#drive-action-status{position:absolute;z-index:30;background:#172030;border:1px solid #718198;color:white;border-radius:4px;padding:8px 10px}
+#drive-action-status{inset:auto 12px 12px;margin:0;width:fit-content;max-width:calc(100% - 24px)}
+#app>.drive-team-radio{--accent:#e5253a;width:auto;margin:8px 14px;box-shadow:none}
+#app>.drive-team-radio form{max-width:440px}
+.drive-radio-stack .radio-transcript{text-transform:none}
+@media(max-width:700px){
+ .drive-mode{--touch-inset:8px}
+ .drive-hud{display:grid;grid-template-columns:minmax(0,1.05fr) minmax(0,1fr);grid-template-rows:auto minmax(100px,1fr) auto;gap:8px;padding:8px 8px var(--touch-inset)}
+ .drive-topbar{position:static;grid-column:1/-1;display:grid;grid-template-columns:minmax(0,1fr) auto;gap:4px;max-height:none;overflow:visible;justify-content:stretch;pointer-events:none}
+ .drive-topbar .drive-brand-nav{grid-column:1/-1;width:100%;margin:0;align-items:center}
+ .drive-topbar .drive-corner-pill{margin-left:auto;max-width:50%;word-break:normal;overflow-wrap:anywhere}
+ .drive-topbar .drive-mode-switcher,.drive-topbar .drive-quick-actions{width:fit-content;max-width:100%;flex-wrap:wrap}
+ .drive-topbar .drive-mode-switcher button,.drive-topbar .drive-chip-btn,.drive-topbar .drive-eng-pill{padding:4px;font-size:9px}
+ .drive-topbar .drive-quick-actions{justify-self:end}
+ .drive-topbar #drive-line-btn{display:none}
+ .drive-left-stack{display:contents}
+ .drive-left-stack .drive-timing{grid-area:2/1;align-self:start;max-height:min(24dvh,156px)}
+ .drive-left-stack .drive-minimap{display:none}
+ .drive-left-stack .drive-mfd{position:static;grid-area:3/1;align-self:end;width:100%;max-height:min(30dvh,190px)}
+ .drive-tacho{position:static;grid-area:3/2;align-self:end;transform:none;width:100%;max-width:230px;padding:5px 7px}
+ .drive-tacho-main{min-height:47px;height:auto;grid-template-columns:12px minmax(0,1fr) minmax(0,1fr) 12px}
+ .drive-tacho .drive-gear-val{font-size:30px}
+ .drive-tacho .drive-speed-num{font-size:22px}
+ .drive-tacho .tach-arc{width:100%;height:auto;max-height:58px}
+ .drive-tacho :is(.drive-ers-bar,.drive-pill-row){flex-wrap:wrap}
+ .drive-hud .drive-radio-stack,.drive-mode[data-live=true] .drive-hud .drive-radio-stack{position:static;grid-area:2/2;justify-self:end;width:100%;max-width:210px}
+ .drive-radio-stack>.radio-overlay{max-height:min(25dvh,155px)}
+ .drive-strategy-strip{gap:3px}
+ .dst-tag{font-size:9px;padding:3px 4px}
+ .drive-lights-gantry{top:calc(112px + min(24dvh,156px));max-width:calc(100% - 16px)}
+ .drive-lights-bar{max-width:100%}
+ .drive-launch-guide{width:min(270px,100%);padding:4px 8px}
+ .drive-launch-label{justify-content:center;margin:0}
+ .drive-alert{top:46%;max-width:calc(100% - 24px);white-space:normal;text-align:center;padding:6px 9px;font-size:11px}
+ .drive-overlay{padding:8px}
+ .drive-card{max-height:calc(100dvh - 16px);padding:14px}
+ .drive-card-head{gap:8px;margin-bottom:10px}
+ .drive-card-head h1,.drive-card-head h2{font-size:clamp(23px,7vw,34px)}
+ .drive-card .drive-group{margin-bottom:10px}
+ .drive-eng-box{padding:6px 8px}
+ .drive-setup-grid{gap:6px}
+ #drive-lobby .drive-cta-row{bottom:-14px}
+ #drive-start-btn{width:100%;padding:10px 12px;font-size:13px}
+ .drive-summary-stats{grid-template-columns:repeat(2,minmax(0,1fr));gap:5px}
+ .drive-team-radio-row{flex-direction:row}
+}
+@media(max-width:700px) and (pointer:coarse){
+ .drive-mode{--touch-inset:102px}
+ .drive-touch{bottom:8px}
+ .drive-touch-btn{width:48px;height:48px}
+ .drive-touch-btn.small{width:38px;height:38px}
+}
+dialog.drive-overlay:not([open]){display:none}
+dialog.drive-overlay[open]{position:fixed;inset:0;margin:auto;border:0;width:100%;height:100%;max-width:none;max-height:none;color:#f3f6fa;background:transparent}
+dialog.drive-overlay::backdrop{background:#070b12a6}
+.drive-modal-status{margin:8px 0 0;color:#ffcbba;font-size:13px}
+.drive-mode,.drive-mode *{box-sizing:border-box}
+.drive-mode [hidden]{display:none!important}
+.drive-mode[data-embedded=true] #mfd-engineer-menu{display:none}
+@media(max-width:700px){
+ .drive-topbar{grid-template-columns:1fr}
+ .drive-topbar .drive-mode-switcher,.drive-topbar .drive-quick-actions{grid-column:1;justify-self:start}
+ .drive-tacho-main>.drive-pedal-col small{display:none}
+ .drive-tacho .drive-rpm-readout{font-size:8px;white-space:nowrap}
+ .drive-status-pills{flex-wrap:wrap}
+ .drive-tacho .drive-ers-head{gap:4px;font-size:9px}
+ .drive-tacho .drive-fuel-row{gap:4px;font-size:9px}
+ .drive-card-head .drive-exit-link{flex-shrink:0}
+ .drive-card .drive-cta-row button,.drive-card .drive-cta-row a{max-width:100%;white-space:normal}
+}
+@media(max-width:700px){
+ .drive-radio-stack:has(>.drive-team-radio:not([hidden])){min-height:0;max-height:100%;overflow:auto}
+ .drive-radio-stack .drive-team-radio{padding:7px}
+ .drive-radio-stack .drive-team-radio-row{flex-wrap:wrap}
+ .drive-radio-stack .drive-team-radio-row input{min-width:100%}
+}
+@media(max-width:700px) and (max-height:620px){
+ .drive-lights-bar{padding:5px 9px;gap:4px}
+ .drive-light-pod{width:30px}
+ .drive-light-pod i{width:12px;height:12px}
+ .drive-launch-guide{margin-top:0}
+}

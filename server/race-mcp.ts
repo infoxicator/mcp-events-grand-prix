@@ -12,8 +12,13 @@ import {parseInvitation,invitationCode} from '../src/race/invitation';
 import {parseLiveInvitation,parseStrategySeatInvitation,strategySeatInvitation,type LiveInvitation,type LivePhase} from '../src/race/live';
 import {STRATEGY_EVENT} from '../src/race/strategy-events';
 
-export const RACE_RESOURCE='ui://jev-grand-prix/pit-wall-v40.html';
-const LEGACY_RACE_RESOURCES=['ui://jev-grand-prix/pit-wall-v39.html','ui://jev-grand-prix/pit-wall-v38.html','ui://jev-grand-prix/pit-wall-v37.html','ui://jev-grand-prix/pit-wall-v36.html','ui://jev-grand-prix/pit-wall-v35.html','ui://jev-grand-prix/pit-wall-v34.html','ui://jev-grand-prix/pit-wall-v33.html','ui://jev-grand-prix/pit-wall-v32.html','ui://jev-grand-prix/pit-wall-v31.html','ui://jev-grand-prix/pit-wall-v30.html','ui://jev-grand-prix/pit-wall-v29.html','ui://jev-grand-prix/pit-wall-v28.html','ui://jev-grand-prix/pit-wall-v27.html','ui://jev-grand-prix/pit-wall-v26.html','ui://jev-grand-prix/pit-wall-v25.html','ui://jev-grand-prix/pit-wall-v24.html','ui://jev-grand-prix/pit-wall-v23.html','ui://jev-grand-prix/pit-wall-v22.html','ui://jev-grand-prix/pit-wall-v21.html','ui://jev-grand-prix/pit-wall-v20.html','ui://jev-grand-prix/pit-wall-v19.html','ui://jev-grand-prix/pit-wall-v18.html','ui://jev-grand-prix/pit-wall-v17.html','ui://jev-grand-prix/pit-wall-v16.html','ui://jev-grand-prix/pit-wall-v15.html','ui://jev-grand-prix/pit-wall-v14.html','ui://jev-grand-prix/pit-wall-v13.html','ui://jev-grand-prix/pit-wall-v12.html','ui://jev-grand-prix/pit-wall-v11.html','ui://jev-grand-prix/pit-wall-v10.html','ui://jev-grand-prix/pit-wall-v9.html','ui://jev-grand-prix/pit-wall-v8.html','ui://jev-grand-prix/pit-wall-v7.html','ui://jev-grand-prix/pit-wall-v6.html','ui://jev-grand-prix/pit-wall-v5.html','ui://jev-grand-prix/pit-wall-v4.html','ui://jev-grand-prix/pit-wall-v3.html','ui://jev-grand-prix/pit-wall-v2.html','ui://jev-grand-prix/pit-wall.html'];
+const RACE_RESOURCE_VERSION=41;
+const raceResource=(version:number)=>`ui://jev-grand-prix/pit-wall-v${version}.html`;
+export const RACE_RESOURCE=raceResource(RACE_RESOURCE_VERSION);
+const LEGACY_RACE_RESOURCES=[
+ ...Array.from({length:RACE_RESOURCE_VERSION-2},(_,i)=>raceResource(RACE_RESOURCE_VERSION-1-i)),
+ 'ui://jev-grand-prix/pit-wall.html',
+];
 export type {StrategyDriver};
 export interface McpRoom {links:RoomLinks;mcpToken:string;state:RaceState;}
 export type StrategySeatAccess=LiveInvitation&{phase:LivePhase;strategyKey:string;subscriptionKey?:string;guestInviteKey?:string;laps?:number;driver?:StrategyDriver};
@@ -104,7 +109,7 @@ export function createRaceMcp(origin:string,gateway:RaceGateway){
   const resolvedDriver=created.driver??driver;
   const car=PERSONAS[team].name;
   const eventFilter=gateway.sepEvents?{room,team}:{room,subscription_key:subscriptionKey};
-  const start=team==='b'?'':" Use the widget's Accept or Start race control when ready.";
+  const start=team==='b'?'':" Use the widget's Set up race or Start this race control when ready.";
   return {
    content:[{type:'text' as const,text:gateway.sepEvents
     ?`${car} strategy seat opened. Subscribe to ${STRATEGY_EVENT} using event_filter and your configured server bearer token.${start}`

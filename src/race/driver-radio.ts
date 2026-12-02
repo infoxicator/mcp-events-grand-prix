@@ -20,8 +20,9 @@ export function mountDriverRadio(panel: HTMLElement, seat: Team, connection: () 
  {collapsible = false, sendDriverQuestion}: {collapsible?: boolean; sendDriverQuestion?: SendDriverQuestion | null} = {}) {
  panel.innerHTML = `
   ${collapsible
-   ? '<button type="button" class="radio-talk" aria-controls="driver-radio-form" aria-expanded="false"><i aria-hidden="true"></i>Team radio</button>'
+   ? (sendDriverQuestion===null?'': '<button type="button" class="radio-talk" aria-controls="driver-radio-form" aria-expanded="false"><i aria-hidden="true"></i>Team radio</button>')
    : '<h2 id="drive-team-radio-title">Team radio</h2><div class="drive-team-radio-log" role="log" aria-labelledby="drive-team-radio-title"></div>'}
+  ${sendDriverQuestion===null?'<p class="drive-team-radio-status" role="status">This host doesn’t support sending team radio questions to chat.</p>':''}
   <form id="driver-radio-form" hidden>
    <label for="drive-radio-question">Ask the strategist</label>
    <div class="drive-team-radio-row">
@@ -87,7 +88,7 @@ export function mountDriverRadio(panel: HTMLElement, seat: Team, connection: () 
   }
   panel.hidden = !authorized || (!racing && (!log || !messages.length));
   if (!racing) toggle?.setAttribute('aria-expanded','false');
-  form.hidden = !racing || toggle?.getAttribute('aria-expanded') === 'false';
+  form.hidden = sendDriverQuestion===null || !racing || toggle?.getAttribute('aria-expanded') === 'false';
   if (panel.hidden) return;
   if (log && (messages.length !== rows.size || (messages.length && !rows.has(messages[messages.length - 1].id)))) updateLog(messages);
 
@@ -108,8 +109,7 @@ export function mountDriverRadio(panel: HTMLElement, seat: Team, connection: () 
   const transmitting = Boolean(sent) || chat?.timer !== undefined;
   submit.disabled = input.disabled || !value || value.length > DRIVER_RADIO_TEXT_LIMIT || transmitting || Boolean(chat?.sending);
   let feedback = notice;
-  if (sendDriverQuestion === null) feedback = 'This host doesn’t support sending team radio questions to chat.';
-  else if (chat?.sending) feedback = 'Sending to chat…';
+  if (chat?.sending) feedback = 'Sending to chat…';
   else if (transmitting) feedback = 'Transmitting…';
   if (feedback !== status.textContent) status.textContent = feedback;
   status.hidden = !feedback;

@@ -1,3 +1,4 @@
+import {createWebRoom,roomURL,webURL} from './web-links';
 import {moveMapDot,setTextIfChanged,setAttributeIfChanged} from './hud-dom';
 import {AI_CONTROL_LABELS} from './ai-controls';
 import './drive.css';
@@ -15,7 +16,7 @@ import {radioOverlay} from './radio-overlay';
 import {blendRace} from './presentation-motion';
 import {getTrack, isCircuit, type CircuitId} from './track';
 import {classification, constructors, opponents, playerEntry} from './grid';
-import {raceControlTelemetry, rainLabel, type Hazard, type RainLevel} from './race-control';
+import {nextSafetyCarLap,raceControlTelemetry, rainLabel, type Hazard, type RainLevel} from './race-control';
 import {
  PERSONAS,
  type Compound,
@@ -26,7 +27,6 @@ import {
  type HumanControlInput,
  type Race,
  type RaceState,
- type RoomLinks,
  type Team,
 } from './types';
 import type {RacingLineMode} from './racing-line';
@@ -75,6 +75,8 @@ export interface DriveMountOptions {
  onStart?: () => void;
  autostart?: boolean;
  sendDriverQuestion?: SendDriverQuestion | null;
+ openLink?: (url:string)=>void;
+ spectatorURL?:string;
 }
 
 export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {connection: Connection; suspend3D: () => void; dispose: () => void} {
@@ -128,21 +130,17 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  let promotedPending: {driverMode: DriverControlMode; engineerMode: EngineerControlMode; start: boolean} | null = null;
  const interpolate = createInterpolator(0.045);
 
- const engineerUrl = () => {
-  const base = room.links?.[seat] ?? `${location.origin}/?room=${room.room}&team=${seat}#token=${room.token}`;
-  const u = new URL(base, location.origin);
-  u.searchParams.set('engineer', '');
-  return u.href;
- };
- const broadcastUrl = () => room.links?.spectator ?? `${location.origin}/?room=${room.room}&spectate`;
- const pitWallUrl = () => room.links?.[seat] ?? `${location.origin}/?room=${room.room}&team=${seat}#token=${room.token}`;
+ const roomLink=(view:Parameters<typeof roomURL>[1])=>view==='spectator'&&options.spectatorURL?options.spectatorURL:roomURL(room,view,seat).href;
+ const origin=room.origin??location.origin;
+ const home=webURL(origin,{}).href;
+ const teamRadio=room.live?'<section class="drive-team-radio" id="drive-team-radio" aria-label="Team radio" hidden></section>':'';
 
  const app = document.getElementById('app')!;
  app.innerHTML = `
  <div class="drive-mode" id="drive-root" data-seat="${seat}"${embedded ? ' data-embedded="true"' : ''}${room.live ? ' data-live="true"' : ''}>
   <div class="drive-viewport" id="drive-viewport">
    <div class="drive-loading" id="drive-loading">
-    <div class="drive-eyebrow">MCP GRAND PRIX · DRIVE MODE</div>
+    <div class="drive-eyebrow">MCP GRAND PRIX · DRIVE</div>
     <p id="drive-loading-text">Connecting to race room &amp; loading 3D circuit…</p>
    </div>
   </div>
@@ -150,7 +148,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   <div class="drive-hud" id="drive-hud" hidden>
    <div class="drive-topbar">
     <div class="drive-brand-nav">
-     <a class="drive-home-link" href="/" title="Back to MCP Grand Prix">MCP <b>GP</b></a>
+     <a class="drive-home-link" href="${home}" data-app-home title="Back to MCP Grand Prix">MCP <b>GP</b></a>
      <span class="drive-conn-pill" id="drive-conn-pill">CONNECTING</span>
      <div class="drive-corner-pill">
       <span id="drive-circuit-tag">MONZA</span>
@@ -165,12 +163,14 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
     </div>
 
     <div class="drive-quick-actions">
-     <button type="button" class="drive-eng-pill" id="drive-eng-pill" data-state="mock" title="Click to configure or open Strategy Engineer Pit Wall">
-      <i class="dot"></i><span id="drive-eng-label">ENG: MOCKED</span>
+     <button type="button" class="drive-eng-pill" id="drive-eng-pill" data-state="mock" aria-label="Show Pit Wall instruments">
+      <i class="dot"></i><span id="drive-eng-label">Engineer</span>
      </button>
      <button type="button" class="drive-chip-btn" id="drive-cam-btn" title="Cycle camera (C)">CAM: <b id="drive-cam-label">T-CAM</b> <kbd>C</kbd></button>
      <button type="button" class="drive-chip-btn" id="drive-line-btn" title="Dynamic Racing Line (L)">LINE: <b id="drive-line-label">FULL</b> <kbd>L</kbd></button>
      <button type="button" class="drive-chip-btn" id="drive-audio-btn" title="Toggle V6 Hybrid Audio">SOUND: <b id="drive-audio-label">ON</b></button>
+     <button type="button" class="drive-chip-btn" id="drive-results-open" hidden>Race results</button>
+     <button type="button" class="drive-chip-btn" id="drive-live-exit" hidden>Back to live</button>
      <button type="button" class="drive-chip-btn" id="drive-menu-btn" title="Menu / Lobby (ESC)">MENU <kbd>ESC</kbd></button>
     </div>
    </div>
@@ -182,9 +182,10 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
      <span class="dst-tag" id="dst-tactic">HOLD</span>
      <span class="dst-box" id="dst-box" hidden>BOX THIS LAP</span>
     </div>
-    ${room.live ? '<section class="drive-team-radio" id="drive-team-radio" aria-labelledby="drive-team-radio-title" hidden></section>' : ''}
+
     <section class="radio-overlay" id="drive-radio-banner" aria-label="Race radio" hidden></section>
     <div id="radio-announcement" class="radio-announcement" role="status" aria-atomic="true"></div>
+    ${embedded?'':teamRadio}
    </div>
 
    <div class="drive-lights-gantry" id="drive-lights" hidden>
@@ -196,7 +197,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
      <div class="drive-light-pod"><i></i><i></i></div>
     </div>
     <div class="drive-launch-guide">
-     <div class="drive-launch-label" id="drive-launch-label">HOLD YOUR BREATH — LIGHTS SEQUENCE</div>
+     <div class="drive-launch-label" id="drive-launch-label">Start lights</div>
     </div>
    </div>
 
@@ -244,13 +245,13 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
        <div class="drive-tyre-card" data-health="good"><small>TYRE LIFE</small><b id="mfd-tyre-life">100%</b></div>
        <div class="drive-tyre-card" data-health="good"><small>TEMP</small><b id="mfd-tyre-temp">85°C</b></div>
       </div>
-      <div class="drive-mfd-row"><span>ERS Mode <kbd>F</kbd></span><b id="mfd-ers-val">BALANCED</b></div>
+      <div class="drive-mfd-row"><span>ERS Mode <kbd>1</kbd> <kbd>2</kbd></span><b id="mfd-ers-val">BALANCED</b></div>
       <div class="drive-mfd-row">
        <span>Brake Bias <kbd>[</kbd><kbd>]</kbd></span>
        <div class="drive-mini-stepper">
-        <button type="button" id="mfd-bb-dec">−</button>
+        <button type="button" id="mfd-bb-dec" aria-label="Decrease brake bias">−</button>
         <b id="mfd-bb-val">56%</b>
-        <button type="button" id="mfd-bb-inc">+</button>
+        <button type="button" id="mfd-bb-inc" aria-label="Increase brake bias">+</button>
        </div>
       </div>
       <div class="drive-mfd-row"><span>Damage</span><b id="mfd-dmg-val">0%</b></div>
@@ -271,15 +272,12 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
       <div class="drive-mfd-row"><span>Driver</span><b id="mfd-driver-val">YOU</b></div>
       <div class="drive-mfd-row"><span>Engineer</span><b id="mfd-eng-val">MOCKED</b></div>
       <div class="drive-mfd-actions">
-       <button type="button" class="drive-box-btn" id="mfd-eng-toggle">Switch to Joined Engineer</button>
-       <a class="drive-mfd-link" id="mfd-pitwall-link" href="${engineerUrl()}" target="_blank">Open Strategy Pit Wall ↗</a>
-       <button type="button" class="drive-mfd-link" id="mfd-copy-eng">Copy Engineer Invite Link</button>
-       <a class="drive-mfd-link" id="mfd-broadcast-link" href="${broadcastUrl()}" target="_blank">Open World Feed ↗</a>
+       <button type="button" class="drive-mfd-link" id="mfd-engineer-menu">Engineer settings</button>
       </div>
       <div class="drive-mfd-rc">
        <button type="button" data-rc-rain="dry">Dry</button>
        <button type="button" data-rc-rain="light">Rain</button>
-       <button type="button" data-rc-sc="1">Safety Car</button>
+       <button type="button" data-rc-sc="1">Deploy safety car</button>
       </div>
      </div>
     </div>
@@ -351,19 +349,19 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
    <div class="drive-card">
     <div class="drive-card-head">
      <div>
-      <div class="drive-eyebrow">MCP GRAND PRIX · LIVE ROOM LOBBY · ${PERSONAS[seat].name.toUpperCase()} #${PERSONAS[seat].number}</div>
-      <h1 id="lobby-title">Drive Mode</h1>
+      <div class="drive-eyebrow">${PERSONAS[seat].name} #${PERSONAS[seat].number}</div>
+      <h1 id="lobby-title">Drive</h1>
      </div>
      <div class="drive-head-links">
-      <a class="drive-exit-link" id="lobby-broadcast-link" href="${broadcastUrl()}" target="_blank">World Feed ↗</a>
-      <a class="drive-exit-link" href="/">All Modes</a>
+      <a class="drive-exit-link" id="lobby-broadcast-link" data-room-view="spectator" href="${roomLink('spectator')}" target="_blank">World Feed ↗</a>
+      <a class="drive-exit-link" href="${home}" data-app-home>All Modes</a>
      </div>
     </div>
 
     <div class="drive-setup-grid">
      <div>
       <div class="drive-group">
-       <div class="drive-group-label">Driver Control <small>(Switch anytime mid-race with G)</small></div>
+       <div class="drive-group-label">Driver</div>
        <div class="drive-seg" id="lobby-driver-seg">
         <button type="button" data-dmode="human" class="selected">You (Drive)</button>
         <button type="button" data-dmode="jev">Jev (AI)</button>
@@ -373,15 +371,15 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
       </div>
 
       <div class="drive-group">
-       <div class="drive-group-label">Strategy Engineer <small>(Pit Wall Radio)</small></div>
+       <div class="drive-group-label">Engineer</div>
        <div class="drive-seg" id="lobby-eng-seg">
-        <button type="button" data-emode="mock" class="selected">Mocked Engineer</button>
-        <button type="button" data-emode="joined">Join Strategy Engineer</button>
+        <button type="button" data-emode="mock" class="selected">Automatic engineer</button>
+        <button type="button" data-emode="joined">Joined engineer</button>
        </div>
        <div class="drive-eng-box" id="lobby-eng-box">
         <div class="drive-eng-status" id="lobby-eng-status">Automatic strategist will call pace, ERS &amp; pit stops over team radio.</div>
         <div class="drive-eng-actions">
-         <a class="drive-secondary-btn small" id="lobby-open-pitwall" href="${engineerUrl()}" target="_blank">Open Strategy Pit Wall ↗</a>
+         <a class="drive-secondary-btn small" id="lobby-open-pitwall" data-room-view="engineer" href="${roomLink('engineer')}" target="_blank">Open Strategy Pit Wall ↗</a>
          <button type="button" class="drive-secondary-btn small" id="lobby-copy-eng">Copy Engineer Link</button>
         </div>
        </div>
@@ -397,8 +395,8 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
       </div>
      </div>
 
-     <div class="drive-assists-panel">
-      <h3>Driving Assists (When You Drive)</h3>
+     <details class="drive-assists-panel">
+      <summary>Driving assists</summary>
       <div class="drive-assist-row">
        <span>Gearbox</span>
        <div class="drive-seg" id="opt-gearbox">
@@ -437,78 +435,68 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
        </div>
       </div>
       <div class="drive-pad-badge" id="lobby-pad-badge">Room: ${room.room.slice(0, 8)} · Connecting…</div>
-     </div>
+     </details>
     </div>
 
-    <div class="drive-controls-strip">
+    <details class="drive-key-reference"><summary>Keyboard controls</summary><div class="drive-controls-strip">
      <span><kbd>W</kbd>/<kbd>↑</kbd> Gas</span>
      <span><kbd>S</kbd>/<kbd>↓</kbd> Brake</span>
      <span><kbd>A</kbd><kbd>D</kbd> Steer</span>
      <span><kbd>G</kbd> Switch Driver</span>
-     <span><kbd>Space</kbd> DRS</span>
+     <span><kbd>Space</kbd> / <kbd>F</kbd> DRS</span>
      <span><kbd>Shift</kbd> ERS Boost</span>
      <span><kbd>C</kbd> Camera</span>
-     <span><kbd>V</kbd> Rear View</span>
+     <span><kbd>B</kbd> Rear View</span>
      <span><kbd>P</kbd> Box</span>
      <span><kbd>ESC</kbd> Menu</span>
-    </div>
+    </div></details>
 
     <div class="drive-cta-row">
      <button type="button" class="drive-primary-btn" id="drive-start-btn" disabled>Connecting to room…</button>
-     <a class="drive-secondary-btn" href="${pitWallUrl()}" target="_blank">Classic Pit Wall ↗</a>
+     <a class="drive-secondary-btn" data-room-view="pit-wall" href="${roomLink('pit-wall')}" target="_blank">Classic Pit Wall ↗</a>
     </div>
    </div>
   </div>
 
-  <!-- PAUSE / LIVE MENU OVERLAY -->
-  <div class="drive-overlay" id="drive-pause" hidden>
+  <p id="drive-action-status" role="status" hidden></p>
+  <!-- LIVE MENU -->
+  <dialog class="drive-overlay" id="drive-pause" aria-labelledby="drive-menu-title">
    <div class="drive-card compact">
     <div class="drive-card-head">
      <div>
-      <div class="drive-eyebrow">LIVE ROOM MENU · RACE CONTINUES IN REAL TIME</div>
-      <h2>Cockpit Controls</h2>
+      <h2 id="drive-menu-title">Cockpit menu</h2><p>Race continues while this menu is open.</p>
      </div>
-     <button type="button" class="drive-exit-link" id="pause-close-btn">Resume</button>
-    </div>
-
-    <div class="drive-group">
-     <div class="drive-group-label">Driver Control</div>
-     <div class="drive-seg" id="pause-driver-seg">
-      <button type="button" data-dmode="human">You (Drive)</button>
-      <button type="button" data-dmode="jev">Jev (AI)</button>
-      <button type="button" data-dmode="autopilot">Autopilot</button>
-     </div>
+     <button type="button" class="drive-exit-link" id="pause-close-btn">Close menu</button>
     </div>
 
     <div class="drive-group">
      <div class="drive-group-label">Strategy Engineer</div>
      <div class="drive-seg" id="pause-eng-seg">
-      <button type="button" data-emode="mock">Mocked Engineer</button>
+      <button type="button" data-emode="mock">Automatic engineer</button>
       <button type="button" data-emode="joined">Joined Strategy Engineer</button>
      </div>
      <div class="drive-eng-actions" style="margin-top:8px">
-      <a class="drive-secondary-btn small" href="${engineerUrl()}" target="_blank">Open Strategy Pit Wall ↗</a>
+      <a class="drive-secondary-btn small" data-room-view="engineer" href="${roomLink('engineer')}" target="_blank">Open Strategy Pit Wall ↗</a>
       <button type="button" class="drive-secondary-btn small" id="pause-copy-eng">Copy Engineer Link</button>
      </div>
     </div>
 
     <div class="drive-cta-row">
-     <button type="button" class="drive-primary-btn" id="pause-resume-btn">Back to Cockpit</button>
-     <button type="button" class="drive-secondary-btn" id="pause-reset-btn">Reset Lobby</button>
-     <a class="drive-secondary-btn" href="${broadcastUrl()}" target="_blank">World Feed ↗</a>
+     <button type="button" class="drive-secondary-btn" id="pause-reset-btn">Reset lobby</button>
+     <a class="drive-secondary-btn" data-room-view="spectator" href="${roomLink('spectator')}" target="_blank">World Feed ↗</a>
     </div>
+    <p id="drive-menu-status" class="drive-modal-status" role="status" hidden></p>
    </div>
-  </div>
+  </dialog>
 
   <!-- RESULTS OVERLAY -->
-  <div class="drive-overlay" id="drive-results" hidden>
+  <dialog class="drive-overlay" id="drive-results" aria-labelledby="res-title">
    <div class="drive-card">
     <div class="drive-card-head">
      <div>
-      <div class="drive-eyebrow">▧ CHEQUERED FLAG · OFFICIAL ROOM CLASSIFICATION</div>
-      <h2 id="res-title">Race Complete</h2>
+      <h2 id="res-title">Race results</h2>
      </div>
-     <a class="drive-exit-link" href="/">All Modes</a>
+     <button type="button" class="drive-exit-link" id="res-close">Close results</button>
     </div>
     <div class="drive-summary-stats">
      <div class="drive-stat-box"><small>FINISH POS</small><b id="res-pos">P1</b></div>
@@ -516,18 +504,20 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
      <div class="drive-stat-box"><small>PIT STOPS</small><b id="res-stops">0</b></div>
      <div class="drive-stat-box"><small>PENALTIES</small><b id="res-pen">0s</b></div>
     </div>
-    <table class="drive-results-table">
+    <p class="drive-classification-note" id="res-classification-count"></p>
+    <div class="drive-classification" tabindex="0" role="region" aria-label="Race classification"><table class="drive-results-table">
      <thead><tr><th>POS</th><th>DRIVER</th><th>TYRE</th><th>TIME / STATUS</th></tr></thead>
      <tbody id="res-tbody"></tbody>
-    </table>
+    </table></div>
     <div class="drive-cta-row">
      <button type="button" class="drive-primary-btn" id="res-again-btn">Race Again ↗</button>
      <button type="button" class="drive-secondary-btn" id="res-replay-btn">↶ Instant Replay</button>
-     <a class="drive-secondary-btn" href="${broadcastUrl()}" target="_blank">World Feed ↗</a>
+     <a class="drive-secondary-btn" data-room-view="spectator" href="${roomLink('spectator')}" target="_blank">World Feed ↗</a>
     </div>
+    <p id="drive-results-status" class="drive-modal-status" role="status" hidden></p>
    </div>
-  </div>
- </div>${embedded ? '<section id="race-event-log" class="race-event-log" aria-labelledby="event-log-title"></section>' : ''}`;
+  </dialog>
+ </div>${embedded?teamRadio:''}${embedded ? '<section id="race-event-log" class="race-event-log" aria-labelledby="event-log-title"></section>' : ''}`;
 
  const elements=new Map(Array.from(app.querySelectorAll<HTMLElement>('[id]'),node=>[node.id,node]));
  const el=(id:string)=>elements.get(id)!;
@@ -541,8 +531,10 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  const hudEl = el('drive-hud');
  const loadingEl = el('drive-loading');
  const lobbyEl = el('drive-lobby');
- const pauseEl = el('drive-pause');
- const resultsEl = el('drive-results');
+ const pauseEl=el('drive-pause') as HTMLDialogElement;
+ const resultsEl=el('drive-results') as HTMLDialogElement;
+ const resultsOpen=el('drive-results-open');
+ let resultsDismissed=false;
  const lightsEl = el('drive-lights');
  const lightPods = Array.from(lightsEl.querySelectorAll<HTMLElement>('.drive-light-pod'));
  const revArc=el('drive-rev-arc');
@@ -554,14 +546,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  let haloVisible = true;
  const controls = createDriveControls({
   onCamera: () => cycleCamera(),
-  onFlashback: () => {},
-  onPause: () => {
-   const st = conn.state;
-   if (st && st.race.phase !== "lobby" && st.race.phase !== "finished") {
-    menuOpen = !menuOpen;
-    pauseEl.hidden = !menuOpen;
-   }
-  },
+  onMenu: () => setMenu(!menuOpen),
   onMfdCycle: () => {
    mfdTab = mfdTab === "car" ? "pit" : mfdTab === "pit" ? "room" : "car";
    syncMfdTabs();
@@ -579,7 +564,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
    localErsMode = ERS_CYCLE[idx];
    showAlert(`ERS: ${localErsMode.toUpperCase()}`, "info", 1400);
   },
-  onBrakeBias: (delta) => { brakeBias = clamp(brakeBias + delta, 50, 64); },
+  onBrakeBias: changeBias,
   onHaloToggle: () => { haloVisible = !haloVisible; },
   onRacingLineToggle: () => cycleRacingLine(),
   onAudioToggle: () => toggleAudio(),
@@ -640,40 +625,40 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   const label = mode === 'human' ? 'YOU ARE DRIVING' : mode === 'jev' ? 'JEV TAKING CONTROL' : 'AUTOPILOT ENGAGED';
   showAlert(label, mode === 'human' ? 'green' : mode === 'jev' ? 'red' : 'info', 2500);
  }
+ const roomLinks=app.querySelectorAll<HTMLAnchorElement>('[data-room-view]');
+ const targetView=(link:HTMLAnchorElement)=>link.dataset.roomView as Parameters<typeof roomURL>[1];
  function syncRoomLinks() {
-  const engHref = engineerUrl();
-  const bcHref = broadcastUrl();
-  for (const id of ['mfd-pitwall-link', 'lobby-open-pitwall']) {
-   const a = document.getElementById(id) as HTMLAnchorElement | null;
-   if (a) a.href = engHref;
-  }
-  for (const id of ['mfd-broadcast-link', 'lobby-broadcast-link']) {
-   const a = document.getElementById(id) as HTMLAnchorElement | null;
-   if (a) a.href = bcHref;
-  }
+  for(const link of roomLinks)link.href=roomLink(targetView(link));
  }
-
- async function ensureOnlineRoom(startIfActive = false): Promise<HostedRoom> {
+ const feedbackNodes=['drive-action-status','drive-menu-status','drive-results-status'].map(el);
+ let feedbackTimer:ReturnType<typeof setTimeout>|undefined;
+ function reportAction(message:string){
+  clearTimeout(feedbackTimer);
+  for(const node of feedbackNodes)node.hidden=true;
+  const feedback=feedbackNodes[pauseEl.open?1:resultsEl.open?2:0];
+  feedback.textContent=message;
+  feedback.hidden=false;
+  feedbackTimer=setTimeout(()=>{feedback.hidden=true;},4500);
+ }
+ async function ensureOnlineRoom(joinedEngineer = false): Promise<HostedRoom> {
   if (!room.local) return room;
   if (promotingRoom) return promotingRoom;
   const localCfg = room.local;
   const desiredDriver = currentDriverMode(conn.state);
-  const wasActive = startIfActive && prevPhase !== undefined && prevPhase !== 'lobby' && prevPhase !== 'finished';
+  const desiredEngineer=joinedEngineer?'joined':currentEngineerMode(conn.state);
+  const wasActive = prevPhase !== undefined && prevPhase !== 'lobby' && prevPhase !== 'finished';
   promotingRoom = (async () => {
-   showAlert('OPENING LIVE ROOM FOR PIT WALL…', 'info', 2500);
-   const createParams = new URLSearchParams({drive: '', circuit: currentCircuit, laps: String(localCfg.laps)});
-   const res = await fetch('/api/rooms?' + createParams.toString(), {method: 'POST'});
-   if (!res.ok) throw new Error('Could not open online room (' + res.status + ').');
-   const links: RoomLinks = await res.json();
+   reportAction('Opening a new online race on this circuit…');
+   const links=await createWebRoom(origin,{drive:'',circuit:currentCircuit,laps:String(localCfg.laps)});
    if(disposed)throw new Error('Drive view closed');
    const ownerUrl = new URL(links.owner);
    const token = new URLSearchParams(ownerUrl.hash.slice(1)).get('token') ?? '';
    ownerUrl.searchParams.set('drive', '');
    ownerUrl.searchParams.set('team', seat);
-   ownerUrl.searchParams.set('engineer', 'joined');
+   ownerUrl.searchParams.set('engineer', desiredEngineer);
    history.replaceState(null, '', ownerUrl.pathname + ownerUrl.search + ownerUrl.hash);
-   room = {room: links.room, token, links};
-   promotedPending = {driverMode: desiredDriver, engineerMode: 'joined', start: wasActive};
+   room = {room: links.room, token, links, origin};
+   promotedPending = {driverMode: desiredDriver, engineerMode: desiredEngineer, start: wasActive};
    radio.show(undefined);
    lastEventId = 0;
    prevPhase = undefined;
@@ -693,7 +678,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
 
  function setEngineerMode(mode: EngineerControlMode) {
   if (mode === 'joined' && room.local) {
-   void ensureOnlineRoom(true).catch(() => showAlert('COULD NOT OPEN LIVE ROOM', 'red', 3000));
+   void ensureOnlineRoom(true).catch(() => reportAction('Could not open an online race. Try again.'));
    return;
   }
   conn.send({type: 'engineer-mode', mode});
@@ -703,9 +688,9 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  let copyTimer:ReturnType<typeof setTimeout>|undefined;
  async function copyEngineerLink(btn: HTMLButtonElement) {
   if (room.local) {
-   try { await ensureOnlineRoom(true); } catch { showAlert('COULD NOT OPEN LIVE ROOM', 'red', 3000); return; }
+   try { await ensureOnlineRoom(true); } catch { reportAction('Could not open an online race. Try again.'); return; }
   }
-  const url = engineerUrl();
+  const url = roomLink('engineer');
   try {
    await navigator.clipboard.writeText(url);
    if(disposed)return;
@@ -737,7 +722,6 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   if (mode) setDriverMode(mode);
  });
  bindSeg('lobby-driver-seg', (val) => setDriverMode(val as DriverControlMode));
- bindSeg('pause-driver-seg', (val) => setDriverMode(val as DriverControlMode));
 
  // Engineer mode switchers (Lobby, Pause, Topbar, MFD)
  bindSeg('lobby-eng-seg', (val) => setEngineerMode(val as EngineerControlMode));
@@ -745,26 +729,28 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  el('drive-eng-pill').onclick = () => {
   mfdTab = 'room';
   syncMfdTabs();
-  const s = conn.state;
-  if (currentEngineerMode(s) === 'joined' && !s?.engineerConnected?.[seat]) {
-   window.open(engineerUrl(), '_blank');
-  } else {
-   setEngineerMode(currentEngineerMode(s) === 'mock' ? 'joined' : 'mock');
-  }
+
  };
- el('mfd-eng-toggle').onclick = () => {
-  const cur = currentEngineerMode(conn.state);
-  setEngineerMode(cur === 'mock' ? 'joined' : 'mock');
- };
+ el('mfd-engineer-menu').onclick=()=>setMenu(true);
  el('lobby-copy-eng').onclick = () => void copyEngineerLink(el('lobby-copy-eng') as HTMLButtonElement);
  el('pause-copy-eng').onclick = () => void copyEngineerLink(el('pause-copy-eng') as HTMLButtonElement);
- el('mfd-copy-eng').onclick = () => void copyEngineerLink(el('mfd-copy-eng') as HTMLButtonElement);
- for (const [id, getUrl] of [['mfd-pitwall-link', engineerUrl], ['lobby-open-pitwall', engineerUrl], ['mfd-broadcast-link', broadcastUrl], ['lobby-broadcast-link', broadcastUrl]] as const) {
-  el(id).onclick = (ev) => {
-   if (!room.local) return;
-   ev.preventDefault();
-   void ensureOnlineRoom(true).then(() => window.open(getUrl(), '_blank')).catch(() => showAlert('COULD NOT OPEN LIVE ROOM', 'red', 3000));
-  };
+ for(const link of roomLinks)link.onclick=event=>{
+  if(!room.local&&!options.openLink)return;
+  event.preventDefault();
+  const view=targetView(link);
+  if(options.openLink){options.openLink(roomLink(view));return;}
+  const tab=window.open('about:blank','_blank');
+  if(tab)tab.opener=null;
+  void ensureOnlineRoom(view==='engineer').then(()=>{
+   if(tab)tab.location.replace(roomLink(view));
+   else location.assign(roomLink(view));
+  }).catch(()=>{
+   tab?.close();
+   reportAction('Could not open an online race. Try again.');
+  });
+ };
+ if(options.openLink)for(const link of app.querySelectorAll<HTMLAnchorElement>('[data-app-home]')){
+  link.onclick=event=>{event.preventDefault();options.openLink!(link.href);};
  }
 
  // Circuit switcher (owner)
@@ -792,20 +778,44 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   if (audioEnabled) audio.unlock();
   sendStart();
  };
- el('drive-menu-btn').onclick = () => { menuOpen = !menuOpen; pauseEl.hidden = !menuOpen; };
- el('pause-close-btn').onclick = () => { menuOpen = false; pauseEl.hidden = true; };
- el('pause-resume-btn').onclick = () => { menuOpen = false; pauseEl.hidden = true; };
- el('pause-reset-btn').onclick = () => {
-  menuOpen = false;
-  pauseEl.hidden = true;
-  replayActive = false;
-  conn.send({type: 'reset'});
+ function setMenu(open:boolean){
+  if(open&&(!conn.state||['lobby','finished'].includes(conn.state.race.phase)))return;
+  menuOpen=open;
+  if(open&&!pauseEl.open)pauseEl.showModal();
+  else if(!open&&pauseEl.open)pauseEl.close();
+ }
+ el('drive-menu-btn').onclick=()=>setMenu(!menuOpen);
+ el('pause-close-btn').onclick=()=>setMenu(false);
+ pauseEl.oncancel=event=>{event.preventDefault();setMenu(false);};
+ const canReset=()=>conn.canReset&&!conn.state?.live&&conn.status==='CONNECTED';
+ function resetRace(){
+  if(!canReset()){reportAction('Only the race owner can reset this race.');return;}
+  if(menuOpen)setMenu(false);
+  replayActive=false;
+  conn.send({type:'reset'});
+ }
+ el('pause-reset-btn').onclick=resetRace;
+ el('res-again-btn').onclick=()=>{
+  if(canReset()){resetRace();return;}
+  if(embedded){reportAction('Open a new race from the race menu.');return;}
+  const state=conn.state;
+  if(!state)return;
+  const flags:Record<string,string>={drive:'',circuit:state.race.circuit,laps:String(state.race.laps)};
+  if(!room.local)flags[state.solo?'online':'multiplayer']='';
+  flags.driver=currentDriverMode(state);
+  flags.engineer=currentEngineerMode(state);
+  location.assign(webURL(origin,flags));
  };
- el('res-again-btn').onclick = () => {
-  replayActive = false;
-  conn.send({type: 'reset'});
+ el('res-replay-btn').onclick=()=>{if(conn.state?.replayAvailable)conn.send({type:'replay'});};
+ const dismissResults=()=>{resultsDismissed=true;resultsEl.close();resultsOpen.hidden=false;resultsOpen.focus();};
+ el('res-close').onclick=dismissResults;
+ resultsEl.oncancel=event=>{event.preventDefault();dismissResults();};
+ resultsOpen.onclick=()=>{resultsDismissed=false;resultsOpen.hidden=true;resultsEl.showModal();};
+ el('drive-live-exit').onclick=()=>{
+  replayActive=false;
+  el('drive-live-exit').hidden=true;
+  if(conn.state?.race.phase==='finished'&&!resultsEl.open)resultsEl.showModal();
  };
- el('res-replay-btn').onclick = () => conn.send({type: 'replay'});
 
  // Camera / Racing Line / Audio buttons
  el('drive-cam-btn').onclick = () => cycleCamera();
@@ -834,6 +844,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  function syncMfdTabs() {
   el('drive-mfd').querySelectorAll<HTMLButtonElement>('.drive-mfd-tabs button').forEach((b) => {
    b.classList.toggle('active', b.dataset.mfd === mfdTab);
+   b.setAttribute('aria-pressed',String(b.dataset.mfd===mfdTab));
   });
   el('mfd-car').hidden = mfdTab !== 'car';
   el('mfd-pit').hidden = mfdTab !== 'pit';
@@ -845,8 +856,14 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
    syncMfdTabs();
   };
  });
- el('mfd-bb-dec').onclick = () => { brakeBias = clamp(brakeBias - 1, 50, 64); };
- el('mfd-bb-inc').onclick = () => { brakeBias = clamp(brakeBias + 1, 50, 64); };
+ function changeBias(delta:number){
+  brakeBias=clamp(brakeBias+delta,50,64);
+  (el('mfd-bb-dec') as HTMLButtonElement).disabled=brakeBias<=50;
+  (el('mfd-bb-inc') as HTMLButtonElement).disabled=brakeBias>=64;
+  setTextIfChanged(el('mfd-bb-val'),`${brakeBias}%`);
+ }
+ el('mfd-bb-dec').onclick=()=>changeBias(-1);
+ el('mfd-bb-inc').onclick=()=>changeBias(1);
  el('mfd-compound-picks').addEventListener('click', (ev) => {
   const btn = (ev.target as HTMLElement).closest('button');
   const c = btn?.dataset.c as Compound | undefined;
@@ -858,7 +875,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
 
  function togglePitBox() {
   const car = conn.state?.race.cars[seat];
-  if (!car) return;
+  if(!canRequestPit()||!car||menuOpen)return;
   const box = !car.instruction.box;
   conn.send({
    type: 'radio',
@@ -869,24 +886,29 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
     line: box ? `Box this lap for ${nextCompound} tyres.` : 'Stay out. Cancelling pit request.',
    },
   });
-  showAlert(box ? `BOX ARMED · ${nextCompound.toUpperCase()}` : 'BOX CANCELLED · STAY OUT', 'amber', 2200);
+  showAlert(box?'Pit request sent':'Pit cancellation sent','info',1800);
  }
  el('mfd-box-btn').onclick = () => togglePitBox();
 
- // Race Control quick buttons inside MFD Pit Wall tab
- el('mfd-room').querySelectorAll<HTMLButtonElement>('[data-rc-rain]').forEach((btn) => {
-  btn.onclick = () => conn.send({type: 'race-control', hazard: {kind: 'rain', level: btn.dataset.rcRain as RainLevel}});
+ const canRequestPit=()=>conn.team===seat&&conn.status==='CONNECTED'&&conn.state?.race.phase==='racing'&&!conn.state.live&&!replayActive;
+ const canControlRace=()=>!replayActive&&conn.status==='CONNECTED'&&conn.state?.race.phase==='racing'&&
+  Boolean(conn.state.drive&&conn.canReset&&!conn.state.live);
+ const raceControls=el('mfd-room').querySelector<HTMLElement>('.drive-mfd-rc')!;
+ const scButton=raceControls.querySelector<HTMLButtonElement>('[data-rc-sc]')!;
+ function sendHazard(hazard:Hazard){
+  if(!canControlRace())return;
+  conn.send({type:'race-control',hazard});
+  showAlert(hazard.kind==='safety-car-in'?'Safety car recall requested':hazard.kind==='safety-car'?'Safety car deployment requested':'Weather change requested','info',1800);
+ }
+ raceControls.querySelectorAll<HTMLButtonElement>('[data-rc-rain]').forEach(btn=>{
+  btn.onclick=()=>sendHazard({kind:'rain',level:btn.dataset.rcRain as RainLevel});
  });
- el('mfd-room').querySelector<HTMLButtonElement>('[data-rc-sc]')!.onclick = () => {
-  const scActive = Boolean(conn.state?.race.control?.safetyCar);
-  const hazard: Hazard = scActive ? {kind: 'safety-car-in'} : {kind: 'safety-car', when: 'now'};
-  conn.send({type: 'race-control', hazard});
- };
+ scButton.onclick=()=>sendHazard(conn.state?.race.control?.safetyCar?{kind:'safety-car-in'}:{kind:'safety-car',when:'now'});
 
  // Extra hotkeys (G: cycle driver mode, L: racing line, P: pit box)
  const onKeyDown = (e: KeyboardEvent) => {
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return;
-  if (e.repeat) return;
+  if (e.repeat || menuOpen || document.querySelector('dialog[open]')) return;
   if (e.code === 'KeyG') {
    const cycle = embedded ? EMBEDDED_DRIVER_CYCLE : DRIVER_CYCLE;
    const cur = currentDriverMode(conn.state);
@@ -927,7 +949,9 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   replayFrames = frames;
   replayActive = true;
   replayStartAt = performance.now();
-  resultsEl.hidden = true;
+  if(resultsEl.open)resultsEl.close();
+  el('drive-live-exit').hidden=false;
+  el('drive-live-exit').focus();
   showAlert('INSTANT REPLAY · 0.65×', 'purple', 3000);
  };
 
@@ -1021,7 +1045,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
    seat,
    room: room.room,
    local: Boolean(room.local),
-   engineerUrl: engineerUrl(),
+   engineerUrl: roomLink('engineer'),
   }),
   setDriverMode,
   setEngineerMode,
@@ -1041,17 +1065,13 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   el('drive-mode-switcher').querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
    b.classList.toggle('active', b.dataset.dmode === dMode);
   });
-  for (const id of ['lobby-driver-seg', 'pause-driver-seg']) {
-   el(id).querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
-    b.classList.toggle('selected', b.dataset.dmode === dMode);
-   });
-  }
+  el('lobby-driver-seg').querySelectorAll<HTMLButtonElement>('button').forEach(b=>b.classList.toggle('selected',b.dataset.dmode===dMode));
   const desc =
    dMode === 'human'
     ? 'Drive the car yourself with WASD/Arrows, Gamepad (dual rumble), or Touch.'
     : dMode === 'jev'
-     ? 'Jev AI drives your car using the room’s live/mock driver pipeline. Take over anytime with G.'
-     : 'Built-in deterministic autopilot holds the optimal racing line and obeys Strategy Engineer calls.';
+     ? 'Jev drives. Press G to take over.'
+     : 'Autopilot follows the racing line and engineer calls.';
   if (el('lobby-driver-desc').textContent !== desc) el('lobby-driver-desc').textContent = desc;
 
   // Engineer mode switchers
@@ -1064,19 +1084,18 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   const engState = eMode === 'mock' ? 'mock' : engOnline ? 'connected' : 'waiting';
   engPill.dataset.state = engState;
   el('drive-eng-label').textContent =
-   engState === 'mock' ? 'ENG: MOCKED' : engState === 'connected' ? 'ENG: LIVE' : 'ENG: JOIN ↗';
+   'Pit Wall';
 
   el('lobby-eng-status').textContent =
    eMode === 'mock'
-    ? 'Automatic Strategy Engineer will call pace, ERS & pit stops over team radio.'
+    ? 'Automatic calls for pace, energy and pit stops.'
     : engOnline
      ? '● Strategy Engineer connected on Pit Wall — live radio active.'
      : '○ Waiting for Strategy Engineer to join via the Pit Wall link below.';
   el('lobby-eng-status').dataset.state = engState;
 
   el('mfd-driver-val').textContent = DRIVER_LABELS[dMode];
-  el('mfd-eng-val').textContent = engState === 'mock' ? 'MOCKED' : engState === 'connected' ? 'LIVE CONNECTED' : 'WAITING';
-  el('mfd-eng-toggle').textContent = eMode === 'mock' ? 'Switch to Joined Engineer' : 'Switch to Mocked Engineer';
+  el('mfd-eng-val').textContent = engState === 'mock' ? 'Automatic' : engState === 'connected' ? 'LIVE CONNECTED' : 'WAITING';
 
   // Circuit seg
   el('lobby-circuit-seg').querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
@@ -1101,10 +1120,14 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   setAttributeIfChanged(document.body,'data-driver-mode',dMode);
   setAttributeIfChanged(document.body,'data-engineer-mode',currentEngineerMode(s));
 
+  if((inLobby||isFinished)&&menuOpen)setMenu(false);
   const modelsReady = scene?.ready;
-  loadingEl.hidden = modelsReady || inLobby;
+  loadingEl.hidden = modelsReady || inLobby || r.phase==='lights';
   lobbyEl.hidden = !inLobby;
-  resultsEl.hidden = !isFinished;
+  if(!isFinished&&resultsEl.open)resultsEl.close();
+  if(s.race.phase!=='finished')resultsDismissed=false;
+  resultsOpen.hidden=!isFinished||!resultsDismissed;
+  if(isFinished&&!resultsDismissed&&!document.querySelector('dialog[open]'))resultsEl.showModal();
   hudEl.hidden = inLobby;
   driverRadio?.sync(replayActive);
 
@@ -1124,12 +1147,12 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
      : !startReady
       ? 'Waiting for ChatGPT to subscribe…'
       : `START ${track.name.toUpperCase()} GRAND PRIX (${r.laps} LAPS) ↗`);
-   const padInfo = latestGamepadName ? ` · Gamepad: ${latestGamepadName}` : '';
-   setTextIfChanged(el('lobby-pad-badge'),room.local ? `Local Race · 0ms${padInfo}` : `Room ${s.room.slice(0, 8)} · ${conn.status} (${conn.latency}ms)${padInfo}`);
+   el('lobby-pad-badge').hidden=!!room.local&&!latestGamepadName;
+   setTextIfChanged(el('lobby-pad-badge'),latestGamepadName?`Gamepad: ${latestGamepadName}`:conn.status);
   }
 
   // Topbar pills
-  setTextIfChanged(el('drive-conn-pill'),room.local ? 'LOCAL · 0MS' : `${conn.status} · ${conn.latency}MS`);
+  setTextIfChanged(el('drive-conn-pill'),room.local?'LOCAL':conn.status);
   setTextIfChanged(el('drive-circuit-tag'),track.name.toUpperCase());
   setTextIfChanged(el('drive-corner-name'),track.cornerName(car.distance));
 
@@ -1140,15 +1163,11 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
    if (lit > prevLightsLit && audioEnabled) audio.playStartBeep(false);
    prevLightsLit = lit;
    for (let i = 0; i < lightPods.length; i++) lightPods[i].classList.toggle('lit', i < lit);
-   setTextIfChanged(el('drive-launch-label'),dMode === 'human'
-     ? 'GET READY — FLOOR GAS ON LIGHTS OUT!'
-     : dMode === 'jev'
-      ? 'JEV ON THE GRID — LIGHTS SEQUENCE'
-      : 'AUTOPILOT ARMED — LIGHTS SEQUENCE');
+   setTextIfChanged(el('drive-launch-label'),dMode==='human'?'Accelerate when the lights go out':'Start lights');
   } else {
    if (prevPhase === 'lights' && r.phase === 'racing') {
     if (audioEnabled) audio.playStartBeep(true);
-    showAlert('LIGHTS OUT AND AWAY WE GO!', 'green', 2400);
+    showAlert('Lights out', 'green', 2400);
    }
    prevLightsLit = 0;
   }
@@ -1210,9 +1229,10 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   setTextIfChanged(el('dst-ers'),`ERS: ${(localErsMode ?? car.instruction.ers).toUpperCase()}`);
   setTextIfChanged(el('dst-tactic'),car.instruction.tactic.toUpperCase());
   const boxBadge = el('dst-box');
-  boxBadge.hidden = !car.instruction.box && car.pit === 'none';
+  const liveCar=s.race.cars[seat];
+  boxBadge.hidden = !liveCar.instruction.box && liveCar.pit === 'none';
   if (!boxBadge.hidden) {
-   setTextIfChanged(boxBadge,car.pit !== 'none' ? `IN PIT LANE · ${car.pit.toUpperCase()}` : `BOX THIS LAP · ${car.instruction.tyre.toUpperCase()}`);
+   setTextIfChanged(boxBadge,liveCar.pit !== 'none' ? `IN PIT LANE · ${liveCar.pit.toUpperCase()}` : `BOX THIS LAP · ${liveCar.instruction.tyre.toUpperCase()}`);
   }
   if (now > alertUntil) el('drive-alert').hidden = true;
 
@@ -1241,11 +1261,10 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
 
   const driverLamp = el('drive-driver-lamp');
   setAttributeIfChanged(driverLamp,'data-mode',dMode);
-  const dec = s.decisions[seat];
   const style = s.aiControlStyle?.[seat];
   const badge = style && style !== 'tactical' ? AI_CONTROL_LABELS[style]
     : dMode === 'jev' || dMode === 'luna'
-     ? `${DRIVER_LABELS[dMode]}${dec ? ` · ${dec.responseMs}MS` : ''}`
+     ? DRIVER_LABELS[dMode]
      : dMode === 'human' ? 'YOU' : 'AUTO';
   setTextIfChanged(driverLamp,s.stepLockWaiting ? `${badge} · WAITING ON AI` : badge);
   driverLamp.classList.add('active');
@@ -1281,11 +1300,19 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   setTextIfChanged(el('mfd-warn-val'),`${car.warnings} / +${car.penalty}s`);
   setTextIfChanged(el('mfd-cur-tyre'),car.compound.toUpperCase());
   setTextIfChanged(el('mfd-next-tyre'),nextCompound.toUpperCase());
-  const boxBtn = el('mfd-box-btn');
-  if(boxBtn.classList.contains('armed')!==car.instruction.box){
-   boxBtn.classList.toggle('armed',car.instruction.box);
-   boxBtn.innerHTML = car.instruction.box ? 'BOX ARMED · CANCEL <kbd>P</kbd>' : 'REQUEST BOX THIS LAP <kbd>P</kbd>';
+  const boxBtn=el('mfd-box-btn') as HTMLButtonElement;
+  const confirmed=s.race.cars[seat].instruction.box;
+  if(boxBtn.dataset.confirmed!==String(confirmed)){
+   boxBtn.classList.toggle('armed',confirmed);
+   boxBtn.dataset.confirmed=String(confirmed);
+   boxBtn.innerHTML=confirmed?'Cancel confirmed box call <kbd>P</kbd>':'Request box this lap <kbd>P</kbd>';
   }
+  boxBtn.disabled=!canRequestPit();
+  boxBtn.title=s.live?'Pit calls come from your strategist.':'';
+  raceControls.hidden=!canControlRace();
+  const sc=s.race.control;
+  scButton.disabled=Boolean(sc?.safetyCarInLap)||(Boolean(sc?.safetyCar)&&nextSafetyCarLap(s.race,track)>s.race.laps);
+  setTextIfChanged(scButton,sc?.safetyCarInLap?'Safety car returning':sc?.safetyCar?'Recall safety car':'Deploy safety car');
   setTextIfChanged(el('mfd-pit-est'),`${(track.PIT_STOP_SECONDS + damageRepairSeconds(car.damage)).toFixed(1)}s`);
 
   // Minimap dots
@@ -1304,7 +1331,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
    moveMapDot(el('dm-rival'),rPt);
   }
   // T-cam 2026 Halo Overlay (when in T-Cam & racing)
-  if (cameraKind === 'tcam' && haloVisible && r.phase === 'racing' && !menuOpen) {
+  if (cameraKind === 'tcam' && haloVisible && r.phase === 'racing' && !menuOpen && !matchMedia('(max-width: 700px)').matches) {
    tcam.update(
     seat,
     car,
@@ -1323,13 +1350,15 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   if (isFinished) {
    setTextIfChanged(el('res-title'),`${order[0].entry.name} wins ${track.name}!`);
    setTextIfChanged(el('res-pos'),`P${place}`);
+   setTextIfChanged(el('res-classification-count'),`Scroll to see all ${order.length} cars`);
    setTextIfChanged(el('res-best'),car.bestLap > 0 ? formatLap(car.bestLap) : '—:—.———');
    setTextIfChanged(el('res-stops'),String(car.stops));
    setTextIfChanged(el('res-pen'),`${car.penalty}s`);
-   const rHtml = order.slice(0, 10).map((row, idx) => {
+   (el('res-replay-btn') as HTMLButtonElement).disabled=!s.replayAvailable;
+   const rHtml = order.map((row, idx) => {
     const isP = row.entry.seat === seat;
     const comp = (row.car.compound ?? 'medium') as Compound;
-    const timeStr = row.car.finishTime !== null ? formatLap(row.car.finishTime) : `+${Math.round(Math.max(0, leaderDist - row.car.distance))}m`;
+    const timeStr = row.car.finishTime !== null ? formatLap(row.car.finishTime) : 'Unclassified';
     return `<tr class="${isP ? 'is-player' : ''}"><td>P${idx + 1}</td><td>${escapeHtml(row.entry.name)}${isP ? ' (YOU)' : ''}</td><td>${comp.toUpperCase()}</td><td>${timeStr}</td></tr>`;
    }).join('');
    if (rHtml !== lastResultsHtml) {
@@ -1394,10 +1423,10 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   // Render 3D world from authoritative interpolated room state (or Instant Replay)
   if (s) {
    let renderedRace = interpolate(s, conn.received, now);
-   if (replayActive && replayFrames.length > 1) {
+   if (replayActive) {
     const pos = ((now - replayStartAt) / 1000) * 0.65 * (1 / (8 * DT));
     if (pos >= replayFrames.length - 1) {
-     replayActive = false;
+     el('drive-live-exit').click();
     } else {
      const idx = Math.floor(pos);
      renderedRace = blendRace(replayFrames[idx], replayFrames[idx + 1], pos - idx);
@@ -1479,7 +1508,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
    cancelAnimationFrame(frameId);
    window.removeEventListener('keydown', onKeyDown);
    eventLog?.dispose();
-   clearTimeout(copyTimer);controls.dispose();
+   clearTimeout(feedbackTimer);clearTimeout(copyTimer);controls.dispose();
    audio.dispose();
    tcam.dispose();radio.dispose();driverRadio?.dispose();replayFrames.length=0;
    Reflect.deleteProperty(window,'__raceState');Reflect.deleteProperty(window,'__driveDebug');

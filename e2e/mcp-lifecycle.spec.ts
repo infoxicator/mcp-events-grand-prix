@@ -115,7 +115,7 @@ test('MCP Silverstone reopens after host teardown during and after asset load',a
  };
  const close=async()=>{
   await page.locator('#host-close').click();
-  await expect(host).toHaveCount(0);
+  await expect(host).toBeHidden();
   await expect(page.locator('#host-status')).toContainText('App closed');
  };
  for(let cycle=0;cycle<2;cycle++){
@@ -233,11 +233,23 @@ test('MCP Silverstone keeps one canvas through camera cuts, first service and ci
    circuitSwitch:'silverstone → monza',previousContextLost:true,replacementCanvasCount:1}));
  }finally{await original.dispose();}
  await page.locator('#host-close').click();
- await expect(host).toHaveCount(0);
+ await expect(host).toBeHidden();
  freeze=false;
  await open();
  await expect(body).toHaveAttribute('data-circuit','silverstone');
  await checkLiveCanvas();
  expect(errors).toEqual([]);
  console.log(JSON.stringify({hostClosed:true,reopenedCircuit:'silverstone',workingCanvases:1,errors}));
+});
+
+test('the local host can reopen its app and is excluded from production assets',async({page,request})=>{
+ const response=await request.get('/mcp-host/mcp-host.html');
+ expect(response.status()).toBe(404);
+ await page.goto('http://127.0.0.1:5388');
+ await expect(page.locator('#host-status')).toHaveText('App connected');
+ await page.getByRole('button',{name:'Close app',exact:true}).click();
+ await expect(page.locator('#app-frame')).toBeHidden();
+ await page.getByRole('button',{name:'Reopen app'}).click();
+ await expect(page.locator('#host-status')).toHaveText('App connected');
+ await expect(page.locator('#app-frame')).toBeVisible();
 });

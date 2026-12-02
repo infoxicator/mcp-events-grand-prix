@@ -131,6 +131,7 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
   type: 'state',
   room: room.room,
   race: structuredClone(race),
+  replayAvailable:history.length>0,
   connected: {a: true, b: true},
   decisions: {a: decisions.a ? structuredClone(decisions.a) : null, b: decisions.b ? structuredClone(decisions.b) : null},
   intents: {...intents},

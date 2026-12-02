@@ -13,7 +13,7 @@ test.describe('Local-First Drive Mode with On-Demand Room Promotion', () => {
   await page.goto('/?drive&circuit=monza');
 
   await expect(page.locator('#drive-lobby')).toBeVisible();
-  await expect(page.locator('#lobby-pad-badge')).toContainText('Local Race · 0ms');
+  await expect(page.locator('#lobby-pad-badge')).toBeHidden();
   await expect(page.locator('#lobby-driver-seg button[data-dmode="human"]')).toHaveClass(/selected/);
   await expect(page.locator('#lobby-eng-seg button[data-emode="mock"]')).toHaveClass(/selected/);
 
@@ -30,7 +30,7 @@ test.describe('Local-First Drive Mode with On-Demand Room Promotion', () => {
   await startBtn.click();
   await expect(page.locator('#drive-lobby')).toBeHidden();
   await expect(page.locator('#drive-hud')).toBeVisible();
-  await expect(page.locator('#drive-conn-pill')).toHaveText('LOCAL · 0MS');
+  await expect(page.locator('#drive-conn-pill')).toHaveText('LOCAL');
 
   // Wait for 5-second lights sequence to complete and racing to start
   await expect.poll(
@@ -87,8 +87,11 @@ test.describe('Local-First Drive Mode with On-Demand Room Promotion', () => {
   expect(roomPosts).toBe(0);
   expect(wsOpens).toBe(0);
 
-  // 4) Click ENG: MOCKED -> switches to ENG: JOIN and transparently promotes to a live room
+  // 4) Choose a joined engineer to promote the race to an online room.
   await page.locator('#drive-eng-pill').click();
+  await page.locator('#mfd-engineer-menu').click();
+  await page.locator('#pause-eng-seg [data-emode="joined"]').click();
+  await page.getByRole('button',{name:'Close menu'}).click();
   await expect.poll(() => new URL(page.url()).searchParams.get('room'), {timeout: 10_000}).toBeTruthy();
   await expect.poll(
    () => page.evaluate(() => (window as unknown as {__driveDebug: {getMode: () => {local: boolean; engineerMode: string}}}).__driveDebug.getMode()),
@@ -115,7 +118,7 @@ test.describe('Local-First Drive Mode with On-Demand Room Promotion', () => {
 
   // Driver cockpit should immediately see Strategy Engineer LIVE connected
   await expect(page.locator('#drive-eng-pill')).toHaveAttribute('data-state', 'connected', {timeout: 10_000});
-  await expect(page.locator('#drive-eng-label')).toHaveText('ENG: LIVE');
+  await expect(page.locator('#drive-eng-label')).toHaveText('Pit Wall');
 
   // Joined Strategy Engineer transmits "Box · Hard" order over live team radio
   await engPage.locator('#engineer-console button[data-preset="box-hard"]').click();
@@ -136,10 +139,13 @@ test.describe('Local-First Drive Mode with On-Demand Room Promotion', () => {
 
   // 5) Switch engineer back to Mocked Engineer
   await page.locator('#drive-eng-pill').click();
+  await page.locator('#mfd-engineer-menu').click();
+  await page.locator('#pause-eng-seg [data-emode="mock"]').click();
+  await page.getByRole('button',{name:'Close menu'}).click();
   await expect.poll(
    () => page.evaluate(() => (window as unknown as {__raceState?: {engineerMode?: {a: string}}}).__raceState?.engineerMode?.a),
   ).toBe('mock');
-  await expect(page.locator('#drive-eng-label')).toHaveText('ENG: MOCKED');
+  await expect(page.locator('#drive-eng-label')).toHaveText('Pit Wall');
 
   await engPage.close();
   expect(errors).toEqual([]);

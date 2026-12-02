@@ -14,14 +14,14 @@ for(const [circuit,matchup] of [['monza','jev-vs-jev'],['monza','jev-vs-luna'],[
   await spectator.bringToFront();
   await expect.poll(async()=>(await state(spectator))?.connected).toEqual({a:true,b:true});
   expect((await state(spectator)).race).toMatchObject({phase:'lobby',tick:0});
-  await spectator.getByRole('button',{name:'Start race',exact:true}).click();
+  await spectator.getByRole('button',{name:'Start this race',exact:true}).click();
   await expect.poll(async()=>(await state(spectator))?.race.phase).toBe('racing');await expect.poll(async()=>(await state(spectator))?.intents.a).toBeGreaterThan(2);await expect.poll(async()=>(await state(spectator))?.intents.b).toBeGreaterThan(2);
-  expect((await state(spectator)).players.b.engine).toBe(matchup==='jev-vs-luna'?'luna':'jev');await expect(b.locator('#mode')).toHaveAttribute('title',matchup==='jev-vs-luna'?/LUNA \/ MOCK/:/JEV \/ MOCK/);const first=await state(spectator);await expect.poll(async()=>(await state(spectator)).race.cars.a.distance).toBeGreaterThan(first.race.cars.a.distance+50);await expect.poll(async()=>(await state(spectator)).engineerCalls.a).toBeGreaterThan(0);
+  expect((await state(spectator)).players.b.engine).toBe(matchup==='jev-vs-luna'?'luna':'jev');await expect(b.locator('#mode')).toHaveText('AUTOPILOT');const first=await state(spectator);await expect.poll(async()=>(await state(spectator)).race.cars.a.distance).toBeGreaterThan(first.race.cars.a.distance+50);await expect.poll(async()=>(await state(spectator)).engineerCalls.a).toBeGreaterThan(0);
   expect(first.race.field).toHaveLength(20);
   await expect(spectator.locator('#map-commitment')).toHaveAttribute('cx', /-?\d/);
-  await spectator.getByRole('button',{name:'Full grid'}).click();await expect(spectator.locator('#timing-rows .timing-row')).toHaveCount(22);
+  await spectator.getByRole('button',{name:'Show full grid'}).click();await expect(spectator.locator('#timing-rows .timing-row')).toHaveCount(22);
   await expect(spectator.locator('#timing-rows')).toContainText('Lewis Hamilton');await expect(spectator.locator('#timing-rows')).toContainText('George Russell');
-  await spectator.getByRole('button',{name:'Player cars'}).click();
+  await spectator.getByRole('button',{name:'Show key cars'}).click();
   await expect(a.locator('.race-controls, #pit-commitment, #tick, #race-speed')).toHaveCount(0);
   await expect(a.getByRole('button',{name:'Instant replay'})).toBeVisible();
   await expect.poll(async()=>(await state(spectator)).race.cars.a.stops,{timeout:60000}).toBeGreaterThanOrEqual(1);await expect.poll(async()=>(await state(spectator)).race.cars.b.stops,{timeout:60000}).toBeGreaterThanOrEqual(1);await expect.poll(async()=>(await state(spectator)).race.phase,{timeout:90000}).toBe('finished');
@@ -33,7 +33,7 @@ for(const [circuit,matchup] of [['monza','jev-vs-jev'],['monza','jev-vs-luna'],[
   await expect.poll(async()=>(await state(spectator)).race.phase).toBe('lobby');
   await spectator.getByRole('button',{name:'Title sequence'}).click();await expect(spectator.locator('#title-card')).toBeVisible();await spectator.getByRole('button',{name:'Continue to race'}).click();
   expect((await state(spectator)).race).toMatchObject({phase:'lobby',tick:0});
-  await spectator.getByRole('button',{name:'Start race',exact:true}).click();
+  await spectator.getByRole('button',{name:'Start this race',exact:true}).click();
   await expect.poll(async()=>(await state(spectator)).race.phase).toBe('racing');
   await a.setViewportSize({width:480,height:1000});expect(await a.evaluate(()=>document.documentElement.scrollWidth<=innerWidth)).toBe(true);const alternate=matchup==='jev-vs-luna'?'jev-vs-jev':'jev-vs-luna';const requestedAt=Date.now();await spectator.getByLabel('Driver matchup').selectOption(alternate);
   // Verify the owner request at the server and the replacement seat’s snapshot.

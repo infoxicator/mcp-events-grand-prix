@@ -1,4 +1,4 @@
-import {AI_CONTROL_INFO,AI_CONTROL_LABELS} from './ai-controls';
+import {AI_CONTROL_LABELS} from './ai-controls';
 import {moveMapDot} from './hud-dom';
 import {raceSessionLabel} from './live';
 import {damageLevel} from './crashes';
@@ -10,7 +10,8 @@ import './style.css';
 import {createScene,type CameraMode} from './scene';
 import {connect,createInterpolator,type Connection} from './network';
 import {blendRace} from './presentation-motion';
-import {engineLabel,type Matchup} from './matchup';
+import type {Matchup} from './matchup';
+import {createWebRoom,webURL} from './web-links';
 import {PERSONAS,TEAMS,type ChatStrategyRadio,type Compound,type ErsMode,type HostedRoom,type Instruction,type Radio,type Team,type Race,type RaceState} from './types';
 import {pitCommitmentPoint} from './strategy-calls';
 import {getTrack,type CircuitId} from './track';
@@ -40,14 +41,14 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
  const isEngineer=Boolean(team&&params.has('engineer'));
  const c=strategySeat?connect(strategySeat,room,{role:'driver',shouldDecide:()=>false})
   :connect(options.controller===false?null:team,room,isEngineer?{role:'engineer'}:undefined);
- const interpolate=createInterpolator();let camera:CameraMode=isEngineer?'broadcast':team?`cockpit-${team}`:'broadcast',disposed=false,frameId=0,lastUi=0,lastEvent='',title=params.has('intro'),replay:Race[]=[],replayStart=0,replayActive=false,graph:number[]=[],lastTick=-1,lastFrame=performance.now(),fps=60;
+ const interpolate=createInterpolator();let camera:CameraMode=isEngineer?'broadcast':team?`cockpit-${team}`:'broadcast',disposed=false,frameId=0,lastUi=0,lastEvent='',replay:Race[]=[],replayStart=0,replayActive=false,graph:number[]=[],lastTick=-1,lastFrame=performance.now(),fps=60;
  el('app').innerHTML=`
- <header class="topbar"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span><span class="brand-wordmark">MCP <b>Grand Prix</b></span></a><nav><a data-view="broadcast" href="${room.links?.spectator??`/?room=${room.room}&spectate`}">Broadcast</a><a data-view="a" href="${room.links?.a||'/?team=a'}">Ferrari pit wall</a><a data-view="b" href="${room.links?.b||'/?team=b'}">Mercedes pit wall</a><a id="strategy-link" href="/?strategy">Strategy replays</a><a id="historical-link" href="/?replay">Historical races</a><a id="drive-link" href="/?drive">Drive</a></nav><div class="top-status"><i></i><span id="connection">CONNECTING</span><span class="mock-badge" id="mode">AUTOPILOT</span></div></header>
- <main><div class="race-heading"><h1 class="eyebrow"><span id="country-flag" aria-label="Italy">🇮🇹</span> <span id="grand-prix-name">ITALIAN GRAND PRIX</span></h1><div class="track-meta"><b id="circuit-name">MONZA</b><span id="circuit-details">5.793 KM <em>•</em> 11 CORNERS <em>•</em> 3 LAPS</span><small id="circuit-weather">45.6189° N &nbsp; 9.2812° E &nbsp; / &nbsp; DRY 28°C</small></div></div>
- <section class="race-feed"><div class="feed-top"><span><i class="live-dot"></i> LIVE FEED <span id="view-label">${isEngineer?'STRATEGY PIT WALL / '+PERSONAS[team!].name:team?'ONBOARD / '+PERSONAS[team].name:'WORLD FEED'}</span></span><div class="feed-actions"><label class="matchup-label">DRIVERS<select id="circuit-select" disabled aria-label="Circuit"><option value="monza">Monza / Day</option><option value="las-vegas">Las Vegas / Night</option><option value="silverstone">Silverstone / Day</option></select><select id="matchup-select" disabled aria-label="Driver matchup"><option value="jev-vs-jev">Jev vs Jev</option><option value="jev-vs-luna">Jev vs Luna</option></select></label><a id="solo-race" href="/?solo&local">Open solo lobby ↗</a><button id="title-button">Title sequence ↗</button><button id="share-toggle">Invite a team ＋</button></div></div>
- <div id="viewport" class="viewport"><div class="vignette"></div><div class="broadcast-bug">MCP <span>GP</span><small id="circuit-bug">MONZA / ITALY</small></div><div class="tower-stack"><div class="timing-tower"><div class="tower-header"><button id="grid-toggle" aria-expanded="false" aria-controls="timing-rows">Full grid ▾</button><b id="lap-counter">LAP 1 <small>/ 3</small></b></div><div id="timing-rows"></div><div class="tower-footer"><span id="race-phase">WAITING FOR TEAMS</span><span id="clock">00:00</span></div></div><div id="event-flash" class="event-flash" hidden></div></div>
+ <header class="topbar"><a class="brand" href="/"><span class="brand-mark" aria-hidden="true"></span><span class="brand-wordmark">MCP <b>Grand Prix</b></span></a><nav><a data-view="broadcast" href="${room.links?.spectator??`/?room=${room.room}&spectate`}">Watch</a><a id="strategy-link" href="/?strategy">Strategy lab</a><a id="historical-link" href="/?replay">Historical races</a><a id="drive-link" href="/?drive">Drive</a></nav><div class="top-status"><i></i><span id="connection">CONNECTING</span><span class="mock-badge" id="mode">AUTOPILOT</span></div></header>
+ <main><div class="race-heading"><h1 class="eyebrow"><span id="country-flag" aria-label="Italy">🇮🇹</span> <span id="grand-prix-name">ITALIAN GRAND PRIX</span></h1><div class="track-meta"><b id="circuit-name">MONZA</b><span id="circuit-details">5.793 KM <em>•</em> 11 CORNERS <em>•</em> 3 LAPS</span><small id="circuit-weather">DRY 28°C</small></div></div>
+ <section class="race-feed"><div class="feed-top"><span><i class="live-dot"></i> LIVE FEED <span id="view-label">${isEngineer?'STRATEGY PIT WALL / '+PERSONAS[team!].name:team?'ONBOARD / '+PERSONAS[team].name:'WORLD FEED'}</span></span><div class="feed-actions"><fieldset class="matchup-label" id="owner-setup" hidden><legend>Owner setup</legend><select id="circuit-select" disabled aria-label="Circuit"><option value="monza">Monza / Day</option><option value="las-vegas">Las Vegas / Night</option><option value="silverstone">Silverstone / Day</option></select><select id="matchup-select" disabled aria-label="Driver matchup"><option value="jev-vs-jev">Jev vs Jev</option><option value="jev-vs-luna">Jev vs Luna</option></select></fieldset><a id="solo-race" href="/?solo&local">Open solo lobby ↗</a><button id="title-button">Title sequence</button><button id="share-toggle" hidden>Share race</button><button id="join-toggle">Join by invitation</button>${isEngineer?'<a href="#engineer-console">Engineer controls</a>':''}</div></div>
+ <div id="viewport" class="viewport"><div class="vignette"></div><div class="hud-grid"><div class="hud-side"><div class="broadcast-bug">MCP <span>GP</span><small id="circuit-bug">MONZA / ITALY</small></div>
  <div class="race-conditions" id="race-conditions" role="status" hidden></div>
- ${strategySeat?`<section id="autopilot-radio" class="autopilot-radio" aria-label="Driver radio" style="--team:${PERSONAS[strategySeat].colour}" hidden></section>`:''}
+ <div id="battle" class="battle" hidden><span id="battle-label">Battle</span><b>Ferrari <i>vs</i> Mercedes</b><strong id="battle-gap"></strong></div></div><div class="tower-stack"><div class="timing-tower"><div class="tower-header"><button id="grid-toggle" aria-expanded="false" aria-controls="timing-rows">Show full grid</button><b id="lap-counter">LAP 1 <small>/ 3</small></b></div><div id="timing-rows"></div><div class="tower-footer"><span id="race-phase">WAITING FOR TEAMS</span><span id="clock">00:00</span></div></div><div id="event-flash" class="event-flash" hidden></div></div></div>
  <div class="corner-chip"><span>TRACK POSITION</span><b id="corner">Rettifilo</b></div>
  <div class="feed-side">
   <section id="chatgpt-radio" class="radio-overlay" aria-label="ChatGPT radio" hidden></section>
@@ -60,25 +61,27 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
   </svg>
   <span id="feed-map-status" role="status">Preparing 3D view…</span>
  </div>
- <div id="waiting" class="waiting" ${room.live?'hidden':''}><span class="eyebrow">RACE CONTROL</span><h2>Race lobby</h2><p>Connecting to the race…</p><button id="start-race" hidden disabled>Start race</button><div><a href="${room.links?.a??'/?team=a'}" target="_blank">Launch Ferrari ↗</a><a href="${room.links?.b??'/?team=b'}" target="_blank">Launch Mercedes ↗</a></div></div>
- <div id="lights" class="lights" hidden><div>${'<i></i>'.repeat(5)}</div><span>HOLD YOUR BREATH.</span></div>
- <div id="battle" class="battle" hidden><span id="battle-label">⚡ PLAYER DUEL</span><b>FERRARI <i>VS</i> MERCEDES</b><strong id="battle-gap"></strong></div>
- <div class="studio-heading"><b>MCP GP</b><span>Interactive 3D explorer</span></div><div class="studio-controls"><button id="studio-seat" aria-label="Switch showroom car">Car ${params.get('subject')==='b'?'63':'44'}</button><button data-finish="colour">Colour</button><button data-finish="clay">Clay</button><button data-finish="wireframe">Wireframe</button><button id="turntable">Pause rotation</button><button id="exit-studio">Back to race</button></div>
- <div id="steering" class="steering" ${team?'':'hidden'}><div class="wheel-grips"></div><div class="wheel-display"><div class="rev-lights">● ● ● ● ● ● ● ●</div><div><strong id="dash-gear">1</strong><b id="dash-speed">0</b><small>KM/H</small></div><span id="dash-drs">AERO / CORNER</span><span id="dash-ers">ERS 90%</span></div><span class="wheel-logo">MCP GP / ${team?PERSONAS[team].name:'VECTOR'}</span></div>
+ <aside id="connection-recovery" class="connection-recovery" role="status" hidden><span></span> <a href="/">Back to pit wall</a> <button type="button">Retry</button></aside>
+ <div id="waiting" class="waiting" ${room.live?'hidden':''}><span class="eyebrow">RACE CONTROL</span><h2>Race lobby</h2><p>Connecting to the race…</p><button id="start-race" hidden disabled>Start this race</button><div><a href="${room.links?.a??'/?team=a'}" target="_blank">Launch Ferrari ↗</a><a href="${room.links?.b??'/?team=b'}" target="_blank">Launch Mercedes ↗</a></div></div>
+ <div id="lights" class="lights" hidden><div>${'<i></i>'.repeat(5)}</div></div>
+
+ <div class="studio-controls"><button id="studio-seat" aria-label="Switch showroom car">Car ${params.get('subject')==='b'?'63':'44'}</button><button data-finish="colour">Colour</button><button data-finish="clay">Clay</button><button data-finish="wireframe">Wireframe</button><button id="turntable">Pause rotation</button><button id="exit-studio">Back to race</button></div>
+
  <details id="provisional" hidden><summary id="provisional-summary">Provisional standings</summary><div id="provisional-rows"></div></details>
- <div id="results" class="results" hidden><div class="eyebrow">▧ CHEQUERED FLAG / RACE COMPLETE</div><h2 id="winner">Race classification</h2><p>Final classification</p><div id="result-rows"></div><div class="results-actions"><button id="results-replay">↶ Replay the battle</button><button id="new-race">Race again ↗</button></div><small>MCP GRAND PRIX</small></div>
- <div class="camera-dock"><div class="camera-controls"><button data-camera="broadcast">◉ Broadcast</button><button data-camera="cockpit-a">44 Onboard</button><button data-camera="cockpit-b">63 Onboard</button><button data-camera="tcam-a">44 T-cam</button><button data-camera="tcam-b">63 T-cam</button><button data-camera="chase">Chase</button><button data-camera="pits">Pit lane</button><button data-camera="trackside">Trackside</button><button data-camera="side">Side</button><button data-camera="detail">Car detail</button><button data-camera="showroom">Showroom</button><button data-camera="helicopter">↗ Aerial</button><button data-camera="sphere" id="sphere-camera" hidden>◉ Sphere</button><button data-camera="strip" id="strip-camera" hidden>↗ The Strip</button><button data-camera="wing" id="wing-camera" hidden>◉ The Wing</button><button data-camera="maggotts" id="maggotts-camera" hidden>↗ Maggotts</button><button data-camera="fanzone" id="fanzone-camera" hidden>Fan zone</button></div><div class="feed-diagnostics"><span id="camera-name">HELICOPTER</span><span id="diagnostics">120 HZ PHYSICS · 30 HZ SYNC</span></div></div></div>
+ <dialog id="results" class="results" aria-labelledby="winner"><h2 id="winner">Race results</h2><p id="result-count"></p><div id="result-rows" tabindex="0" role="region" aria-label="Race classification"></div><div class="results-actions"><button id="results-replay">↶ Replay the battle</button><button id="new-race">Race again ↗</button><button id="close-results">Close results</button></div></dialog>
+ <div class="camera-dock"><div class="camera-controls"><div class="camera-group" role="group" aria-label="Track cameras"><button data-camera="broadcast">◉ Broadcast</button><button data-camera="chase">Chase</button><button data-camera="pits">Pit lane</button><button data-camera="trackside">Trackside</button><button data-camera="side">Side</button></div><div class="camera-group" role="group" aria-label="Onboard cameras"><button data-camera="cockpit-a">44 Onboard</button><button data-camera="cockpit-b">63 Onboard</button><button data-camera="tcam-a">44 T-cam</button><button data-camera="tcam-b">63 T-cam</button></div><div class="camera-group" role="group" aria-label="Featured cameras"><button data-camera="detail">Car detail</button><button data-camera="showroom">Showroom</button><button data-camera="helicopter">↗ Aerial</button><button data-camera="sphere" id="sphere-camera" hidden>◉ Sphere</button><button data-camera="strip" id="strip-camera" hidden>↗ The Strip</button><button data-camera="wing" id="wing-camera" hidden>◉ The Wing</button><button data-camera="maggotts" id="maggotts-camera" hidden>↗ Maggotts</button><button data-camera="fanzone" id="fanzone-camera" hidden>Fan zone</button></div></div><div class="feed-diagnostics"><span id="camera-name">HELICOPTER</span></div></div><button id="live-exit" hidden>Back to live</button><button id="results-open" hidden>Race results</button></div>
+ ${strategySeat?`<section id="autopilot-radio" class="autopilot-radio" aria-label="Driver radio" style="--team:${PERSONAS[strategySeat].colour}" hidden></section>`:''}
  <div class="telemetry-strip"><div class="speed-stat"><span>SPEED <small id="speed-trap">TRAP 0</small></span><strong id="speed"><span id="speed-value">000</span><small>KM/H</small></strong><svg id="speed-graph" viewBox="0 0 160 35" preserveAspectRatio="none" aria-hidden="true"><path class="trace-line"/><path class="trace-area"/></svg><div class="rpm-track"><i id="dock-rpm"></i></div></div><div><span>GEAR</span><strong id="gear">N</strong><small id="inputs">THR 0% / BRK 0%</small><div class="pedal-tracks" aria-hidden="true"><i><b id="dock-thr"></b></i><i><b id="dock-brk"></b></i></div></div><div><span>ENERGY <b id="ers-mode">BALANCED</b></span><strong id="ers">90<small>%</small></strong><div class="meter"><i id="ers-bar"></i></div></div><div><span>TYRES <b id="compound">SOFT</b></span><strong id="wear">100<small>%</small></strong><div class="life-track"><i id="dock-life"></i></div><small id="tyre-temp">85°C / 0.0 LAPS</small></div><div><span>LAST LAP <b id="sector-label">S1</b></span><strong class="lap-time" id="last-lap">—:—.———</strong><div class="sector-bars"><i>S1</i><i>S2</i><i>S3</i></div></div></div>
  <p id="driver-warning" class="driver-warning" role="status" hidden></p>
- ${isEngineer?`<section id="engineer-console" class="engineer-console" aria-label="Strategy Engineer Pit Wall">
+ ${isEngineer?`<section id="engineer-console" class="engineer-console" aria-label="Engineer console">
   <div class="eng-head">
-   <div class="eng-title"><span class="eyebrow">STRATEGY ENGINEER PIT WALL</span><strong id="eng-team">${PERSONAS[team!].name.toUpperCase()} · #${PERSONAS[team!].number}</strong></div>
+   <div class="eng-title"><span class="eyebrow">ENGINEER CONSOLE</span><strong id="eng-team">${PERSONAS[team!].name.toUpperCase()} · #${PERSONAS[team!].number}</strong></div>
    <div class="eng-badges">
-    <span class="eng-pill" id="eng-driver-badge">DRIVER: YOU</span>
-    <button type="button" id="eng-mode-toggle" class="eng-toggle">ENGINEER: LIVE (YOU)</button>
+    <span class="eng-pill" id="eng-driver-badge" hidden></span>
+    <button type="button" id="eng-mode-toggle" class="eng-toggle">Use automatic engineer</button>
    </div>
   </div>
-  <div class="eng-presets">
+  <p class="eng-instructions">Presets send immediately. Use the form to compose a custom call.</p><div class="eng-presets">
    <button type="button" data-preset="push">Push · Attack</button>
    <button type="button" data-preset="box-hard">Box · Hard</button>
    <button type="button" data-preset="box-soft">Box · Soft</button>
@@ -93,12 +96,12 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
    <label>TACTIC<select id="eng-tactic"><option value="attack">Attack</option><option value="defend">Defend</option><option value="hold" selected>Hold</option></select></label>
    <label>TYRE<select id="eng-tyre"><option value="soft">Soft</option><option value="medium">Medium</option><option value="hard" selected>Hard</option><option value="intermediate">Inter</option><option value="wet">Wet</option></select></label>
    <label class="eng-check"><input type="checkbox" id="eng-box"/><span>Box this lap</span></label>
-   <div class="eng-msg-row"><input id="eng-line" type="text" maxlength="180" placeholder="Radio message to driver…" value="Box this lap for fresh tyres."/><button type="submit" id="eng-send">Transmit radio ↗</button></div>
+   <div class="eng-msg-row"><input id="eng-line" type="text" maxlength="180" aria-label="Radio message" placeholder="Optional radio message"/><button type="submit" id="eng-send">Transmit radio ↗</button></div>
   </form>
   <div class="eng-log" id="eng-radio-log"><span class="eng-empty">No team radio transmissions yet.</span></div>
  </section>`:``}
- <div class="bottom-line"><button id="replay-button">↶ Instant replay</button></div>
- ${(room.live||isEngineer)&&!options.openLink?`<fieldset class="race-control-buttons" id="race-control-buttons" disabled>
+ <div class="bottom-line" id="replay-tools"><button id="replay-button" disabled>Instant replay</button><span id="replay-status">No replay available yet</span></div>
+ ${!room.live&&!options.openLink?`<fieldset class="race-control-buttons" id="race-control-buttons" hidden disabled>
   <legend>Race control</legend>
   <div class="rc-shell">
    <div class="rc-bar">
@@ -127,21 +130,30 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
   </div>
  </fieldset>`:''}
  <section id="race-event-log" class="race-event-log" aria-labelledby="event-log-title"></section></section></main>
- <dialog id="share-dialog"><div class="eyebrow">SHARED RACE / TEAM INVITATIONS</div><h2>Bring your rival.</h2><p>One team per host. Send a seat invitation to join this race.</p><div id="share-codes"></div><form id="join-form"><label>Join by invitation<input id="join-input" placeholder="jev:room:team:credential" autocomplete="off"/></label><button>Join team ↗</button><span id="join-error" role="alert"></span></form><button id="share-close">Close</button></dialog>
- <div id="title-card" class="title-card" ${title?'':'hidden'}><div class="title-grid"></div><span class="eyebrow">RUBEN CASAS / @INFOXICADOR PRESENTS</span><h2>MCP<span>GRAND</span><em>PRIX.</em></h2><p>THE ENGINEER THINKS.<br>THE DRIVER <b>JUST KNOWS.</b></p><div class="title-footer"><span><i id="title-location">MONZA, ITALY</i><br><b>TWO TEAMS. TWO BRAINS. ONE WINNER.</b></span><button id="start-title">Continue to race ↗</button></div></div>`;
- el('app').classList.toggle('team-view',!!team);document.body.dataset.view=team??'spectator';document.querySelector(`[data-view="${team??'broadcast'}"]`)?.classList.add('active');
+ <dialog id="share-dialog" aria-labelledby="share-title"><h2 id="share-title">Share race</h2><div id="share-codes"></div><button id="share-close">Close</button></dialog>
+ <dialog id="join-dialog" aria-labelledby="join-title"><h2 id="join-title">Join by invitation</h2><form id="join-form"><label>Team invitation<input id="join-input" placeholder="Paste invitation" autocomplete="off"/></label><button>Join team</button><span id="join-error" role="alert"></span></form><button id="join-close">Close</button></dialog>
+ <dialog id="title-card" class="title-card" aria-labelledby="title-heading"><h2 id="title-heading">MCP <span>GRAND</span> <em>PRIX</em></h2><div class="title-footer"><button id="start-title">Continue to race</button></div></dialog>`;
+
+ el('app').classList.toggle('team-view',!!team);document.body.dataset.view=team??'spectator';if(params.has('watch')||params.has('broadcast'))el('app').querySelector('[data-view=broadcast]')?.classList.add('active');
  const tcam=mountTcamTelemetry(el('viewport'));
  const waiting=el('waiting'),startRace=el('start-race') as HTMLButtonElement;
+ const recovery=el('connection-recovery');
+ const recoveryLink=recovery.querySelector('a')!;
+ recoveryLink.href=webURL(room.origin??location.origin,{}).href;
+ if(options.openLink)recoveryLink.onclick=event=>{event.preventDefault();options.openLink!(recoveryLink.href);};
+ const retry=recovery.querySelector('button')!;
+ retry.hidden=!!options.openLink;
+ retry.onclick=()=>location.reload();
  const waitingTitle=waiting.querySelector('h2')!,waitingMessage=waiting.querySelector('p')!;
  const launchSeats=waiting.querySelector('div')!;
  startRace.onclick=options.onStart??(()=>c.send({type:'start'}));
  if(room.live||options.openLink){
-  el('share-toggle').hidden=true;
+  el('share-toggle').hidden=true;el('join-toggle').hidden=true;
   el('solo-race').hidden=true;
   const nav=el('app').querySelector('nav')!;
   nav.querySelectorAll<HTMLElement>('[data-view]').forEach(link=>{link.hidden=true;});
   el('new-race').hidden=true;
-  if(room.live)el('circuit-select').closest('label')!.setAttribute('hidden','');
+
   if(options.openLink){
    for(const [link,path] of [[el('app').querySelector<HTMLAnchorElement>('.brand')!,'/'],[el('strategy-link') as HTMLAnchorElement,'/?strategy'],[el('drive-link') as HTMLAnchorElement,'/?drive'],[el('historical-link') as HTMLAnchorElement,'/?replay']] as const){
     link.href=new URL(path,room.origin).href;
@@ -158,7 +170,8 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
  const returnButton=raceControlButtons?.querySelector<HTMLButtonElement>('#return-safety-car');
  const rcStatusEl=raceControlButtons?.querySelector<HTMLElement>('#rc-status');
  const rcStatusText=rcStatusEl?.querySelector<HTMLElement>('span');
- const sendHazard=(hazard:Hazard)=>c.send({type:'race-control',hazard});
+ const canControlRace=()=>Boolean(c.state?.drive&&(c.canReset||(isEngineer&&c.team===team&&c.role==='engineer')));
+ const sendHazard=(hazard:Hazard)=>{if(canControlRace())c.send({type:'race-control',hazard});};
  if(deployButton)deployButton.onclick=()=>sendHazard({kind:'safety-car',when:'now'});
  if(queueButton)queueButton.onclick=()=>sendHazard({kind:'safety-car',when:'next-lap'});
  if(returnButton)returnButton.onclick=()=>sendHazard({kind:'safety-car-in'});
@@ -216,21 +229,24 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
   preparing3D=pending;
   viewport.dataset.feedView=next;
   feedMap.hidden=next==='3d';
-  if(next!=='3d')text('feed-map-status',next==='loading'?'Preparing 3D view…':pending?'Live map · Loading 3D…':'3D unavailable · Live map');
+  if(next!=='3d')text('feed-map-status',telemetryOnly?'Live telemetry':next==='loading'?'Preparing 3D view…':pending?'Live map · Loading 3D…':'3D unavailable · Live map');
  }
  if(embeddedFeed)showFeed('loading');
  if(telemetryOnly){
   viewport.classList.add('telemetry-only');
-  const note=document.createElement('span');
-  note.className='telemetry-note';
-  note.textContent='Telemetry view';
-  viewport.prepend(note);
+  if(options.openLink)showFeed('map');
+  else{
+   const note=document.createElement('span');
+   note.className='telemetry-note';
+   note.textContent='Live telemetry';
+   viewport.prepend(note);
+  }
  }
  let presented=false;
  let scene:ReturnType<typeof createScene>|undefined;let speedTrap=0;
- const watchURL=(circuit:string)=>new URL('/?watch&circuit='+encodeURIComponent(circuit),room.origin??location.origin).href;
+ const watchURL=(circuit:string)=>webURL(room.origin??location.origin,{watch:'',circuit}).href;
  const presentation=broadcastView(viewport,!team&&window.top===window&&
-  (params.has('watch')||params.has('broadcast')||!location.search),watchURL(params.get('circuit')??track.id),c,options.openLink);
+  (params.has('watch')||params.has('broadcast')),watchURL(params.get('circuit')??track.id),c,options.openLink);
  function updateCircuit(){presentation.setWatchURL(watchURL(track.id));
  const mapPoints=Array.from({length:Math.ceil(LENGTH/25)},(_,i)=>pointAt(i*25));el('map-track').setAttribute('d',mapPoints.map((p,i)=>`${i?'L':'M'}${p.x.toFixed(1)},${p.z.toFixed(1)}`).join(' ')+'Z');
  el('map-sector').setAttribute('d',SECTORS.slice(1,-1).map(d=>{const p=pointAt(d),t=tangentAt(d);return `M${p.x-t.z*48},${p.z+t.x*48}L${p.x+t.z*48},${p.z-t.x*48}`;}).join(' '));
@@ -241,23 +257,105 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
  const viewBox=`${Math.min(...xs)-pad} ${Math.min(...zs)-pad} ${Math.max(...xs)-Math.min(...xs)+pad*2} ${Math.max(...zs)-Math.min(...zs)+pad*2}`;
  el('map-track').parentElement!.setAttribute('viewBox',viewBox);
  el('feed-map-track').setAttribute('viewBox',viewBox);
- text('circuit-name',track.name.toUpperCase());text('grand-prix-name',track.grandPrix);text('country-flag',track.id==='silverstone'?'🇬🇧':track.night?'🇺🇸':'🇮🇹');el('country-flag').setAttribute('aria-label',track.id==='silverstone'?'United Kingdom':track.night?'United States':'Italy');text('circuit-details',`${(track.OFFICIAL_LENGTH/1000).toFixed(3)} KM • ${track.corners} CORNERS • ${c.state?.race.laps??3} LAPS`);text('circuit-weather',`${track.coordinates} / ${track.night?'NIGHT':'DRY'} ${track.temperature}°C`);text('circuit-bug',`${track.name.toUpperCase()} / ${track.country}`);text('map-name',track.name.toUpperCase());text('title-location',`${track.name.toUpperCase()}, ${track.country}`);document.body.dataset.circuit=track.id;for(const lens of ['sphere','strip'])el(lens+'-camera').hidden=track.id!=='las-vegas';for(const lens of ['wing','maggotts','fanzone'])el(lens+'-camera').hidden=track.id!=='silverstone';document.title=`MCP Grand Prix · ${track.name}`;}updateCircuit();
+ text('circuit-name',track.name.toUpperCase());text('grand-prix-name',track.grandPrix);text('country-flag',track.id==='silverstone'?'🇬🇧':track.night?'🇺🇸':'🇮🇹');el('country-flag').setAttribute('aria-label',track.id==='silverstone'?'United Kingdom':track.night?'United States':'Italy');text('circuit-details',`${(track.OFFICIAL_LENGTH/1000).toFixed(3)} KM • ${track.corners} CORNERS • ${c.state?.race.laps??3} LAPS`);text('circuit-weather',`${track.night?'NIGHT':'DRY'} ${track.temperature}°C`);text('circuit-bug',`${track.name.toUpperCase()} / ${track.country}`);text('map-name',track.name.toUpperCase());document.body.dataset.circuit=track.id;for(const lens of ['sphere','strip'])el(lens+'-camera').hidden=track.id!=='las-vegas';for(const lens of ['wing','maggotts','fanzone'])el(lens+'-camera').hidden=track.id!=='silverstone';document.title=`MCP Grand Prix · ${track.name}`;}updateCircuit();
  let fullGrid=false;
- el('grid-toggle').onclick=()=>{fullGrid=!fullGrid;el('grid-toggle').setAttribute('aria-expanded',String(fullGrid));text('grid-toggle',fullGrid?(c.state?.solo?'Player car ▴':'Player cars ▴'):'Full grid ▾');el('timing-rows').classList.toggle('expanded',fullGrid);};
+ el('grid-toggle').onclick=()=>{fullGrid=!fullGrid;el('grid-toggle').setAttribute('aria-expanded',String(fullGrid));text('grid-toggle',fullGrid?'Show key cars':'Show full grid');el('timing-rows').classList.toggle('expanded',fullGrid);};
  const markers=opponents.map(entry=>{
   const dot=document.createElementNS('http://www.w3.org/2000/svg','circle');
   dot.setAttribute('r','20');dot.setAttribute('fill',paints(entry)[0]);el('map-field').append(dot);return dot;
  });
- const cameras=document.querySelectorAll<HTMLButtonElement>('[data-camera]');function setCamera(next:CameraMode){camera=next;el('viewport').dataset.camera=next;scene?.setMode(next);cameras.forEach(b=>b.classList.toggle('selected',b.dataset.camera===next));el('steering').hidden=true;}cameras.forEach(b=>b.onclick=()=>setCamera(b.dataset.camera as CameraMode));const requested=params.get('camera');setCamera(['broadcast','side','trackside','pits','helicopter','flythrough','sphere','strip','wing','maggotts','fanzone','detail','showroom','chase','cockpit-a','cockpit-b','tcam-a','tcam-b'].includes(requested??'')?requested as CameraMode:camera);
+ const cameras=document.querySelectorAll<HTMLButtonElement>('[data-camera]');function setCamera(next:CameraMode){camera=next;el('viewport').dataset.camera=next;scene?.setMode(next);cameras.forEach(b=>b.classList.toggle('selected',b.dataset.camera===next));el('app').classList.toggle('showroom-view',next==='showroom');}cameras.forEach(b=>b.onclick=()=>setCamera(b.dataset.camera as CameraMode));const requested=params.get('camera');setCamera(['broadcast','side','trackside','pits','helicopter','flythrough','sphere','strip','wing','maggotts','fanzone','detail','showroom','chase','cockpit-a','cockpit-b','tcam-a','tcam-b'].includes(requested??'')?requested as CameraMode:camera);
  let studioSeat:'a'|'b'=params.get('subject')==='b'?'b':'a';el('studio-seat').onclick=()=>{studioSeat=studioSeat==='a'?'b':'a';scene?.setStudioSeat(studioSeat);el('studio-seat').textContent=studioSeat==='a'?'Car 44':'Car 63';};
  document.querySelectorAll<HTMLButtonElement>('[data-finish]').forEach(b=>b.onclick=()=>{scene?.setFinish(b.dataset.finish as 'colour'|'clay'|'wireframe');document.querySelectorAll('[data-finish]').forEach(x=>x.classList.toggle('selected',x===b));});let spinning=true;el('turntable').onclick=()=>{spinning=!spinning;scene?.setTurntable(spinning);el('turntable').textContent=spinning?'Pause rotation':'Rotate';};el('exit-studio').onclick=()=>setCamera('broadcast');
  (el('circuit-select') as HTMLSelectElement).onchange=()=>c.send({type:'circuit',circuit:(el('circuit-select') as HTMLSelectElement).value as CircuitId});
  (el('matchup-select') as HTMLSelectElement).onchange=()=>c.send({type:'matchup',matchup:(el('matchup-select') as HTMLSelectElement).value as Matchup});
- el('title-button').onclick=()=>{el('title-card').hidden=false;};el('start-title').onclick=()=>{title=false;el('title-card').hidden=true;};
- const endReplay=()=>{replayActive=false;el('replay-button').textContent='↶ Instant replay';document.querySelector('.feed-replay')!.textContent='Replay';};
- const showReplay=()=>{c.send({type:'replay'});};el('replay-button').onclick=()=>{if(replayActive){endReplay();}else showReplay();};el('results-replay').onclick=showReplay;c.onReplay=frames=>{if(!frames.length)return;replay=frames;replayStart=performance.now();replayActive=true;setCamera('broadcast');el('replay-button').textContent='● REPLAY / Back to live';document.querySelector('.feed-replay')!.textContent='Back to live';};el('new-race').onclick=()=>{if(c.canReset)c.send({type:'reset'});else location.assign('/?spectate');};
- el('share-toggle').onclick=()=>{(el('share-dialog') as HTMLDialogElement).showModal();};el('share-close').onclick=()=>{(el('share-dialog') as HTMLDialogElement).close();};
- if(room.links)for(const t of ['a','b'] as const){const u=room.links[t];if(!u)continue;const input=document.createElement('input');input.readOnly=true;input.value=invitationCode(room.room,t,new URLSearchParams(new URL(u).hash.slice(1)).get('token')!);input.setAttribute('aria-label',`${t} team invitation`);const label=document.createElement('label');label.textContent=`${PERSONAS[t].name} / TEAM ${t.toUpperCase()}`;label.append(input);const copy=document.createElement('button');copy.textContent=`Copy ${t.toUpperCase()} invitation`;copy.onclick=async()=>copy.textContent=await copyInvitation(input)?'Copied':'Selected — press ⌘C / Ctrl+C';el('share-codes').append(label,copy);}
+ const titleCard=el('title-card') as HTMLDialogElement;
+ el('title-button').onclick=()=>titleCard.showModal();
+ el('start-title').onclick=()=>titleCard.close();
+ if(params.has('intro'))titleCard.showModal();
+ const replayButton=el('replay-button') as HTMLButtonElement;
+ const results=el('results') as HTMLDialogElement;
+ const resultsOpen=el('results-open');
+ let resultsDismissed=false;
+ const dismissResults=()=>{
+  resultsDismissed=true;
+  results.close();
+  resultsOpen.hidden=false;
+  resultsOpen.focus();
+ };
+ el('close-results').onclick=dismissResults;
+ results.oncancel=event=>{event.preventDefault();dismissResults();};
+ resultsOpen.onclick=()=>{resultsDismissed=false;resultsOpen.hidden=true;results.showModal();};
+ const resultsReplay=el('results-replay') as HTMLButtonElement;
+ const feedReplay=viewport.querySelector<HTMLButtonElement>('.feed-replay')!;
+ const liveExit=el('live-exit');
+ let liveCamera:CameraMode=camera;
+ function syncReplayControls(){
+  const ready=(c.status==='CONNECTED'||c.status==='RACE FINISHED')&&Boolean(c.state?.replayAvailable);
+  for(const button of [replayButton,feedReplay]){
+   button.disabled=!replayActive&&!ready;
+   button.textContent=replayActive?'Back to live':'Instant replay';
+  }
+  resultsReplay.disabled=!ready;
+  el('replay-tools').hidden=replayActive;
+  el('replay-status').hidden=ready||replayActive;
+  liveExit.hidden=!replayActive;
+ }
+ const endReplay=()=>{if(replayActive)setCamera(liveCamera);replayActive=false;syncReplayControls();};
+ const showReplay=()=>{if(!replayButton.disabled)c.send({type:'replay'});};
+ replayButton.onclick=()=>{if(replayActive)endReplay();else showReplay();};
+ liveExit.onclick=endReplay;
+ resultsReplay.onclick=showReplay;
+ c.onReplay=frames=>{
+  if(!frames.length)return;
+  results.close();
+  liveCamera=camera;replay=frames;replayStart=performance.now();replayActive=true;
+  setCamera('broadcast');syncReplayControls();liveExit.focus();
+ };
+ const newRace=el('new-race') as HTMLButtonElement;
+ newRace.onclick=async()=>{
+  if(c.canReset){c.send({type:'reset'});return;}
+  if(!c.state)return;
+  const {race,matchup,solo,drive,watch}=c.state;
+  newRace.disabled=true;
+  try{
+   if(drive||solo||watch||params.has('watch')){
+    const flags:Record<string,string>={[drive?'drive':solo?'solo':'watch']:'',circuit:race.circuit,laps:String(race.laps),matchup};
+    if(drive||params.has('online')||!room.local)flags.online='';
+    else if(solo)flags.local='';
+    location.assign(webURL(location.origin,flags));
+   }else{
+    const links=await createWebRoom(location.origin,{circuit:race.circuit,matchup,laps:String(race.laps)});
+    location.assign(links.owner);
+   }
+  }catch{newRace.textContent='Try opening a new race again';newRace.disabled=false;}
+ };
+ for(const name of ['share','join']){
+  const dialog=el(name+'-dialog') as HTMLDialogElement;
+  el(name+'-toggle').onclick=()=>dialog.showModal();
+  el(name+'-close').onclick=()=>dialog.close();
+ }
+ if(room.links)for(const t of ['a','b'] as const){
+  const link=room.links[t];if(!link)continue;
+  const token=new URLSearchParams(new URL(link).hash.slice(1)).get('token');
+  if(!token)continue;
+  const input=document.createElement('input');
+  input.readOnly=true;input.value=invitationCode(room.room,t,token);
+  input.setAttribute('aria-label',`Team ${t.toUpperCase()} invitation`);
+  const details=document.createElement('details'),summary=document.createElement('summary');
+  summary.textContent=`Team ${t.toUpperCase()} · ${PERSONAS[t].name}`;
+  details.append(summary,input);
+  const copy=document.createElement('button');
+  copy.textContent=`Copy ${t.toUpperCase()} invitation`;
+  copy.onclick=async()=>{
+   const wasOpen=details.open;
+   details.open=true;
+   const copied=await copyInvitation(input);
+   if(copied&&!wasOpen){details.open=false;copy.focus();}
+   copy.textContent=copied?'Copied':'Invitation selected. Press Ctrl+C or Command+C.';
+  };
+  el('share-codes').append(details,copy);
+ }
  el('join-form').onsubmit=e=>{e.preventDefault();try{location.assign(playerURL(room.origin??location.origin,parseInvitation((el('join-input') as HTMLInputElement).value,room.origin??location.origin)));}catch(error){el('join-error').textContent=error instanceof Error?error.message:'Invalid invitation';}};
  function text(id:string,value:string){if(el(id).textContent!==value)el(id).textContent=value;}
  // Live telemetry is authoritative between renders, including an occluded or reconnecting seat.
@@ -271,7 +369,9 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
   c.onQuestionAccepted=driverRadio.onAccepted;
   c.onQuestionError=driverRadio.onError;
  }
- const eventLog=mountEventLog(el('race-event-log'),c);
+ const logNode=el('race-event-log');
+ let eventLog=(room.local?.watch||params.has('watch'))?null:mountEventLog(logNode,c);
+ logNode.hidden=!eventLog;
  const lightBulbs=Array.from(document.querySelectorAll<HTMLElement>('.lights i'));
  const gauges=['dock-rpm','dock-thr','dock-brk','dock-life','ers-bar'].map(id=>el(id));
  const previousGauges:number[]=[];
@@ -285,6 +385,7 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
  let lastTimingHtml='',lastProvisionalHtml='',lastResultsHtml='',suspended3D=false;
  c.onSnapshot=(s,received)=>{
   if(disposed)return;
+  if(s.watch&&eventLog){eventLog.dispose();eventLog=null;logNode.hidden=true;}
   interpolate.push(s,received);
   let latest:(Radio&Partial<ChatStrategyRadio>)|undefined;
   const soloEngineerRadio=s.solo===true&&!strategySeat&&!s.chatStrategy&&!s.guestChatStrategy;
@@ -310,7 +411,7 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
   const rain=control?.rain??'dry',wetness=Math.round((control?.wetness??0)*100);
   viewport.dataset.rain=rain;
   viewport.dataset.flag=r.phase==='racing'?flag:'green';
-  text('circuit-weather',`${track.coordinates} / ${rain!=='dry'?rainLabel(rain).toUpperCase():wetness?'TRACK DRYING':track.night?'NIGHT':'DRY'} ${track.temperature}°C`);
+  text('circuit-weather',`${rain!=='dry'?rainLabel(rain).toUpperCase():wetness?'TRACK DRYING':track.night?'NIGHT':'DRY'} ${track.temperature}°C`);
   const conditions=[
    speedLimitKph!==null?`${speedLimitKph} km/h · Hold position`:'',
    safetyCarScheduledLap?`Safety car scheduled for lap ${safetyCarScheduledLap}`:'',
@@ -328,7 +429,8 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
   if(raceControlButtons){
    const live=s.race.control;
    const hasNextLap=nextSafetyCarLap(s.race,track)<=s.race.laps;
-   raceControlButtons.disabled=!(s.live==='running'||(s.drive&&isEngineer))||s.race.phase!=='racing'||c.status!=='CONNECTED'||replayActive;
+   raceControlButtons.hidden=!canControlRace();
+   raceControlButtons.disabled=!canControlRace()||s.race.phase!=='racing'||c.status!=='CONNECTED'||replayActive;
    const scOut=Boolean(live?.safetyCar);
    const scQueued=Boolean(live?.queuedSafetyCarLap);
    const scReturning=Boolean(live?.safetyCarInLap);
@@ -356,12 +458,13 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
    const dMode=s.driverMode?.[team]??'jev';
    const eMode=s.engineerMode?.[team]??'joined';
    if(engDriverBadge){
-    const lbl=dMode==='human'?'DRIVER: YOU (MANUAL)':dMode==='autopilot'?'DRIVER: AUTOPILOT':dMode==='luna'?'DRIVER: LUNA (AI)':'DRIVER: JEV (AI)';
+    const lbl=dMode==='human'?'DRIVER: MANUAL':dMode==='autopilot'?'DRIVER: AUTOPILOT':dMode==='luna'?'DRIVER: LUNA (AI)':'DRIVER: JEV (AI)';
     if(engDriverBadge.textContent!==lbl)engDriverBadge.textContent=lbl;
     engDriverBadge.dataset.mode=dMode;
+    engDriverBadge.hidden=false;
    }
    if(engModeToggle){
-    const lbl=eMode==='joined'?'ENGINEER: LIVE (YOU)':'ENGINEER: MOCKED (TAKE OVER)';
+    const lbl=eMode==='joined'?'Use automatic engineer':'Take over from automatic engineer';
     if(engModeToggle.textContent!==lbl)engModeToggle.textContent=lbl;
     engModeToggle.dataset.mode=eMode;
    }
@@ -372,12 +475,10 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
    }
   }
   const solo=s.solo&&!s.guestChatStrategy;
-  if(s.solo){
-   document.querySelector<HTMLElement>('[data-view="b"]')!.hidden=true;
-   el('share-toggle').hidden=true;
-   text('battle-label','⚡ ON-TRACK BATTLE');
-   launchSeats.querySelector<HTMLElement>('a:nth-child(2)')!.hidden=true;
-  }
+  launchSeats.querySelector<HTMLElement>('a:nth-child(2)')!.hidden=s.solo===true;
+  el('owner-setup').hidden=!c.canReset||!!room.live||!!options.openLink;
+  el('share-toggle').hidden=!!room.live||!!options.openLink||s.solo===true||!room.links?.owner;
+  syncReplayControls();
   text('connection',room.local&&c.status==='CONNECTED'?'LOCAL':s.live&&c.status==='CONNECTED'?raceSessionLabel(s.live,s.strategyPractice,Boolean(s.guestChatStrategy)).toUpperCase():c.status);text('circuit-details',`${(track.OFFICIAL_LENGTH/1000).toFixed(3)} KM • ${track.corners} CORNERS • ${r.laps} LAPS`);const circuitSelector=el('circuit-select') as HTMLSelectElement;if(displayedCircuit!==s.race.circuit){displayedCircuit=s.race.circuit;circuitSelector.value=displayedCircuit??'monza';}circuitSelector.disabled=!c.canReset;circuitSelector.title=c.canReset?'Changing circuit opens a fresh lobby':'Only the race owner can change circuit';const selector=el('matchup-select') as HTMLSelectElement;if(displayedMatchup!==s.matchup){displayedMatchup=s.matchup;selector.value=displayedMatchup??'jev-vs-jev';}selector.disabled=!c.canReset||s.solo===true;selector.title=c.canReset?'Changing drivers opens a fresh lobby':'Only the race owner can change drivers';const observed=Object.values(s.decisions).filter(Boolean),hasFallback=observed.some(d=>d!.source==='fallback'),liveSeats=Object.values(s.players??{a:{mock:false},b:{mock:false}}).filter(p=>!p.mock),hasLive=liveSeats.length>0&&observed.filter(d=>(d!.source==='jev'||d!.source==='luna')).length>=liveSeats.length;const seatDriver=s.driverMode?.[strategySeat??'a'];const seatPlayer=s.players?.[strategySeat??'a'];const modeLabel=s.mode==='mock'?(seatDriver==='human'?'MANUAL':seatDriver==='luna'?'LUNA':seatDriver==='jev'?'JEV':'AUTOPILOT'):hasFallback?'API FALLBACK':!hasLive?(s.strategyPractice&&seatPlayer&&!seatPlayer.mock?`${seatPlayer.name} READY`:'APIS CONFIGURED'):s.strategyPractice&&seatPlayer&&!seatPlayer.mock?`${seatPlayer.name} LIVE`:s.mode==='mixed'?'LIVE + AUTOPILOT':s.matchup==='jev-vs-luna'?'JEV + LUNA LIVE':'JEV LIVE';const controlStyle=s.aiControlStyle?.[strategySeat??focus];
   text('mode',controlStyle&&controlStyle!=='tactical'?AI_CONTROL_LABELS[controlStyle]:modeLabel);
   el('mode').classList.toggle('api-fallback',hasFallback);text('lap-counter',`LAP ${Math.min(r.laps,Math.max(0,Math.floor(order[0].car.distance/LENGTH))+1)} / ${r.laps}`);text('clock',`${Math.floor(r.time/60).toString().padStart(2,'0')}:${Math.floor(r.time%60).toString().padStart(2,'0')}`);text('race-phase',replayActive?'INSTANT REPLAY':s.stepLockWaiting?'WAITING ON AI':r.phase==='racing'?(order.some(x=>x.car.finishTime!==null)?'CHEQUERED · '+order.filter(x=>x.car.finishTime!==null).length+'/'+order.length:flagLabel):r.phase.toUpperCase());
@@ -397,7 +498,7 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
    const detail=damage?(player?.pit==='stopped'?'REPAIRING':Math.round(damage*100)+'% DAMAGE'):inPit?'PIT LANE':player?.drs?'AERO / OVERTAKE':entry.team+' · #'+entry.number;
    const roleTag=isYourCar?'YOUR CAR':solo&&entry.seat?(entry.seat==='a'?'YOUR CAR':'AI'):entry.seat?'PLAYER '+entry.seat.toUpperCase():entry.code;
    const rowClass=`timing-row${i===0?' is-leader':''}${isPlayer?' is-player':''}${damage?' has-damage':''}${inPit?' in-pit':''}`;
-   return `<div class="${rowClass}" style="--team:${stripe(entry)}"><span class="position">${i+1}</span><i class="team-colour"></i><span class="driver-cell"><b class="driver-name">${presentation.clean&&!fullGrid?entry.code:entry.name}</b><small class="row-detail${isAlert?' is-alert':''}">${detail}</small></span><span class="interval"><span class="gap-val">${presentation.clean&&damage&&x.finishTime===null?detail:status}</span><small>${roleTag}</small></span>${tyre}</div>`;
+   return `<div class="${rowClass}" style="--team:${stripe(entry)}"><span class="position">${i+1}</span><i class="team-colour"></i><span class="driver-cell"><b class="driver-name">${presentation.clean&&!fullGrid?entry.code:entry.name}</b><b class="driver-short" aria-label="${entry.name}">${entry.code}</b><small class="row-detail${isAlert?' is-alert':''}">${detail}</small></span><span class="interval"><span class="gap-val">${presentation.clean&&damage&&x.finishTime===null?detail:status}</span><small>${roleTag}</small></span>${tyre}</div>`;
   }).join('');
   if(timingHtml!==lastTimingHtml){lastTimingHtml=timingHtml;el('timing-rows').innerHTML=timingHtml;}
   markers.forEach((dot,i)=>{const x=r.field?.[i];dot.style.display=x?'':'none';if(x){const p=pointAt(x.distance);moveMapDot(dot,p);}});
@@ -409,7 +510,7 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
   startRace.hidden=!canShowStart;
   startRace.disabled=!canShowStart||!seatsReady||!startReady||feedView==='loading'||(!c.canReset&&c.status!=='CONNECTED');
   launchSeats.hidden=!!room.live||!!options.openLink||seatsReady;
-  waiting.hidden=replayActive||((camera==='detail'||camera==='showroom')&&(!canShowStart||!seatsReady))||(!inLobby&&(!!s.live||seatsReady));
+  waiting.hidden=!recovery.hidden||replayActive||((camera==='detail'||camera==='showroom')&&(!canShowStart||!seatsReady))||(!inLobby&&(!!s.live||seatsReady));
   waiting.classList.toggle('grid-ready',inLobby&&seatsReady);
   if((shot==='tcam-a'||shot==='tcam-b')&&r.phase==='racing'&&waiting.hidden&&feedView==='3d'){
    const seat=shot==='tcam-a'?'a':'b',onboard=r.cars[seat];
@@ -418,7 +519,7 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
    tcam.update(seat,onboard,order[place].entry,place+1,cornerName(onboard.distance),Math.min(r.laps,onboard.lap+1),seconds?timing(seconds):'0:00.000',timing(onboard.bestLap));
   }else tcam.hide();
   if(!waiting.hidden){
-   const heading=inLobby?'Race lobby':'Race paused';
+   const heading=inLobby?'Race lobby':'Waiting for teams';
    let message=s.solo?'Waiting for Ferrari to connect.':'Waiting for both teams to connect.';
    if(seatsReady){
     if(!canStart)message='Waiting for the host to start the race.';
@@ -431,7 +532,7 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
   }
   el('lights').hidden=r.phase!=='lights';for(let i=0;i<lightBulbs.length;i++)lightBulbs[i].classList.toggle('lit',5-r.countdown>=i);el('battle').hidden=gap>=1||r.phase!=='racing'||car.pit!=='none'||rival.pit!=='none';text('battle-gap',`${gap.toFixed(3)}s`);
   text('corner',cornerName(car.distance));text('map-lap',`${String(Math.min(r.laps,car.lap+1)).padStart(2,'0')}/${String(r.laps).padStart(2,'0')}`);for(const t of ['a','b'] as const){const p=pointAt(r.cars[t].distance);moveMapDot(el(`map-${t}`),p);}
-  text('camera-name',replayActive?'REPLAY / 0.65×':feedView==='3d'?scene?.label??'LOADING':'CIRCUIT OVERVIEW');text('diagnostics',`${Math.round(fps)} FPS · ${c.latency} MS · 120 HZ`);
+  text('camera-name',replayActive?'REPLAY / 0.65×':feedView==='3d'?scene?.label??'LOADING':'CIRCUIT OVERVIEW');
   text('speed-value',`${Math.round(car.speed*3.6).toString().padStart(3,'0')}`);text('speed-trap',`TRAP ${Math.round(speedTrap)}`);text('gear',String(car.gear));text('inputs',`THR ${Math.round(car.throttle*100)}% / BRK ${Math.round(car.brake*100)}%`);text('ers',`${Math.round(car.ers)}%`);text('ers-mode',car.instruction.ers.toUpperCase());gauge(4,car.ers/100);text('wear',`${Math.round((1-car.wear)*100)}%`);text('compound',car.compound.toUpperCase());text('tyre-temp',`${Math.round(car.temperature)}°C / ${car.tyreAge.toFixed(1)} L / ${car.fuel.toFixed(1)}KG`);text('last-lap',timing(car.lastLap));text('sector-label',`S${car.sector+1}`);for(let i=0;i<sectorBars.length;i++)sectorBars[i].style.borderColor=({purple:'#bd7bff',green:'#b8f56b',yellow:'#f6cb68'}[car.splitColours[i]]);
   gauge(0,car.rpm/12800);gauge(1,car.throttle);gauge(2,car.brake);gauge(3,1-car.wear);
   const modeBadge=el('ers-mode'),compoundBadge=el('compound');
@@ -442,14 +543,10 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
    const line=graph.map((v,i)=>`${i?'L':'M'}${(i*160/59).toFixed(1)},${(33-v*30).toFixed(1)}`).join(' ');
    trace[0].setAttribute('d',line);trace[1].setAttribute('d',line+` L${(graph.length-1)*160/59},35 H0Z`);
   }
-  text('dash-gear',String(car.gear));text('dash-speed',String(Math.round(car.speed*3.6)));text('dash-drs',car.drs?'AERO / OVERTAKE':car.eligible.some(Boolean)?'OVERTAKE READY':'AERO / CORNER');el('dash-drs').classList.toggle('drs-open',car.drs);text('dash-ers',`ERS ${Math.round(car.ers)}%`);
-  const decision=s.decisions[focus],engine=s.players?.[focus]?.engine??'jev',name=engineLabel(engine);
-  const source=decision?.source==='jev'?'JEV / SYSTEM ONE':decision?.source==='luna'?'LUNA / DECISIONS'
-   :decision?.source==='fallback'?`${name} / FALLBACK`:`${name} / MOCK`;
-  const stats=s.driverStats?.[focus]??{successes:0,attempts:0};
-  el('mode').title=`${controlStyle?`${AI_CONTROL_LABELS[controlStyle]} (${AI_CONTROL_INFO[controlStyle].how}) · `:''}${source} · ${stats.successes} CONFIRMED / ${stats.attempts} ATTEMPTS${decision?.api?.status?' · HTTP '+decision.api.status:''}`;
+  const decision=s.decisions[focus];
   el('driver-warning').hidden=!decision?.warning;
-  text('driver-warning',decision?.warning??'');
+  const warning=decision?.api?.status===401||decision?.api?.status===403?'The driver could not sign in. Check the API key and provider access.':decision?.warning?'The driver service is unavailable. The car is using fallback control.':'';
+  text('driver-warning',warning);
   const latest=r.events.filter(x=>['overtake','pit','lap','finish','incident','collision'].includes(x.kind)).at(-1);if(latest&&String(latest.id)!==lastEvent){lastEvent=String(latest.id);text('event-flash',latest.kind==='lap'&&r.fastest?.team===latest.team&&Math.abs(r.fastest.time-r.cars[latest.team].lastLap)<.01?'PURPLE LAP / '+latest.message:latest.message);el('event-flash').hidden=false;el('event-flash').style.setProperty('--flash-colour',latest.kind==='lap'?'#c399ff':PERSONAS[latest.team].colour);}if(latest&&r.time-latest.time>7)el('event-flash').hidden=true;
   const finished=order.filter(x=>x.car.finishTime!==null).length;
   const provisional=r.phase==='racing'&&finished>0&&!replayActive;
@@ -459,7 +556,12 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
    if(board.open){const provHtml=order.map(({entry,car},i)=>
     `<div><b>${i+1} · ${entry.name}</b><span>${car.finishTime===null?'On lap '+Math.min(r.laps,Math.max(1,Math.floor(car.distance/LENGTH)+1)):timing(car.finishTime)}</span></div>`).join('');if(provHtml!==lastProvisionalHtml){lastProvisionalHtml=provHtml;el('provisional-rows').innerHTML=provHtml;}}
   }else{board.open=false;lastProvisionalHtml='';}
-  el('results').hidden=r.phase!=='finished'||replayActive;if(r.phase==='finished'){text('winner',order[0].entry.name+' wins.');const resHtml=order.map(({entry,car:x},i)=>`<div class="result-row" style="--team:${stripe(entry)}"><strong>${String(i+1).padStart(2,'0')}</strong><div><b>${entry.name}</b><span>${entry.team} · #${entry.number}${strategySeat===entry.seat&&strategySeat?' · YOUR CAR':solo&&entry.seat?(entry.seat==='a'?' · YOUR CAR':' · AI'):entry.seat?' · PLAYER '+entry.seat.toUpperCase():''}</span></div><div><b>${timing(x.finishTime??0)}</b></div></div>`).join('');if(resHtml!==lastResultsHtml){lastResultsHtml=resHtml;el('result-rows').innerHTML=resHtml;}}else if(lastResultsHtml)lastResultsHtml='';
+  const classified=s.race.phase==='finished'&&!replayActive&&camera!=='showroom';
+  if(!classified&&results.open)results.close();
+  if(s.race.phase!=='finished')resultsDismissed=false;
+  resultsOpen.hidden=!classified||!resultsDismissed;
+  if(classified&&!resultsDismissed&&!document.querySelector('dialog[open]'))results.showModal();
+  if(r.phase==='finished'){text('winner',order[0].car.finishTime===null?'Race results':order[0].entry.name+' wins');text('result-count',`${order.length} cars · Scroll for full classification`);const resHtml=order.map(({entry,car:x},i)=>`<div class="result-row" style="--team:${stripe(entry)}"><strong>${String(i+1).padStart(2,'0')}</strong><div><b>${entry.name}</b><span>${entry.team} · #${entry.number}${strategySeat===entry.seat&&strategySeat?' · YOUR CAR':solo&&entry.seat?(entry.seat==='a'?' · YOUR CAR':' · AI'):entry.seat?' · PLAYER '+entry.seat.toUpperCase():''}</span></div><div><b>${x.finishTime===null?'Unclassified':timing(x.finishTime)}</b></div></div>`).join('');if(resHtml!==lastResultsHtml){lastResultsHtml=resHtml;el('result-rows').innerHTML=resHtml;}}else if(lastResultsHtml)lastResultsHtml='';
  }
  const isPaused=()=>document.documentElement.dataset.mcpHidden==='true'||(embeddedFeed&&document.hidden);
  function scheduleFrame(){if(!disposed&&!frameId&&!isPaused())frameId=requestAnimationFrame(frame);}
@@ -482,6 +584,11 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
   fps=fps*.95+Math.min(120,1000/Math.max(1,now-lastFrame))*.05;
   lastFrame=now;
   const state=c.state;
+  recovery.hidden=!['RACE EXPIRED','INVALID LIVE INVITATION','DISCONNECTED'].includes(c.status);
+  if(!recovery.hidden){
+   waiting.hidden=true;
+   recovery.querySelector('span')!.textContent=c.status==='DISCONNECTED'?'Connection lost.':'This race is no longer available.';
+  }
   if(!state){text('connection',c.status);scheduleFrame();return;}
   if(!presented||(state.race.circuit??'monza')!==track.id||suspended3D){
    const circuitChanged=!presented||(state.race.circuit??'monza')!==track.id;
@@ -491,10 +598,10 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
     track=getTrack(state.race.circuit);
     ({LENGTH,pointAt,cornerName,SECTORS,tangentAt}=track);
    }
-   if(embeddedFeed){renderFailed=false;mapAfter=now+12_000;showFeed('loading');}
+   renderFailed=false;
+   if(embeddedFeed){mapAfter=now+12_000;showFeed('loading');}
    if(!telemetryOnly)try{scene=createScene(viewport,track,params.get('quality')==='high'?'high':'auto');}
    catch(error){
-    if(!embeddedFeed)throw error;
     renderFailed=true;
     viewport.querySelector(':scope > canvas[aria-label]')?.remove();
     console.warn('Could not initialize the 3D race feed',error);
@@ -517,12 +624,11 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
   if(scene)try{
    scene.render(race,now);
   }catch(error){
-   if(!embeddedFeed)throw error;
    renderFailed=true;
    scene.dispose();scene=undefined;
    console.warn('Could not draw the 3D race feed',error);
   }
-  if(embeddedFeed){
+  if(!telemetryOnly&&(embeddedFeed||renderFailed||scene?.contextLost||scene?.startupError||feedView==='map')){
    const lost=Boolean(scene?.contextLost);
    const permanentFailure=renderFailed||(!lost&&Boolean(scene?.startupError));
    // Let the race start on the map while slow model downloads finish.
@@ -532,6 +638,7 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
     renderFailed=true;
     scene.dispose();scene=undefined;
    }
+   if(next==='map'&&camera==='showroom')setCamera('broadcast');
    if(next!==feedView||pending!==preparing3D)showFeed(next,pending);
   }
   const shot=scene?.ready?scene.activeCamera:undefined;
@@ -543,7 +650,7 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
   if(disposed)return;
   disposed=true;
   document.removeEventListener('visibilitychange',onVisibility);document.removeEventListener('mcp-visibility',onVisibility);
-  eventLog.dispose();radio.dispose();driverRadio?.dispose();tcam.dispose();replay.length=0;
+  eventLog?.dispose();radio.dispose();driverRadio?.dispose();tcam.dispose();replay.length=0;
   Reflect.deleteProperty(window,'__raceState');Reflect.deleteProperty(window,'__renderStats');
   presentation.dispose();stopFrame();c.close();scene?.dispose();scene=undefined;el('app').replaceChildren();
  }};

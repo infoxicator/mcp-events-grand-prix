@@ -2,8 +2,7 @@ import type {PlayerInputs} from './drive-physics';
 
 export interface DriveActionCallbacks {
  onCamera: () => void;
- onFlashback: () => void;
- onPause: () => void;
+ onMenu: () => void;
  onMfdCycle: () => void;
  onBoxToggle: () => void;
  onCompoundCycle: () => void;
@@ -94,13 +93,14 @@ export function createDriveControls(callbacks: DriveActionCallbacks): DriveContr
   'ArrowLeft',
   'ArrowRight',
   'Space',
-  'Backspace',
  ]);
 
  window.addEventListener(
   'keydown',
   e => {
-   if (e.metaKey || e.ctrlKey || e.altKey) return;
+   if (e.defaultPrevented || e.metaKey || e.ctrlKey || e.altKey) return;
+   if (document.querySelector('dialog[open]')) return;
+   if (e.code === 'Space' && e.target instanceof HTMLButtonElement) return;
    if (isTypingTarget(e.target)) return;
    if (PREVENT_CODES.has(e.code)) e.preventDefault();
 
@@ -110,7 +110,8 @@ export function createDriveControls(callbacks: DriveActionCallbacks): DriveContr
 
    switch (e.code) {
     case 'Escape':
-     callbacks.onPause();
+     e.preventDefault();
+     callbacks.onMenu();
      break;
     case 'Space':
     case 'KeyF':
@@ -128,10 +129,6 @@ export function createDriveControls(callbacks: DriveActionCallbacks): DriveContr
      break;
     case 'KeyC':
      callbacks.onCamera();
-     break;
-    case 'KeyR':
-    case 'Backspace':
-     callbacks.onFlashback();
      break;
     case 'KeyM':
      callbacks.onMfdCycle();
@@ -250,12 +247,11 @@ export function createDriveControls(callbacks: DriveActionCallbacks): DriveContr
   let padOvertake = false;
 
   if (pad) {
-   if (edgeButton(pad, 9)) callbacks.onPause(); // Start / Options
+   if (edgeButton(pad, 9)) callbacks.onMenu(); // Start / Options
    if (active) {
     padDrs = edgeButton(pad, 3); // Y / Triangle
     padShiftUp = edgeButton(pad, 5); // RB / R1
     padShiftDown = edgeButton(pad, 4); // LB / L1
-    if (edgeButton(pad, 2)) callbacks.onFlashback(); // X / Square
     if (edgeButton(pad, 8)) callbacks.onCamera(); // Back / Share
     if (edgeButton(pad, 1)) callbacks.onMfdCycle(); // B / Circle
     if (edgeButton(pad, 12)) callbacks.onErsMode(1); // D-Pad Up
@@ -264,7 +260,7 @@ export function createDriveControls(callbacks: DriveActionCallbacks): DriveContr
     if (edgeButton(pad, 15)) callbacks.onBrakeBias(1); // D-Pad Right
    } else {
     // Still track button state so releasing while unpausing doesn't misfire
-    for (const idx of [1, 2, 3, 4, 5, 8, 12, 13, 14, 15]) edgeButton(pad, idx);
+    for (const idx of [1, 3, 4, 5, 8, 12, 13, 14, 15]) edgeButton(pad, idx);
    }
 
    padThrottle = clamp(pad.buttons[7]?.value ?? 0, 0, 1); // RT / R2

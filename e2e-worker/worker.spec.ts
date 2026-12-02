@@ -5,7 +5,7 @@ for(const circuit of ['monza','las-vegas'])test(`local Worker Durable Object dri
  const links=await request.get('/api/default?circuit='+circuit).then(r=>r.json());const ca=await browser.newContext(),cb=await browser.newContext(),a=await ca.newPage(),b=await cb.newPage();const errors:string[]=[];a.on('pageerror',e=>errors.push(e.message));b.on('pageerror',e=>errors.push(e.message));
  const seats=[links.a,links.b].map(link=>{const url=new URL(link);url.searchParams.set('view','telemetry');return url.href;});
  try{await Promise.all([a.goto(seats[0]),b.goto(seats[1])]);const state=async()=>request.get(`/api/rooms/${links.room}/status`).then(r=>r.json());
-  const start=a.getByRole('button',{name:'Start race',exact:true});
+  const start=a.getByRole('button',{name:'Start this race',exact:true});
   await a.bringToFront();
   await expect(start).toBeEnabled();
   expect((await state()).race).toMatchObject({phase:'lobby',tick:0});

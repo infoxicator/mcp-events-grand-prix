@@ -2,7 +2,7 @@ import {expect,test} from '@playwright/test';
 
 test('strategy screen displays each call and its consequence',async({page})=>{
  await page.goto('/?strategy');
- await expect(page.getByRole('heading',{name:'Race strategy replays'})).toBeVisible();
+ await expect(page.getByRole('heading',{name:'Strategy lab'})).toBeVisible();
  const scenario=page.getByLabel('Scenario');
  await expect(page.getByRole('img',{name:'Track distance × lateral offset'})).toBeVisible();
  await expect(page.getByRole('columnheader',{name:'Deadlines missed'})).toBeVisible();

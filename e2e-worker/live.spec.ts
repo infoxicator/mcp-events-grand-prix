@@ -324,7 +324,9 @@ test('one confirmed room plays through two MCP hosts and a separate browser, the
   await expect(ownerPage.getByLabel('Matchup')).toHaveValue('jev-vs-luna');
   await ownerPage.getByRole('button',{name:'Confirm and start live race'}).click();
   await expect(ownerPage.getByRole('heading',{name:'Manage live race'})).toBeVisible();
-  const code=await ownerPage.getByLabel('Live spectator invitation').inputValue();
+  const invitationField=ownerPage.getByLabel('Spectator invitation');
+  await expect(invitationField).toBeVisible();
+  const code=await invitationField.inputValue();
   const invite=parseLiveInvitation(code,origin)!;
   expect(invite.room).toBe(room);
   const headers={Origin:origin,'Cf-Access-Jwt-Assertion':token};
@@ -360,17 +362,18 @@ test('one confirmed room plays through two MCP hosts and a separate browser, the
   const appB=pageB.frameLocator('#app-frame').frameLocator('iframe');
   await appB.locator('#mcp-join-panel summary').click();
   await appB.locator('#mcp-join').fill(code);
-  await appB.getByRole('button',{name:'Join Team B',exact:true}).click();
+  await appB.getByRole('button',{name:'Watch race',exact:true}).click({timeout:10_000});
   await expect(appB.locator('#mcp-invite')).toHaveValue(code);
   for(const app of [appA,appB]){
    const menu=app.getByRole('button',{name:'Race menu',exact:true});
    await expect(menu).toHaveAttribute('aria-expanded','false');
    await menu.click();
   }
-  const spectatorPopup=contextA.waitForEvent('page');
+  await pageA.bringToFront();
+  const spectatorPopup=contextA.waitForEvent('page',{timeout:10_000});
   await appA.getByRole('button',{name:'Open spectator',exact:false}).click();
   const linkPage=await spectatorPopup;
-  await linkPage.waitForURL(url=>url.searchParams.get('live')===room);
+  await linkPage.waitForURL(url=>url.searchParams.get('live')===room,{timeout:10_000});
   const browserLink=new URL(linkPage.url());
   await linkPage.close();
   browserLink.searchParams.set('view','telemetry');
@@ -379,7 +382,8 @@ test('one confirmed room plays through two MCP hosts and a separate browser, the
    await expect(view.locator('body')).toHaveAttribute('data-room',room);
    await expect(view.locator('#connection')).toContainText(/PRIVATE LIVE RACE/);
   }
-  await expect(appA.getByRole('button',{name:'Stop live race',exact:false})).toBeVisible();
+  await expect(appA.getByRole('button',{name:'Owner controls',exact:false})).toBeVisible();
+  for(const app of [appA,appB])await app.getByRole('button',{name:'Close race menu'}).click();
   await expect(appB.getByRole('button',{name:'Copy live invitation'})).toBeVisible();
   await expect(appB.locator('#mcp-play')).toBeHidden();
 
@@ -403,7 +407,7 @@ test('one confirmed room plays through two MCP hosts and a separate browser, the
   }
   await expect(appA.locator('#mcp-invite')).toHaveValue(code);
   await expect(appB.locator('#mcp-invite')).toHaveValue(code);
-  expect(await ownerPage.getByLabel('Live spectator invitation').inputValue()).toBe(code);
+  await expect(ownerPage.getByRole('link',{name:'Open race archive',exact:false})).toHaveAttribute('href',liveSpectatorURL(origin,invite));
   await browserView.reload();
   await expect(browserView.locator('#connection')).toContainText(/STOPPED BY OWNER/);
   await pageB.goto(host+'/?invite='+encodeURIComponent(code));
@@ -436,8 +440,8 @@ test('mock MCP seats share one room and reconnect without making provider reques
   await b.getByRole('button',{name:'Ready team B'}).click();
   await expect(a.locator('#mcp-status')).toContainText('Both teams ready');
   await expect(viewer.locator('#race-phase')).toHaveText('LOBBY');
-  await expect(viewer.getByRole('button',{name:'Start race',exact:true})).toBeHidden();
-  await a.getByRole('button',{name:'Start race',exact:true}).click();
+  await expect(viewer.getByRole('button',{name:'Start this race',exact:true})).toBeHidden();
+  await a.getByRole('button',{name:'Start this race',exact:true}).click();
   await expect(a.locator('#mcp-status')).toContainText('Race in progress');
   for(const v of [a,b,viewer])await expect(v.locator('body')).toHaveAttribute('data-room',room);
   const read=()=>request.get(`/api/rooms/${room}/status`).then(r=>r.json()) as Promise<RaceState>;
@@ -465,7 +469,7 @@ test('owner-paired strategy waits for subscription and Start race before paid dr
   ownerUrl=`${origin}${paired.url}&strategist=chatgpt`;
   const room=paired.room;
   const html=await request.get(ownerUrl,{headers:ownerHeaders}).then(r=>r.text());
-  expect(html).toContain('<option value="chatgpt" selected>ChatGPT Work via native MCP Events');
+  expect(html).toContain('<option value="chatgpt" selected>ChatGPT Work');
   const challenge=html.match(/name="challenge" value="([a-f0-9]+)"/)?.[1];
   expect(challenge).toBeTruthy();
   const confirmed=await request.post(ownerUrl,{headers:ownerHeaders,form:{
@@ -527,8 +531,8 @@ test('the simplified MCP race menu fits a narrow host and launches ChatGPT strat
  await page.setViewportSize({width:390,height:850});
  await page.goto(host+'/?test-messages=1');
  const app=page.frameLocator('#app-frame').frameLocator('iframe');
- const menu=app.getByRole('dialog',{name:'Race menu'});
- const accept=menu.getByRole('button',{name:'Accept',exact:true});
+ const menu=app.getByRole('dialog',{name:'Race setup'});
+ const accept=menu.getByRole('button',{name:'Set up race',exact:true});
  await expect(accept).toBeEnabled();
  await expect(menu.locator('#mcp-mode-pill')).toHaveText('ChatGPT strategy');
  await expect(menu.locator('#mcp-driver-jev-option')).toBeHidden();
@@ -570,10 +574,10 @@ test('the simplified MCP race menu fits a narrow host and launches ChatGPT strat
  await expect(app.locator('#mcp-multiplayer-bar')).toBeHidden();
  await expect(app.locator('#mcp-status')).toContainText('ChatGPT strategy · Monza · 5 laps · Autopilot');
  await expect(app.locator('#race-phase')).toHaveText('LOBBY');
- await expect(app.getByRole('button',{name:'Start race',exact:true})).toBeDisabled();
+ await expect(app.getByRole('button',{name:'Start this race',exact:true})).toBeDisabled();
 });
 
-test('clicking Accept on the race menu keeps an active ChatGPT subscription without resetting the room',async({page,request})=>{
+test('setting up the race keeps an active ChatGPT subscription without resetting the room',async({page,request})=>{
  const incoming='grand_prix.strategy_required';
  const endpoint='/webhook/mcp-events/'+crypto.randomUUID();
  const callback='https://connectors.api.openai.com'+endpoint;
@@ -584,7 +588,7 @@ test('clicking Accept on the race menu keeps an active ChatGPT subscription with
  }).then(r=>r.json());
  await page.goto(host+'/?test-messages=1');
  const app=page.frameLocator('#app-frame').frameLocator('iframe');
- const menu=app.getByRole('dialog',{name:'Race menu'});
+ const menu=app.getByRole('dialog',{name:'Race setup'});
  await expect(menu).toBeVisible();
  await expect(page.locator('body')).toHaveAttribute('data-initial-event-filter',/subscription_key/);
  const initialFilter=JSON.parse((await page.locator('body').getAttribute('data-initial-event-filter'))!) as {room:string;subscription_key:string};
@@ -601,19 +605,19 @@ test('clicking Accept on the race menu keeps an active ChatGPT subscription with
  await menu.locator('input[name="circuit"][value="las-vegas"]').check();
  await menu.locator('input[name="laps"][value="10"]').check();
  await menu.locator('#mcp-multiplayer').check();
- await menu.getByRole('button',{name:'Accept',exact:true}).click();
+ await menu.getByRole('button',{name:'Set up race',exact:true}).click();
  await expect(app.getByRole('button',{name:'Race menu',exact:true})).toHaveAttribute('aria-expanded','false');
  await expect(app.locator('body')).toHaveAttribute('data-room',initialFilter.room);
  await expect(app.locator('body')).toHaveAttribute('data-circuit','las-vegas');
  await expect(app.locator('#mcp-status')).toContainText('ChatGPT strategy · Las Vegas · 10 laps · Autopilot');
  await expect(app.locator('#waiting p')).not.toContainText('Waiting for ChatGPT to subscribe');
- await expect(app.getByRole('button',{name:'Start race',exact:true})).toBeEnabled();
+ await expect(app.getByRole('button',{name:'Start this race',exact:true})).toBeEnabled();
 
  // Switch to Manual driving with multiplayer via Race menu: still the same room and subscription.
  await app.getByRole('button',{name:'Race menu',exact:true}).click();
  await expect(menu.locator('#mcp-crew')).toHaveText('ChatGPT strategy connected');
  await menu.locator('input[name="driver"][value="human"]').check();
- await menu.getByRole('button',{name:'Accept',exact:true}).click();
+ await menu.getByRole('button',{name:'Set up race',exact:true}).click();
  await expect(app.locator('body')).toHaveAttribute('data-room',initialFilter.room);
  await expect(app.locator('#drive-start-btn')).toBeEnabled();
  await expect(app.locator('#drive-start-btn')).not.toContainText('Waiting for ChatGPT to subscribe');
@@ -625,7 +629,7 @@ test('clicking Accept on the race menu keeps an active ChatGPT subscription with
  await menu.locator('input[name="laps"][value="5"]').check();
  await menu.locator('input[name="driver"][value="autopilot"]').check();
  await menu.locator('#mcp-multiplayer').uncheck();
- await menu.getByRole('button',{name:'Accept',exact:true}).click();
+ await menu.getByRole('button',{name:'Set up race',exact:true}).click();
  await expect(app.locator('body')).toHaveAttribute('data-room',initialFilter.room);
  await expect(app.locator('body')).toHaveAttribute('data-phase','racing',{timeout:20_000});
  const received=()=>request.get(fixture+endpoint).then(r=>r.json());
@@ -633,26 +637,21 @@ test('clicking Accept on the race menu keeps an active ChatGPT subscription with
  const {events:[event]}=await received();
  expect(event.data).toMatchObject({room:initialFilter.room,team:'a',lap:1});
 
- // While race is running: Stop race is in the header; opening Race menu disables Accept and race controls and shows Stop race in the modal.
- await expect(app.locator('#mcp-stop-header')).toBeVisible();
+ // A running race exposes only actions that apply to the live feed.
  await app.getByRole('button',{name:'Race menu',exact:true}).click();
- await expect(menu).toBeVisible();
- await expect(app.locator('#mcp-stop-header')).toBeHidden();
- await expect(menu.getByRole('button',{name:'Accept',exact:true})).toBeDisabled();
- await expect(menu.locator('input[name="circuit"][value="las-vegas"]')).toBeDisabled();
- await expect(menu.locator('input[name="laps"][value="10"]')).toBeDisabled();
- await expect(menu.locator('input[name="driver"][value="human"]')).toBeDisabled();
- await expect(menu.locator('#mcp-multiplayer')).toBeDisabled();
- const stopRace=menu.getByRole('button',{name:'Stop race',exact:true});
- await expect(stopRace).toBeVisible();
+ const running=app.getByRole('dialog',{name:'Race menu'});
+ await expect(running).toBeVisible();
+ await expect(menu).toBeHidden();
+ await expect(running.getByRole('button')).toHaveCount(4);
+ const stopRace=running.getByRole('button',{name:'Stop race',exact:true});
  await expect(stopRace).toBeEnabled();
  await stopRace.click();
  await expect(app.locator('#mcp-status')).toContainText('stopped');
  await expect(stopRace).toBeHidden();
- await expect(app.locator('#mcp-stop-header')).toBeHidden();
- await expect(menu.getByRole('button',{name:'Accept',exact:true})).toBeEnabled();
- await expect(menu.locator('input[name="circuit"][value="las-vegas"]')).toBeEnabled();
- await expect(menu.locator('#mcp-multiplayer')).toBeEnabled();
+ await running.getByRole('button',{name:'Close race menu'}).click();
+ await app.getByRole('button',{name:'Race menu',exact:true}).click();
+ await expect(menu.getByRole('button',{name:'Set up race',exact:true})).toBeEnabled();
+
 });
 
 test('multiplayer Team B joins with their own ChatGPT strategist and solo browser play still works',async({browser,request,baseURL})=>{
@@ -662,7 +661,7 @@ test('multiplayer Team B joins with their own ChatGPT strategist and solo browse
   await hostA.goto(host+'/?test-messages=1');
   const appA=hostA.frameLocator('#app-frame').frameLocator('iframe');
   await appA.locator('#mcp-multiplayer').check();
-  await appA.getByRole('button',{name:'Accept',exact:true}).click();
+  await appA.getByRole('button',{name:'Set up race',exact:true}).click();
   await expect(appA.locator('#mcp-multiplayer-bar')).toBeVisible();
   const teamBInvite=await appA.locator('#mcp-guest-invite').inputValue();
   expect(teamBInvite).toMatch(/^jev-strategy:/);
@@ -682,7 +681,7 @@ test('multiplayer Team B joins with their own ChatGPT strategist and solo browse
   await web.goto(baseURL+'/?solo&view=telemetry&circuit=las-vegas');
   await expect(web.locator('body')).toHaveAttribute('data-circuit','las-vegas');
   await expect(web.locator('#race-phase')).toHaveText('LOBBY');
-  await web.getByRole('button',{name:'Start race',exact:true}).click();
+  await web.getByRole('button',{name:'Start this race',exact:true}).click();
   await expect(web.locator('#race-phase')).toHaveText('GREEN FLAG');
   const browserRoom=new URL(web.url()).searchParams.get('room');
   expect(browserRoom).not.toBe(roomA);
@@ -752,7 +751,7 @@ test('native MCP Events verifies the subscription, starts a race and delivers si
   spectator.searchParams.set('view','telemetry');
   await page.goto(spectator.href);
   const log=page.locator('#race-event-log');
-  await expect(log.getByText('Waiting for strategist and radio events')).toBeVisible();
+  await expect(log.getByText('No race events yet.')).toBeVisible();
   await expect(page.locator('body')).toHaveAttribute('data-phase','lobby');
   probe.ws.send(JSON.stringify({type:'start',startKey:race._meta?.strategyKey}));
   await expect.poll(async()=>(await received()).events.length,{timeout:15_000}).toBeGreaterThan(0);
@@ -792,40 +791,37 @@ test('native MCP Events verifies the subscription, starts a race and delivers si
   await log.getByRole('button',{name:'Radio',exact:true}).click();
   await expect(log.getByText(order.radio,{exact:true})).toBeVisible();
   await expect(log.getByText(/JEV radio/)).toHaveCount(0);
-  const controls=page.getByRole('group',{name:'Race control'});
+  await expect(page.getByRole('group',{name:'Race control'})).toBeHidden();
+  const hazard=(value:object)=>probe!.ws.send(JSON.stringify({type:'race-control',hazard:value}));
   const conditions=page.locator('#race-conditions');
   const incident=async(reason:string)=>{
    const find=async()=>(await received()).events.find(({data}:{data:{reasons:string[]}})=>data.reasons.includes(reason));
    await expect.poll(find).toBeTruthy();
    return find();
   };
-  await controls.getByRole('button',{name:'Yellow flags'}).click();
+  hazard({kind:'yellow',active:true});
   const yellow=await incident('Full-course yellow');
   expect(yellow.data.summary).toMatchObject({flag:'yellow',speedLimitKph:160});
   await expect(page.locator('#race-phase')).toHaveText('YELLOW FLAGS');
-  await controls.getByRole('button',{name:'Yellow flags'}).click();
+  hazard({kind:'yellow',active:false});
   expect((await incident('Yellow flags cleared')).data.summary.flag).toBe('green');
-  await expect(controls.getByRole('button',{name:'Deploy now'})).toBeVisible();
-  await controls.getByRole('button',{name:'Deploy now'}).click();
+  hazard({kind:'safety-car',when:'now'});
   const safety=await incident('Safety car deployed');
   expect(safety.data.summary).toMatchObject({flag:'safety-car',speedLimitKph:145});
   const safetyRadio='Safety car out. Slow down and hold position.';
   expect((await client.callTool({name:'submit_grand_prix_radio',arguments:{room:invite.room,event_id:safety.eventId,action:'manage',radio:safetyRadio}})).isError).toBeFalsy();
   await expect(pinned.getByText(`"${safetyRadio}"`,{exact:true})).toBeVisible();
   await expect(page.locator('#map-safety-car')).toHaveAttribute('visibility','visible');
-  await controls.getByRole('button',{name:'Deploy next lap'}).click();
+  hazard({kind:'safety-car',when:'next-lap'});
   expect((await incident('Safety car scheduled for lap 2')).data.summary.safetyCarScheduledLap).toBe(2);
   await expect(conditions).toContainText('Safety car scheduled for lap 2');
-  const returnSafetyCar=controls.getByRole('button',{name:'Safety car in next lap'});
-  await returnSafetyCar.click();
+  hazard({kind:'safety-car-in'});
   const returning=await incident('Safety car in at start of lap 2');
   expect(returning.data.summary).toMatchObject({flag:'safety-car',safetyCarInLap:2,safetyCarScheduledLap:null});
   await expect(conditions).toContainText('Safety car in at start of lap 2');
   await expect(page.locator('#map-safety-car')).toHaveAttribute('visibility','visible');
-  await expect(returnSafetyCar).toBeDisabled();
-  await expect(controls.getByRole('button',{name:'Light rain'})).toBeVisible();
   for(const level of ['Light','Moderate','Heavy']){
-   await controls.getByRole('button',{name:`${level} rain`}).click();
+   hazard({kind:'rain',level:level.toLowerCase()});
    const weather=await incident(`${level} rain started`);
    expect(weather.data.summary).toMatchObject({rain:level.toLowerCase()});
    expect(weather.data.summary.wetGripByCompound).toBeDefined();

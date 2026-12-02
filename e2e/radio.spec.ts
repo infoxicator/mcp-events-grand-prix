@@ -135,7 +135,7 @@ const waveform=(page:Page)=>page.locator('.radio-wave').evaluate(element=>{
 
 test('the local solo race airs its engineer call on the broadcast waveform',async({page})=>{
  await page.goto('/?solo&local&view=telemetry');
- await page.getByRole('button',{name:'Start race',exact:true}).click();
+ await page.getByRole('button',{name:'Start this race',exact:true}).click();
  const radio=page.getByRole('region',{name:'Race radio'});
  await expect(radio.getByRole('heading',{name:'Hamilton'})).toBeVisible();
  await expect(radio.getByRole('img',{name:'Ferrari'})).toBeVisible();

@@ -78,7 +78,9 @@ export function createWorker(fetchKeys:typeof fetch=fetch): ExportedHandler<Env>
    if(!(await allowCreate()).success)return json({error:'Room creation limit'},429);
    const circuit=searchParams.get('circuit')??'monza';
    if(!isCircuit(circuit))return json({error:'Invalid circuit'},400);
-   const isDrive=path==='/api/rooms'&&searchParams.has('drive');const isWatch=path==='/api/rooms'&&searchParams.has('watch')&&!isDrive;const lapsParam=Number(searchParams.get('laps'));const laps=Number.isFinite(lapsParam)&&lapsParam>=1&&lapsParam<=20?Math.round(lapsParam):3;const created=await create(env,origin,'jev-vs-jev',circuit,isWatch||isDrive?1:4,path==='/api/rooms'&&(searchParams.has('solo')||(isDrive&&!searchParams.has('multiplayer'))),isDrive,laps,isWatch);expiredRooms.delete(created.links.room);return json(created.links);
+   const matchup=searchParams.get('matchup')??'jev-vs-jev';
+   if(!isMatchup(matchup))return json({error:'Invalid matchup'},400);
+   const isDrive=path==='/api/rooms'&&searchParams.has('drive');const isWatch=path==='/api/rooms'&&searchParams.has('watch')&&!isDrive;const lapsParam=Number(searchParams.get('laps'));const laps=Number.isFinite(lapsParam)&&lapsParam>=1&&lapsParam<=20?Math.round(lapsParam):3;const created=await create(env,origin,matchup,circuit,isWatch||isDrive?1:4,path==='/api/rooms'&&(searchParams.has('solo')||(isDrive&&!searchParams.has('multiplayer'))),isDrive,laps,isWatch);expiredRooms.delete(created.links.room);return json(created.links);
   }
 
   if(path==='/mcp'||path===SEP_EVENTS_PATH){

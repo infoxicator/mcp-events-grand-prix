@@ -8,3 +8,5 @@ body:has(.strategy) { overflow: auto; background: #101722; }
 .strategy table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }
 .strategy td,.strategy th { text-align: left; padding: .4rem; border-bottom: 1px solid #3e4a60; }
 .strategy blockquote { margin-left: 0; border-left: 3px solid #60e5c1; padding-left: 1rem; }
+.strategy-table-scroll { max-width: 100%; overflow-x: auto; margin-block: .75rem; }
+.strategy-table-scroll table { min-width: 34rem; }

@@ -17,8 +17,8 @@ test('a cached v36 MCP widget loads its original models and paints Silverstone',
   const response=await route.fetch();
   await route.fulfill({response,json:{...await response.json(),testStrategy:false}});
  });
- // Replay the cached HTML on the existing SDK sandbox. The v36 markup is
- // identical to the new template apart from its fingerprinted asset URLs.
+ // Replay the released markup as well as its original cached asset URLs.
+ const cachedTemplate=await readFile(new URL('./fixtures/mcp-app-v36.html',import.meta.url),'utf8');
  await page.route(baseURL+'/mcp',async route=>{
   if(route.request().method()!=='POST'||route.request().postDataJSON().method!=='resources/read'){
    await route.continue();return;
@@ -29,10 +29,7 @@ test('a cached v36 MCP widget loads its original models and paints Silverstone',
    result:{contents:{text:string}[]};
   };
   const content=packet.result.contents[0];
-  content.text=content.text.replace(/\/(mcp-app|event-log-view)-[\w-]{8}\.(js|css)"/g,(path,stem,extension)=>{
-   const cached=v36Assets[(stem+'.'+extension) as keyof typeof v36Assets];
-   return cached?'/'+cached+'"':path;
-  });
+  content.text=cachedTemplate.replaceAll('__ORIGIN__',baseURL!);
   await route.fulfill({response,contentType:'application/json',body:JSON.stringify(packet)});
  });
  // A browser can keep its immutable JS and CSS after the MCP host caches the HTML.
@@ -56,4 +53,17 @@ test('a cached v36 MCP widget loads its original models and paints Silverstone',
  expect(script.ok()).toBe(true);
  expect(script.headers()['access-control-allow-origin']).toBe('*');
  expect((await script.body()).equals(await readFile(legacy(v36Assets['mcp-app.js'])))).toBe(true);
+});
+
+test('the Worker serves the original v40 widget and cockpit assets',async({request})=>{
+ for(const file of [
+  'mcp-app-DgBhhnF2.js','mcp-app-DGvT-HgD.css',
+  'event-log-view-zSRI4szp.js','event-log-view-Bz6UnZm7.css',
+  'drive-view-DXQkEfj8.js','drive-view-DsmJLH3-.css',
+ ]){
+  const response=await request.get('/mcp/assets/'+file,{headers:{Origin:'null'}});
+  expect(response.ok(),file).toBe(true);
+  expect(response.headers()['access-control-allow-origin'],file).toBe('*');
+  expect((await response.body()).equals(await readFile(legacy(file))),file).toBe(true);
+ }
 });

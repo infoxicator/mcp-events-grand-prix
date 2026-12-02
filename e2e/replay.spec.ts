@@ -10,7 +10,7 @@ test('historical race picker plays recorded telemetry and switches 2D and 3D vie
  const grid=await map.evaluate(canvas=>(canvas as HTMLCanvasElement).toDataURL());
  await expect(page.locator('#replay-standings tr')).toHaveCount(20);
  await expect(page.getByText('Charles Leclerc · Ferrari')).toBeVisible();
- await page.getByLabel('Go to lap').selectOption('16');
+ await page.getByLabel('Lap',{exact:true}).selectOption('16');
  await expect(page.locator('#replay-lap')).toHaveText('Lap 16 / 53');
  expect(await map.evaluate(canvas=>(canvas as HTMLCanvasElement).toDataURL())).not.toBe(grid);
  await expect(page.locator('#replay-driver-speed')).toHaveText(/\d+ km\/h/);
@@ -31,7 +31,7 @@ test('historical race picker plays recorded telemetry and switches 2D and 3D vie
  await page.getByLabel('Race',{exact:true}).selectOption('9558');
  await expect(page.getByRole('heading',{name:'2024 British Grand Prix'})).toBeVisible();
  await expect(page.getByText('Lewis Hamilton · Mercedes')).toBeVisible();
- await page.getByLabel('Go to lap').selectOption('30');
+ await page.getByLabel('Lap',{exact:true}).selectOption('30');
  await expect(page.locator('#replay-weather')).toContainText('Rain');
  await page.getByText('Connect a model',{exact:true}).click();
  await expect(page.getByLabel('Model benchmark prompt')).toHaveValue(/race 9558, driver 44/);

@@ -68,7 +68,7 @@ function pitReplay(live?: LivePit) {
 export function mountStrategy() {
  const app = document.querySelector<HTMLElement>('#app')!;
  const options = Object.entries(strategyScenarios).map(([id,s]) => `<option value="${id}">${s.name}</option>`).join('');
- app.innerHTML = '<main class="strategy"><a href="/">MCP Grand Prix</a><h1>Race strategy replays</h1><p><a href="/?replay">Historical races</a></p><label>Scenario <select><option value="corner">Corner judgement</option><option value="battery">One boost, two rivals</option><option value="pit-replay">Pit strategy benchmark</option>'+options+'</select></label> <button type="button" id="live-strategy" hidden></button> <button type="button" id="cancel-strategy" hidden>Cancel benchmark</button><p role="status" hidden></p><section></section></main>';
+ app.innerHTML = '<main class="strategy"><a href="/">MCP Grand Prix</a><h1>Strategy lab</h1><p><a href="/?replay">Historical races</a></p><label>Scenario <select><option value="corner">Corner judgement</option><option value="battery">One boost, two rivals</option><option value="pit-replay">Pit strategy benchmark</option>'+options+'</select></label> <button type="button" id="live-strategy" hidden></button> <button type="button" id="cancel-strategy" hidden>Cancel benchmark</button><p role="status" hidden></p><section></section></main>';
  const select = app.querySelector('select')!;
  const panel = app.querySelector('section')!;
  const liveButton=app.querySelector<HTMLButtonElement>('#live-strategy')!;
@@ -79,15 +79,22 @@ export function mountStrategy() {
  function updateActions(){
   const isJev=select.value==='corner';
   const isBenchmark=isJev||select.value==='battery'||select.value==='pit-replay';
-  liveButton.hidden=!isBenchmark||!models||!!running;
+  liveButton.hidden=!isBenchmark||!(isJev?models?.jev:models?.chatgpt)||!!running;
   liveButton.textContent=isJev?'Run live Jev benchmark':'Run live ChatGPT benchmark';
-  liveButton.disabled=!(isJev?models?.jev:models?.chatgpt);
-  liveButton.title=liveButton.disabled?'Configure the live provider in the local game server.':'';
   cancel.hidden=!running;
  }
+ const showScenario=(html:string)=>{
+  panel.innerHTML=html;
+  for(const table of panel.querySelectorAll('table')){
+   const scroll=document.createElement('div');
+   scroll.className='strategy-table-scroll';scroll.tabIndex=0;
+   scroll.setAttribute('role','region');scroll.setAttribute('aria-label','Strategy comparison');
+   table.before(scroll);scroll.append(table);
+  }
+ };
  const render = () => {
   const scenario = strategyScenarios[select.value as keyof typeof strategyScenarios];
-  panel.innerHTML = scenario ? `<h2>${scenario.name}</h2>${scenario.cases().map(result => `<article><h3>${result.name}</h3><blockquote>${result.call.message}</blockquote><p>${result.outcome}</p><p>Reassess when ${result.call.revisit.toLowerCase()}.</p></article>`).join('')}` : select.value === 'pit-replay' ? pitReplay() : select.value === 'battery' ? battery() : corner();
+  showScenario(scenario ? `<h2>${scenario.name}</h2>${scenario.cases().map(result => `<article><h3>${result.name}</h3><blockquote>${result.call.message}</blockquote><p>${result.outcome}</p><p>Reassess when ${result.call.revisit.toLowerCase()}.</p></article>`).join('')}` : select.value === 'pit-replay' ? pitReplay() : select.value === 'battery' ? battery() : corner());
  };
  select.addEventListener('change', () => {
   running?.abort();
@@ -109,7 +116,7 @@ export function mountStrategy() {
    if(!response.ok)throw new Error('Live benchmark failed. Check the local provider configuration and try again.');
    const data=await response.json();
    if(running!==request)return;
-   panel.innerHTML=benchmark==='corner'?corner(data):benchmark==='battery'?battery(data):pitReplay(data);
+   showScenario(benchmark==='corner'?corner(data):benchmark==='battery'?battery(data):pitReplay(data));
    status.textContent='Live benchmark complete.';
   } catch(error) {
    if(running===request)status.textContent=request.signal.aborted?'Benchmark cancelled.':error instanceof Error?error.message:'Live benchmark failed.';
@@ -117,10 +124,11 @@ export function mountStrategy() {
    if(running===request){running=undefined;updateActions();}
   }
  };
- window.addEventListener('pagehide',()=>running?.abort(),{once:true});
- void fetch('/api/strategy/models').then(async response=>{
+ const modelsRequest=new AbortController();
+ void fetch('/api/strategy/models',{signal:modelsRequest.signal}).then(async response=>{
   if(response.ok)models=await response.json();
   updateActions();
  }).catch(()=>{});
  render();
+ return ()=>{modelsRequest.abort();running?.abort();app.replaceChildren();};
 }

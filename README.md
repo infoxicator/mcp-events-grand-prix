@@ -192,6 +192,8 @@ npm run demo:mcp
 # Sandbox iframe:      http://127.0.0.1:5279/
 ```
 
+The local preview builds into `dist-mcp-host/`. Cloudflare serves the web and MCP app assets from `dist/`.
+
 ### Local Cloudflare Worker (production runtime)
 
 ```sh
@@ -208,13 +210,16 @@ npm run dev
 
 Open any of these routes on `http://127.0.0.1:5277` (or `https://f1.mcp-events.workers.dev`):
 
+- `/` — Pit wall with Watch, Drive, Historical races, and Strategy lab navigation
 - `/?drive` — Solo manual cockpit race (runs locally in the browser; add `&circuit=las-vegas&laps=10`)
 - `/?watch` — Watch a local 1× AI race across the 22-car grid
 - `/?solo` — Solo pit-wall race (Ferrari #44 vs full grid)
-- `/?strategy` — Strategy scenario replays (undercuts, rain crossovers, fuel saving, double-stacks)
+- `/?strategy` — Strategy lab (undercuts, rain crossovers, fuel saving, double-stacks)
 - `/?replay` — Historical Formula One races. Pick a race, or open `/?replay=9590&view=telemetry` for Monza in 2D.
-- `/?track` — Circuit flythrough tour
+- `/?track&circuit=silverstone` — Circuit flythrough with a Back to cameras link
 - `/?spectate&camera=showroom` — Car showroom (`&angle=front|rear|side|wheel|steering|airbox|sidepod|halo`)
+
+The Worker owner page at `/owner/live` accepts a pairing link from integrations that use `/api/live-pair`. Once the owner confirms the race, the page offers stop controls and a copyable spectator invitation. Ended races link to the archived feed.
 
 ### Historical Formula One replays
 
@@ -239,10 +244,11 @@ The importer caches raw responses locally and updates the race picker. Imports c
 
 ```sh
 npm run build            # Typechecks (Node + Worker), Vite web/MCP/host builds, asset & template budgets
-npm test                 # Vitest unit & physics suite (257 tests)
+npm test                 # Vitest unit & physics suite
 npm run test:mcp         # Playwright MCP Apps & host sandbox E2E tests
 npm run test:worker      # Playwright Cloudflare workerd + Durable Object + webhook E2E tests
-npm run test:e2e         # Full Playwright browser suite
+npm run test:e2e         # Playwright web and cockpit E2E tests
+npm run test:visual      # Opt-in car and circuit reference captures
 npm run worker:check     # Wrangler dry-run bundle check
 ```
 

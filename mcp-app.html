@@ -13,8 +13,7 @@
    <p id="mcp-status" role="status">Connecting to MCP host…</p>
   </div>
   <div class="mcp-header-actions">
-   <button id="mcp-stop-header" type="button" class="mcp-danger" hidden>Stop race</button>
-   <button id="mcp-menu-toggle" type="button" aria-controls="mcp-menu" aria-expanded="true">Race menu</button>
+   <button id="mcp-menu-toggle" type="button" aria-controls="mcp-menu" aria-expanded="true" disabled>Race menu</button>
   </div>
  </header>
  <section id="mcp-multiplayer-bar" class="mcp-multiplayer-bar" aria-label="Team B multiplayer invitation" hidden>
@@ -22,23 +21,23 @@
    <span class="mcp-mp-dot" aria-hidden="true"></span>
    <div>
     <strong id="mcp-multiplayer-title">Team B invitation</strong>
-    <p id="mcp-multiplayer-status">Share so Team B can race Mercedes #63 with their own ChatGPT strategist.</p>
+    <p id="mcp-multiplayer-status">Share with your Mercedes strategist.</p>
    </div>
   </div>
   <div class="mcp-field-actions">
    <input id="mcp-guest-invite" readonly aria-label="Team B invitation">
-   <button id="mcp-guest-copy" type="button">Copy Team B invite</button>
+   <button id="mcp-guest-copy" type="button">Copy Team B invitation</button>
   </div>
  </section>
  <section id="mcp-legacy-bar" class="mcp-legacy-bar" aria-label="Seat controls" hidden>
   <button id="mcp-play" type="button" hidden>Ready</button>
   <div id="mcp-sharing" class="mcp-invite-form" hidden>
    <label for="mcp-invite" id="mcp-invite-label">Invite a player</label>
-   <div class="mcp-field-actions"><input id="mcp-invite" readonly aria-label="Race invitation"><button id="mcp-copy" type="button">Copy invitation</button></div>
+   <div class="mcp-field-actions"><input id="mcp-invite" readonly aria-label="Race invitation"><button id="mcp-copy" type="button">Copy invitation</button><button id="mcp-release-seat" type="button" hidden>Release Team B</button></div>
    <a id="mcp-join-web" href="#" hidden>Open invited seat in browser ↗</a>
   </div>
  </section>
- <section id="mcp-menu" class="mcp-menu" role="dialog" aria-modal="true" aria-label="Race menu">
+ <dialog id="mcp-menu" class="mcp-menu" aria-labelledby="mcp-setup-title">
   <div class="mcp-menu-dialog">
    <div class="mcp-card-head">
     <div>
@@ -47,96 +46,99 @@
     </div>
     <div class="mcp-head-right">
      <span class="mcp-mode-pill" id="mcp-mode-pill">ChatGPT strategy</span>
-     <button id="mcp-menu-close" type="button" class="mcp-icon-close" aria-label="Close race menu" hidden>×</button>
+     <button id="mcp-back-feed" type="button" class="mcp-icon-close" aria-label="Close race setup" hidden>×</button>
     </div>
    </div>
-   <form id="mcp-setup">
-    <fieldset class="mcp-choice-grid" data-group="circuit" disabled>
-     <legend>Circuit</legend>
-     <label class="mcp-choice"><input type="radio" name="circuit" value="monza" checked><strong>Monza · Day</strong><small>High-speed temple · 5.793 km</small></label>
-     <label class="mcp-choice"><input type="radio" name="circuit" value="silverstone"><strong>Silverstone · Day</strong><small>British Grand Prix · 5.891 km</small></label>
-     <label class="mcp-choice"><input type="radio" name="circuit" value="las-vegas"><strong>Las Vegas · Night</strong><small>Floodlit Strip · 6.201 km</small></label>
-    </fieldset>
-    <fieldset class="mcp-choice-grid mcp-laps-grid" data-group="laps" disabled>
-     <legend>Number of laps</legend>
-     <label class="mcp-choice"><input type="radio" name="laps" value="5" checked><strong>5 laps</strong><small>Quick strategy sprint</small></label>
-     <label class="mcp-choice"><input type="radio" name="laps" value="10"><strong>10 laps</strong><small>Full pit-window battle</small></label>
-    </fieldset>
-    <fieldset class="mcp-choice-grid" data-group="driver" disabled>
-     <legend>Who’s driving</legend>
-     <label class="mcp-choice" title="Deterministic 120 Hz track-follower. Follows the optimal racing line, dodges traffic automatically, and obeys every ChatGPT strategy order."><input type="radio" name="driver" value="autopilot" checked><strong>Autopilot</strong><small>Optimal racing line obeying ChatGPT calls</small></label>
-     <label class="mcp-choice" title="Direct human control with keyboard, gamepad, or touch. No track-following steering or braking assists."><input type="radio" name="driver" value="human"><strong>Manual</strong><small>You drive with keyboard, gamepad, or touch</small></label>
-     <label class="mcp-choice" title="Live TypeSafe System 1 AI driver using your in-memory API key and the Driving mode chosen below."><input type="radio" name="driver" value="jev"><strong>Jev System 1</strong><small>TypeSafe AI model · Bring your API key</small></label>
-     <label class="mcp-choice" title="Live OpenAI gpt-6-luna AI driver using your in-memory OpenAI API key and the Driving mode chosen below."><input type="radio" name="driver" value="luna"><strong>Luna</strong><small>OpenAI gpt-6-luna · Bring your API key</small></label>
-    </fieldset>
-    <div id="mcp-driver-key-panel" class="mcp-key-panel" hidden>
-     <div class="mcp-key-head">
-      <label for="mcp-driver-key" id="mcp-driver-key-label">TypeSafe API key</label>
-      <select id="mcp-jev-provider" aria-label="Jev System 1 provider">
-       <option value="typesafe" selected>TypeSafe</option>
-       <option value="openrouter">OpenRouter</option>
-       <option value="vercel">Vercel AI Gateway</option>
-      </select>
+   <div class="mcp-setup-fields">
+    <form id="mcp-setup">
+     <fieldset class="mcp-choice-grid" data-group="circuit" disabled>
+      <legend>Circuit</legend>
+      <label class="mcp-choice"><input type="radio" name="circuit" value="monza" checked><strong>Monza · Day</strong><small>High-speed temple · 5.793 km</small></label>
+      <label class="mcp-choice"><input type="radio" name="circuit" value="silverstone"><strong>Silverstone · Day</strong><small>British Grand Prix · 5.891 km</small></label>
+      <label class="mcp-choice"><input type="radio" name="circuit" value="las-vegas"><strong>Las Vegas · Night</strong><small>Floodlit Strip · 6.201 km</small></label>
+     </fieldset>
+     <fieldset class="mcp-choice-grid mcp-laps-grid" data-group="laps" disabled>
+      <legend>Number of laps</legend>
+      <label class="mcp-choice"><input type="radio" name="laps" value="5" checked><strong>5 laps</strong><small>Quick strategy sprint</small></label>
+      <label class="mcp-choice"><input type="radio" name="laps" value="10"><strong>10 laps</strong><small>Full pit-window battle</small></label>
+     </fieldset>
+     <fieldset class="mcp-choice-grid" data-group="driver" disabled>
+      <legend>Your driver</legend>
+      <label class="mcp-choice"><input type="radio" name="driver" value="autopilot" checked><strong>Autopilot</strong><small>Follows strategist calls</small></label>
+      <label class="mcp-choice"><input type="radio" name="driver" value="human"><strong>Manual</strong><small>You drive with keyboard, gamepad, or touch</small></label>
+      <label class="mcp-choice"><input type="radio" name="driver" value="jev"><strong>Jev System 1</strong><small>Requires an API key</small></label>
+      <label class="mcp-choice"><input type="radio" name="driver" value="luna"><strong>Luna</strong><small>Requires an API key</small></label>
+     </fieldset>
+     <div id="mcp-driver-key-panel" class="mcp-key-panel" hidden>
+      <div class="mcp-key-head">
+       <label for="mcp-driver-key" id="mcp-driver-key-label">TypeSafe API key</label>
+       <select id="mcp-jev-provider" aria-label="Jev System 1 provider">
+        <option value="typesafe" selected>TypeSafe</option>
+        <option value="openrouter">OpenRouter</option>
+        <option value="vercel">Vercel AI Gateway</option>
+       </select>
+      </div>
+      <div class="mcp-field-actions">
+       <input id="mcp-driver-key" type="password" placeholder="Paste TypeSafe API key" autocomplete="off" spellcheck="false" data-lpignore="true" maxlength="512" aria-describedby="mcp-driver-key-error">
+       <button id="mcp-driver-key-toggle" type="button" aria-pressed="false">Show</button>
+      </div>
+      <p id="mcp-driver-key-error" class="mcp-field-error" role="alert" hidden></p>
+      <div class="mcp-key-head mcp-driving-mode">
+       <label for="mcp-driver-control-style">Driving mode</label>
+       <select id="mcp-driver-control-style" aria-describedby="mcp-driving-mode-help">
+        <option value="tactical">Tactical</option>
+        <option value="raw">Raw controls</option>
+        <option value="step-locked">Step-locked raw</option>
+        <option value="no-assist">Hybrid without traffic assist</option>
+       </select>
+      </div>
+      <div id="mcp-driving-mode-help" class="mcp-mode-help" role="note">
+       <p id="mcp-driving-mode-desc">AI chooses pace and line while the car handles steering and traffic.</p>
+      </div>
+      <small class="mcp-key-note">Kept in memory for this game only — never persisted or sent to ChatGPT.</small>
      </div>
-     <div class="mcp-field-actions">
-      <input id="mcp-driver-key" type="password" placeholder="Paste TypeSafe API key" autocomplete="off" spellcheck="false" data-lpignore="true" maxlength="512">
-      <button id="mcp-driver-key-toggle" type="button" aria-pressed="false">Show</button>
-     </div>
-     <div class="mcp-key-head mcp-driving-mode">
-      <label for="mcp-driver-control-style">Driving mode</label>
-      <select id="mcp-driver-control-style" aria-describedby="mcp-driving-mode-help">
-       <option value="tactical" title="AI picks line, pace, brake aggression, ERS, and DRS; 120 Hz track-follower steers and brakes.">Tactical (Default)</option>
-       <option value="raw" title="Real-time raw 7-step steering, throttle, brake, ERS, and DRS on the human physics path.">Exp A · Raw controls</option>
-       <option value="step-locked" title="Same raw inputs as Exp A, but physics steps 100 ms per AI reply and waits for the next decision.">Exp B · Step-locked raw</option>
-       <option value="no-assist" title="Real-time exact lanes (-5 m to +5 m) and Overdrive pedal with automatic traffic dodging turned off.">Exp C · Hybrid no-assist</option>
-      </select>
-     </div>
-     <div id="mcp-driving-mode-help" class="mcp-mode-help" role="note">
-      <strong id="mcp-driving-mode-cadence">~600–800 ms · Track-assisted</strong>
-      <p id="mcp-driving-mode-desc">AI picks racing line, pace, braking aggression, ERS, and DRS. The 120 Hz track-follower handles steering, pedals, and traffic avoidance.</p>
-     </div>
-     <details class="mcp-mode-guide">
-      <summary>Compare all 4 driving modes</summary>
-      <dl class="mcp-mode-list">
-       <div><dt>Tactical (Default)</dt><dd>AI sets high-level line, pace, braking aggression, ERS &amp; DRS (~600–800 ms). The 120 Hz track-follower steers, brakes, and avoids traffic.</dd></div>
-       <div><dt>Exp A · Raw controls</dt><dd>Real-time (~140–250 ms). AI directly outputs 7-step steering, throttle, brake, ERS &amp; DRS on the human physics path (pit assist only) — can overshoot corners, lock up, or crash.</dd></div>
-       <div><dt>Exp B · Step-locked raw</dt><dd>Turn-based raw driving. Uses the same raw steering/pedals as Exp A, advancing 12 ticks (100 ms sim time) per AI reply and pausing until the next decision arrives (zero network lag).</dd></div>
-       <div><dt>Exp C · Hybrid no-assist</dt><dd>Real-time (~200–350 ms). Turns off automatic traffic dodging; AI targets exact lanes (-5 m to +5 m, including kerbs) and pedal modes up to Overdrive (112% corner speed).</dd></div>
-      </dl>
-     </details>
-     <small class="mcp-key-note">Kept in memory for this game only — never persisted or sent to ChatGPT.</small>
-    </div>
-    <label class="mcp-addon-toggle" for="mcp-multiplayer">
-     <input id="mcp-multiplayer" type="checkbox" disabled>
-     <span class="mcp-addon-copy">
-      <strong>Add Multiplayer <em class="mcp-addon-tag">Team B</em></strong>
-      <small>Invite Team B to race Mercedes #63 with their own ChatGPT strategist</small>
-     </span>
-    </label>
-    <div class="mcp-setup-actions">
-     <button id="mcp-accept" type="submit" class="mcp-primary mcp-accept" disabled>Accept</button>
-     <button id="mcp-owner" type="button" class="mcp-danger mcp-stop-cta" hidden>Stop race</button>
-    </div>
-    <p id="mcp-setup-note" class="mcp-setup-note" role="status" hidden></p>
-   </form>
-   <details id="mcp-join-panel" class="mcp-join-panel">
-    <summary>Join as Team B with an invitation</summary>
-    <form id="mcp-join-form" class="mcp-invite-form">
-     <label for="mcp-join">Team B invitation</label>
-     <div class="mcp-field-actions">
-      <input id="mcp-join" name="invite" placeholder="Paste Team B invitation" autocomplete="off" maxlength="2048" required>
-      <button type="submit">Join Team B</button>
-     </div>
+     <label class="mcp-addon-toggle" for="mcp-multiplayer">
+      <input id="mcp-multiplayer" type="checkbox" disabled>
+      <span class="mcp-addon-copy">
+       <strong>Add Multiplayer <em class="mcp-addon-tag">Team B</em></strong>
+       <small>Invite Team B to race Mercedes #63 with their own ChatGPT strategist</small>
+      </span>
+     </label>
+     <p id="mcp-setup-note" class="mcp-setup-note" role="status" hidden></p>
     </form>
-   </details>
+    <details id="mcp-join-panel" class="mcp-join-panel">
+     <summary>Use a race invitation</summary>
+     <form id="mcp-join-form" class="mcp-invite-form">
+      <p class="mcp-join-driver">Team B will use <strong id="mcp-join-driver">Autopilot</strong>. <button id="mcp-change-join-driver" type="button">Change driver</button></p>
+      <label for="mcp-join">Race invitation</label>
+      <div class="mcp-field-actions">
+       <input id="mcp-join" name="invite" placeholder="Paste invitation" autocomplete="off" maxlength="2048" required>
+       <button type="submit">Join Team B</button>
+      </div>
+     </form>
+    </details>
+    <p id="mcp-join-error" role="alert"></p>
+   </div>
+   <div class="mcp-setup-actions">
+    <button id="mcp-accept" type="submit" form="mcp-setup" class="mcp-primary mcp-accept" disabled>Set up race</button>
+   </div>
+  </div>
+ </dialog>
+ <dialog id="mcp-running-menu" class="mcp-menu" aria-labelledby="mcp-menu-heading">
+  <div class="mcp-menu-dialog">
+   <div class="mcp-card-head">
+    <h2 id="mcp-menu-heading">Race menu</h2>
+    <button id="mcp-menu-close" type="button" class="mcp-icon-close" aria-label="Close race menu">×</button>
+   </div>
    <div class="mcp-menu-actions" aria-label="Race actions">
-    <button id="mcp-back-feed" type="button" hidden>Back to race</button>
+    <button id="mcp-owner" type="button" class="mcp-danger" hidden>Stop race</button>
     <button id="mcp-web" type="button" disabled>Open spectator ↗</button>
     <button id="mcp-fullscreen" type="button" hidden>Expand</button>
    </div>
-   <p id="mcp-join-error" role="alert"></p>
+   <p id="mcp-action-error" class="mcp-field-error" role="alert" hidden></p>
   </div>
- </section>
+ </dialog>
+ <p id="mcp-link-error" class="mcp-field-error" role="alert" hidden></p>
  <div id="app"></div>
 </div>
 <script type="module" src="/src/mcp-app.ts"></script>

@@ -39,7 +39,7 @@ export function mountReplay(params:URLSearchParams){
  document.title='Historical race replay · MCP Grand Prix';
  app.innerHTML=`
   <header class="history-header"><a class="history-home" href="/"><i aria-hidden="true"></i>MCP <b>Grand Prix</b></a>
-   <nav aria-label="Race modes"><a href="/?watch">Broadcast</a><a href="/?strategy">Strategy replays</a><a href="/?replay" aria-current="page">Historical races</a></nav>
+   <nav aria-label="Race modes"><a href="/?watch">Watch</a><a href="/?strategy">Strategy lab</a><a href="/?replay" aria-current="page">Historical races</a></nav>
   </header>
   <main class="history-main">
    <div class="history-heading"><div><p id="replay-circuit">FORMULA ONE</p><h1 id="replay-title">Historical race replay</h1></div>
@@ -58,7 +58,7 @@ export function mountReplay(params:URLSearchParams){
        <div class="history-buttons"><button type="button" id="replay-reset" aria-label="Restart playback">↺</button><button type="button" id="replay-back" aria-label="Back 30 seconds">−30s</button>
         <button type="button" id="replay-play" class="history-primary">Play</button><button type="button" id="replay-forward" aria-label="Forward 30 seconds">+30s</button>
         <label for="replay-speed">Speed <select id="replay-speed" aria-label="Playback speed"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="16">16×</option><option value="32">32×</option><option value="64">64×</option></select></label>
-        <label for="replay-lap-select">Go to <select id="replay-lap-select" aria-label="Go to lap"></select></label>
+        <label for="replay-lap-select">Lap <select id="replay-lap-select" aria-label="Lap"></select></label>
        </div>
       </div>
      </section>
@@ -85,7 +85,7 @@ export function mountReplay(params:URLSearchParams){
      </details>
      <div id="replay-benchmark-run" hidden>
       <p id="replay-benchmark-status" role="status"></p>
-      <div id="replay-benchmark-results" hidden><p id="replay-score"></p>
+      <div id="replay-benchmark-results" hidden><dl class="history-score" id="replay-score"><div><dt>Replies</dt><dd id="replay-score-answered"></dd></div><div><dt>Pit timing matches</dt><dd id="replay-score-matched"></dd></div><div><dt>Recorded stops called</dt><dd id="replay-score-stops"></dd></div></dl>
        <div class="history-result-scroll"><table><thead><tr><th>Lap</th><th>Model call</th><th>Recorded call</th><th>Pit timing</th><th>Compound</th><th>Response</th></tr></thead><tbody id="replay-results"></tbody></table></div>
        <button type="button" id="replay-export">Download results</button>
       </div>
@@ -94,6 +94,10 @@ export function mountReplay(params:URLSearchParams){
     <footer>Historical data from <a href="https://f1archive.org/" target="_blank" rel="noreferrer">F1Archive</a> and <a href="https://openf1.org/" target="_blank" rel="noreferrer">OpenF1</a></footer>
    </div>
   </main>`;
+ if(benchmark){
+  const grid=app.querySelector('.history-grid')!;
+  grid.before(app.querySelector('.history-benchmark')!);
+ }
  const element=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById('replay-'+id)! as T;
  const label=(id:string,value:string)=>{const node=element(id);if(node.textContent!==value)node.textContent=value;};
  const raceSelect=element<HTMLSelectElement>('race'),driverSelect=element<HTMLSelectElement>('driver'),lapSelect=element<HTMLSelectElement>('lap-select');
@@ -278,7 +282,7 @@ export function mountReplay(params:URLSearchParams){
   let status=state.connected?'Model connected. Advance when ready.':'Waiting for the model to subscribe.';
   if(state.window){
    const remaining=Math.max(0,Math.ceil((state.window.expiresAt-Date.now())/1000));
-   const delivery=state.window.delivery==='failed'?'Delivery failed':state.window.delivery==='sending'?'Sending event':'Awaiting model radio';
+   const delivery=state.window.delivery==='failed'?'Delivery failed. Advance after this decision expires.':state.window.delivery==='sending'?'Sending event':'Awaiting model radio';
    status=`Decision ${results.length+1} of ${state.total} · Lap ${state.window.lap} · ${state.window.reasons.join(' / ')} · ${delivery} · ${remaining}s remaining`;
   }else if(state.done)status='Benchmark complete.';
   else if(results.length&&state.connected)status=`${results.length} of ${state.total} decisions recorded.`;
@@ -287,7 +291,9 @@ export function mountReplay(params:URLSearchParams){
    resultCount=results.length;
    const answered=results.filter(result=>result.responseMs!==null),matched=answered.filter(result=>result.timingMatch);
    const stops=results.filter(result=>result.historical.action==='box'),called=stops.filter(result=>result.timingMatch);
-   label('score',`${answered.length} of ${results.length} answered · ${matched.length} of ${answered.length} matched recorded pit timing · ${called.length} of ${stops.length} recorded stops called`);
+   label('score-answered',`${answered.length} / ${results.length}`);
+   label('score-matched',`${matched.length} / ${answered.length}`);
+   label('score-stops',`${called.length} / ${stops.length}`);
    const body=element<HTMLTableSectionElement>('results');
    body.replaceChildren();
    for(const result of [...results].reverse()){

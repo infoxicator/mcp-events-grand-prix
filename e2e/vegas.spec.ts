@@ -27,7 +27,7 @@ test('owner switches day and night scenes without losing the shared room or reta
   for(const circuit of ['las-vegas','monza','las-vegas','monza']){
    await page.getByLabel('Circuit',{exact:true}).selectOption(circuit);
    for(const p of [page,spectator]){await expect(p.locator('body')).toHaveAttribute('data-circuit',circuit);await expect(p.locator('body')).toHaveAttribute('data-room',links.room);await expect(p.locator('#viewport canvas')).toHaveCount(1);await expect.poll(()=>p.evaluate(()=>(window as unknown as {__renderStats:{circuit:string}}).__renderStats.circuit)).toBe(circuit);await expect.poll(()=>p.evaluate(()=>(window as any).__renderStats?.modelsReady),{timeout:30000}).toBe(true);}
-   await expect(page.getByRole('button',{name:'Start race',exact:true})).toBeEnabled();
+   await expect(page.getByRole('button',{name:'Start this race',exact:true})).toBeEnabled();
    await expect(page.locator('#lights')).toBeHidden();
    if(circuit==='las-vegas'){await page.getByRole('button',{name:'◉ Sphere',exact:true}).click();}else await expect(page.locator('#camera-name')).not.toContainText('SPHERE');
   }

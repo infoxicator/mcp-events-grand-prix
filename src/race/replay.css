@@ -102,3 +102,11 @@ body{margin:0;background:#0b1115}
 }
 #replay-canvas{position:absolute;inset:0}
 #replay-map-status{position:absolute;inset:auto 12px 8px;margin:0;text-align:center;color:var(--ink);font-size:13px;pointer-events:none}
+#replay-content > .history-benchmark:first-child { margin: 0 0 12px; }
+.history-score { display: flex; flex-wrap: wrap; gap: .75rem 1.5rem; }
+.history-score dt { color: var(--muted); font-size: .8rem; }
+.history-score dd { margin: 0; font-weight: 700; }
+@media(max-width:520px) {
+ .history-canvas { flex: none; min-height: 0; height: clamp(165px, 28dvh, 240px); }
+ .history-benchmark-header { flex-wrap: wrap; }
+}

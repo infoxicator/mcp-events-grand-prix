@@ -1,3 +1,4 @@
+import {normalizeStrategyFilter} from './race/strategy-filter';
 import {STRATEGY_EVENT} from './race/strategy-events';
 import {App,applyDocumentTheme,applyHostStyleVariables,applyHostFonts,type McpUiHostContext} from '@modelcontextprotocol/ext-apps';
 import {prepareRaceCircuit,cancelPreparedCircuit} from './race/circuit-model';
@@ -6,7 +7,7 @@ import {mountRace} from './race/ui';
 import type {SendDriverQuestion} from './race/driver-radio';
 import {connect,type Connection} from './race/network';
 import {PERSONAS,isJevProvider,isStrategyDriver,type HostedRoom,type JevProvider,type StrategyDriver,type Team} from './race/types';
-import {AI_CONTROL_INFO,AI_CONTROL_LABELS,isAiControlStyle,type AiControlStyle} from './race/ai-controls';
+import {AI_CONTROL_LABELS,isAiControlStyle,type AiControlStyle} from './race/ai-controls';
 import {CIRCUITS,isCircuit,type CircuitId} from './race/track';
 import {copyInvitation} from './clipboard';
 import {isLiveKey,isRoomId,liveInvitation,raceSessionLabel,liveSpectatorURL,ownerRaceURL,
@@ -21,16 +22,15 @@ const driverLabel=(driver:string|undefined)=>driver==='human'?'Manual':driver===
 
 const app=new App({name:'MCP Grand Prix',version:'1.0.0'});
 const element=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById(id)! as T;
-const status=element('mcp-status'),menu=element('mcp-menu'),menuToggle=element<HTMLButtonElement>('mcp-menu-toggle'),
- headerStopButton=element<HTMLButtonElement>('mcp-stop-header'),
+const status=element('mcp-status'),menu=element<HTMLDialogElement>('mcp-menu'),runningMenu=element<HTMLDialogElement>('mcp-running-menu'),menuToggle=element<HTMLButtonElement>('mcp-menu-toggle'),
  menuClose=element<HTMLButtonElement>('mcp-menu-close'),
  crew=element('mcp-crew'),modePill=element('mcp-mode-pill'),
  setup=element<HTMLFormElement>('mcp-setup'),acceptButton=element<HTMLButtonElement>('mcp-accept'),
  driverKeyPanel=element('mcp-driver-key-panel'),driverKeyLabel=element('mcp-driver-key-label'),
  jevProviderSelect=element<HTMLSelectElement>('mcp-jev-provider'),
  driverKeyInput=element<HTMLInputElement>('mcp-driver-key'),
+ driverKeyError=element('mcp-driver-key-error'),
  driverControlSelect=element<HTMLSelectElement>('mcp-driver-control-style'),
- driverControlCadence=element('mcp-driving-mode-cadence'),
  driverControlDesc=element('mcp-driving-mode-desc'),
  driverKeyToggle=element<HTMLButtonElement>('mcp-driver-key-toggle'),
  multiplayerToggle=element<HTMLInputElement>('mcp-multiplayer'),
@@ -39,10 +39,10 @@ const status=element('mcp-status'),menu=element('mcp-menu'),menuToggle=element<H
  guestInvite=element<HTMLInputElement>('mcp-guest-invite'),guestCopy=element<HTMLButtonElement>('mcp-guest-copy'),
  joinPanel=element<HTMLDetailsElement>('mcp-join-panel'),
  joinForm=element<HTMLFormElement>('mcp-join-form'),joinField=element<HTMLInputElement>('mcp-join'),
- joinSubmit=joinForm.querySelector<HTMLButtonElement>('button')!,
+ joinSubmit=joinForm.querySelector<HTMLButtonElement>('button[type=submit]')!,
  legacyBar=element('mcp-legacy-bar'),play=element<HTMLButtonElement>('mcp-play'),
  field=element<HTMLInputElement>('mcp-invite'),copy=element('mcp-copy'),joinWeb=element<HTMLAnchorElement>('mcp-join-web'),
- backToFeed=element('mcp-back-feed'),web=element<HTMLButtonElement>('mcp-web'),
+ backToFeed=element('mcp-back-feed'),releaseSeat=element<HTMLButtonElement>('mcp-release-seat'),web=element<HTMLButtonElement>('mcp-web'),
  expand=element('mcp-fullscreen'),ownerControl=element<HTMLButtonElement>('mcp-owner');
 
 let hosted:HostedRoom|null=null,player:Player='a',controllers:Connection[]=[],ready=false,disposed=false,solo=false;
@@ -52,7 +52,7 @@ let strategyPractice=false,practiceKey:string|undefined,strategySeat:Team|undefi
 let strategyDriver:StrategyDriver='autopilot',multiplayerActive=false,pendingAutoStart=false;
 let expectedLobby:{circuit:CircuitId;laps:number;driver:StrategyDriver;controlStyle?:AiControlStyle}|null=null;
 let lastAiDriver:'jev'|'luna'|null=null;
-let telemetry=false,setupBusy=false,stopBusy=false,joinBusy=false,hasActiveRace=false,menuAutoCollapsed=false;
+let telemetry=false,setupBusy=false,stopBusy=false,joinBusy=false,menuAutoCollapsed=false;
 let mountSequence=0,driveOutput:AudioContext|null=null;
 function prepareDriveOutput(){
  if(driveOutput||telemetry||document.hidden)return;
@@ -78,7 +78,13 @@ const JEV_PROVIDER_COPY:Record<JevProvider,{label:string;placeholder:string}>={
  openrouter:{label:'OpenRouter API key',placeholder:'Paste OpenRouter API key (sk-or-...)'},
  vercel:{label:'Vercel AI Gateway key',placeholder:'Paste Vercel AI Gateway key (vck_...)'},
 };
+function setKeyError(message:string){
+ driverKeyError.textContent=message;
+ driverKeyError.hidden=!message;
+ driverKeyInput.setAttribute('aria-invalid',String(!!message));
+}
 function clearDriverKeyInput(){
+ setKeyError('');
  driverKeyInput.value='';
  driverKeyInput.type='password';
  driverKeyToggle.textContent='Show';
@@ -106,11 +112,14 @@ function syncDriverKeyPanel(locked=false){
  driverKeyInput.disabled=locked;
  driverKeyToggle.disabled=locked;
  driverControlSelect.disabled=locked;
- const style=selectedControlStyle();
- const info=AI_CONTROL_INFO[style];
- driverControlSelect.title=info.how;
- driverControlCadence.textContent=info.cadence;
- driverControlDesc.textContent=info.how;
+ const descriptions:Record<AiControlStyle,string>={
+  tactical:'AI chooses pace and line while the car handles steering and traffic.',
+  raw:'AI controls steering and pedals directly in real time.',
+  'step-locked':'AI controls steering and pedals. The race advances one step per reply.',
+  'no-assist':'AI chooses lane position and pedal commands without automatic traffic avoidance.',
+ };
+ driverControlDesc.textContent=descriptions[selectedControlStyle()];
+ element('mcp-join-driver').textContent=driverLabel(driver);
 }
 function selectedControlStyle():AiControlStyle{
  const style=driverControlSelect.value;
@@ -136,50 +145,38 @@ function isRaceStarted(){
 
 function setRadio(name:string,value:string){
  const input=setup.querySelector<HTMLInputElement>(`[name="${name}"][value="${value}"]`);
- if(input&&!input.disabled)input.checked=true;
+ if(input)input.checked=true;
 }
 
-function setMenuOpen(open:boolean){
- menu.hidden=!open;
- menuToggle.setAttribute('aria-expanded',String(open));
- backToFeed.hidden=!hasActiveRace||!open;
- menuClose.hidden=!hasActiveRace;
+function setMenuOpen(open:boolean,screen:'setup'|'race'='setup'){
+ if(!open&&!view)return;
+ const target=screen==='setup'?menu:runningMenu;
+ for(const dialog of [menu,runningMenu])if(dialog.open&&(!open||dialog!==target))dialog.close();
+ if(open&&!target.open)target.showModal();
  refreshSetup();
 }
 
 const fieldsets=setup.querySelectorAll<HTMLFieldSetElement>('fieldset');
-let previousSetup='';
 function refreshSetup(){
  const running=isRaceStarted();
- const locked=!origin||setupBusy||running;
+ const locked=!origin||setupBusy||joinBusy||running;
+ for(const group of fieldsets)group.disabled=locked;
+ syncDriverKeyPanel(locked);
+ multiplayerToggle.disabled=locked;
+ acceptButton.disabled=locked;
+ acceptButton.textContent=setupBusy?'Setting up race…':'Set up race';
+ joinField.disabled=locked;
+ joinSubmit.disabled=locked;
+ backToFeed.hidden=!view||setupBusy||joinBusy;
+ menuToggle.disabled=!view;
+ menuToggle.setAttribute('aria-expanded',String(menu.open||runningMenu.open));
+ menuToggle.setAttribute('aria-controls',running||view?.connection.state?.race.phase==='finished'?'mcp-running-menu':'mcp-menu');
  const canStopStrategy=Boolean(live&&strategyPractice&&practiceKey&&strategySeat!=='b'&&knownLive==='running');
- const canStopOwner=Boolean(live&&!strategyPractice&&knownLive==='running');
+ const ownerLink=Boolean(live&&!strategyPractice);
  const canResetLegacy=Boolean(!live&&hosted&&(controllers.some(c=>c.canReset)||view?.connection.canReset));
- const showStop=running&&(canStopStrategy||canStopOwner||canResetLegacy);
- const showOwnerEnded=Boolean(live&&!strategyPractice&&knownLive!=='running');
- const stopLabel=stopBusy?'Stopping…':canStopOwner?'Stop live race ↗':'Stop race';
-
- const key=[running,locked,setupBusy,joinBusy,stopBusy,showStop,showOwnerEnded,stopLabel,menu.hidden,selectedDriver(),selectedJevProvider(),selectedControlStyle()].join('/');
- if(previousSetup===key)return;
- previousSetup=key;
- if(!menu.hidden){
-  for(const group of fieldsets)group.disabled=locked;
-  syncDriverKeyPanel(locked);
-  multiplayerToggle.disabled=locked;
-  acceptButton.disabled=locked;
-  const acceptLabel=setupBusy?'Starting…':'Accept';
-  if(acceptButton.textContent!==acceptLabel)acceptButton.textContent=acceptLabel;
-  joinField.disabled=running||joinBusy;
-  joinSubmit.disabled=running||joinBusy;
- }
- ownerControl.hidden=!showStop&&!showOwnerEnded;
+ ownerControl.hidden=!(canStopStrategy||ownerLink||canResetLegacy);
  ownerControl.disabled=stopBusy;
- const modalStopLabel=showStop?stopLabel:'Owner page ↗';
- if(ownerControl.textContent!==modalStopLabel)ownerControl.textContent=modalStopLabel;
-
- headerStopButton.hidden=!showStop||!menu.hidden;
- headerStopButton.disabled=stopBusy;
- if(headerStopButton.textContent!==stopLabel)headerStopButton.textContent=stopLabel;
+ ownerControl.textContent=stopBusy?'Stopping…':ownerLink?'Owner controls ↗':canResetLegacy?'Reset race':'Stop race';
 }
 
 function syncFormFromStructuredContent(data:unknown){
@@ -218,7 +215,7 @@ function updateStatus(){
  if(snapshot){
   const race=snapshot.race;
   const needsSeat=race.phase==='racing'&&!live&&!ready&&player!=='spectator';
-  if(race.phase!=='lobby'&&!needsSeat&&!menuAutoCollapsed){
+  if(race.phase!=='lobby'&&!needsSeat&&!menuAutoCollapsed&&!setupBusy&&!joinBusy){
    menuAutoCollapsed=true;
    setMenuOpen(false);
   }
@@ -264,7 +261,7 @@ function updateStatus(){
    const armed=snapshot.players?.[strategySeat]?.mock===false;
    if(style)activeDriver+=` · ${AI_CONTROL_LABELS[style]}`;
    if(dec?.source==='fallback')activeDriver+=` · Fallback`;
-   else if((stats?.successes??0)>0)activeDriver+=` · LIVE (${stats!.successes} calls · ${dec?.responseMs??0}ms)`;
+   else if((stats?.successes??0)>0)activeDriver+=' · Live';
    else if(armed)activeDriver+=` · Armed`;
   }
   if(strategyPractice&&knownLive==='running'){
@@ -343,7 +340,7 @@ function context(c:McpUiHostContext){
 function raceOrigin(value:string){
  const url=new URL(value);
  if(url.origin!==value||url.username||url.password||(url.protocol!=='https:'&&(url.protocol!=='http:'||!['localhost','127.0.0.1'].includes(url.hostname)))){
-  throw new Error('Unsupported race origin');
+  throw new Error('Could not open this race server.');
  }
  return url.origin;
 }
@@ -394,11 +391,12 @@ async function showLive(invite:LiveInvitation,phase:LivePhase='running',strategy
  expectedLobby=pendingAutoStart&&settings?.circuit&&settings?.laps
   ?{circuit:settings.circuit,laps:settings.laps,driver:nextDriver}
   :null;
+ releaseSeat.hidden=true;
  guestInvite.value=settings?.guestInvitation??'';
- guestCopy.textContent='Copy Team B invite';
+ guestCopy.textContent='Copy Team B invitation';
  player='spectator';
- hasActiveRace=true;
- menuAutoCollapsed=Boolean(settings?.collapseMenu);
+ const collapseMenu=settings?.collapseMenu??(!nextPractice||nextSeat==='b');
+ menuAutoCollapsed=collapseMenu;
  play.hidden=true;
  joinWeb.hidden=true;
  setLegacyInvitation(strategyPractice?'':liveInvitation(invite),'Live spectator invitation','Copy live invitation');
@@ -422,7 +420,7 @@ async function showLive(invite:LiveInvitation,phase:LivePhase='running',strategy
     const {mountDrive}=await driverView;
     if(disposed||seq!==mountSequence){void output?.close().catch(()=>{});return;}
     const driverRoom:HostedRoom={room:invite.room,token:strategyKey,links:null,origin,live:true};
-    view=mountDrive(driverRoom,{team:strategySeat,circuit:settings?.circuit,audioOutput:output,embedded:true,sendDriverQuestion:chatRadio,canStart,startReady,onStart,autostart:pendingAutoStart});
+    view=mountDrive(driverRoom,{team:strategySeat,circuit:settings?.circuit,audioOutput:output,embedded:true,openLink,spectatorURL:liveSpectatorURL(origin,invite),sendDriverQuestion:chatRadio,canStart,startReady,onStart,autostart:pendingAutoStart});
    }catch(error){void output?.close().catch(()=>{});throw error;}
   }else{
    if(disposed||seq!==mountSequence)return;
@@ -431,18 +429,14 @@ async function showLive(invite:LiveInvitation,phase:LivePhase='running',strategy
    view=mountRace(broadcastRoom,{team:null,controller:false,openLink,telemetry,strategySeat:radioSeat,sendDriverQuestion:chatRadio,canStart,startReady,onStart});
   }
  }
- setMenuOpen(!settings?.collapseMenu);
+ setMenuOpen(!collapseMenu);
  refreshSetup();
  document.documentElement.dataset.mcpReady='true';
  updateStatus();
 }
 
-function parseEventFilter(value:unknown){
- const filter=value as {room?:unknown;subscription_key?:unknown}|null|undefined;
- return isRoomId(filter?.room)&&isLiveKey(filter?.subscription_key)?{room:filter.room,subscription_key:filter.subscription_key}:undefined;
-}
 
-async function shareEventFilter(filter:NonNullable<ReturnType<typeof parseEventFilter>>){
+async function shareEventFilter(filter:NonNullable<ReturnType<typeof normalizeStrategyFilter>>){
  try{
   // Share the filter for the next explicit user turn. Events never run through the widget.
   await app.updateModelContext({structuredContent:{event:STRATEGY_EVENT,event_filter:filter}});
@@ -455,8 +449,7 @@ async function openFromWidget(name:string,args:Record<string,unknown>,options:{c
  if(args.driver==='human'&&name==='open_grand_prix_strategy')prepareDriveOutput();
  const result=await request;
  await applyResult(result,options);
- const filter=parseEventFilter((result.structuredContent as {event_filter?:unknown}|undefined)?.event_filter);
- if(filter)await shareEventFilter(filter);
+ await shareResultFilter(result);
 }
 
 function structuredFromText(result:Result):Result['structuredContent']{
@@ -468,6 +461,12 @@ function structuredFromText(result:Result):Result['structuredContent']{
   }catch{/* Plain-text block. */}
  }
  return undefined;
+}
+
+async function shareResultFilter(result:Result){
+ const data=(result.structuredContent??structuredFromText(result)) as {event_filter?:unknown}|undefined;
+ const filter=normalizeStrategyFilter(data?.event_filter);
+ if(filter)await shareEventFilter(filter);
 }
 
 async function applyResult(result:Result,options:{collapseMenu?:boolean;autoStart?:boolean}={}){
@@ -506,10 +505,10 @@ async function applyResult(result:Result,options:{collapseMenu?:boolean;autoStar
   const claimed=await app.callServerTool({name:'claim_grand_prix_strategy_seat',arguments:{room:seatRoom.room}});
   const claimedContent=(claimed.structuredContent??structuredFromText(claimed)) as {seat?:Result['_meta']}|undefined;
   const seat=claimed.isError?undefined:(claimed._meta?.liveInvitation?claimed._meta:claimedContent?.seat);
-  if(!seat?.liveInvitation)throw new Error('Missing race connection');
+  if(!seat?.liveInvitation)throw new Error('Could not connect to your race seat. Reopen the app and try again.');
   return applyResult({...result,_meta:seat},options);
  }
- if(!connection?.hosted)throw new Error('Missing race connection');
+ if(!connection?.hosted)throw new Error('Could not connect to the race. Reopen the app and try again.');
  origin=raceOrigin(connection.origin);
  ++mountSequence;
  stopControllers();
@@ -529,13 +528,13 @@ async function applyResult(result:Result,options:{collapseMenu?:boolean;autoStar
  player=data.player??'a';
  solo=data.solo===true;
  ready=data.autoplay===true;
- hasActiveRace=true;
  menuAutoCollapsed=false;
  view=mountRace(hosted,{team:player==='a'||player==='b'?player:null,controller:false,openLink,telemetry,
   canStart:()=>controllers.some(c=>c.team!==null),
   onStart:()=>controllers.find(c=>c.team!==null)?.send({type:'start'})});
  const team=String(result._meta?.inviteTeam??'other').toUpperCase();
  setLegacyInvitation(typeof result._meta?.invitation==='string'?result._meta.invitation:'',`Invite team ${team}`,'Copy invitation');
+ releaseSeat.hidden=player!=='both';
  joinWeb.hidden=typeof result._meta?.joinURL!=='string';
  if(!joinWeb.hidden)joinWeb.href=String(result._meta?.joinURL);
  web.disabled=false;
@@ -548,8 +547,8 @@ async function applyResult(result:Result,options:{collapseMenu?:boolean;autoStar
 }
 
 async function openLink(url:string){
- const error=element('mcp-join-error');
- error.textContent='';
+ const error=runningMenu.open?element('mcp-action-error'):element('mcp-link-error');
+ error.hidden=true;
  try{
   if(new URL(url).origin!==origin)throw new Error('Unexpected race origin');
   const openai=(window as Window&{openai?:{openExternal?:(params:{href:string;redirectUrl:false})=>void}}).openai;
@@ -559,7 +558,7 @@ async function openLink(url:string){
   }
   const result=await app.openLink({url});
   if(result.isError)throw new Error('Link request was denied');
- }catch{error.textContent='The host could not open this link.';}
+ }catch{error.textContent='The host could not open this link.';error.hidden=false;}
 }
 
 app.onhostcontextchanged=context;
@@ -569,21 +568,19 @@ app.ontoolinput=input=>{
   const circuit=isCircuit(input.arguments.circuit)?input.arguments.circuit:'monza';prepareEmbeddedRace(circuit==='las-vegas');prepareRaceCircuit(circuit);
  }
 };
-// Which parts of a tool result reached the view (key names only), shown when setup can't unlock.
-const resultShape=(result:Result)=>`content: ${(result.content??[]).map(c=>c.type).join(',')||'none'} · structuredContent: ${result.structuredContent?Object.keys(result.structuredContent).length+' keys':'none'} · _meta: ${result._meta?Object.keys(result._meta).join(',')||'empty':'none'}`;
 function showSetupNote(text:string){
  const note=element('mcp-setup-note');
  note.textContent=text;
  note.hidden=!text;
 }
 // No result at all within a few seconds means the host never delivered one.
-const setupNoteTimer=setTimeout(()=>{if(!origin&&element('mcp-setup-note').hidden)showSetupNote('No tool result reached the widget yet.');},6000);
+const setupNoteTimer=setTimeout(()=>{if(!origin&&element('mcp-setup-note').hidden)showSetupNote('Waiting for the host to open the race.');},6000);
 app.ontoolresult=result=>{
  if(hosted&&!result._meta?.connection&&!result._meta?.liveInvitation)return;
  void applyResult(result).then(()=>showSetupNote('')).catch(error=>{
   const message=error instanceof Error?error.message:'Unable to open race';
   status.textContent=message;
-  showSetupNote(`${message} (${resultShape(result)})`);
+  showSetupNote(message);
  });
 };
 const observer=new IntersectionObserver(([entry])=>{
@@ -596,13 +593,10 @@ const observer=new IntersectionObserver(([entry])=>{
 });
 observer.observe(document.documentElement);
 const statusTimer=setInterval(updateStatus,300);
-function onMenuKeyDown(event:KeyboardEvent){
- if(event.key==='Escape'&&!menu.hidden&&hasActiveRace){
-  setMenuOpen(false);
-  menuToggle.focus({preventScroll:true});
- }
-}
-window.addEventListener('keydown',onMenuKeyDown);
+menu.oncancel=event=>{
+ if(!view||setupBusy||joinBusy)event.preventDefault();
+};
+for(const dialog of [menu,runningMenu])dialog.onclose=()=>refreshSetup();
 function teardown(){
  if(disposed)return;
  disposed=true;
@@ -613,9 +607,9 @@ function teardown(){
  clearInterval(statusTimer);clearTimeout(setupNoteTimer);
  app.onhostcontextchanged=undefined;app.ontoolinput=undefined;app.ontoolresult=undefined;app.onerror=undefined;
  clearDriverKeyInput();
- for(const node of [copy,guestCopy,play,expand,web,joinWeb,menuToggle,menuClose,backToFeed,ownerControl,headerStopButton,driverKeyToggle])node.onclick=null;
- setup.onsubmit=null;setup.onchange=null;jevProviderSelect.onchange=null;driverKeyInput.oninput=null;joinForm.onsubmit=null;menu.onclick=null;
- window.removeEventListener('keydown',onMenuKeyDown);
+ for(const node of [copy,guestCopy,play,expand,web,joinWeb,menuToggle,menuClose,backToFeed,ownerControl,releaseSeat,driverKeyToggle])node.onclick=null;
+ setup.onsubmit=null;setup.onchange=null;jevProviderSelect.onchange=null;driverKeyInput.oninput=null;joinField.oninput=null;joinForm.onsubmit=null;
+ menu.close();runningMenu.close();
  window.removeEventListener('pagehide',teardown);
  window.removeEventListener('beforeunload',teardown);
 }
@@ -625,7 +619,7 @@ app.onteardown=async()=>{
  teardown();
  return {};
 };
-app.onerror=()=>{if(!view)status.textContent='MCP host connection failed';};
+app.onerror=()=>{if(!view)showSetupNote('Could not connect to the host. Reopen the app to retry.');};
 
 function releaseOpponent(){
  if(player==='both'){
@@ -633,10 +627,10 @@ function releaseOpponent(){
   const b=controllers.pop();
   b?.close();
   play.textContent=ready?'Leave team A':'Ready team A';
+  releaseSeat.hidden=true;
  }
 }
 copy.onclick=async()=>{
- if(!live)releaseOpponent();
  copy.textContent=await copyInvitation(field)?'Copied':'Selected — press ⌘C / Ctrl+C';
 };
 guestCopy.onclick=async()=>{
@@ -648,29 +642,20 @@ web.onclick=()=>{
  const url=live?liveSpectatorURL(origin,live):hosted?.links?.spectator;
  if(url)void openLink(url);
 };
-joinWeb.onclick=event=>{event.preventDefault();releaseOpponent();void openLink(joinWeb.href);};
+joinWeb.onclick=event=>{event.preventDefault();void openLink(joinWeb.href);};
+releaseSeat.onclick=releaseOpponent;
 menuToggle.onclick=()=>{
- setMenuOpen(menu.hidden);
+ const phase=view?.connection.state?.race.phase;
+ setMenuOpen(true,(isRaceStarted()||phase==='finished'||player==='spectator'&&!strategySeat)?'race':'setup');
 };
-menuClose.onclick=()=>{
- if(!hasActiveRace)return;
- setMenuOpen(false);
- menuToggle.focus({preventScroll:true});
-};
-menu.onclick=event=>{
- if(event.target===menu&&hasActiveRace){
-  setMenuOpen(false);
-  menuToggle.focus({preventScroll:true});
- }
-};
-backToFeed.onclick=()=>{
- setMenuOpen(false);
- menuToggle.focus({preventScroll:true});
-};
-setup.onchange=()=>{refreshSetup();};
+menuClose.onclick=()=>setMenuOpen(false);
+backToFeed.onclick=()=>setMenuOpen(false);
+element('mcp-change-join-driver').onclick=()=>setup.querySelector<HTMLInputElement>('[name="driver"]:checked')?.focus();
+setup.onchange=()=>{setKeyError('');refreshSetup();};
 jevProviderSelect.onchange=()=>{refreshSetup();};
 driverControlSelect.onchange=()=>{refreshSetup();};
 driverKeyInput.oninput=()=>{
+ setKeyError('');
  if(selectedDriver()!=='jev')return;
  const trimmed=driverKeyInput.value.trim();
  if(trimmed.startsWith('sk-or-')&&jevProviderSelect.value!=='openrouter'){
@@ -701,7 +686,7 @@ setup.onsubmit=async event=>{
  const jevProvider=driver==='jev'?selectedJevProvider():undefined;
  const controlStyle=selectedControlStyle();
  if(needsKey&&!apiKey){
-  error.textContent=driver==='luna'?'Paste your OpenAI API key to drive with Luna.':'Paste your API key to drive with Jev System 1.';
+  setKeyError(driver==='luna'?'Paste your OpenAI API key to drive with Luna.':'Paste your API key to drive with Jev System 1.');
   driverKeyInput.focus();
   return;
  }
@@ -722,20 +707,20 @@ setup.onsubmit=async event=>{
     if(driver==='human'&&strategyDriver!=='human')prepareDriveOutput();
     const result=await request;
     if(!result.isError){
-     await applyResult(result,{collapseMenu:true,autoStart:immediateAutoStart});
-     const filter=parseEventFilter((result.structuredContent as {event_filter?:unknown}|undefined)?.event_filter);
-     if(filter)await shareEventFilter(filter);
+     await applyResult(result,{collapseMenu:!needsKey,autoStart:immediateAutoStart});
+     await shareResultFilter(result);
      configured=true;
     }
    }catch{/* Fall back to opening a fresh strategy lobby if the existing room is no longer configurable. */}
   }
   if(!configured){
-   await openFromWidget('open_grand_prix_strategy',{circuit,laps,driver,multiplayer},{collapseMenu:true,autoStart:immediateAutoStart});
+   await openFromWidget('open_grand_prix_strategy',{circuit,laps,driver,multiplayer},{collapseMenu:!needsKey,autoStart:immediateAutoStart});
   }
   if(needsKey){
    if(!live||!practiceKey||!strategySeat)throw new Error('Could not bind driver API key to this race seat.');
    await submitDriverKey(live.room,strategySeat,practiceKey,driver,apiKey,controlStyle,jevProvider);
    clearDriverKeyInput();
+   setMenuOpen(false);
    if(!multiplayer&&strategySeat==='a'){
     pendingAutoStart=true;
     expectedLobby={circuit,laps,driver,controlStyle};
@@ -743,15 +728,15 @@ setup.onsubmit=async event=>{
    }
   }
  }catch(e){
-  if(needsKey)setMenuOpen(true);
-  error.textContent=e instanceof Error?e.message:'Could not start race.';
+  if(needsKey){setMenuOpen(true);setKeyError(e instanceof Error?e.message:'Could not configure the driver key.');}
+  else error.textContent=e instanceof Error?e.message:'Could not set up race.';
  }
  finally{releaseDriveOutput();setupBusy=false;refreshSetup();}
 };
 async function stopActiveRace(){
  if(stopBusy)return;
- const error=element('mcp-join-error');
- error.textContent='';
+ const error=element('mcp-action-error');
+ error.hidden=true;
  if(live&&!strategyPractice){
   void openLink(ownerRaceURL(origin,live.room));
   return;
@@ -764,7 +749,7 @@ async function stopActiveRace(){
    const result=await app.callServerTool({name:'stop_grand_prix_chat_strategy',arguments:{room:live.room,key:practiceKey}});
    if(result.isError)throw new Error('Could not stop the race.');
    knownLive='stopped';
-  }catch{error.textContent='Could not stop the race.';}
+  }catch{error.textContent='Could not stop the race.';error.hidden=false;}
   finally{stopBusy=false;refreshSetup();updateStatus();}
   return;
  }
@@ -774,40 +759,56 @@ async function stopActiveRace(){
  }
 }
 ownerControl.onclick=()=>{void stopActiveRace();};
-headerStopButton.onclick=()=>{void stopActiveRace();};
+function watchInvitation(text:string){
+ return text.startsWith('jev-live:')||(URL.canParse(text)&&new URL(text).searchParams.has('live'));
+}
+function syncJoinAction(){
+ const watch=watchInvitation(joinField.value.trim().replace(/^`([^`]+)`$/,'$1'));
+ joinSubmit.textContent=watch?'Watch race':'Join Team B';
+ element('mcp-join-driver').parentElement!.hidden=watch;
+}
+joinField.oninput=syncJoinAction;
+
 joinForm.onsubmit=async event=>{
  event.preventDefault();
  if(joinBusy||isRaceStarted())return;
  const error=element('mcp-join-error');
  error.textContent='';
- const driver=selectedDriver();
+ const invite=joinField.value.trim().replace(/^`([^`]+)`$/,'$1');
+ const watch=watchInvitation(invite);
+ const driver=watch?'autopilot':selectedDriver();
  const needsKey=isAiDriver(driver);
  const apiKey=needsKey?driverKeyInput.value.trim():'';
  const jevProvider=driver==='jev'?selectedJevProvider():undefined;
  const controlStyle=selectedControlStyle();
  if(needsKey&&!apiKey){
-  error.textContent=driver==='luna'?'Paste your OpenAI API key to drive with Luna.':'Paste your API key to drive with Jev System 1.';
+  setKeyError(driver==='luna'?'Paste your OpenAI API key to drive with Luna.':'Paste your API key to drive with Jev System 1.');
   driverKeyInput.focus();
   return;
  }
  joinBusy=true;
  refreshSetup();
  try{
-  await openFromWidget('open_grand_prix',{invite:joinField.value.trim(),driver},{collapseMenu:true,autoStart:false});
+  const legacy=watch||invite.startsWith('jev:')||/^https?:/i.test(invite);
+  const name=legacy?'open_grand_prix':'open_grand_prix_strategy';
+  await openFromWidget(name,{invite,driver},{collapseMenu:!needsKey,autoStart:false});
   if(needsKey){
    if(!live||!practiceKey||!strategySeat)throw new Error('Could not bind driver API key to Team B.');
    await submitDriverKey(live.room,strategySeat,practiceKey,driver,apiKey,controlStyle,jevProvider);
    clearDriverKeyInput();
+   setMenuOpen(false);
   }
   joinField.value='';
+  syncJoinAction();
   joinPanel.open=false;
  }catch(e){
-  if(needsKey)setMenuOpen(true);
-  error.textContent=e instanceof Error?e.message:'Unable to join race';
+  if(needsKey&&live&&strategySeat==='b'){setMenuOpen(true);setKeyError(e instanceof Error?e.message:'Could not configure the driver key.');}
+  else error.textContent=e instanceof Error?e.message:'Unable to join race';
  }
  finally{joinBusy=false;refreshSetup();}
 };
 
-await app.connect();
+setMenuOpen(true);
+await app.connect().catch(()=>showSetupNote('Could not connect to the host. Reopen the app to retry.'));
 const ctx=app.getHostContext();
 if(ctx)context(ctx);
