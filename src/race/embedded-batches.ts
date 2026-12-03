@@ -9,19 +9,16 @@ function attributeLayout(geometry:T.BufferGeometry){
 
 // Keep individual survey transforms and geometry bounds. Multi-draw submits the
 // visible chunks of each opaque material together without joining distant bounds.
-export function batchCircuit(root:T.Group){
+export function batchCircuit(root:T.Group,potentialCasters?:ReadonlySet<T.Mesh>){
  const buckets=new Map<string,T.Mesh[]>();
  root.traverse(o=>{
   if(!(o instanceof T.Mesh)||o instanceof T.SkinnedMesh||Array.isArray(o.material)||o.material.transparent||!o.visible||o.children.length)return;
   for(let p=o.parent;p&&p!==root;p=p.parent)if(p instanceof T.LOD)return;
   const m=o.material;
-  // Standalone uses extra scenery casters. Only batch static surfaces and
-  // Armco, whose per-piece caster state is already handled by the batch.
-  if(import.meta.env.MCP_APP!=='true'&&root.userData.extraShadowCasters&&!/^(Armco|Asphalt|RepairCourse|Grass|Gravel|LeafLitter|RoughMeadow|RunoffPaint|Astroturf)$/.test(m.name))return;
-  if(!/^(Armco|Asphalt|RepairCourse|Concrete|Steel|White|Red|Green|Dark|Glass|Windows|WarmWindows|RoofSheet|DistantRidge|Grass|Gravel|Sign|Gold|Ice|Barrier|Stage|Roof|ParkHorizon|CityGround|Kerb|RunoffPaint|LeafLitter|RoughMeadow|BarrierPrint|Astroturf|UpperCurtain|UpperStone|UpperRibbon|TarSeam|Fence|CopperRoof|Travertine|RecessGlass|StoreGlass|ImpactIvory|ImpactRed)$/.test(m.name))return;
+  if(!/^(StandApron|StandPlinth|StandCheek|StandPrint|StandDrape|ServiceFinishes|Armco|Asphalt|RepairCourse|Concrete|Steel|White|Red|Green|Dark|Glass|Windows|WarmWindows|RoofSheet|DistantRidge|FarDownland|Grass|Gravel|Sign|Gold|Ice|Barrier|Stage|Roof|ParkHorizon|CityGround|KerbBlock|ApronStripe|Bracken|TowerIron|RunoffPaint|LeafLitter|RoughMeadow|BarrierPrint|Astroturf|UpperCurtain|UpperStone|UpperRibbon|TarSeam|Fence|UnionJack|ItalianFlagGreen|ItalianFlagWhite|ItalianFlagRed|CopperRoof|Travertine|RecessGlass|StoreGlass|ImpactIvory|ImpactRed)$/.test(m.name))return;
   if(o instanceof T.InstancedMesh&&(o.instanceColor||o.morphTexture))return;
   const layout=attributeLayout(o.geometry);
-  const key=m.uuid+layout+Boolean(o.geometry.index)+o.renderOrder;
+  const key=[m.uuid,layout,Boolean(o.geometry.index),o.renderOrder,o.layers.mask,o.receiveShadow].join('/');
   const meshes=buckets.get(key)??[];meshes.push(o);buckets.set(key,meshes);
  });
  const batchMaterials=new Set<T.Material>(),matrix=new T.Matrix4(),inverse=root.matrixWorld.clone().invert();
@@ -117,7 +114,9 @@ export function batchCircuit(root:T.Group){
   }
   // Source nodes still carry the venue's distance/receiver decisions. Set the
   // batch's instance visibility independently for the shadow and beauty passes.
-  batch.perObjectFrustumCulled=false;batch.castShadow=m.name==='Armco';batch.receiveShadow=sources.some(o=>o.receiveShadow);
+  batch.perObjectFrustumCulled=false;
+  batch.castShadow=potentialCasters?sources.some(o=>potentialCasters.has(o)):m.name==='Armco';
+  batch.receiveShadow=sources[0].receiveShadow;
   const main=batch.onBeforeRender,shadow=batch.onBeforeShadow;
   function visibility(camera:T.Camera,depth:boolean){
    updateFrustum(camera);
@@ -141,19 +140,52 @@ export function batchCircuit(root:T.Group){
   if(clusters.some(c=>c.bounds.length)){
    type Draw={start:number;count:number;index:number;z:number};
    const visible:Draw[]=[],pool:Draw[]=[];
+   // Each word describes the 16 adjacent survey clusters in a block.
+   // Keep the draw-ID texture and multi-draw ranges when the visible
+   // triangles are identical across frames, even if the camera moved.
+   const words=clusters.map(c=>new Uint16Array(c.blocks.length/6));
+   const previousMask=new Int8Array(slot).fill(-2);
+   let lastWireframe:boolean|undefined;
+   function changed(camera:T.Camera,depth:boolean,material:T.Material){
+    visibility(camera,depth);
+    const wireframe=(material as T.MeshBasicMaterial).wireframe===true;
+    let dirty=lastWireframe!==wireframe;
+    lastWireframe=wireframe;
+    for(let i=0;i<slot;i++){
+     const mask=masks[i],previous=previousMask[i];
+     if(mask<=0&&mask===previous)continue;
+     if((mask<0)!==(previous<0))dirty=true;
+     previousMask[i]=mask;
+     if(mask<0)continue;
+     const {bounds,blocks}=clusters[i],bits=words[i];
+     for(let block=0;block<bits.length;block++){
+      const planes=mask?packedMask(blocks,block*6,mask):0;
+      let word=planes<0?0:0xffff;
+      if(planes>0){
+       word=0;
+       const start=block*96,end=Math.min(start+96,bounds.length);
+       for(let j=start,bit=1;j<end;j+=6,bit*=2)if(packedMask(bounds,j,planes)>=0)word|=bit;
+      }
+      if(bits[block]!==word){bits[block]=word;dirty=true;}
+     }
+    }
+    return dirty;
+   }
+   batch.onBeforeRender=function(...args){if(changed(args[2],false,args[4]))main.apply(this,args);};
+   batch.onBeforeShadow=function(...args){if(changed(args[3],true,args[5]))shadow.apply(this,args);};
    batch.sortObjects=true;
    batch.setCustomSort(list=>{
     visible.length=0;
     for(const item of list as Draw[]){
-     const {bounds,blocks,step}=clusters[item.index],mask=masks[item.index];
+     const {bounds,step}=clusters[item.index],mask=masks[item.index];
      if(!bounds.length||mask===0){visible.push(item);continue;}
      let run:Draw|undefined;
-     let blockMask=mask;
+     const bits=words[item.index];
      for(let i=0,countClusters=bounds.length/6;i<countClusters;i++){
-      if(i%16===0)blockMask=packedMask(blocks,i/16*6,mask);
-      if(blockMask<0){run=undefined;i+=15;continue;}
-      const length=blockMask===0?Math.min(16,countClusters-i):1;
-      if(blockMask&&packedMask(bounds,i*6,blockMask)<0){run=undefined;continue;}
+      const word=bits[i>>4];
+      if(!word){run=undefined;i+=15;continue;}
+      const length=word===0xffff?Math.min(16,countClusters-i):1;
+      if(!(word&(1<<(i%16)))){run=undefined;continue;}
       const count=Math.min(step*length,item.count-i*step);
       if(run)run.count+=count;
       else{
@@ -230,66 +262,96 @@ export function rigidCarParts(model:T.Group,changing:Set<T.Mesh>){
 // Far trees and spectators share their authored geometry across survey tiles.
 // Keep the original tile whenever its shadows matter. Otherwise submit the
 // visible instance ranges together, using the original world transforms.
-export function batchDistantInstances(root:T.Group){
+export function batchDistantInstances(root:T.Group,batchCrowds=false,crowdShadow=false){
  type Chunk={bounds:T.Box3;matrices:Float32Array};
- type Tile={source:T.InstancedMesh;layers:number;chunks:Chunk[];bounds:T.Box3};
+ type Tile={source:T.InstancedMesh;level:T.Object3D;layers:number;chunks:Chunk[];bounds:T.Box3};
  const groups=new Map<string,T.InstancedMesh[]>();
  root.traverse(o=>{
-  if(!(o instanceof T.InstancedMesh)||o.count<2||o.instanceColor||o.morphTexture||Array.isArray(o.material))return;
-  if(o.material.name!=='Trunk'&&!/_(far|horizon)$/.test(o.name))return;
-  if(!/^(Trunk|Canopy|Spectator|.*Uniform)/.test(o.material.name))return;
+  if(!(o instanceof T.InstancedMesh)||o.instanceColor||o.morphTexture||Array.isArray(o.material))return;
+  const crowd=batchCrowds&&o.material.name==='Spectator0';
+  if(!crowd&&(o.count<2||(o.material.name!=='Trunk'&&!/_(far|horizon)$/.test(o.name))))return;
+  if(!/^(Trunk|Canopy|Spectator|ServiceFinishes|.*Uniform)/.test(o.material.name))return;
   const key=o.geometry.uuid+o.material.uuid+o.layers.mask;
   const group=groups.get(key)??[];group.push(o);groups.set(key,group);
  });
  const frustum=new T.Frustum(),projection=new T.Matrix4(),matrix=new T.Matrix4(),point=new T.Vector3(),worldToRoot=root.matrixWorld.clone().invert();
- const sets:{batch:T.InstancedMesh;tiles:Tile[];last:Chunk[];next:Chunk[]}[]=[];
+ const sets:{batch:T.InstancedMesh;cells:[T.Object3D,Tile[]][];last:Chunk[];next:Chunk[]}[]=[];
  for(const sources of groups.values()){
   if(sources.length<3)continue;
   const ref=sources[0],batch=new T.InstancedMesh(ref.geometry,ref.material,sources.reduce((n,o)=>n+o.count,0));
+  const crowd=batchCrowds&&(ref.material as T.Material).name==='Spectator0';
+  batch.receiveShadow=crowd&&crowdShadow;
   batch.name='Distant '+(ref.material as T.Material).name;batch.layers.mask=ref.layers.mask;batch.frustumCulled=false;
   batch.instanceMatrix.setUsage(T.DynamicDrawUsage);batch.count=0;batch.visible=false;root.add(batch);
-  const tiles:Tile[]=[];
+  const cells=new Map<T.Object3D,Tile[]>();
+  // A 60 m tree chunk can contain an entire seating block. Tighter crowd
+  // bounds keep off-camera rows out of close-camera vertex submissions.
+  const chunkSize=crowd?8:60;
   for(const source of sources){
    if(!source.geometry.boundingSphere)source.geometry.computeBoundingSphere();
-   const sphere=source.geometry.boundingSphere!,cells=new Map<string,{indices:number[];bounds:T.Box3;radius:number}>();
+   const sphere=source.geometry.boundingSphere!,chunkCells=new Map<string,{indices:number[];bounds:T.Box3;radius:number}>();
    for(let i=0;i<source.count;i++){
     source.getMatrixAt(i,matrix);matrix.premultiply(source.matrixWorld);point.copy(sphere.center).applyMatrix4(matrix);
-    const key=Math.floor(point.x/60)+'/'+Math.floor(point.z/60);
-    let cell=cells.get(key);if(!cell){cell={indices:[],bounds:new T.Box3(),radius:0};cells.set(key,cell);}
+    const key=Math.floor(point.x/chunkSize)+'/'+Math.floor(point.z/chunkSize);
+    let cell=chunkCells.get(key);if(!cell){cell={indices:[],bounds:new T.Box3(),radius:0};chunkCells.set(key,cell);}
     cell.indices.push(i);cell.bounds.expandByPoint(point);cell.radius=Math.max(cell.radius,sphere.radius*matrix.getMaxScaleOnAxis());
    }
    const bounds=new T.Box3(),chunks:Chunk[]=[];
-   for(const cell of cells.values()){
+   for(const cell of chunkCells.values()){
     const values=new Float32Array(cell.indices.length*16);
     for(let j=0;j<cell.indices.length;j++){
      source.getMatrixAt(cell.indices[j],matrix);matrix.premultiply(source.matrixWorld).premultiply(worldToRoot).toArray(values,j*16);
     }
     cell.bounds.expandByScalar(cell.radius+.1);bounds.union(cell.bounds);chunks.push({bounds:cell.bounds,matrices:values});
    }
-   tiles.push({source,layers:source.layers.mask,bounds,chunks});
+   // A near level can contain several instanced mesh primitives. Keep the
+   // visibility of its enclosing LOD level when packing those primitives.
+   let level:T.Object3D=source;
+   if(crowd){
+    while(level.parent&&level.parent!==root&&!(level.parent instanceof T.LOD))level=level.parent;
+   }
+   const cell=level.parent?.parent??root;
+   let tiles=cells.get(cell);
+   if(!tiles){tiles=[];cells.set(cell,tiles);}
+   tiles.push({source,level,layers:source.layers.mask,bounds,chunks});
   }
-  sets.push({batch,tiles,last:[],next:[]});
+  sets.push({batch,cells:[...cells],last:[],next:[]});
  }
  return (camera:T.Camera|null)=>{
   if(camera)frustum.setFromProjectionMatrix(projection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse),camera.coordinateSystem,camera.reversedDepth);
   for(const set of sets){
-   const {batch,tiles,last,next}=set;
+   const {batch,cells,last,next}=set;
    if(camera&&!camera.layers.test(batch.layers))continue;
    next.length=0;
-   for(const {source,layers,bounds,chunks} of tiles){
-    const useBatch=camera&&!source.castShadow&&!source.receiveShadow;
-    source.layers.mask=useBatch?8:layers;
-    if(!useBatch||!source.visible||!frustum.intersectsBox(bounds))continue;
-    for(const chunk of chunks)if(frustum.intersectsBox(chunk.bounds))next.push(chunk);
+   for(const [cell,tiles] of cells){
+    if(camera&&!cell.visible)continue;
+    for(const {source,level,layers,bounds,chunks} of tiles){
+     const useBatch=camera&&!source.castShadow&&!source.receiveShadow;
+     source.layers.mask=useBatch?8:layers;
+     if(!useBatch||!source.visible||!level.visible||!frustum.intersectsBox(bounds))continue;
+     // A single chunk already passed the same bounds test at tile level.
+     if(chunks.length===1)next.push(chunks[0]);
+     else for(const chunk of chunks)if(frustum.intersectsBox(chunk.bounds))next.push(chunk);
+    }
    }
    batch.visible=next.length>0;
-   let changed=next.length!==last.length;
-   for(let i=0;i<next.length&&!changed;i++)changed=next[i]!==last[i];
-   if(!changed)continue;
-   let offset=0;
-   for(const chunk of next){batch.instanceMatrix.array.set(chunk.matrices,offset);offset+=chunk.matrices.length;}
+   // Moving through a tile frequently changes just the tail of the same
+   // instance list. Keep the matching prefix in both CPU and GPU storage.
+   let first=0,offset=0;
+   while(first<next.length&&next[first]===last[first]){
+    offset+=next[first].matrices.length;first++;
+   }
+   if(first===next.length&&first===last.length)continue;
+   const start=offset;
+   for(let i=first;i<next.length;i++){
+    const values=next[i].matrices;batch.instanceMatrix.array.set(values,offset);offset+=values.length;
+   }
    batch.count=offset/16;
-   if(offset){batch.instanceMatrix.clearUpdateRanges();batch.instanceMatrix.addUpdateRange(0,offset);batch.instanceMatrix.needsUpdate=true;}
+   if(offset>start){
+    // Several passes may repack a batch before the renderer uploads it.
+    // Three merges overlapping ranges when it consumes the attribute.
+    batch.instanceMatrix.addUpdateRange(start,offset-start);batch.instanceMatrix.needsUpdate=true;
+   }
    set.last=next;set.next=last;
   }
  };

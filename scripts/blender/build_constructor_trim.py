@@ -256,9 +256,20 @@ for side in (-1,1):
                 f.append(face if side>0 else tuple(reversed(face)))
 part('BrightWheelFaces',v,f,colors)
 v=[];f=[];colors=[]
+# The tyre footprints sit inside a broader, softer occlusion under the floor.
+for sx,sz,opacity in [(.29,1.32,.49),(.68,1.68,.37),(1.04,2.25,0)]:
+    for i in range(24):
+        a=i*math.tau/24
+        v.append((sx*math.cos(a),.014,-.23+sz*math.sin(a)))
+        colors.append((.012,.011,.010,opacity))
+f.append(tuple(range(24)))
+for row in range(2):
+    for i in range(24):
+        a=row*24+i;b=row*24+(i+1)%24
+        f.append((a,b,b+24,a+24))
 for x,z in [(-.818,1.55),(.818,1.55),(-.768,-2.05),(.768,-2.05)]:
     base=len(v)
-    for scale,alpha in [(0.06,.65),(.53,.46),(1,0)]:
+    for scale,alpha in [(0.06,.88),(.53,.60),(1,0)]:
         for i in range(20):
             a=math.tau*i/20;v.append((x+.245*scale*math.cos(a),.018,z+.35*scale*math.sin(a)));colors.append((.012,.012,.012,alpha))
     f.append(tuple(range(base,base+20)))
@@ -268,17 +279,27 @@ for x,z in [(-.818,1.55),(.818,1.55),(-.768,-2.05),(.768,-2.05)]:
 part('Contact',v,f,colors)
 # Reuse one legible trackside marker at the legacy activation lines.
 v=[];faces=[];colors=[];uv=[]
-for left,right,low,high,support in [(-.58,.58,.75,1.43,False),(-.41,-.37,0,.78,True),(.37,.41,0,.78,True)]:
-    start=len(v)
-    for x,y,u,t in [(left,low,0,0),(left,high,0,1),(right,high,1,1),(right,low,1,0)]:
-        v.append((x,y,.016 if support else 0));uv.append((.02,.98) if support else (1-u,t))
-        colors.append((.19,.19,.19,1) if support else (1,1,1,1))
-    faces.append(tuple(range(start,start+4)))
-# Blank reverse face sits behind the driver-facing print.
-start=len(v)
-for x,y in [(-.58,.75),(.58,.75),(.58,1.43),(-.58,1.43)]:
-    v.append((x,y,.018));colors.append((.20,.21,.20,1));uv.append((.02,.98))
-faces.append(tuple(range(start,start+4)))
+def board_face(points,colour,coords=None):
+    start=len(v);v.extend(points);colors.extend([(*colour,1)]*len(points))
+    uv.extend(coords or [(.004,.004)]*len(points));faces.append(tuple(range(start,len(v))))
+
+def folded_box(x,y,z,w,h,d,colour):
+    pts=[(x+i*w/2,y+j*h/2,z+k*d/2) for k in (-1,1) for j in (-1,1) for i in (-1,1)]
+    for indices in [(0,2,3,1),(4,5,7,6),(0,1,5,4),(2,6,7,3),(0,4,6,2),(1,3,7,5)]:
+        board_face([pts[i] for i in indices],colour)
+
+for x in (-.39,.39):
+    folded_box(x,.39,0,.052,.78,.046,(.11,.135,.14))
+folded_box(0,1.09,0,1.17,.69,.041,(.43,.46,.44))
+# Both prints have an outward normal. Screen-right is -X on approach and
+# +X on departure. Blender exports lower-left UVs as top-left glTF UVs.
+for side in (-1,1):
+    board_face([(side*x,y,side*.022) for x,y in [(-.58,.75),(.58,.75),(.58,1.43),(-.58,1.43)]],
+               (1,1,1),[(0,0),(1,0),(1,1),(0,1)])
+    for x in (-.54,.54):
+        for y in (.79,1.39):
+            points=[(x+.010*math.cos(side*i*math.tau/6),y+.010*math.sin(side*i*math.tau/6),side*.025) for i in range(6)]
+            board_face(points,(.23,.25,.24))
 part('RulesBoard',v,faces,colors);geo=bpy.data.meshes['RulesBoard'];art=geo.uv_layers.new(name='Board')
 for loop in geo.loops:art.data[loop.index].uv=uv[loop.vertex_index]
 with tempfile.TemporaryDirectory() as tmp:

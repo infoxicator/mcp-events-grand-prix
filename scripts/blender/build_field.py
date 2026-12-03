@@ -42,7 +42,7 @@ for obj in list(bpy.context.scene.objects):
     dec.ratio = .075 if obj.parent.name in {'FrontL','FrontR','RearL','RearR'} else .052
     if near:
         # Keep the nose and tyre profiles smooth at the near-field transition.
-        dec.ratio = .25 if obj.name.startswith(('Chassis_Livery','Front','Rear')) else .095
+        dec.ratio = .25 if obj.name.startswith(('Chassis_Livery','Front','Rear')) else .092
     if obj.parent.name=='Helmet':
         dec.ratio=.54 if near else .25
     geo = obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).data
@@ -76,7 +76,7 @@ for obj in list(bpy.context.scene.objects):
                 vertices.append(tuple(point))
                 normals[layer].append(direction)
                 if not near and mat.name=='SlickRubber': colors.append((.018,.020,.023,1))
-                elif mat.name=='WheelDish': colors.append((.016,.020,.023,1))
+                elif mat.name=='WheelDish': colors.append((.083,.089,.093,1))
                 elif mat.name=='BrakeDisc': colors.append((.18,.16,.14,1))
                 elif layer in ('Trim','WheelMetal'): colors.append(tuple(mat.diffuse_color))
                 else: colors.append((1,1,1,1))

@@ -1,11 +1,230 @@
 """Original texture atlases, deterministic; reference photographs are never game textures."""
 from PIL import Image,ImageDraw,ImageFont,ImageFilter
 from pathlib import Path
+from fan_sections import supporter_prints
 import json,math,random,sys
 random.seed(26)
 out=Path('src/race/assets/circuits');out.mkdir(exist_ok=True)
 font='/System/Library/Fonts/Helvetica.ttc'
 def save(im,name):im.save(out/(name+'.png'),optimize=True)
+
+def gravel_margin(pebbles):
+ # Each stone lies wholly on one side of the irregular depositional front.
+ # The four-texel solid/empty gutters keep the mip chain continuous at both ends.
+ import numpy as np
+ w,h=256,512
+ y,x=np.indices((h,w));rng=np.random.default_rng(4118)
+ grains=np.asarray(Image.fromarray(rng.integers(0,256,(h//3,w//3),dtype=np.uint8)).resize((w,h),Image.Resampling.BICUBIC))/255
+ phase=2*math.pi*y/h
+ front=.48+.105*np.sin(phase+.7)+.042*np.sin(3*phase-1.6)+.026*np.cos(7*phase)
+ edge=(front-x/(w-1))/.53+grains-.5
+ alpha=np.clip(.5+edge*4.4,0,1)
+ alpha[:,:4]=1;alpha[:,-4:]=0
+ margin=pebbles.resize((w,h),Image.Resampling.LANCZOS).convert('RGBA')
+ margin.putalpha(Image.fromarray((alpha*255).astype('uint8')))
+ save(margin,'gravel-margin')
+
+if '--margin-only' in sys.argv:
+ gravel_margin(Image.open(out/'gravel.jpg'))
+ sys.exit(0)
+
+def catch_fence():
+ # Supersample the steel wire coverage and keep colour constant in transparent texels.
+ mask=Image.new('L',(2048,2048));wire=ImageDraw.Draw(mask)
+ for k in range(-2048,4097,256):
+  for end in (-2048,2048):wire.line((k,0,k+end,2048),fill=248,width=15)
+ wire.line((0,96,2048,96),fill=242,width=15)
+ im=Image.new('RGBA',(512,512),(72,78,81,0))
+ im.putalpha(mask.resize(im.size,Image.Resampling.LANCZOS));save(im,'fence')
+
+if __name__=='__main__' and 'fence' in sys.argv:
+ catch_fence()
+ raise SystemExit
+
+# Shared physical finishes for the race-service castings. Each tile has a
+# gutter so filtered mip levels retain the paint and glass colours at distance.
+def service_finishes():
+ import numpy as np
+ rng=np.random.default_rng(1974)
+ palette=['#596367','#303638','#797f7c','#2e4149',
+          '#bd632f','#c0bbae','#8a3836','#c7c1af',
+          '#282727','#ae833e','#6e7575','#332d27',
+          '#822c35','#bcb7a5','#514437','#453d36']
+ tile=128
+ sheet=Image.new('RGB',(4*tile,4*tile));orm=Image.new('RGB',(64,64))
+ for i,base in enumerate(palette):
+  y,x=np.indices((tile,tile))
+  macro=np.asarray(Image.fromarray(rng.integers(30,200,(9,9),dtype='uint8')).resize((tile,tile),Image.Resampling.BICUBIC))/40-3
+  grit=macro+rng.normal(0,2.4,(tile,tile))
+  grit-=7*(y/tile)**4
+  if i==3:grit=4*np.sin((x+y*.6)/39)+7*(1-y/tile)
+  patch=Image.fromarray(np.uint8(np.clip(np.array(list(bytes.fromhex(base[1:])))+grit[:,:,None],0,255)))
+  d=ImageDraw.Draw(patch)
+  if i==0:
+   for x0 in range(6,tile,14):
+    d.line((x0,0,x0,tile),fill='#485356',width=2);d.line((x0+2,0,x0+2,tile),fill='#657073')
+  if i==5:
+   d.rectangle((6,7,121,120),outline='#545851',width=3)
+   d.text((64,34),'MARSHAL',anchor='mm',font=ImageFont.truetype(font,20),fill='#2b3333')
+   d.text((64,78),'POST',anchor='mm',font=ImageFont.truetype(font,40),fill='#323831')
+  if i==14:
+   for j in range(34):
+    xx=int(rng.integers(tile));yy=int(rng.integers(tile));d.line((xx,yy,xx+int(rng.integers(9,65)),yy+1),fill='#574937')
+  sheet.paste(patch,((i%4)*tile,(i//4)*tile))
+  rough,metal=[(.65,.37),(.64,.42),(.45,.72),(.15,.43),(.52,.20),(.85,.08),(.81,.02),(.79,.02),
+               (.95,0),(.53,.28),(.36,.79),(.95,0),(.34,.26),(.54,.28),(.88,0),(.94,0)][i]
+  ImageDraw.Draw(orm).rectangle(((i%4)*16,(i//4)*16,(i%4+1)*16-1,(i//4+1)*16-1),fill=(255,round(rough*255),round(metal*255)))
+ sheet.save(out/'service-finishes.jpg',quality=78,optimize=True)
+ save(orm,'service-orm')
+
+def pub_surfaces():
+ rng=random.Random(1863)
+ slate=Image.new('RGB',(256,256),'#262a29');d=ImageDraw.Draw(slate)
+ for row in range(8):
+  for col in range(-1,5):
+   x=col*64+(row%2)*32;y=row*32
+   g=rng.randrange(52,68);d.rectangle((x+1,y,x+62,y+30),fill=(g,g+3,g+4))
+   d.line((x+2,y+29,x+61,y+30),fill=(g+10,g+12,g+12))
+   for j in range(21):
+    u=x+rng.randrange(61);v=y+rng.randrange(26);d.line((u,v,u+4,v-1),fill=(g+4,g+5,g+6))
+ slate.save(out/'pub-slate.jpg',quality=84,optimize=True)
+ render=Image.new('RGB',(192,192));pixels=[]
+ for y in range(192):
+  for x in range(192):
+   grit=rng.gauss(0,3.8)+2*math.cos(x*.033)+2.5*math.sin(y*.04+x*.023)-12*(y/192)**3
+   pixels.append(tuple(round(value+grit) for value in (164,151,126)))
+ render.putdata(pixels);render.save(out/'pub-render.jpg',quality=79,optimize=True)
+
+if '--supporters-only' not in sys.argv:
+ pub_surfaces()
+ service_finishes()
+if '--props-only' in sys.argv:sys.exit(0)
+
+# Rows are addressed by the stand generator. All lettering is original venue wayfinding.
+def stand_prints():
+ for circuit,labels in [
+  ('silverstone',['HAMILTON','BECKETTS','CLUB CORNER','LUFFIELD','COPSE','SILVERSTONE','STOWE','VILLAGE']),
+  ('monza',['CENTRALE','ASCARI','PARABOLICA','AUTODROMO','LATERALE','VEDANO','GRAN PREMIO','RETTIFILO'])]:
+  british=circuit=='silverstone'
+  im=Image.new('RGB',(1024,1024),'#aaabad')
+  d=ImageDraw.Draw(im)
+  for row,label in enumerate(labels):
+   y=row*64
+   d.rectangle((0,y,1023,y+63),fill='#243441' if british else '#243d33')
+   for x in (4,1019):
+    d.line((x,y+2,x,y+61),fill='#172626')
+    for h in (8,54):d.ellipse((x-1,h+y-1,x+1,h+y+1),fill='#59605c')
+   label_font=ImageFont.truetype('/System/Library/Fonts/Supplemental/Arial Bold.ttf',44)
+   d.text((512,y+31),label,font=label_font,anchor='mm',fill='#e2e1d7')
+   for x in (246,716):
+    d.rectangle((x,y+30,x+62,y+32),fill='#828d90' if british else '#998b6b')
+  # Separate wide rail prints and compact pole flags share each 64px band.
+  # Slight yarn stripes survive the closest gallery views and mip to matte cloth.
+  lettering=ImageFont.truetype('/System/Library/Fonts/Supplemental/Arial Bold.ttf',43)
+  numeral=ImageFont.truetype('/System/Library/Fonts/Supplemental/Arial Bold.ttf',47)
+  for row,(base,stripe,edge,legend,mark) in enumerate(supporter_prints(british),8):
+   y=row*64
+   d.rectangle((0,y,1023,y+63),fill=base)
+   for offset,width in [(0,840),(844,180)]:
+    flare=width//5
+    d.polygon([(offset,y),(offset+flare+23,y),(offset+flare-15,y+63),(offset,y+63)],fill=stripe)
+    d.line((offset+flare+29,y,offset+flare-9,y+63),fill=edge,width=4)
+   d.text((475,y+30),legend,font=lettering,anchor='mm',fill='#ece5d4')
+   d.text((947,y+30),mark,font=numeral,anchor='mm',fill='#e8dfcb')
+   for j in (3,59):d.line((3,y+j,1020,y+j),fill=edge,width=1)
+   pixels=im.load()
+   for dy in range(64):
+    for x in range(1024):
+     grain=(1,-2,0,1)[x%4]+(1,0,-2)[dy%3]
+     pixels[x,y+dy]=tuple(max(0,min(255,c+grain)) for c in pixels[x,y+dy])
+  save(im,circuit+'-stand-print')
+
+def supporter_badges():
+ # Reuse the blank fabric strip beneath the four existing portrait photographs.
+ # The two 28px panels in each swatch fit a small chest transfer and cap stitching.
+ source=Path(__file__).parent/'textures'
+ im=Image.open(source/'spectators.jpg').convert('RGB')
+ for offset in [(0,0),(256,0),(0,256),(256,256)]:
+  left,top=offset
+  portrait=im.crop((left,top,left+256,top+256))
+  for cx in (88,169):
+   eye=(cx-22,89,cx+22,118)
+   patch=portrait.crop(eye)
+   # Preserve the photographed eyelids and brow at the mip level sampled by
+   # small faces. The eye socket supplies depth without a separate eye disc.
+   patch=patch.filter(ImageFilter.UnsharpMask(radius=3,percent=65,threshold=3))
+   portrait.paste(patch,eye)
+  im.paste(portrait,(left,top))
+ d=ImageDraw.Draw(im)
+ d.rectangle((0,512,511,543),fill='#f8f6f1')
+ # Each team owns two adjacent 28-pixel cells. Cell zero is unprinted cotton.
+ for i,mark in enumerate(('', '4','81','44','16','63','12','1','30','14','18','23','55')):
+  if mark:
+   x=i*28
+   d.text((x+14,527),mark,anchor='mm',font=ImageFont.truetype(font,14),fill='#585955')
+ im.save(source/'spectators-supporters.jpg',quality=94,subsampling=0,optimize=True)
+
+def supporter_relief():
+ # One shared tangent-space bake, plus linear occlusion/roughness/metallic.
+ # Four padded tiles cover face, shirt, hair and denim in both close LODs.
+ import numpy as np
+ dest=Path(__file__).parent/'textures'
+ size=128
+ y,x=np.indices((size,size),dtype=float)/(size-1)
+ x=x*2-1;v=1-y
+ def bump(cx,cy,wx,wy):
+  return np.exp(-((x-cx)/wx)**2-((v-cy)/wy)**2)
+ brow=bump(-.38,.60,.29,.055)+bump(.38,.60,.29,.055)
+ cheeks=bump(-.52,.40,.31,.14)+bump(.52,.40,.31,.14)
+ socket=bump(-.36,.53,.26,.055)+bump(.36,.53,.26,.055)
+ face=.48*brow+.41*cheeks+.87*bump(0,.45,.16,.17)-.18*socket+.30*bump(0,.20,.34,.06)
+ collar=np.exp(-((v-(.90-.14*(1-x*x)))/.022)**2)
+ hem=np.exp(-((v-(.12+.043*np.cos(5*x)))/.026)**2)
+ fabric=.30*collar+.28*hem
+ for side in (-1,1):
+  u=x*side
+  for height,slope in [(.69,.22),(.40,-.19),(.18,.12)]:
+   fabric+=.34*np.exp(-((v-height-slope*u-.03*np.sin(4*x))/.033)**2)*np.exp(-((u-.69)/.39)**2)
+ hair=.18*np.cos(32*x+4*np.sin(v*4+x*3))+.09*np.sin(68*x+6*v)
+ denim=.26*np.sin(23*v+4*x+2*np.sin(x*4))*np.exp(-((v-.48)/.25)**2)
+ normal=Image.new('RGB',(size*2,size*2));orm=normal.copy()
+ for idx,(height,occlusion,roughness) in enumerate([
+     (face,.99-.18*socket-.16*(1-v)**3,.70+.13*(1-cheeks)-.08*brow),
+     (fabric,.97-.20*collar-.24*hem-.13*(1-v)**2,.88+.06*np.cos(4*x+6*v)),
+     (hair,.91+.06*hair,.69+.13*hair),
+     (denim,.93-.24*np.exp(-((v-.35)/.09)**2),.90+.04*denim)]):
+  dy,dx=np.gradient(height);norm=np.stack((-dx*2.6,dy*2.6,np.ones_like(x)),axis=-1)
+  norm/=np.linalg.norm(norm,axis=-1,keepdims=True)
+  where=(size*(idx%2),size*(idx//2))
+  normal.paste(Image.fromarray(np.uint8(np.clip((norm*.5+.5)*255,0,255))),where)
+  packed=np.stack([occlusion,roughness,np.zeros_like(x)],axis=-1)
+  orm.paste(Image.fromarray(np.uint8(np.clip(packed*255,0,255))),where)
+ normal.save(dest/'supporter-normal.png',optimize=True)
+ orm.save(dest/'supporter-orm.png',optimize=True)
+
+def downland():
+ # Periodic irregular field boundaries, hedge shadows and wooded hollows.
+ import numpy as np
+ y,x=np.indices((512,512))*math.tau/512
+ u=x/math.tau*9+.27*np.sin(y)+.12*np.sin(3*y+x)
+ v=y/math.tau*7+.32*np.cos(x*2)+.18*np.sin(u*math.tau/9+y*2)
+ ix=np.floor(u).astype(int)%9
+ iy=np.floor(v+.37*(ix%3)).astype(int)%7
+ boundary=np.minimum(np.abs((u+.5)%1-.5),np.abs((v+.37*(ix%3)+.5)%1-.5))
+ palette=np.array([(100,112,78),(125,125,83),(106,117,78),(94,108,76),(121,131,94),(140,134,92)])
+ fields=palette[np.random.default_rng(815).integers(0,len(palette),(7,9))[iy,ix]]
+ grove=np.sin(2*x+np.sin(2*y))+.68*np.cos(3*y+x)+.14*np.sin(18*y+3*x)
+ hedge=np.maximum(np.clip((.027-boundary)*45,0,1),np.clip((grove-1.10)*5,0,1))[...,None]
+ grain=(2.7*np.sin(y*34+3*np.cos(x))+.9*np.cos(47*x))* (1-hedge[:,:,0])
+ image=fields*(1-hedge)+np.array([63,81,61])*hedge+grain[:,:,None]
+ Image.fromarray(image.astype('uint8')).save(out/'downland.jpg',quality=84,optimize=True)
+
+supporter_badges()
+supporter_relief()
+if '--supporters-only' in sys.argv:sys.exit(0)
+stand_prints()
+if '--stands-only' in sys.argv:sys.exit(0)
+downland()
 
 # A single print sheet keeps long runs of changing barrier signage in one batch.
 def barrier_print(circuit,labels):
@@ -96,13 +315,7 @@ barrier_print('silverstone',['SILVERSTONE','BRITISH GP','NORTHAMPTONSHIRE','NEXU
 if __name__=='__main__' and 'silverstone' in sys.argv:
  timing_bank('silverstone')
  raise SystemExit
-# Supersample the steel wire coverage and keep colour constant in transparent texels.
-mask=Image.new('L',(1024,1024));wire=ImageDraw.Draw(mask)
-for k in range(-1024,2049,128):
- for end in (-1024,1024):wire.line((k,0,k+end,1024),fill=248,width=7)
-wire.line((0,48,1024,48),fill=242,width=7)
-im=Image.new('RGBA',(256,256),(72,78,81,0))
-im.putalpha(mask.resize(im.size,Image.Resampling.LANCZOS));save(im,'fence')
+catch_fence()
 im=Image.new('RGB',(256,256),(134,124,108));d=ImageDraw.Draw(im)
 for i in range(20000):
  x=random.randrange(256);y=random.randrange(256);v=random.randrange(85,180);r=random.randrange(1,3);d.ellipse((x,y,x+r,y+r),fill=(v,int(v*.94),int(v*.82)))
@@ -174,13 +387,10 @@ blades=rng.normal(0,1,(size,size));blades=(blades+np.roll(blades,1,0)+np.roll(bl
 texture([79,98,55],blades*12+macro*3+3*np.cos(xx*phase*2)).save(out.parent/'grass-color.jpg',quality=90)
 ridge=np.cos(phase*(yy*24+xx*2)+3.8*np.sin(xx*phase)+1.4*np.sin(xx*phase*2+yy*phase))
 grit=rng.normal(0,1,(size,size))
-pebbles=texture([137,119,97],grit*16+11*ridge+3*macro)
+pebbles=texture([137,119,97],grit*14+1.6*ridge+.9*macro+aggregate*9)
 pebbles.save(out/'gravel.jpg',quality=89)
-normal_map(ridge*12+grit*.59,.39).save(out/'raked-normal.jpg',quality=91)
-margin=pebbles.convert('RGBA')
-coverage=np.clip((.82-xx/size+.10*macro+grit*.12)*2.2,0,1)
-margin.putalpha(Image.fromarray((coverage*255).astype('uint8')))
-save(margin.resize((256,512),Image.Resampling.LANCZOS),'gravel-margin')
+normal_map(ridge*.9+grit*.62+aggregate*.65,.35).save(out/'raked-normal.jpg',quality=91)
+gravel_margin(Image.open(out/'gravel.jpg'))
 # Shared wardrobe, separate portrait and stance for the second garage mechanic.
 sources=Path('scripts/blender/textures')
 crew=Image.open(sources/'crew-atlas.jpg').convert('RGB')

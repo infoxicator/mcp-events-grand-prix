@@ -21,7 +21,8 @@ export function finishRotor(material:MeshStandardMaterial,heat?:{value:number},a
       +vec3(1.4,.78,.046)*smoothstep(.38,.87,hot)
       +vec3(.64,.92,.45)*smoothstep(.81,1.,hot);
     totalEmissiveRadiance+=glow*(1.-.91*vent);
-    diffuseColor.rgb*=1.-.7*vent;
+    float lap=.5+.5*cos(radius*4130.+1.4*sin(atan(disc.y,disc.x)*3.));
+    diffuseColor.rgb*=(1.-.87*vent)*(1.+.13*(lap-.5)*resolved);
    }`);
  };
  material.customProgramCacheKey=()=>heat?'wheel-friction-ring'+axleWeight:'field-friction-ring';

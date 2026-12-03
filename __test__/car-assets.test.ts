@@ -219,3 +219,20 @@ it('ships sidewall markings on the tyre surface and metric cowling UVs at both L
   expect(outside).toBeGreaterThan(100);
  }
 });
+
+it('reads the activation board left to right and top to bottom from either side',async()=>{
+ const {scene}=await loadCar(gunzipSync(readFileSync(new URL('../src/race/assets/constructor-trim.glb.gz',import.meta.url))));
+ const board=scene.getObjectByName('RulesBoard') as Mesh;
+ board.updateWorldMatrix(true,false);
+ for(const side of [-1,1]){
+  const sample=(screenX:number,height:number)=>{
+   const ray=new Raycaster(new Vector3(side*screenX,height,side*2),new Vector3(0,0,-side));
+   const hit=ray.intersectObject(board)[0];
+   expect(hit?.face?.normal.z).toBeCloseTo(side);
+   return hit.uv!;
+  };
+  expect(sample(-.3,1.08).x).toBeLessThan(sample(.3,1.08).x);
+  // Canvas rows run down from the top of the printed face.
+  expect(sample(0,1.31).y).toBeLessThan(sample(0,.88).y);
+ }
+});

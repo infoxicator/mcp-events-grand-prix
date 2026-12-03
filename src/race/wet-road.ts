@@ -11,7 +11,8 @@ export function wetRoad(){
   if(water<.075){visible.value=0;last=-Infinity;return;}
   if(!cut&&now>=last&&now-last<82)return;
   last=now;
-  if(!plane){plane=new Reflector(new T.PlaneGeometry(1,1),{textureWidth:512,textureHeight:288,clipBias:.0025,multisample:0});plane.rotation.x=-Math.PI/2;}
+  if(!plane){plane=new Reflector(new T.PlaneGeometry(1,1),{textureWidth:512,textureHeight:288,clipBias:.0025,multisample:0});plane.rotation.x=-Math.PI/2;
+   const texture=plane.getRenderTarget().texture;texture.generateMipmaps=true;texture.minFilter=T.LinearMipmapLinearFilter;}
   plane.position.copy(centre);plane.updateMatrixWorld();
   const material=plane.material as T.ShaderMaterial;
   visible.value=0;image.value=null;

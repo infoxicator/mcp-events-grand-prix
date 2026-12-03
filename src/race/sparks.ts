@@ -47,6 +47,7 @@ export function createSparks(scene:T.Scene,track:Track,heightAt:(d:number)=>numb
    #include <colorspace_fragment>
   }`});
  const glow=new T.InstancedMesh(geometry,glowMaterial,22);
+ mesh.name='Titanium sparks';glow.name='Spark glow';
  for(const batch of [mesh,glow]){
   batch.setColorAt(0,new T.Color());batch.frustumCulled=false;
   batch.instanceMatrix.setUsage(T.DynamicDrawUsage);batch.count=0;scene.add(batch);
@@ -57,7 +58,7 @@ export function createSparks(scene:T.Scene,track:Track,heightAt:(d:number)=>numb
   if(edge>0){const kerb=kerbHeight(track,d,offset);return kerb>0?kerb*speed*.12:0;}
   return sparkContact(speed,d,'none',track)+kerbHeight(track,d,offset+Math.sign(offset)*.81)*speed*.055;
  }
- return {get active(){return mesh.count;},update(race:RenderRace,focus?:T.Vector3){
+ return {pools:[mesh,glow],get active(){return mesh.count;},update(race:RenderRace,focus?:T.Vector3){
   mesh.count=0;glow.count=0;
   if(race.phase!=='racing')return;
   for(let i=0;i<2+(race.field?.length??0);i++){

@@ -60,11 +60,21 @@ def prototype(name, material):
         tube((0,1.51,.50),(0,1.51,.55),.089,.091,carbon,10)
         tube((0,1.51,.58),(0,1.51,.60),.071,.071,(.04,.09,.12),10)
     elif name=='GrandstandFlag':
-        box((.21,1.01,.16),(.018,.77,.018),steel)
+        x0,z0=.317,.118
+        box((x0,1.82,z0),(.020,.64,.020),steel)
+        # Curled fingers cross in front of the staff and the thumb hooks behind.
+        for j in range(3):
+            tube((x0-.029,1.669+j*.014,z0+.014),(x0+.014,1.668+j*.014,z0+.017),.010,.008,(.43,.245,.149),6)
+        tube((x0+.020,1.687,z0+.010),(x0+.006,1.706,z0-.006),.012,.009,(.47,.28,.18),6)
+        def fabric(t,v):
+            curl=t**2*math.sin(8*v+1.3)
+            return (x0+.64*t+.023*curl,2.14-.35*v-.11*t+.038*t*math.sin(8*t+2*v),
+                    z0+t*(.098*math.sin(8*t+1.7*v)+.033*curl))
         for i in range(14):
-            x=.21+i*.0315
-            points=[(x+t*.0315,1.38-j*.27,.16+.032*math.sin((i+t)*.4)) for t,j in [(0,1),(1,1),(1,0),(0,0)]]
-            face(points,(1,1,1),[(i/14,0),((i+1)/14,0),((i+1)/14,1),(i/14,1)])
+            for j in range(4):
+                corners=[(i/14,(j+1)/4),((i+1)/14,(j+1)/4),((i+1)/14,j/4),(i/14,j/4)]
+                tone=.94+.055*math.sin(i*.59+j*.47)
+                face([fabric(t,v) for t,v in corners],(tone,tone,tone),[(t,1-v) for t,v in corners])
     elif name=='SafetyBoard':
         face([(-.28,1.11,.29),(.28,1.11,.29),(.28,1.46,.29),(-.28,1.46,.29)],ivory,[(0,0),(1,0),(1,1),(0,1)])
     mesh=bpy.data.meshes.new(name);mesh.from_pydata(verts,[],faces);mesh.update();mesh.materials.append(material)

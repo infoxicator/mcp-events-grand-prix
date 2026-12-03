@@ -26,12 +26,16 @@ export function bindBodyDamage(mesh:Mesh){
  const bodyNormal=new Matrix3().getNormalMatrix(toBody),meshNormal=new Matrix3().getNormalMatrix(toMesh);
  const point=new Vector3(),direction=new Vector3();
  const indices:number[]=[],corners:number[]=[],weights:number[]=[],body:number[]=[],rest:number[]=[];
+ const affected=[0,0,0,0],previous=[0,0,0,0];
  for(let i=0;i<position.count;i++){
   point.fromBufferAttribute(position,i).applyMatrix4(toBody);
   const {x,y,z}=point,aft=z<0;
   const end=MathUtils.smoothstep(aft?-z:z,aft?1.92:1.76,aft?2.42:2.47);
   if(end===0)continue;
-  indices.push(i);corners.push((aft?2:0)+(x>0?1:0));
+  const corner=(aft?2:0)+(x>0?1:0);
+  indices.push(i);corners.push(corner);
+  affected[corner]=1;
+  if(Math.abs(x)<.20)affected[corner^1]=1;
   weights.push(end,MathUtils.smoothstep(Math.abs(x),.12,.94),MathUtils.smoothstep(Math.abs(x),0,.20));
   direction.fromBufferAttribute(normal,i).applyNormalMatrix(bodyNormal);
   body.push(x,y,z,direction.x,direction.y,direction.z);
@@ -42,8 +46,14 @@ export function bindBodyDamage(mesh:Mesh){
  let detached:{offset:number;corner:number;second:number;third:number}[]|undefined;
  let detachedMask=0;
  return (damage:PanelDamage)=>{
+  let changed=0;
+  for(let corner=0;corner<4;corner++){
+   if(affected[corner]&&damage[corner]!==previous[corner])changed|=1<<corner;
+   previous[corner]=damage[corner];
+  }
+  if(!changed)return;
   const mask=Number(damage[0]>.92)|Number(damage[1]>.92)<<1|Number(damage[2]>.92)<<2|Number(damage[3]>.92)<<3;
-  if(mask&&!detached){
+  if((mask&changed)&&!detached){
    const panelCorner=new Int8Array(position.count).fill(-1);
    for(let j=0;j<indices.length;j++){
     const k=j*6;
@@ -67,6 +77,8 @@ export function bindBodyDamage(mesh:Mesh){
   if(scrape)scrape.needsUpdate=true;
   for(let j=0;j<indices.length;j++){
    const k=j*6,index=indices[j],corner=corners[j],aft=corner>=2,opposite=damage[corner^1];
+   // Beyond the nose centreline blend each side responds only to its own panel.
+   if(!(changed&(1<<corner))&&(weights[j*3+2]===1||!(changed&(1<<(corner^1)))))continue;
    scrape?.setX(index,damage[corner]*weights[j*3]*weights[j*3+1]*(.64+.30*Math.cos(body[k+2]*86+body[k+1]*63)));
    if(!damage[corner]&&!opposite){
     position.setXYZ(index,rest[k],rest[k+1],rest[k+2]);normal.setXYZ(index,rest[k+3],rest[k+4],rest[k+5]);continue;

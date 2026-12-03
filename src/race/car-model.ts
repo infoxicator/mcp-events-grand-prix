@@ -1,3 +1,4 @@
+import {exposedRim} from './wheel-exposure';
 import {rigidCarParts} from './embedded-batches';
 import {MeshResources} from './mesh-resources';
 import {finishRotor} from './brake-rotor';
@@ -105,13 +106,13 @@ function twill(){
   const over=((x>>4)-(y>>4)+16)%4<2,across=over?x:y,along=over?y:x;
   const bundle=Math.sin((across%16+.5)*Math.PI/16),strand=Math.cos(across*Math.PI*.5);
   const k=(x+n*y)*4;
-  image.data[k]=193+22*bundle+4*strand;
+  image.data[k]=146+64*bundle+10*strand+(over?10:0);
   image.data[k+1]=255*(.25+.30*(1-bundle));
   image.data[k+2]=130+65*bundle+10*Math.cos(along*Math.PI);
   image.data[k+3]=255;
  }
  ctx.putImageData(image,0,0);
- const map=new T.CanvasTexture(canvas);map.wrapS=map.wrapT=T.RepeatWrapping;map.repeat.setScalar(20);map.anisotropy=4;return map;
+ const map=new T.CanvasTexture(canvas);map.wrapS=map.wrapT=T.RepeatWrapping;map.repeat.setScalar(14);map.anisotropy=4;return map;
 }
 function microflake(){
  if(sharedFlake)return sharedFlake;
@@ -120,7 +121,7 @@ function microflake(){
   seed=(Math.imul(seed,1664525)+1013904223)>>>0;
   bytes[i]=112+(seed&31);bytes[i+1]=112+((seed>>8)&31);bytes[i+2]=254;bytes[i+3]=255;
  }
- const map=new T.DataTexture(bytes,n,n);map.wrapS=map.wrapT=T.RepeatWrapping;map.repeat.setScalar(20);
+ const map=new T.DataTexture(bytes,n,n);map.wrapS=map.wrapT=T.RepeatWrapping;map.repeat.setScalar(14);
  map.magFilter=T.LinearFilter;map.minFilter=T.LinearMipmapLinearFilter;map.generateMipmaps=true;
  map.needsUpdate=true;map.userData.shared=true;return sharedFlake=map;
 }
@@ -130,7 +131,7 @@ function knit(){
   return 150+85*thread+8*Math.sin(v*Math.PI);
  });
 }
-export interface CarTelemetry{wear?:number;flag?:string;damage?:PanelDamage;distance:number;speed:number;offset?:number;heading?:number;steering?:number;drs?:boolean;compound?:string;acceleration?:number;lateralG?:number;pit?:string;pitTime?:number;totalStop?:number;instruction?:{tyre?:string;ers?:string};ersPowerKw?:number;temperature?:number;lap?:number;brakeBias?:number;splits?:number[];bestSectors?:number[];sector?:number;gear?:number;rpm?:number;ers?:number;lastLap?:number;bestLap?:number}
+export interface CarTelemetry{lockup?:number;wear?:number;flag?:string;damage?:PanelDamage;distance:number;speed:number;offset?:number;heading?:number;steering?:number;drs?:boolean;compound?:string;acceleration?:number;lateralG?:number;pit?:string;pitTime?:number;totalStop?:number;instruction?:{tyre?:string;ers?:string};ersPowerKw?:number;temperature?:number;lap?:number;brakeBias?:number;splits?:number[];bestSectors?:number[];sector?:number;gear?:number;rpm?:number;ers?:number;lastLap?:number;bestLap?:number}
 function drawTelemetry(ctx:CanvasRenderingContext2D,c:CarTelemetry,studio:boolean){
  const rect=(x:number,y:number,w:number,h:number,color:string)=>{ctx.fillStyle=color;ctx.fillRect(x,y,w,h);};
  function label(text:string,x:number,y:number,size:number,color:string,numeric=false){
@@ -158,12 +159,23 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
  const suspension=new Suspension(),inverseBody=new T.Quaternion();
  const root=new T.Group(),chassis=new T.Group(),lod=new T.LOD();root.add(chassis);chassis.add(lod);
  if(!reviewPose){
+  // A hidden car contributes neither colour nor shadows to this pass. Its
+  // next visible scene update recomputes the rig from the latest telemetry.
+  const updateRoot=root.updateMatrixWorld;
+  root.updateMatrixWorld=function(force){if(this.visible)updateRoot.call(this,force);};
   const selectLevel=lod.update;
   lod.update=function(camera){
    selectLevel.call(this,camera);
    // The main camera, mirror and lake reflection can select different rigs
    // in one frame. Refresh the newly selected rig before Three submits it.
    const selected=this.levels[this.getCurrentLevel()]?.object;
+   if(selected){
+    const rig=damageRigs.get(selected);
+    if(rig&&rig.revision!==damageRevision){
+     for(const deform of rig.bindings)deform(currentPanels);
+     rig.revision=damageRevision;
+    }
+   }
    if(selected?.userData.deferredPose)selected.updateMatrixWorld(true);
   };
  }
@@ -180,6 +192,12 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
  }
  const cowlStripPower={value:0};
  const owned=new MeshResources();
+ const tyreCaster=import.meta.env.MCP_APP==='true'?{
+  geometry:new T.CylinderGeometry(.358,.358,1,24).rotateZ(Math.PI/2),material:new T.MeshBasicMaterial(),
+ }:null;
+ if(tyreCaster){owned.geometries.add(tyreCaster.geometry);owned.material(tyreCaster.material);}
+ const exposures={front:exposedRim('front'),rear:exposedRim('rear')};
+ for(const rim of Object.values(exposures)){owned.geometries.add(rim.geometry);owned.material(rim.material);}
  const pairs=new Map<T.Mesh,{rest:T.BufferGeometry;inspection:T.BufferGeometry}>();
  const instruments:T.Mesh[]=[];
  const wireSurfaces:T.Mesh[]=[];
@@ -290,8 +308,8 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
  type RigNodes={model:T.Group;hubs:(T.Object3D|undefined)[];knuckles:(T.Object3D|undefined)[];hands:T.Object3D|undefined;suit:T.Object3D|undefined;helmet:T.Object3D|undefined;steering:T.Object3D|undefined;drs:T.Object3D|undefined};
  const rigidUpdates:ReturnType<typeof rigidCarParts>[]=[];
  const rigs:T.Group[]=[],rigNodes:RigNodes[]=[],dashTextures:T.CanvasTexture[]=[],dashContexts:CanvasRenderingContext2D[]=[],lights:T.InstancedMesh[]=[];
- const deformations:((panels:PanelDamage)=>void)[]=[];
- const intact:PanelDamage=[0,0,0,0];let previousPanels:PanelDamage=intact;
+ const damageRigs=new Map<T.Object3D,{revision:number;bindings:((panels:PanelDamage)=>void)[]}>();
+ const intact:PanelDamage=[0,0,0,0];let currentPanels:PanelDamage=intact,damageRevision=0;
  function attachWireShell(){
   if(!shell||wireSurfaces.length||dead||!ready)return;
   const {shellSurface,shellGrid,lineMaterial}=getFinishMaterials();
@@ -358,13 +376,31 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
    if(inBody||(index===0&&reviewPose)){o.geometry=o.geometry.clone();o.geometry.userData={...o.geometry.userData,shared:false};}
    else if(Object.keys(o.geometry.morphAttributes).length)o.geometry=sceneMorph(o.geometry);
    if(team==='b'&&['Chassis','Floor','ConformalDecals','NumberA','NumberB','DRS'].includes(parent))shapeBody(o.geometry,-1,parent==='DRS');if((Array.isArray(o.material)?o.material:[o.material]).some((m:T.Material)=>m.name==='Mirror'))mirrorFaces.add(o);const make=(original:T.MeshStandardMaterial)=>{const wheelRubber=original.name==='SlickRubber';const wheelRotor=original.name==='BrakeDisc'&&/^(Front|Rear)[LR]_/.test(o.name);let m=wheelRubber||wheelRotor?undefined:materials.get(original);if(!m){const p=new T.MeshPhysicalMaterial({color:original.color,vertexColors:original.vertexColors,roughness:original.roughness,metalness:original.metalness,map:original.map,transparent:original.transparent,opacity:original.opacity});p.name=original.name;
-   if(p.name==='Livery'){p.color.set(team==='a'?'#cf101e':'#545f66');p.roughness=team==='a'?.39:.32;p.metalness=team==='a'?.045:.48;p.clearcoat=team==='a'?.43:.70;p.clearcoatRoughness=team==='a'?.23:.145;p.specularIntensity=team==='a'?.45:.63;p.bumpMap=grainMap;p.bumpScale=.000018;}
-   if(p.name==='DeepLivery'){p.color.set(team==='a'?'#640c28':'#17262c');p.roughness=.40;p.clearcoat=.54;p.clearcoatRoughness=.22;}
-   if(p.name==='Ivory'){
-    // Keep the broad coaming highlight visible at driver eye level.
-    p.clearcoat=team==='a'?.29:.11;p.clearcoatRoughness=.32;p.specularIntensity=.36;
-    if(team==='b'){p.color.set('#20292c');p.metalness=.48;}
+   if(p.name==='Livery'){p.color.set(team==='a'?'#cf101e':'#545f66');p.roughness=team==='a'?.39:.32;p.metalness=team==='a'?.045:.48;p.clearcoat=team==='a'?.76:.84;p.clearcoatRoughness=team==='a'?.145:.11;p.specularIntensity=team==='a'?.45:.63;p.bumpMap=grainMap;p.bumpScale=.000018;}
+   if(p.name==='DeepLivery'){p.color.set(team==='a'?'#640c28':'#17262c');p.roughness=.40;p.clearcoat=.76;p.clearcoatRoughness=.16;}
+   if(p.name==='Ivory'){p.color.set('#cfcdca');p.roughness=.41;p.metalness=.065;p.clearcoat=.73;p.clearcoatRoughness=.15;p.specularIntensity=.38;}
+   if(team==='a'&&(p.name==='Ivory'||p.name==='Livery')){
+    // The paint and carbon return share a continuous mask over the voxel-fused
+    // sidepod. Evaluate its edge in rest metres, including during panel damage.
+    p.onBeforeCompile=shader=>{
+     shader.vertexShader='varying vec3 paintRest;\n'+shader.vertexShader.replace('#include <begin_vertex>',
+      '#include <begin_vertex>\npaintRest=position;');
+     shader.fragmentShader='varying vec3 paintRest;\n'+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+      float flank=abs(paintRest.x);
+      float sweep=clamp((flank-.55)/.25,-1.,1.);
+      float returnEdge=paintRest.z-(.483-.101*sweep*sweep+.28*(paintRest.y-.61));
+      float coverage=smoothstep(.395,.445,flank)*(1.-smoothstep(.765,.797,flank))
+        *smoothstep(.592,.607,paintRest.y)*(1.-smoothstep(.637,.655,paintRest.y))
+        *(1.-smoothstep(.016,.039,returnEdge));
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.014,.017,.020),
+        coverage*smoothstep(-.0006,.0006+fwidth(returnEdge),returnEdge));
+     `);
+    };
    }
+   if(p.name==='Ivory'&&team==='b'){p.color.set('#20292c');p.metalness=.48;p.roughness=.46;
+    // The cockpit coaming sees the road luminaire at grazing incidence.
+    // A thin satin finish keeps its silver/teal base visible around the glint.
+    p.clearcoat=.11;p.clearcoatRoughness=.29;p.specularIntensity=.36;}
    if(p.name==='FrontFenceLaminate'){p.color.set(team==='a'?'#27282b':'#343a40').multiplyScalar(1.079);p.roughness=.50;p.specularIntensity=.38;p.envMapIntensity=.82;}
    if(p.name==='Turned shaft steel'){
     p.roughness=0.880;p.metalness*=.82;p.envMapIntensity=3.630;p.color.multiplyScalar(2.05);
@@ -381,14 +417,14 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
    if(p.name==='Knee bolster'){p.specularIntensity=.21;p.envMapIntensity=.45;}
    if(p.name==='Seat edge satin')p.roughness*= 1.3379;
    if(p.name==='Seat pan laminate'){p.specularIntensity=.28;p.envMapIntensity=.40;}
-   if(p.name==='SeatFoam'){p.specularIntensity=.24;p.envMapIntensity=.38;p.bumpMap=grainMap;p.bumpScale=.00018;p.sheen=.20;}
-   if(p.name==='WheelDish'){p.color.set('#434850');p.roughness=.36;p.metalness=.58;p.envMapIntensity=1.1;p.clearcoat=.065;}
+   if(p.name==='SeatFoam'){p.color.set('#434447');p.map=fabricMap;p.sheenColor.set('#88817b');p.specularIntensity=.24;p.envMapIntensity=.38;p.bumpMap=grainMap;p.bumpScale=.00018;p.sheen=.43;}
+   if(p.name==='WheelDish'){p.color.set('#85888a');p.roughness=.31;p.metalness=.81;p.envMapIntensity=1.27;p.clearcoat=.065;}
    if(/Carbon|[Ll]aminate|HaloComposite|FloorFence|Wheel graphite brow|Cockpit liner/.test(p.name)&&!p.map){
-    p.map=carbonMap;p.normalMap=weaveNormal;p.normalScale.setScalar(.105);
+    p.map=carbonMap;p.normalMap=weaveNormal;p.normalScale.setScalar(.38);
     p.onBeforeCompile=shader=>{
      shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`
       vec3 fibre=texture2D(map,vMapUv).rgb;diffuseColor.rgb*=fibre.r*(.96+.06*fibre.b);`)
-      .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,fibre.g,.45);')
+      .replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=mix(roughnessFactor,fibre.g,.68);')
       .replace('#include <normal_fragment_maps>',T.ShaderChunk.normal_fragment_maps.replace('mapN.xy *= normalScale;',
        'mapN.xy *= normalScale*(1.-smoothstep(1.,9.,vViewPosition.z));'));
     };
@@ -405,7 +441,7 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
      for(let i=0;i<pos.count;i++){v.fromBufferAttribute(pos,i).applyMatrix4(o.matrix);plane[i*2]=v.y;plane[i*2+1]=v.z;}
      o.geometry.setAttribute('rotorPlane',new T.BufferAttribute(plane,2));
     }
-    p.roughness=.65;p.metalness=.45;finishRotor(p,discHeat,o.name.startsWith('Rear')?.55:1);
+    p.color.set('#797570');p.roughness=.44;p.metalness=.57;finishRotor(p,discHeat,o.name.startsWith('Rear')?.55:1);
    }
    if(p.name==='Sleeve'){p.bumpMap=fabricMap;p.bumpScale=.00024;p.color.set(team==='a'?'#851d2a':'#293337');p.roughness=.95;p.sheen=.4;}
    if(p.name==='AeroLaminate'||p.name==='Upper flap laminate'){p.color.set(team==='a'?'#15191d':'#343a40');p.roughness=.55;p.metalness=.08;p.clearcoat=.07;p.clearcoatRoughness=.42;p.specularIntensity=.29;p.envMapIntensity=.64;}
@@ -487,10 +523,20 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
       }`);
     };p.customProgramCacheKey=()=>'helmet-crown-normal';
    }
-   if(p.name==='HelmetVisor'){p.color.set(team==='a'?'#3a2b23':'#192a42');p.iridescence=.87;p.iridescenceIOR=1.35;p.roughness=.095;p.metalness=.50;p.ior=1.58;p.clearcoat=1;p.clearcoatRoughness=.07;p.envMapIntensity=1.32;}
+   if(p.name==='HelmetVisor'){p.color.set(team==='a'?'#735c47':'#404f66');p.iridescence=.87;p.iridescenceIOR=1.35;p.roughness=.078;p.metalness=.86;p.ior=1.58;p.clearcoat=1;p.clearcoatRoughness=.07;p.envMapIntensity=1.58;p.aoMapIntensity=0;
+    p.onBeforeCompile=shader=>{
+     shader.fragmentShader=shader.fragmentShader.replace('#include <lights_physical_fragment>',`
+      float incidence=1.-abs(dot(normal,normalize(vViewPosition)));
+      diffuseColor.rgb*=mix(vec3(.74,1.04,1.12),vec3(1.37,.81,.61),incidence);
+      #include <lights_physical_fragment>`).replace('#include <opaque_fragment>',`
+       vec3 reflected=inverseTransformDirection(reflect(-normalize(vViewPosition),normal),viewMatrix);
+       float sky=smoothstep(-.15,.45,reflected.y);
+       outgoingLight+=mix(vec3(.006,.010,.016),vec3(.071,.117,.148),sky)*(.45+.55*incidence);
+       #include <opaque_fragment>`);
+    };}
    if(p.name==='Rubber'||wheelRubber){p.color.set(p.map?'#ffffff':'#17181a');p.roughness=wheelRubber?.64:.87;p.bumpMap=grainMap;p.bumpScale=.00018;p.roughnessMap=grainMap;}
    if(wheelRubber){
-    p.roughnessMap=null;p.roughness=.89;p.metalness=0;p.specularIntensity=.37;p.ior=1.47;
+    p.roughnessMap=null;p.roughness=.89;p.metalness=0;p.specularIntensity=.48;p.ior=1.49;
     if(p.map)p.map.anisotropy=import.meta.env.MCP_APP==='true'?4:8;
     const u={spin:{value:0},load:{value:.008},shutter:{value:0},grooves:{value:0},wheel:wheelStations.findIndex(w=>w.name===o.parent!.name)};tyreUniforms.push(u);
     p.onBeforeCompile=shader=>{// Sidewall mould lines and circumferential tread scrub are anchored to
@@ -515,15 +561,18 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
        diffuseColor.rgb=mix(diffuseColor.rgb,compoundInk,band*printedArc);
        float tread=smoothstep(.343,.358,r);
        float grain=sin(tyrePoint.x*1800.+4.*cos(angle*61.))*sin(angle*529.);
-       roughnessFactor+=.045*grain*resolved*tread;
-       diffuseColor.rgb*=1.-.16*tyreWear*shoulder*resolved*(.5+.5*grain);
-       roughnessFactor=clamp(roughnessFactor-.16*shoulder+.18*tread+.065*(scrub-.5)*resolved,.70,.96);
+       vec3 rubber=mix(vec3(.023,.022,.023),vec3(.043,.037,.033),shoulder);
+       float branding=smoothstep(.04,.44,max(diffuseColor.r,max(diffuseColor.g,diffuseColor.b)));
+       float grainAA=resolved*(1.-smoothstep(.0008,.009,fwidth(angle)));
+       rubber*=1.+grainAA*(.13*grain+.29*(scrub-.5)*shoulder)+.17*ring;
+       diffuseColor.rgb=mix(rubber,diffuseColor.rgb*.76, max(branding,band*printedArc));
+       roughnessFactor=mix(.82,.545,shoulder)+grainAA*(.036*(scrub-.5)+.024*grain*tread)-.06*ring;
        float treadPhase=angle*20./6.283185+abs(tyrePoint.x)*4.;
        float channel=1.-smoothstep(.055,.12+fwidth(treadPhase),abs(fract(treadPhase)-.5));
        float circum=1.-smoothstep(.06,.16,abs(fract(tyrePoint.x*19.)-.5));
        float groove=tread*max(channel*min(1.,tyreGrooves),circum*max(0.,tyreGrooves-1.));
        diffuseColor.rgb*=1.-.76*groove;
-       roughnessFactor=max(.32,roughnessFactor-.32*groove-.13*tyreWear*tread);
+       roughnessFactor=max(.32,roughnessFactor-.32*groove-.060*tyreWear*tread);
        float film=surfaceWater*(.26+.69*tread);
        roughnessFactor=mix(roughnessFactor,.20+.09*scrub*resolved,film);
        diffuseColor.rgb*=1.-.30*film;
@@ -532,7 +581,7 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
      shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_maps>',`
       #ifdef USE_BUMPMAP
        float channelDepth=-groove*mix(.0032,.0051,clamp(tyreGrooves-1.,0.,1.))*(1.-.55*tyreWear);
-       float rubberHeight=channelDepth+.00019*grain*tread*resolved+.00010*ring;
+       float rubberHeight=channelDepth+.00013*grain*tread*grainAA+.00021*scrub*tread*grainAA+.00022*ring;
        normal=perturbNormalArb(-vViewPosition,normal,vec2(dFdx(rubberHeight),dFdy(rubberHeight)),faceDirection);
       #endif`);
      // Integrate the printed sidewall over a 1/240 s exposure. Only the
@@ -572,17 +621,23 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
      transformed.x+=sign(position.x)*tyreLoad*.4*contactWeight;
     `);};p.customProgramCacheKey=()=> 'loaded-slick-shutter';
    }
-   p.aoMap=['Mirror','MarkWhite','BankInk','BodyInk','FlapInk','VisorInk','GloveFabric','GlovePanel','GloveSuede','GloveStitch','Sleeve'].includes(p.name)?null:aoMap;p.aoMapIntensity=p.name==='HelmetPaint'?.10:p.name==='WheelDish'?.28:p.name==='PortRecess'?.10:p.name==='Cockpit liner'?.48:.65;p.side=T.DoubleSide;m=p;owned.material(p);if(!wheelRubber&&!wheelRotor)materials.set(original,m);
+   p.aoMap=['HelmetVisor','Mirror','MarkWhite','BankInk','BodyInk','FlapInk','VisorInk','GloveFabric','GlovePanel','GloveSuede','GloveStitch','Sleeve'].includes(p.name)?null:aoMap;p.aoMapIntensity=p.name==='HelmetPaint'?.10:p.name==='WheelDish'||wheelRubber||wheelRotor?.22:p.name==='PortRecess'||p.name==='Cockpit liner'||p.name==='SeatFoam'?.26:.65;p.side=T.DoubleSide;m=p;owned.material(p);if(!wheelRubber&&!wheelRotor)materials.set(original,m);
   }return m;};o.material=Array.isArray(o.material)?o.material.map(m=>make(m as T.MeshStandardMaterial)):make(o.material as T.MeshStandardMaterial);o.castShadow=!(Array.isArray(o.material)?o.material:[o.material]).every(m=>bakedDetailShadow.has(m.name));o.receiveShadow=!(o.name==='Helmet_HelmetPaint');originals.set(o,o.material);}});
   model.updateMatrixWorld(true);
   model.traverse(node=>{
    if(!(node instanceof T.Mesh))return;
    if(node.name.endsWith('_ActuatorRam')){
     owned.geometries.add(node.geometry);
-    const geometry=node.geometry.clone(),pos=geometry.getAttribute('position'),delta=new Float32Array(pos.count*3),p=new T.Vector3(),q=new T.Vector3();
+    const geometry=node.geometry.clone(),pos=geometry.getAttribute('position'),delta=new Float32Array(pos.count*3);
+    const local=new T.Vector3(),point=new T.Vector3(),toLocal=node.matrixWorld.clone().invert();
     const hinge=new T.Vector3(0,.87,-2.42),axis=new T.Vector3(1,0,0),end=new T.Vector3(0,.89,-2.46);
     const throwVector=end.clone().sub(hinge).applyAxisAngle(axis,-.43).add(hinge).sub(end);
-    for(let i=0;i<pos.count;i++){p.fromBufferAttribute(pos,i);node.localToWorld(p);q.copy(p).addScaledVector(throwVector,T.MathUtils.clamp((-2.32-p.z)/.14,0,1));node.worldToLocal(q);delta.set([q.x-pos.getX(i),q.y-pos.getY(i),q.z-pos.getZ(i)],3*i);}
+    for(let i=0;i<pos.count;i++){
+     local.fromBufferAttribute(pos,i);
+     point.copy(local).applyMatrix4(node.matrixWorld);
+     point.addScaledVector(throwVector,T.MathUtils.clamp((-2.32-point.z)/.14,0,1));
+     point.applyMatrix4(toLocal).sub(local).toArray(delta,3*i);
+    }
     geometry.userData={...geometry.userData,shared:false};geometry.morphTargetsRelative=true;geometry.morphAttributes.position=[new T.BufferAttribute(delta,3)];node.geometry=geometry;node.updateMorphTargets();rams.push(node);
    }
    if(node.name.includes('MovingFlap')||node.name.includes('ShiftPaddle')){
@@ -685,6 +740,7 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
     const dish=pivot.getObjectByName(wheel.name+'_WheelDish');
     if(dish)dish.visible=false;
     const spokes=trimMesh(kit,'ForgedSpokes','#888b8e');
+    spokes.name='ForgedSpokes';
     spokes.scale.x=Math.sign(wheel.x);spokes.position.x=spokes.scale.x*(wheel.z>0?.305:.405)/2;
     spokes.receiveShadow=true;pivot.add(spokes);originals.set(spokes,spokes.material);
    }
@@ -719,12 +775,29 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
     node.material=Array.isArray(node.material)?node.material.map(wrap):wrap(node.material);originals.set(node,node.material);
    });
   }
+  for(const w of wheelStations){
+   const hub=model.getObjectByName(w.name)!;
+   if(tyreCaster){
+    // At shadow-map resolution the opaque slick hides its rim and fasteners.
+    // The brake rotor keeps its own shadow when the pit crew removes the tyre.
+    hub.traverse(part=>{if(part instanceof T.Mesh&&!part.name.includes('BrakeDisc'))part.castShadow=false;});
+    const caster=new T.Mesh(tyreCaster.geometry,tyreCaster.material);caster.scale.x=w.z>0?.305:.405;
+    caster.name='Tyre shadow';caster.layers.set(2);caster.castShadow=true;hub.add(caster);
+   }
+   const rim=w.z>0?exposures.front:exposures.rear;
+   const veil=new T.Mesh(rim.geometry,rim.material);
+   veil.name='Wheel exposure';veil.visible=false;
+   hub.add(veil);hub.userData.exposure=veil;
+   hub.userData.staticCover=hub.children.find(child=>team==='a'?child.name.endsWith('_WheelDish'):child.name.includes('ForgedSpokes'));
+  }
   const changing=new Set<T.Mesh>(cockpitFittings);
+  const bindings:((panels:PanelDamage)=>void)[]=[];
+  damageRigs.set(model,{revision:0,bindings});
   for(const group of ['Chassis','Floor','ConformalDecals','NumberA','NumberB','DRS']){
    for(const part of model.getObjectByName(group)?.children??[]){
     if(!(part instanceof T.Mesh)&&!part.name.startsWith(group+'_'))continue;
     part.traverse(node=>{
-     if(node instanceof T.Mesh){const deform=bindBodyDamage(node);if(deform){deformations.push(deform);changing.add(node);}}
+     if(node instanceof T.Mesh){const deform=bindBodyDamage(node);if(deform){bindings.push(deform);changing.add(node);}}
     });
    }
   }
@@ -753,14 +826,15 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
    });
   }
   if(!reviewPose){
+   rigidUpdates.push(rigidCarParts(model,changing));
    model.traverse(o=>{
-    // Wheel hubs, arms and fingers move their children through the hierarchy.
-    // The flap and paddle meshes animate their own local transforms.
-    if(o instanceof T.Mesh&&!o.children.length&&!o.userData.hinge&&!(o instanceof T.SkinnedMesh)){
+    if(!(o instanceof T.Mesh))return;
+    // Wheel hubs, arm joints and fingers animate their children through the
+    // hierarchy. Only the flap and paddle meshes change their local pose.
+    if(o.matrixAutoUpdate&&!o.children.length&&!o.userData.hinge&&!(o instanceof T.SkinnedMesh)&&!o.name.includes('ShiftPaddle')&&!o.name.includes('MovingFlap')){
      o.updateMatrix();o.matrixAutoUpdate=false;
     }
    });
-   rigidUpdates.push(rigidCarParts(model,changing));
    const updatePose=model.updateMatrixWorld;
    model.updateMatrixWorld=function(force){
     if(!this.visible){this.userData.deferredPose=true;return;}
@@ -780,7 +854,14 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
    drs:model.getObjectByName('DRS'),
   });
   const steering=index===0?model.getObjectByName('Steering'):undefined;
-  if(steering){const canvas=document.createElement('canvas');canvas.width=512;canvas.height=256;const tex=new T.CanvasTexture(canvas);tex.colorSpace=T.SRGBColorSpace;const material=new T.MeshBasicMaterial({map:tex,toneMapped:false});const display=new T.Mesh(new T.PlaneGeometry(.151,.084),material);display.position.set(-.012,.012,-.025);display.rotation.y=Math.PI;steering.add(display);instruments.push(display);originals.set(display,material);dashTextures.push(tex);dashContexts.push(canvas.getContext('2d')!);
+  if(steering){
+   const canvas=document.createElement('canvas');canvas.width=512;canvas.height=256;
+   // This LCD is a WebGL upload source. Keep its tiny raster on the CPU so
+   // first use in a cockpit cut does not wait on another GPU canvas.
+   const ctx=canvas.getContext('2d',{willReadFrequently:import.meta.env.MCP_APP==='true'})!;
+   const tex=new T.CanvasTexture(canvas);tex.colorSpace=T.SRGBColorSpace;
+   dashTextures.push(tex);dashContexts.push(ctx);
+   const material=new T.MeshBasicMaterial({map:tex,toneMapped:false});const display=new T.Mesh(new T.PlaneGeometry(.151,.084),material);display.position.set(-.012,.012,-.025);display.rotation.y=Math.PI;steering.add(display);instruments.push(display);originals.set(display,material);
    const glass=new T.Mesh(display.geometry,new T.MeshPhysicalMaterial({color:'#10161a',roughness:.12,metalness:.42,transparent:true,opacity:.095,depthWrite:false,clearcoat:1,clearcoatRoughness:.09}));
    glass.position.copy(display.position);glass.position.z-=.0009;glass.rotation.copy(display.rotation);steering.add(glass);instruments.push(glass);originals.set(glass,glass.material);
    const ledGeo=new T.SphereGeometry(.0037,10,6);
@@ -810,7 +891,7 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
  update(c:CarTelemetry,onboard=false,studio=false,now=performance.now(),showDash=onboard||studio,flag=c.flag,highQuality=true){
   jackLift(c,lift);
   const liftHeight=(lift.front+lift.rear)*.5;
-  if(contact){contact.visible=!studio&&highQuality;contact.material.uniforms.strength.value=.57*(1.-T.MathUtils.clamp(liftHeight/.12,0,1));}
+  if(contact){contact.visible=!studio&&highQuality;contact.material.uniforms.strength.value=.80*(1.-T.MathUtils.clamp(liftHeight/.12,0,1));}
   setInspection(studio);
   const damage=c.damage,damaged=!!damage&&(damage[0]>0||damage[1]>0||damage[2]>0||damage[3]>0);
   for(const update of rigidUpdates)update(studio,damaged);
@@ -836,9 +917,8 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
   for(const mesh of instruments)mesh.visible=showInstruments;
   if(tyreContacts)tyreContacts.visible=!studio&&liftHeight<.025;
   const panels=studio?intact:c.damage??intact;
-  if(ready&&panels!==previousPanels&&panels.some((value,index)=>value!==previousPanels[index])){
-   for(const deform of deformations)deform(panels);
-   previousPanels=panels;
+  if(ready&&panels.some((value,index)=>value!==currentPanels[index])){
+   currentPanels=[...panels];damageRevision++;
   }
   tyreWear.value=studio?0:T.MathUtils.clamp(c.wear??0,0,1);
   const service=c.pit==='stopped'&&!studio,seconds=c.pitTime??0;
@@ -867,7 +947,9 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
   brakeHeat+=(heatTarget-brakeHeat)*(1-Math.exp(-thermalStep*(heatTarget>brakeHeat?5:.26)));
   discHeat.value=studio?0:Math.max(brakeHeat,service?.46*Math.exp(-seconds/4):0);
   const spin=studio?0:c.distance/CAR_DIMENSIONS.tyreRadius;
-  for(const u of tyreUniforms){u.grooves.value=compound==='wet'?2:compound==='intermediate'?1:0;u.spin.value=spin;u.load.value=suspension.compression[u.wheel];u.shutter.value=studio?0:Math.min(1.3,Math.abs(c.speed)/(240*CAR_DIMENSIONS.tyreRadius));}
+  for(const u of tyreUniforms){u.grooves.value=compound==='wet'?2:compound==='intermediate'?1:0;u.spin.value=spin;u.load.value=suspension.compression[u.wheel];u.shutter.value=studio?0:Math.min(2.4,Math.abs(c.speed)/(96*CAR_DIMENSIONS.tyreRadius))*T.MathUtils.smoothstep(Math.abs(c.speed),10,19);}
+  exposures.rear.material.opacity=studio?0:T.MathUtils.smoothstep(Math.abs(c.speed),14,42);
+  exposures.front.material.opacity=exposures.rear.material.opacity*(1-(c.lockup??0));
   const activeLevel=studio?0:Math.max(0,Math.min(rigNodes.length-1,lod.getCurrentLevel()));
   const updateAll=lastLodLevel!==activeLevel;
   lastLodLevel=activeLevel;
@@ -888,6 +970,9 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
      }
      hub.userData.uncovered=uncovered;
     }
+    const exposure=(station.z>0?exposures.front:exposures.rear).material.opacity;
+    hub.userData.exposure.visible=!uncovered&&exposure>.001;
+    if(hub.userData.staticCover)hub.userData.staticCover.visible=!uncovered&&exposure<.98;
     hub.position.set(station.x,height-suspension.heave,station.z).applyQuaternion(inverseBody);
     hub.rotation.set(0,i<2?(c.steering??0):0,0);hub.quaternion.premultiply(inverseBody);
     const knuckle=knuckles[i];
@@ -910,7 +995,9 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
    }
    if(drs)drs.rotation.x=suspension.flap;
   }
-  if(dashContexts.length&&showDash){
+  // Render the initial grid telemetry while the hidden race view is being
+  // prepared. The first cockpit cut can then reuse the same raster and fonts.
+  if(dashContexts.length&&(showDash||(import.meta.env.MCP_APP==='true'&&lastDash===-1))){
    const stamp=Math.floor(now*15/1000);
    if(stamp!==lastDash){
     lastDash=stamp;

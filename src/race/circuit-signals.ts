@@ -7,7 +7,7 @@ export function circuitSignals(scene:T.Scene,track:Track,heightAt:(station:numbe
  const lenses:T.MeshStandardMaterial[]=[],panels:T.MeshStandardMaterial[]=[];
  const make=(w:number,h:number)=>{
   const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
-  const map=new T.CanvasTexture(canvas);map.colorSpace=T.SRGBColorSpace;map.anisotropy=4;return {ctx:canvas.getContext('2d')!,map};
+  const map=new T.CanvasTexture(canvas);map.colorSpace=T.SRGBColorSpace;map.anisotropy=4;return {ctx:canvas.getContext('2d',{willReadFrequently:import.meta.env.MCP_APP==='true'})!,map};
  };
  const tower=make(192,384),board=make(192,96),station=track.LENGTH-40,point=track.pointAt(station,16.6),t=track.tangentAt(station);
  board.map.flipY=false;
@@ -54,6 +54,7 @@ export function circuitSignals(scene:T.Scene,track:Track,heightAt:(station:numbe
  let traceIndex=0,lastWall=-Infinity,last='',lastSecond=-1;
  const exitLamps:Partial<Record<'PitExitStop'|'PitExitGo'|'PitExitBlue',T.MeshStandardMaterial>>={};
  const ranks=contactNames.map((code,i)=>({code,index:i,distance:0}));
+ const displayedRanks=new Int16Array(10).fill(-1);let displayedCount=-1;
  const leaderRoute=new Path2D();
  outline.forEach((p,i)=>{const x=274+(p.x-minX)*scale,y=40+(p.z-minZ)*scale;if(i)leaderRoute.lineTo(x,y);else leaderRoute.moveTo(x,y);});leaderRoute.closePath();
  const nearExit=(d:number)=>track.wrap(track.PIT_EXIT-d)<120;
@@ -123,20 +124,31 @@ export function circuitSignals(scene:T.Scene,track:Track,heightAt:(station:numbe
    board.map.needsUpdate=true;
   }
   if(Math.floor(r.time)===lastSecond){updateWall(r,camera,now);return state;}lastSecond=Math.floor(r.time);
-  const ctx=tower.ctx;ctx.fillStyle='#10151a';ctx.fillRect(0,0,192,384);ctx.font='bold 22px monospace';ctx.fillStyle='#e9bb43';ctx.fillText('LIVE TIMING',12,29);
+  const ctx=tower.ctx;
   const count=2+(r.field?.length??0);
   for(const row of ranks){
    const i=row.index;
    row.distance=i<count?(i===0?r.cars.a:i===1?r.cars.b:r.field![i-2]).distance:-Infinity;
   }
   ranks.sort(byDistance);
-  for(let i=0;i<Math.min(10,count);i++){ctx.fillStyle=i%2?'#202a32':'#142029';ctx.fillRect(6,42+i*33,180,30);ctx.fillStyle='#c9e6e2';ctx.fillText(String(i+1).padStart(2,'0')+' '+ranks[i].code,18,65+i*33);}
-  if(british && count<7){
-   ctx.strokeStyle='#58d4d3';ctx.lineWidth=3;ctx.beginPath();
-   outline.forEach((p,i)=>{const x=12+(p.x-minX)*scale*.83,y=158+(p.z-minZ)*scale*.85;if(i)ctx.lineTo(x,y);else ctx.moveTo(x,y);});
-   ctx.closePath();ctx.stroke();ctx.fillStyle='#e8d9a4';ctx.font='bold 19px monospace';ctx.fillText('SILVERSTONE',12,354);
+  // The tower contains only the ten positions and driver codes. A race
+  // clock tick or a GPS dot moving on another screen leaves its bitmap valid.
+  let changed=count!==displayedCount;
+  for(let i=0;i<Math.min(10,count);i++){
+   if(displayedRanks[i]!==ranks[i].index)changed=true;
+   displayedRanks[i]=ranks[i].index;
   }
-  tower.map.needsUpdate=true;
+  displayedCount=count;
+  if(changed){
+   ctx.fillStyle='#10151a';ctx.fillRect(0,0,192,384);ctx.font='bold 22px monospace';ctx.fillStyle='#e9bb43';ctx.fillText('LIVE TIMING',12,29);
+   for(let i=0;i<Math.min(10,count);i++){ctx.fillStyle=i%2?'#202a32':'#142029';ctx.fillRect(6,42+i*33,180,30);ctx.fillStyle='#c9e6e2';ctx.fillText(String(i+1).padStart(2,'0')+' '+ranks[i].code,18,65+i*33);}
+   if(british && count<7){
+    ctx.strokeStyle='#58d4d3';ctx.lineWidth=3;ctx.beginPath();
+    outline.forEach((p,i)=>{const x=12+(p.x-minX)*scale*.83,y=158+(p.z-minZ)*scale*.85;if(i)ctx.lineTo(x,y);else ctx.moveTo(x,y);});
+    ctx.closePath();ctx.stroke();ctx.fillStyle='#e8d9a4';ctx.font='bold 19px monospace';ctx.fillText('SILVERSTONE',12,354);
+   }
+   tower.map.needsUpdate=true;
+  }
   if(televisionDue(camera,now)){
    lastTelevision=now;
    const c=live.ctx;c.fillStyle='#10171d';c.fillRect(0,0,512,224);c.fillStyle='#bd1634';c.fillRect(0,0,512,30);
