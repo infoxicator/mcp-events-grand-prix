@@ -24,6 +24,9 @@ async function pair(request:APIRequestContext,chat=false){
 const readCalls=(request:APIRequestContext)=>request.get(fixture+'/fixture').then(r=>r.json()) as Promise<{jev:number;luna:number;engineer:number;keys:number}>;
 const counts=({jev,luna,engineer}:Awaited<ReturnType<typeof readCalls>>)=>({jev,luna,engineer});
 
+const stopStrategy=(request:APIRequestContext,{room,key}:{room:string;key:string})=>
+ request.post(`/api/rooms/${room}/strategy-stop`,{headers:{Origin:'null'},data:{key}});
+
 test('SEP-3415 reuses server authentication across races and signs and retries webhook deliveries',async({request,baseURL})=>{
  const origin=baseURL!, incoming='grand_prix.strategy_required',version='2026-07-28';
  const extension='io.modelcontextprotocol/events';
@@ -46,10 +49,17 @@ test('SEP-3415 reuses server authentication across races and signs and retries w
  const legacyDiscovery=await rpc('server/discover',{},undefined,undefined,'/mcp');
  expect(legacyDiscovery.result.capabilities.events).toEqual({});
  expect(legacyDiscovery.result.capabilities.extensions?.[extension]).toBeUndefined();
+ for(const path of ['/mcp','/mcp/sep-events']){
+  const listing=await rpc('tools/list',{},undefined,undefined,path);
+  expect(listing.result.tools.map((tool:{name:string})=>tool.name).sort()).toEqual([
+   'get_grand_prix_strategy_event','list_grand_prix_replays','open_grand_prix',
+   'open_grand_prix_replay','submit_grand_prix_radio',
+  ]);
+ }
  const listed=await rpc('events/list');
  expect(listed.result).toMatchObject({resultType:'complete',events:[{name:incoming,delivery:['webhook'],inputSchema:{required:['room','team']}}]});
 
- const open={name:'open_grand_prix_strategy',arguments:{multiplayer:true}};
+ const open={name:'open_grand_prix',arguments:{multiplayer:true}};
  expect(await rpc('tools/call',open)).toMatchObject({status:401,error:{code:-32024}});
  const opening=await rpc('tools/call',open,token);
  expect(opening).toHaveProperty('result');
@@ -88,6 +98,20 @@ test('SEP-3415 reuses server authentication across races and signs and retries w
   expect(rotated.result.id).toBe(subscribed.id);
   expect((await received()).verifications).toBe(1);
 
+  const configureURL=`/api/rooms/${room}/strategy-configure`;
+  const configure={key:strategyKey,circuit:'silverstone',laps:10,driver:'autopilot',multiplayer:true};
+  const wrongKey=await request.post(configureURL,{headers:{Origin:'null'},data:{...configure,key:newLiveKey()}});
+  expect(wrongKey.status()).toBe(403);
+  const configured=await request.post(configureURL,{headers:{Origin:'null'},data:configure});
+  expect(configured.status()).toBe(200);
+  expect(configured.headers()).toMatchObject({'access-control-allow-origin':'*','cache-control':'no-store'});
+  expect(await configured.json()).toMatchObject({
+   structuredContent:{room,circuit:'silverstone',laps:10,driver:'autopilot',multiplayer:true,event_filter:filter},
+   _meta:{strategyKey,guestInvitation},
+  });
+  await expect.poll(()=>probe.state()?.race).toMatchObject({circuit:'silverstone',laps:10,phase:'lobby'});
+  expect(probe.state()?.strategyWebhook).toBe('connected');
+
   const otherRace=(await rpc('tools/call',open,token)).result;
   const otherFilter=otherRace.structuredContent.event_filter;
   try{
@@ -100,10 +124,10 @@ test('SEP-3415 reuses server authentication across races and signs and retries w
    expect((await received()).verifications).toBe(1);
    expect((await rpc('events/unsubscribe',{...otherSubscription,delivery:{url}},token)).result).toMatchObject({resultType:'complete'});
   }finally{
-   await rpc('tools/call',{name:'stop_grand_prix_chat_strategy',arguments:{room:otherFilter.room,key:otherRace._meta.strategyKey}},token);
+   await stopStrategy(request,{room:otherFilter.room,key:otherRace._meta.strategyKey});
   }
 
-  const joined=(await rpc('tools/call',{name:'open_grand_prix_strategy',arguments:{invite:guestInvitation}},token)).result;
+  const joined=(await rpc('tools/call',{name:'open_grand_prix',arguments:{invite:guestInvitation}},token)).result;
   const guestPath=localPath+'-gone';
   const guest={name:incoming,arguments:joined.structuredContent.event_filter,delivery:{...subscription.delivery,url:'https://another-callback.example.test'+guestPath}};
   expect((await rpc('events/subscribe',guest,token)).result.id).not.toBe(subscribed.id);
@@ -131,11 +155,13 @@ test('SEP-3415 reuses server authentication across races and signs and retries w
   expect((await rpc('tools/call',radio,token,undefined,'/mcp')).result.isError).toBe(true);
   expect((await rpc('tools/call',radio,token)).result.isError).toBeFalsy();
   await expect.poll(()=>probe.state()?.race.radio.some(r=>r.text===radio.arguments.radio)).toBe(true);
-  await rpc('tools/call',{name:'stop_grand_prix_chat_strategy',arguments:{room,key:strategyKey}},token);
+  const stopped=await stopStrategy(request,{room,key:strategyKey});
+  expect(stopped.headers()['access-control-allow-origin']).toBe('*');
+  expect(await stopped.json()).toEqual({ok:true});
   await expect.poll(async()=>(await received()).attempts.some((a:{value:{type?:string}})=>a.value.type==='terminated')).toBe(true);
  }finally{
   probe.ws.close();
-  await rpc('tools/call',{name:'stop_grand_prix_chat_strategy',arguments:{room,key:strategyKey}},token);
+  await stopStrategy(request,{room,key:strategyKey});
  }
 });
 
@@ -171,7 +197,7 @@ for(const sep of [false,true])test(`driver radio questions receive a spoken repl
  let probe:ReturnType<typeof watch>|undefined;
  let stop:{room:string;key:string}|undefined;
  try{
-  const race=await client.callTool({name:'open_grand_prix_strategy',arguments:{driver:'human'}});
+  const race=await client.callTool({name:'open_grand_prix',arguments:{driver:'human'}});
   const {room}=race._meta!.liveInvitation as {room:string};
   stop={room,key:race._meta!.strategyKey as string};
   const name='grand_prix.strategy_required';
@@ -210,7 +236,7 @@ for(const sep of [false,true])test(`driver radio questions receive a spoken repl
   expect((await client.callTool(radio)).isError).toBe(true);
  }finally{
   probe?.ws.close();
-  if(stop)await client.callTool({name:'stop_grand_prix_chat_strategy',arguments:stop});
+  if(stop)await stopStrategy(request,stop);
   await client.close();
  }
 });
@@ -230,7 +256,7 @@ test('Worker validates driver-key modes and holds the race between live decision
  let seat:{room:string;key:string}|undefined;
  let probe:ReturnType<typeof watch>|undefined;
  try{
-  const race=await client.callTool({name:'open_grand_prix_strategy',arguments:{driver:'luna'}});
+  const race=await client.callTool({name:'open_grand_prix',arguments:{driver:'luna'}});
   expect(race.isError).toBeFalsy();
   const {room}=race._meta!.liveInvitation as {room:string};
   seat={room,key:race._meta!.strategyKey as string};
@@ -267,7 +293,7 @@ test('Worker validates driver-key modes and holds the race between live decision
   expect(held(1)[0]).toMatchObject({aiControlStyle:{a:'step-locked'},decisions:{a:{control:{style:'step-locked',throttle:'full'}}}});
  }finally{
   probe?.ws.close();
-  if(seat)await client.callTool({name:'stop_grand_prix_chat_strategy',arguments:seat});
+  if(seat)await stopStrategy(request,seat);
   await client.close();
  }
 });
@@ -352,7 +378,6 @@ test('one confirmed room plays through two MCP hosts and a separate browser, the
   expect(deniedCode).toBe(1008);
   expect(deniedSocket.state()).toBeUndefined();
   expect((await request.get(`/api/rooms/${room}/status`)).status()).toBe(404);
-  expect((await client.callTool({name:'grand_prix_status',arguments:{room}})).isError).toBe(true);
   expect((await client.callTool({name:'open_grand_prix',arguments:{invite:liveInvitation({room,key:newLiveKey()})}})).isError).toBe(true);
 
   await pageA.goto(host+'/?invite='+encodeURIComponent(code));
@@ -703,7 +728,7 @@ test('native MCP Events verifies the subscription, starts a race and delivers si
   data:{jsonrpc:'2.0',id:method,method,params},
  }).then(r=>r.json());
  const delivery={mode:'webhook',url:callback,secret};
- let filter:object|undefined,probe:ReturnType<typeof watch>|undefined,stop:Record<string,unknown>|undefined;
+ let filter:object|undefined,probe:ReturnType<typeof watch>|undefined,stop:{room:string;key:string}|undefined;
  try{
   const init=await rpc('initialize',{protocolVersion:'2025-03-26',capabilities:{},clientInfo:{name:'Work test',version:'1'}});
   expect(init.result.capabilities.events).toEqual({});
@@ -725,7 +750,7 @@ test('native MCP Events verifies the subscription, starts a race and delivers si
   const race=await client.callTool({name:'open_grand_prix',arguments:{chat_strategy:true,circuit:'monza'}});
   expect(race.structuredContent).toMatchObject({strategist:'chatgpt',solo:true,strategy_team:'Ferrari',event:incoming,delivery:'webhook'});
   const invite=race._meta?.liveInvitation as {room:string;key:string};
-  stop={room:invite.room,key:race._meta?.strategyKey};
+  stop={room:invite.room,key:race._meta!.strategyKey as string};
   filter=(race.structuredContent as {event_filter:object}).event_filter;
   const subscription={name:incoming,arguments:filter,delivery};
   probe=watch(origin,invite.room,invite.key);
@@ -751,7 +776,7 @@ test('native MCP Events verifies the subscription, starts a race and delivers si
   spectator.searchParams.set('view','telemetry');
   await page.goto(spectator.href);
   const log=page.locator('#race-event-log');
-  await expect(log.getByText('No race events yet.')).toBeVisible();
+  await expect(log.getByText('No events yet',{exact:true})).toBeVisible();
   await expect(page.locator('body')).toHaveAttribute('data-phase','lobby');
   probe.ws.send(JSON.stringify({type:'start',startKey:race._meta?.strategyKey}));
   await expect.poll(async()=>(await received()).events.length,{timeout:15_000}).toBeGreaterThan(0);
@@ -861,7 +886,7 @@ test('native MCP Events verifies the subscription, starts a race and delivers si
   expect(probe?.state()?.paidCalls).toBe(0);
   expect(counts(await readCalls(request))).toEqual(before);
  }finally{
-  if(stop)await client.callTool({name:'stop_grand_prix_chat_strategy',arguments:stop});
+  if(stop)await stopStrategy(request,stop);
   probe?.ws.close();
   await client.close();
  }

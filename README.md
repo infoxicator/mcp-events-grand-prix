@@ -31,7 +31,7 @@ flowchart LR
 
 1. Connect the MCP server at **`https://f1.mcp-events.workers.dev/mcp`** (or rescan the plugin after updates).
 2. In a ChatGPT Work chat, prompt:
-   > “Use `open_grand_prix_strategy` at Monza. Subscribe this chat to `grand_prix.strategy_required` using the exact `event_filter` returned by the tool. Keep the subscription key out of chat text. Use `submit_grand_prix_radio` for driver replies and strategy orders.”
+   > “Use `open_grand_prix` at Monza. Subscribe this chat to `grand_prix.strategy_required` using the exact `event_filter` returned by the tool. Keep the subscription key out of chat text. Use `submit_grand_prix_radio` for driver replies and strategy orders.”
 3. The widget opens the **Race setup** modal overlay. Choose your options and click **Accept**—if ChatGPT is already subscribed, updating options in the lobby preserves the active subscription without resetting the room.
 4. Once lights go out, setup controls lock and a **Stop race** button appears in both the header bar and the Race menu modal.
 
@@ -58,7 +58,7 @@ Enable **Add Multiplayer** in Race setup and click **Accept**. A persistent **Te
 ![Multiplayer Team B invitation banner, Stop race button, and live onboard Ferrari vs Mercedes battle](docs/screenshots/multiplayer-team-b.png)
 
 - Share the invitation with a second player.
-- They can either paste it into **Join as Team B with an invitation** inside their widget, or pass `invite` to `open_grand_prix_strategy` in their own ChatGPT Work chat and subscribe to `grand_prix.strategy_required` using their returned `event_filter`.
+- They can either paste it into **Join as Team B with an invitation** inside their widget, or pass `invite` to `open_grand_prix` in their own ChatGPT Work chat and subscribe to `grand_prix.strategy_required` using their returned `event_filter`.
 - Both teams race in the same authoritative room with independent telemetry, pit-wall webhooks, radio banners, and driver controls (Autopilot or Manual). If Team B disconnects or leaves, Mercedes stays under game control.
 
 ---
@@ -151,21 +151,19 @@ Endpoint: `POST /mcp` (Streamable HTTP + native MCP Events JSON-RPC).
 
 - **Events:** `events/list`, `events/subscribe`, `events/unsubscribe` (`grand_prix.strategy_required`, webhook delivery with HMAC verification)
 - **Tools:**
-  - `open_grand_prix_strategy` — Create or join a ChatGPT strategy race (`circuit`, `laps`, `driver`, `multiplayer`, `invite`)
+  - `open_grand_prix` — Open the widget to create a strategy race (`circuit`, `laps`, `driver`, `multiplayer`) or pass an `invite` to join Team B or watch live
   - `list_grand_prix_replays` — List the available historical races and their IDs
   - `open_grand_prix_replay` — Open a historical benchmark for a race ID and optional driver number
-  - `open_grand_prix` — Open the MCP Grand Prix widget (defaults to ChatGPT strategy; accepts Team B strategy invitations and live spectator invitations)
   - `get_grand_prix_strategy_event` — Read telemetry for a pending `event_id` or pull fresh live mid-race telemetry
   - `submit_grand_prix_radio` — Submit a composable radio order or reply to a driver question
-  - `configure_grand_prix_strategy` *(app-only)* — Update circuit, lap count, driver mode, or multiplayer in an unstarted lobby while keeping the webhook subscription alive
-  - `stop_grand_prix_chat_strategy` *(app-only)* — Stop an active ChatGPT strategy race
-  - `grand_prix_status` — Read telemetry for a public room
+
+The widget configures a lobby and stops a practice race over `POST /api/rooms/:id/strategy-configure` and `POST /api/rooms/:id/strategy-stop` using its private strategy seat key. Public mock-room telemetry is available at `GET /api/rooms/:id/status`.
 
 ### SEP-3415 Events endpoint
 
 Independent MCP `2026-07-28` clients can use `POST /mcp/sep-events` for the [MCP Events extension](https://github.com/modelcontextprotocol/ext-events/blob/main/specification/beta/events/events.mdx). ChatGPT continues to use `POST /mcp` and its existing subscription flow.
 
-1. Configure `Authorization: Bearer <SEP_EVENTS_AUTH_TOKEN>` once in your MCP client. Discover `io.modelcontextprotocol/events` and call `open_grand_prix_strategy`. The result includes `{room, team}` in `structuredContent.event_filter`.
+1. Configure `Authorization: Bearer <SEP_EVENTS_AUTH_TOKEN>` once in your MCP client. Discover `io.modelcontextprotocol/events` and call `open_grand_prix`. The result includes `{room, team}` in `structuredContent.event_filter`.
 2. Send `events/subscribe` with that filter, the same bearer token, and `delivery: {mode: "webhook", url, secret}`. Set `Mcp-Name` to `grand_prix.strategy_required` on subscribe and unsubscribe. The endpoint verifies the callback with a signed challenge. Each seat has one callback at a time.
 3. Start the race in the widget. Keep the same bearer token for telemetry, radio calls, refresh before `refreshBefore`, and unsubscribe. For a new race, use its new filter. Strategy events are live and have `cursor: null`.
 

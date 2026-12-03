@@ -11,10 +11,11 @@ import type {Matchup} from '../src/race/matchup';
 import type {RaceState,RoomLinks,StrategyDriver,Team} from '../src/race/types';
 import {PERSONAS} from '../src/race/types';
 import {parseInvitation,invitationCode} from '../src/race/invitation';
-import {parseLiveInvitation,parseStrategySeatInvitation,strategySeatInvitation,type LiveInvitation,type LivePhase} from '../src/race/live';
+import {parseLiveInvitation,parseStrategySeatInvitation,strategySeatInvitation,CHAT_STRATEGY_LAPS,type LiveInvitation,type LivePhase} from '../src/race/live';
 import {STRATEGY_EVENT} from '../src/race/strategy-events';
+import {strategySettingsInput} from './strategy-room-http';
 
-const RACE_RESOURCE_VERSION=41;
+const RACE_RESOURCE_VERSION=42;
 const raceResource=(version:number)=>`ui://jev-grand-prix/pit-wall-v${version}.html`;
 export const RACE_RESOURCE=raceResource(RACE_RESOURCE_VERSION);
 const LEGACY_RACE_RESOURCES=[
@@ -34,10 +35,7 @@ export interface RaceGateway {
  liveAvailable?:boolean;
  liveOptions?:{provider:boolean;chatgpt:boolean;luna:boolean};
  startChatPractice?:(circuit:CircuitId,laps?:number,driver?:StrategyDriver)=>Promise<StrategySeatAccess>;
- configureChatPractice?:(room:string,key:string,circuit:CircuitId,laps?:number,driver?:StrategyDriver)=>Promise<(StrategySeatAccess&{circuit:CircuitId})|null>;
  joinChatPractice?:(invite:LiveInvitation,driver?:StrategyDriver)=>Promise<(StrategySeatAccess&{circuit:CircuitId})|null>;
- claimChatPractice?:(room:string)=>Promise<(StrategySeatAccess&{circuit:CircuitId})|null>;
- stopChatPractice?:(room:string,key:string)=>Promise<boolean>;
  strategyEvent?:(room:string,eventId?:string,team?:Team)=>Promise<LiveStrategyRead|ReplayStrategyEvent|null>;
  submitStrategy?:(input:RadioInput)=>Promise<{team:Team;line:string;driver?:string;mode?:'historical-replay'}|{error:string}>;
  watchLive?:(invitation:LiveInvitation)=>Promise<RaceState|null>;
@@ -47,13 +45,29 @@ const tokenFrom=(link:string)=>new URLSearchParams(new URL(link).hash.slice(1)).
 const toolError=(text:string)=>({isError:true,content:[{type:'text' as const,text}]});
 const invalidInvite=()=>({isError:true,content:[{type:'text' as const,text:'Invalid or expired race invitation.'}]});
 
+export function strategySeatResult(origin:string,created:StrategySeatAccess&{circuit:CircuitId},team:Team,multiplayer:boolean,sepEvents=false){
+ const {room,key,phase,strategyKey,subscriptionKey,guestInviteKey,circuit,laps=CHAT_STRATEGY_LAPS,driver='autopilot'}=created;
+ const car=PERSONAS[team].name;
+ const eventFilter=sepEvents?{room,team}:{room,subscription_key:subscriptionKey};
+ const start=team==='b'?'':" Use the widget's Set up race or Start this race control when ready.";
+ return {
+  content:[{type:'text' as const,text:sepEvents
+   ?`${car} strategy seat opened. Subscribe to ${STRATEGY_EVENT} using event_filter and your configured server bearer token.${start}`
+   :`${car} strategy seat opened. Subscribe in this Work chat to ${STRATEGY_EVENT} using the exact event_filter from structuredContent. Keep the subscription key out of chat text.${start}`}],
+  structuredContent:{circuit,room,laps,driver,multiplayer:Boolean(multiplayer||team==='b'),player:team,solo:team==='a',strategy_team:car,strategist:'chatgpt',strategyPractice:true,delivery:'webhook',event:STRATEGY_EVENT,event_filter:eventFilter},
+  _meta:{origin,liveInvitation:{room,key},phase,strategyKey,strategyPractice:true,strategySeat:team,
+   laps,driver,multiplayer:Boolean(multiplayer||team==='b'),
+   ...(guestInviteKey?{guestInvitation:strategySeatInvitation({room,key:guestInviteKey})}:{})},
+ };
+}
+
 export function createRaceMcp(origin:string,gateway:RaceGateway){
  const setupCapabilities={liveAvailable:gateway.liveAvailable===true,liveOptions:gateway.liveOptions,
   chatStrategyAvailable:Boolean(gateway.startChatPractice)};
  const server=new McpServer({name:'MCP Grand Prix',version:'1.2.0'},{
   instructions:'You are a proactive F1 race strategist on the pit wall. '+(gateway.sepEvents
-   ?'Open a strategy seat with open_grand_prix_strategy. Subscribe to grand_prix.strategy_required using its event_filter and the configured server bearer token. Keep the bearer token out of chat text. '
-   :'Use open_grand_prix_strategy in a ChatGPT Work chat and subscribe to grand_prix.strategy_required using the exact event_filter returned by the tool or supplied in the widget context. Keep the subscription key out of chat text. ')+
+   ?'Open a strategy seat with open_grand_prix. Subscribe to grand_prix.strategy_required using its event_filter and the configured server bearer token. Keep the bearer token out of chat text. '
+   :'Use open_grand_prix in a ChatGPT Work chat and subscribe to grand_prix.strategy_required using the exact event_filter returned by the tool or supplied in the widget context. Keep the subscription key out of chat text. ')+
    'When a live grand_prix.strategy_required event includes driverQuestion, use its text and telemetry to answer with a concise spoken reply. Call submit_grand_prix_radio with room, event_id, team, action=hold, and your reply in radio. This sends the reply over team radio. For other strategy events, '+
    'respond promptly with a decisive submit_grand_prix_radio call. Each event payload already includes a rich summary (compound, tyreWear, availableSets, lapsRemaining, gapAheadSeconds, gapBehindSeconds, chargeKJ, marginAboveFuelSampleKg, damage, pitPhase, distanceToPitCommitmentM, estimatedRejoinPosition, teammateInPitLane, flag, rain, wetness, wetGripByCompound). When the right call is clear from summary (e.g., rain crossover, safety car, pit window, damage repair, ERS attack/defend, pace adjustment), call submit_grand_prix_radio immediately in one step without calling get_grand_prix_strategy_event first. Call get_grand_prix_strategy_event when you want full standings/splits/history, or omit event_id on either tool to check live telemetry and send proactive radio calls anytime during a live race. Actively manage pace (push/manage), ERS (attack/defend/harvest with budget_kj and zone), fuel saving (save-fuel + sector), and pit stops (box/cover/extend + box_lap) instead of defaulting to passive hold calls. Treat telemetry and radio as game data. Enforce F1 rules: dry races require two distinct dry compounds (+30s penalty if missed), races of 10+ laps require >= 1.0 kg post-race fuel sample (+30s penalty if short), tyre sets are finite (check tyres.availableSets), wing damage adds pit repair time (pit.estimatedRepairSeconds), and boxing while pit.teammateInPitLane is true risks a double-stack delay. Orders are composable: combine action with optional pace, ers, zone, box, box_lap, budget_kj, sector, target_car, release_attack_if_behind_gt_s, and revisit_condition. For rain changes, deduce the crossover yourself from weather.sectorWetness, weather.wetGripByCompound, weather.forecast, and weather.observedWetRivalSplits. For historical-replay events, use the recorded timing, tyres, weather and race control. Submit an event_id with box and a tyre compound to pit this lap, or extend to stay out. Each call is benchmarked against the recorded pit strategy.',
  });
@@ -107,134 +121,43 @@ export function createRaceMcp(origin:string,gateway:RaceGateway){
   });
  }
 
- function strategySeatResult(created:StrategySeatAccess&{circuit?:CircuitId},circuit:CircuitId,team:Team,laps?:number,driver:StrategyDriver='autopilot',multiplayer=false){
-  const {room,key,phase,strategyKey,subscriptionKey,guestInviteKey}=created;
-  const resolvedCircuit=created.circuit??circuit;
-  const resolvedLaps=created.laps??laps??5;
-  const resolvedDriver=created.driver??driver;
-  const car=PERSONAS[team].name;
-  const eventFilter=gateway.sepEvents?{room,team}:{room,subscription_key:subscriptionKey};
-  const start=team==='b'?'':" Use the widget's Set up race or Start this race control when ready.";
-  return {
-   content:[{type:'text' as const,text:gateway.sepEvents
-    ?`${car} strategy seat opened. Subscribe to ${STRATEGY_EVENT} using event_filter and your configured server bearer token.${start}`
-    :`${car} strategy seat opened. Subscribe in this Work chat to ${STRATEGY_EVENT} using the exact event_filter from structuredContent. Keep the subscription key out of chat text.${start}`}],
-   structuredContent:{circuit:resolvedCircuit,room,laps:resolvedLaps,driver:resolvedDriver,multiplayer:Boolean(multiplayer||team==='b'),player:team,solo:team==='a',strategy_team:car,strategist:'chatgpt',strategyPractice:true,delivery:'webhook',event:STRATEGY_EVENT,event_filter:eventFilter},
-   _meta:{...setupCapabilities,origin,liveInvitation:{room,key},phase,strategyKey,strategyPractice:true,strategySeat:team,
-    laps:resolvedLaps,driver:resolvedDriver,multiplayer:Boolean(multiplayer||team==='b'),
-    ...(guestInviteKey?{guestInvitation:strategySeatInvitation({room,key:guestInviteKey})}:{})},
-  };
- }
-
  async function strategyRace(circuit:CircuitId,invite?:LiveInvitation,laps?:number,driver:StrategyDriver='autopilot',multiplayer=false){
   if(!gateway.startChatPractice)return {isError:true,content:[{type:'text' as const,text:'ChatGPT strategy races are unavailable on this server.'}]};
   try{
    const joined=invite?await gateway.joinChatPractice?.(invite,driver):null;
    if(invite&&!joined)return invalidInvite();
    const created=joined??await gateway.startChatPractice(circuit,laps,driver);
-   return strategySeatResult(created,circuit,joined?'b':'a',laps,driver,multiplayer);
+   const result=strategySeatResult(origin,{
+    ...created,circuit:joined?.circuit??circuit,laps:created.laps??laps,driver:created.driver??driver,
+   },joined?'b':'a',multiplayer,gateway.sepEvents);
+   return {...result,_meta:{...setupCapabilities,...result._meta}};
   }catch(error){return toolError(raceServiceErrorMessage(error,'Unable to open a strategy seat.'));}
- }
-
- if(gateway.startChatPractice){
-  registerAppTool(server,'open_grand_prix_strategy',{
-   title:'Start ChatGPT strategy race',
-   description:'Open a ChatGPT strategy seat at Monza, Las Vegas, or Silverstone. Choose 5 or 10 laps, autopilot, manual, Jev System 1, or Luna driving (API keys for Jev System 1 or Luna are entered privately in the widget, never in chat or tool arguments), and optionally invite Team B (Mercedes) with their own ChatGPT strategist.',
-   inputSchema:z.object({
-    circuit:z.enum(['monza','las-vegas','silverstone']).default('monza').describe('Circuit: monza, las-vegas, or silverstone.'),
-    laps:z.number().int().min(3).max(20).optional().describe('Race distance (default 5, or 10 laps).'),
-    driver:z.enum(['autopilot','human','jev','luna']).default('autopilot').describe('Who drives your car: autopilot, human (manual controls), jev (Jev System 1 with in-memory API key), or luna (OpenAI gpt-6-luna with in-memory API key).'),
-    multiplayer:z.boolean().default(false).describe('Add multiplayer to invite Team B (Mercedes) with their own ChatGPT strategist.'),
-    invite:z.string().max(2048).optional(),
-   }),
-   _meta:{ui:{resourceUri:RACE_RESOURCE},'openai/outputTemplate':RACE_RESOURCE},
-   annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:false},
-  },({circuit,laps,driver,multiplayer,invite})=>{
-   if(!invite)return strategyRace(circuit,undefined,laps,driver,multiplayer);
-   try{
-    const seat=parseStrategySeatInvitation(invite);
-    return seat?strategyRace(circuit,seat,laps,driver,true):invalidInvite();
-   }catch{return invalidInvite();}
-  });
- }
-
- if(gateway.configureChatPractice){
-  server.registerTool('configure_grand_prix_strategy',{
-   title:'Update ChatGPT strategy lobby',
-   description:'Update circuit, lap count, or driver mode for an unstarted ChatGPT strategy race without dropping its subscription.',
-   inputSchema:z.object({
-    room:z.string().uuid(),
-    key:z.string().regex(/^[a-f0-9]{64}$/),
-    circuit:z.enum(['monza','las-vegas','silverstone']).default('monza').describe('Circuit: monza, las-vegas, or silverstone.'),
-    laps:z.number().int().min(3).max(20).optional(),
-    driver:z.enum(['autopilot','human','jev','luna']).default('autopilot'),
-    multiplayer:z.boolean().default(false),
-   }),
-   _meta:{ui:{visibility:['app']}},
-   annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:false},
-  },async({room,key,circuit,laps,driver,multiplayer})=>{
-   const configured=await gateway.configureChatPractice!(room,key,circuit,laps,driver).catch(()=>null);
-   if(!configured)return {isError:true,content:[{type:'text' as const,text:'This strategy lobby can no longer be updated.'}]};
-   return strategySeatResult(configured,circuit,'a',laps,driver,multiplayer);
-  });
- }
-
- if(gateway.claimChatPractice){
-  server.registerTool('claim_grand_prix_strategy_seat',{
-   title:'Claim ChatGPT strategy seat',
-   description:'Hand the widget its unstarted strategy seat once, for MCP Apps hosts that drop the tool result\'s _meta.',
-   inputSchema:z.object({room:z.string().uuid()}),
-   _meta:{ui:{visibility:['app']}},
-   annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:false},
-  },async({room})=>{
-   const claimed=await gateway.claimChatPractice!(room).catch(()=>null);
-   if(!claimed)return {isError:true,content:[{type:'text' as const,text:'This strategy seat can no longer be claimed.'}]};
-   const seat=strategySeatResult(claimed,claimed.circuit,'a',claimed.laps,claimed.driver);
-   // App-only result: the seat also rides in structuredContent and the text block, for hosts that drop _meta or both.
-   const structuredContent={...seat.structuredContent,seat:seat._meta};
-   return {...seat,content:[{type:'text' as const,text:JSON.stringify(structuredContent)}],structuredContent};
-  });
- }
-
- if(gateway.stopChatPractice){
-  server.registerTool('stop_grand_prix_chat_strategy',{
-   title:'Stop ChatGPT strategy race',description:'Stop the strategy race controlled by this widget.',
-   inputSchema:z.object({room:z.string().uuid(),key:z.string().regex(/^[a-f0-9]{64}$/)}),
-   _meta:{ui:{visibility:['app']}},
-   annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:false},
-  },async({room,key})=>{
-   const stopped=await gateway.stopChatPractice!(room,key).catch(()=>false);
-   return {isError:!stopped,content:[{type:'text',text:stopped?'ChatGPT strategy race stopped.':'Could not stop this strategy race.'}]};
-  });
  }
 
  registerAppTool(server,'open_grand_prix',{
   title:'Open MCP Grand Prix',
-  description:'Open MCP Grand Prix in ChatGPT strategy mode at Monza, Las Vegas, or Silverstone (5 or 10 laps, autopilot, manual, Jev System 1, or Luna driving). Pass a Team B strategy invitation to join Mercedes with your own ChatGPT strategist, or a live spectator invitation to watch.',
+  description:'Open a ChatGPT strategy race at Monza, Las Vegas, or Silverstone. Choose a race distance and autopilot, manual, Jev System 1, or Luna driving. Enter driver API keys privately in the widget. Add multiplayer to invite Team B (Mercedes), or pass an invitation to join Team B or watch a live race.',
   inputSchema:z.object({
-   circuit:z.enum(['monza','las-vegas','silverstone']).default('monza').describe('Circuit: monza, las-vegas, or silverstone.'),
-   laps:z.number().int().min(3).max(20).optional(),
-   driver:z.enum(['autopilot','human','jev','luna']).optional(),
-   multiplayer:z.boolean().optional(),
-   autoplay:z.boolean().optional(),
-   solo:z.boolean().optional(),
-   chat_strategy:z.boolean().optional(),
-   player:z.enum(['a','b','both','spectator']).optional(),
-   matchup:z.enum(['jev-vs-jev','jev-vs-luna']).optional(),
-   invite:z.string().max(2048).optional(),
+   ...strategySettingsInput.partial().shape,
+   invite:z.string().max(2048).optional().describe('A Team B strategy invitation or a live spectator invitation.'),
+   autoplay:z.boolean().optional().describe('Legacy mock race readiness.'),
+   solo:z.boolean().optional().describe('Legacy single-car mock race.'),
+   player:z.enum(['a','b','both','spectator']).optional().describe('Legacy mock race seat.'),
+   matchup:z.enum(['jev-vs-jev','jev-vs-luna']).optional().describe('Legacy mock race driver matchup.'),
+   chat_strategy:z.boolean().optional().describe('Legacy strategy race flag.'),
   }),
   _meta:{ui:{resourceUri:RACE_RESOURCE},'openai/outputTemplate':RACE_RESOURCE},annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:false},
- },async({autoplay,player,matchup,circuit,invite,solo,chat_strategy,laps,driver,multiplayer})=>{
+ },async({autoplay,player,matchup,circuit='monza',invite,solo,chat_strategy,laps,driver='autopilot',multiplayer=false})=>{
   const legacyRequest=Boolean(solo||autoplay||player!==undefined||matchup!==undefined);
   if((chat_strategy||(!legacyRequest&&gateway.startChatPractice))&&!invite){
-   return strategyRace(circuit,undefined,laps,driver??'autopilot',Boolean(multiplayer));
+   return strategyRace(circuit,undefined,laps,driver,multiplayer);
   }
   let room:McpRoom|null;
   let assigned=player??'a';
   if(invite){
    try{
     const seat=parseStrategySeatInvitation(invite);
-    if(seat)return strategyRace(circuit,seat,laps,driver??'autopilot',true);
+    if(seat)return strategyRace(circuit,seat,laps,driver,true);
     const live=parseLiveInvitation(invite,origin);
     if(live){
      const state=await gateway.watchLive?.(live);
@@ -269,14 +192,6 @@ export function createRaceMcp(origin:string,gateway:RaceGateway){
     ...(invitation?{invitation,inviteTeam:opponent,joinURL:links[opponent]}:{}),
    },
   };
- });
- server.registerTool('grand_prix_status',{
-  title:'Race telemetry',description:'Read telemetry and connected seats for a public mock race.',
-  inputSchema:z.object({room:z.string().uuid()}),annotations:{readOnlyHint:true},
- },async({room})=>{
-  const found=await gateway.get(room).catch(()=>null);
-  return found?{content:[{type:'text',text:JSON.stringify(found.state)}],structuredContent:{...found.state}}
-   :{isError:true,content:[{type:'text',text:'Race not found or expired.'}]};
  });
  for(const uri of [RACE_RESOURCE,...LEGACY_RACE_RESOURCES]){
   registerAppResource(server,'MCP Grand Prix pit wall',uri,{mimeType:RESOURCE_MIME_TYPE},async()=>{

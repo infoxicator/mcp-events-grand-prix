@@ -30,10 +30,7 @@ try{
   await client.connect(new StreamableHTTPClientTransport(new URL(config.endpoint)));
   signal.throwIfAborted();
   const {tools}=await client.listTools();
-  const invite=params.get('invite')?.trim().replace(/^`([^`]+)`$/,'$1');
-  const legacy=params.has('player')||params.has('matchup')||params.get('autoplay')==='1'||Boolean(invite&&!invite.startsWith('jev-strategy:'));
-  const strategy=tools.find(t=>t.name==='open_grand_prix_strategy');
-  const tool=(!legacy&&strategy)||tools.find(t=>t.name==='open_grand_prix');
+  const tool=tools.find(t=>t.name==='open_grand_prix');
   if(!tool)throw new Error('No race tool is available.');
   const uri=getToolUiResourceUri(tool);if(!uri)throw new Error('Missing MCP UI resource link');
   const resource=await client.readResource({uri}),content=resource.contents[0];
@@ -93,7 +90,7 @@ try{
    ...(params.has('laps')?{laps:Number(params.get('laps'))}:{}),
    ...(params.has('driver')?{driver:params.get('driver')}:{}),
    ...(params.has('multiplayer')?{multiplayer:params.get('multiplayer')==='1'}:{}),
-   ...(tool.name==='open_grand_prix'&&params.has('autoplay')?{autoplay:params.get('autoplay')==='1'}:{}),
+   ...(params.has('autoplay')?{autoplay:params.get('autoplay')==='1'}:{}),
    ...(params.has('player')?{player:params.get('player')}:{}),
    ...(params.has('matchup')?{matchup:params.get('matchup')}:{}),
    ...(params.has('invite')?{invite:params.get('invite')}:{}),

@@ -13,7 +13,7 @@ import {ReplayBenchmark,isReplayAuthorization,startReplayInput,type ReplayBenchm
 import {isArchiveReplay,isReplayId,replayCatalog,type ReplayRace,type ReplayTiming} from '../src/race/replay';
 import {archiveRequest,archivedTiming,serveArchive} from '../server/replay-archive';
 import {RaceRoom,type Peer} from '../server/race-room';
-import {createRaceMcp,type McpRoom,type StrategySeatAccess} from '../server/race-mcp';
+import {createRaceMcp,strategySeatResult,type McpRoom,type StrategySeatAccess} from '../server/race-mcp';
 import {isCircuit,type CircuitId} from '../src/race/track';
 import {isMatchup,type Matchup} from '../src/race/matchup';
 import {TEAMS,isJevProvider,isStrategyDriver,type Team,type Race,type RaceState} from '../src/race/types';
@@ -21,6 +21,7 @@ import {isLiveKey,isRoomId,newLiveKey,LIVE_CALL_LIMIT,LIVE_DRIVER_INTERVAL_MS,LI
  CHAT_STRATEGY_LAPS,CHAT_STRATEGY_MAX_LAPS,CHAT_STRATEGY_TIME_MS,strategyTimeBudgetMs,PAIR_TTL_MS,ROOM_EXPIRED_CLOSE_CODE,FINISHED_GRACE_MS,STRATEGY_LOBBY_TTL_MS,STRATEGY_IDLE_STOP_MS,STRATEGY_MAX_CONSECUTIVE_FAILURES,type LivePhase} from '../src/race/live';
 import {handleOwnerLive,handlePairing,roomStub,type LiveControls} from './owner-live';
 import {liveAvailable,livePairingAvailable,raceProviders,type LiveBindings} from './live-providers';
+import {roomControlHeaders,STRATEGY_CONTROL_BODY_LIMIT,parseStrategyControl} from '../server/strategy-room-http';
 import {json,privateHeaders,readSmallBody} from './http';
 
 const EXPIRED_ROOM_CACHE_TTL_MS=10*60_000;
@@ -114,7 +115,7 @@ export function createWorker(fetchKeys:typeof fetch=fetch): ExportedHandler<Env>
    if(raw===null)return Response.json({jsonrpc:'2.0',id:null,error:{code:-32700,message:'MCP request body is too large.'}},
     {status:413,headers:{...cors,...privateHeaders}});
    const mcpRequest=new Request(req.url,{method:req.method,headers:req.headers,body:raw,signal:req.signal});
-   const rpc=parseRpc(raw) as {
+   const rpc=parseJson(raw) as {
     jsonrpc?:unknown;id?:string|number;method?:string;params?:{name?:unknown;arguments?:{room?:unknown};_meta?:Record<string,unknown>};
    }|null;
    if(sep&&Array.isArray(rpc))return Response.json({jsonrpc:'2.0',id:null,error:{code:-32600,message:'Use one request per message.'}},{status:400,headers:cors});
@@ -183,23 +184,9 @@ export function createWorker(fetchKeys:typeof fetch=fetch): ExportedHandler<Env>
      if(!started.ok)throw new RaceServiceError('Unable to create a ChatGPT strategy race.');
      return started.json<StrategySeatAccess>();
     },
-    configureChatPractice:async(room,key,circuit,laps,driver='autopilot')=>{
-     const configured=await roomStub(env,room).fetch(new Request(`${origin}/internal-chat-practice-configure${sepQuery}`,{
-      method:'POST',body:JSON.stringify({key,circuit,laps,driver}),
-     }));
-     return configured.ok?configured.json<StrategySeatAccess&{circuit:CircuitId}>():null;
-    },
     joinChatPractice:async({room,key},driver='autopilot')=>{
      const joined=await roomStub(env,room).fetch(new Request(`${origin}/internal-chat-seat${sepQuery}`,{method:'POST',body:JSON.stringify({key,driver})}));
      return joined.ok?joined.json<StrategySeatAccess&{circuit:CircuitId}>():null;
-    },
-    claimChatPractice:async room=>{
-     const claimed=await roomStub(env,room).fetch(new Request(`${origin}/internal-chat-practice-claim${sepQuery}`,{method:'POST'}));
-     return claimed.ok?claimed.json<StrategySeatAccess&{circuit:CircuitId}>():null;
-    },
-    stopChatPractice:async(room,key)=>{
-     const stopped=await roomStub(env,room).fetch(new Request(`${origin}/internal-chat-practice-stop${sepQuery}`,{method:'POST',body:key}));
-     return stopped.ok;
     },
     strategyEvent:async(room,eventId,team)=>{
      const result=await roomStub(env,room).fetch(new Request(`${origin}/internal-strategy-event${sepQuery}`,{
@@ -268,18 +255,17 @@ export function createWorker(fetchKeys:typeof fetch=fetch): ExportedHandler<Env>
    return roomStub(env,room).fetch(new Request(`${origin}/internal-replay-${action}`,{method:req.method,headers:{Authorization:req.headers.get('Authorization')!}}));
   }
 
-  const match=path.match(/^\/api\/rooms\/([^/]+)\/(info|links|status|ws|driver-key)$/);
+  const match=path.match(/^\/api\/rooms\/([^/]+)\/(info|links|status|ws|driver-key|strategy-configure|strategy-stop)$/);
   if(match&&isRoomId(match[1])){
    const [,roomId,endpoint]=match;
-   if(endpoint==='driver-key'){
-    const keyCors={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Content-Type, Authorization','Access-Control-Allow-Methods':'POST, OPTIONS','Cache-Control':'no-store'};
-    if(req.method==='OPTIONS')return new Response(null,{status:204,headers:keyCors});
-    if(req.method!=='POST')return Response.json({error:'Use POST'},{status:405,headers:keyCors});
-    if(isCachedExpired(roomId))return Response.json({error:'Race expired'},{status:404,headers:{...keyCors,...privateHeaders,'X-Race-Expired':'1'}});
+   if(endpoint==='driver-key'||endpoint==='strategy-configure'||endpoint==='strategy-stop'){
+    if(req.method==='OPTIONS')return new Response(null,{status:204,headers:roomControlHeaders});
+    if(req.method!=='POST')return Response.json({error:'Use POST'},{status:405,headers:roomControlHeaders});
+    if(isCachedExpired(roomId))return Response.json({error:'Race expired'},{status:404,headers:{...roomControlHeaders,...privateHeaders,'X-Race-Expired':'1'}});
     const response=await roomStub(env,roomId).fetch(req);
     if(response.headers.get('X-Race-Expired')==='1')markExpired(roomId);
     const headers=new Headers(response.headers);
-    for(const [k,v] of Object.entries(keyCors))headers.set(k,v);
+    for(const [k,v] of Object.entries(roomControlHeaders))headers.set(k,v);
     return new Response(response.body,{status:response.status,headers});
    }
    if(endpoint!=='ws'&&req.method!=='GET')return json({error:'Use GET'},405);
@@ -311,11 +297,11 @@ export function createWorker(fetchKeys:typeof fetch=fetch): ExportedHandler<Env>
 
 export default createWorker();
 
-function parseRpc(text:string):unknown{
+function parseJson(text:string):unknown{
  try{return JSON.parse(text);}catch{return null;}
 }
 
-interface SavedStrategySeat {key:string;subscriptionKey?:string;webhook?:StrategyWebhook;sep?:true;sepWebhook?:SepStrategyWebhook;claimed?:true}
+interface SavedStrategySeat {key:string;subscriptionKey?:string;webhook?:StrategyWebhook;sep?:true;sepWebhook?:SepStrategyWebhook}
 type PeerAttachment=Pick<Peer,'team'|'role'|'owner'|'joined'|'eventLog'> & {connectedAt?:number;lastSeen?:number};
 type RoomSocket={peer:Peer;connectedAt:number;windowStart:number;messages:number};
 interface StrategySeat extends SavedStrategySeat {
@@ -505,7 +491,7 @@ export class GameRoom extends DurableObject<Env> {
   const strategySeats:Partial<Record<Team,SavedStrategySeat>>={};
   for(const team of TEAMS){
    const seat=this.strategySeats[team];
-   if(seat)strategySeats[team]={key:seat.key,subscriptionKey:seat.sep?undefined:seat.subscriptionKey,webhook:seat.webhook,sep:seat.sep,sepWebhook:seat.sepWebhook,claimed:seat.claimed};
+   if(seat)strategySeats[team]={key:seat.key,subscriptionKey:seat.sep?undefined:seat.subscriptionKey,webhook:seat.webhook,sep:seat.sep,sepWebhook:seat.sepWebhook};
   }
   const saved:Saved={
    speed:room.speed,solo:room.solo,drive:room.drive,watchMode:room.watchMode,driverMode:room.driverMode,engineerMode:room.engineerMode,matchup:room.matchup,id:room.id,origin:room.origin,race:room.race,tokens:room.tokens,
@@ -1066,39 +1052,6 @@ export class GameRoom extends DurableObject<Env> {
     return json(result);
    }
    if(path==='/internal-watch'&&req.method==='POST'&&sameCredential(await req.text(),current.viewerKey))return json(current.state());
-   if(path==='/internal-chat-practice-configure'&&req.method==='POST'){
-    const {key,circuit,laps:lapsRaw,driver:driverRaw}=await req.json() as {key:unknown;circuit:unknown;laps?:unknown;driver?:unknown};
-    if(!matchingStrategyEndpoint||!current.strategyPractice||current.live!=='running'||current.race.phase!=='lobby'||!this.strategySeats.a||!sameCredential(key,this.strategySeats.a.key)){
-     return json({error:'Strategy lobby unavailable'},409);
-    }
-    if(!isCircuit(circuit))return json({error:'Invalid circuit'},400);
-    const lapsParam=Number(lapsRaw);
-    const laps=Number.isFinite(lapsParam)&&lapsParam>=3&&lapsParam<=CHAT_STRATEGY_MAX_LAPS?Math.round(lapsParam):CHAT_STRATEGY_LAPS;
-    const driver=isStrategyDriver(driverRaw)?driverRaw:'autopilot';
-    if(!current.configureStrategyLobby(circuit,laps,driver))return json({error:'Strategy lobby unavailable'},409);
-    const now=Date.now();
-    this.liveDeadline=Math.max(this.liveDeadline,now+strategyTimeBudgetMs(current.race.laps));
-    current.expiresAt=this.liveDeadline+FINISHED_GRACE_MS;
-    await this.scheduleAlarm();
-    await this.save();
-    return json({...this.controls(),...this.strategySeatAccess('a'),circuit:current.race.circuit});
-   }
-   // One-time seat handoff for MCP Apps hosts that drop the tool result's _meta (the widget then has no key).
-   if(path==='/internal-chat-practice-claim'&&req.method==='POST'){
-    const seat=this.strategySeats.a;
-    if(!matchingStrategyEndpoint||!current.strategyPractice||current.live!=='running'||current.race.phase!=='lobby'||!seat||seat.claimed){
-     return json({error:'Strategy lobby unavailable'},409);
-    }
-    seat.claimed=true;
-    await this.save();
-    return json({...this.controls(),...this.strategySeatAccess('a'),circuit:current.race.circuit});
-   }
-   if(path==='/internal-chat-practice-stop'&&req.method==='POST'){
-    if(!matchingStrategyEndpoint||!current.strategyPractice||!this.strategySeats.a||!sameCredential(await req.text(),this.strategySeats.a.key))return json({error:'Strategy controller required'},403);
-    this.finishLive('stopped');
-    await this.save();
-    return json({stopped:true});
-   }
    if(path==='/internal-stop'&&req.method==='POST'){
     this.finishLive('stopped');
     await this.save();
@@ -1128,6 +1081,34 @@ export class GameRoom extends DurableObject<Env> {
    this.savePeer(pair[1],this.attach(pair[1]));
    if(this.peerSweepAt!==previousSweep)this.ctx.waitUntil(this.scheduleAlarm());
    return new Response(null,{status:101,webSocket:pair[0]});
+  }
+  const configuring=url.pathname.endsWith('/strategy-configure');
+  if(req.method==='POST'&&(configuring||url.pathname.endsWith('/strategy-stop'))){
+   let rawBody:string|null;
+   try{rawBody=await readSmallBody(req,STRATEGY_CONTROL_BODY_LIMIT);}catch{return json({error:'Invalid JSON body.'},400);}
+   if(rawBody===null)return json({error:'Request too large.'},413);
+   const input=parseStrategyControl(parseJson(rawBody),configuring);
+   if(!input)return json({error:'Invalid strategy request.'},400);
+   const seat=this.strategySeats.a;
+   if(this.room!==room||!room.strategyPractice||room.live!=='running'||room.race.phase==='finished'||Date.now()>=this.liveDeadline){
+    return json({error:'Strategy race is not active.'},404);
+   }
+   if(!seat||!sameCredential(input.key,seat.key))return json({error:'Strategy controller required.'},403);
+   if(input.action==='stop'){
+    this.finishLive('stopped');
+    await this.save();
+    return json({ok:true});
+   }
+   const {circuit,laps,driver,multiplayer}=input;
+   if(!room.configureStrategyLobby(circuit,laps,driver))return json({error:'Strategy lobby unavailable.'},409);
+   this.liveDeadline=Math.max(this.liveDeadline,Date.now()+strategyTimeBudgetMs(laps));
+   room.expiresAt=this.liveDeadline+FINISHED_GRACE_MS;
+   const result=strategySeatResult(url.origin,{
+    ...this.controls(),...this.strategySeatAccess('a'),circuit,
+   },'a',multiplayer,seat.sep);
+   await this.scheduleAlarm();
+   await this.save();
+   return json(result);
   }
   if(url.pathname.endsWith('/driver-key')&&req.method==='POST'){
    if(!room.strategyPractice||room.live!=='running'||room.race.phase==='finished')return json({error:'Strategy race is not active.'},409);

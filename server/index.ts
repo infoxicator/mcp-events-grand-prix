@@ -22,7 +22,8 @@ import {NodeStreamableHTTPServerTransport,toNodeHandler,toWebRequest} from '@mod
 import {createMcpHandler,isLegacyRequest} from '@modelcontextprotocol/server';
 import {isMatchup,type Matchup} from '../src/race/matchup';
 import {RaceRoom} from './race-room';
-import {createRaceMcp,type RaceGateway,type StrategyDriver} from './race-mcp';
+import {createRaceMcp,strategySeatResult,type RaceGateway,type StrategyDriver} from './race-mcp';
+import {roomControlHeaders,STRATEGY_CONTROL_BODY_LIMIT,parseStrategyControl} from './strategy-room-http';
 import {isJevProvider} from '../src/race/types';
 loadEnv({path:'.env.local',quiet:true});
 if(Number(process.versions.node.split('.')[0])<22)throw new Error('Node.js 22+ is required.');
@@ -137,16 +138,6 @@ const gateway:RaceGateway={
   strategyRooms.set(id,{room:r,guestInviteKey,seats:{a:seatA}});
   return {room:id,key:r.viewerKey,phase:'running',strategyKey:seatA.key,subscriptionKey:seatA.subscriptionKey,guestInviteKey,laps,driver};
  },
- configureChatPractice:async (room,key,circuit,lapsInput=CHAT_STRATEGY_LAPS,driver:StrategyDriver='autopilot')=>{
-  const entry=strategyRooms.get(room);
-  if(!entry||entry.room.expiresAt<=Date.now()||entry.room.live!=='running'||entry.room.race.phase!=='lobby'||!sameCredential(key,entry.seats.a?.key))return null;
-  const laps=Number.isFinite(lapsInput)&&lapsInput>=3&&lapsInput<=CHAT_STRATEGY_MAX_LAPS?Math.round(lapsInput):CHAT_STRATEGY_LAPS;
-  const r=entry.room;
-  if(!r.configureStrategyLobby(circuit,laps,driver))return null;
-  r.expiresAt=Math.max(r.expiresAt,Date.now()+strategyTimeBudgetMs(laps));
-  const seatA=entry.seats.a!;
-  return {room:r.id,key:r.viewerKey!,phase:'running',strategyKey:seatA.key,subscriptionKey:seatA.subscriptionKey,guestInviteKey:entry.guestInviteKey,circuit:r.race.circuit,laps:r.race.laps,driver};
- },
  joinChatPractice:async (invite,driver:StrategyDriver='autopilot')=>{
   const entry=strategyRooms.get(invite.room);
   if(!entry||entry.room.expiresAt<=Date.now()||entry.room.live!=='running'||!sameCredential(invite.key,entry.guestInviteKey))return null;
@@ -158,12 +149,6 @@ const gateway:RaceGateway={
   r.strategyDriverKeys={...r.strategyDriverKeys,b:entry.seats.b.key};
   r.broadcast();
   return {room:r.id,key:r.viewerKey!,phase:'running',strategyKey:entry.seats.b.key,subscriptionKey:entry.seats.b.subscriptionKey,circuit:r.race.circuit,laps:r.race.laps,driver};
- },
- stopChatPractice:async (room,key)=>{
-  const entry=strategyRooms.get(room);
-  if(!entry||!sameCredential(key,entry.seats.a?.key))return false;
-  finishStrategyRoom(entry,'stopped');
-  return true;
  },
  strategyEvent:async (room,eventId,team)=>{
   const replay=await replayRequest(room,'strategy-event',{room,event_id:eventId,team});
@@ -289,13 +274,42 @@ async function handleHttp(req:import('node:http').IncomingMessage,res:import('no
  }
  if(path==='/api/default'){json(defaultRoom.links());return;}
  if(path==='/api/rooms'&&req.method==='POST'){if(!sameOrigin(req)){json({error:'Same-origin requests required'},403);return;}if(rooms.size>=ROOM_LIMIT){json({error:'Room limit reached'},429);return;}const circuit=url.searchParams.get('circuit')??initialCircuit;if(!isCircuit(circuit)){json({error:'Invalid circuit'},400);return;}const matchup=url.searchParams.get('matchup')??initialMatchup;if(!isMatchup(matchup)){json({error:'Invalid matchup'},400);return;}const isDrive=url.searchParams.has('drive');const lapsParam=Number(url.searchParams.get('laps'));const laps=Number.isFinite(lapsParam)&&lapsParam>=1&&lapsParam<=20?Math.round(lapsParam):3;const isWatch=url.searchParams.has('watch');json(create(!isDrive,matchup,circuit,isWatch||isDrive?1:speed,url.searchParams.has('solo')||(isDrive&&!url.searchParams.has('multiplayer')),laps,isDrive,isWatch&&!isDrive).links());return;}
- const keyMatch=path.match(/^\/api\/rooms\/([a-f0-9-]{36})\/driver-key$/);
- if(keyMatch){
-  const corsHeaders={'Access-Control-Allow-Origin':'*','Access-Control-Allow-Headers':'Content-Type, Authorization','Access-Control-Allow-Methods':'POST, OPTIONS','Cache-Control':'no-store'};
-  for(const [k,v] of Object.entries(corsHeaders))res.setHeader(k,v);
+ const controlMatch=path.match(/^\/api\/rooms\/([a-f0-9-]{36})\/(driver-key|strategy-configure|strategy-stop)$/);
+ if(controlMatch){
+  const [,id,endpoint]=controlMatch;
+  for(const [k,v] of Object.entries(roomControlHeaders))res.setHeader(k,v);
   if(req.method==='OPTIONS'){res.writeHead(204);res.end();return;}
   if(req.method!=='POST'){json({error:'Use POST'},405);return;}
-  const entry=strategyRooms.get(keyMatch[1]);
+  if(endpoint!=='driver-key'){
+   let payload:unknown;
+   try{payload=await readNodeJson(req,STRATEGY_CONTROL_BODY_LIMIT);}
+   catch(error){
+    if(error instanceof BodyTooLarge){json({error:'Request too large.'},413);return;}
+    json({error:'Invalid JSON body.'},400);return;
+   }
+   const input=parseStrategyControl(payload,endpoint==='strategy-configure');
+   if(!input){json({error:'Invalid strategy request.'},400);return;}
+   const entry=strategyRooms.get(id),seat=entry?.seats.a;
+   const r=entry?.room;
+   if(!entry||!r||!r.strategyPractice||r.live!=='running'||r.race.phase==='finished'||r.expiresAt<=Date.now()){
+    json({error:'Strategy race is not active.'},404);return;
+   }
+   if(!seat||!sameCredential(input.key,seat.key)){json({error:'Strategy controller required.'},403);return;}
+   if(input.action==='stop'){
+    finishStrategyRoom(entry,'stopped');
+    json({ok:true});
+    return;
+   }
+   const {circuit,laps,driver,multiplayer}=input;
+   if(!r.configureStrategyLobby(circuit,laps,driver)){json({error:'Strategy lobby unavailable.'},409);return;}
+   r.expiresAt=Math.max(r.expiresAt,Date.now()+strategyTimeBudgetMs(laps));
+   json(strategySeatResult(origin,{
+    room:id,key:r.viewerKey!,phase:'running',strategyKey:seat.key,subscriptionKey:seat.subscriptionKey,
+    guestInviteKey:entry.guestInviteKey,circuit,laps,driver,
+   },'a',multiplayer));
+   return;
+  }
+  const entry=strategyRooms.get(id);
   const r=entry?.room;
   if(!entry||!r||r.expiresAt<=Date.now()){json({error:'Race expired'},404);return;}
   if(!r.strategyPractice||r.live!=='running'||r.race.phase==='finished'){json({error:'Strategy race is not active.'},409);return;}

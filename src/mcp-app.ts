@@ -478,9 +478,9 @@ async function shareEventFilter(filter:NonNullable<ReturnType<typeof normalizeSt
  }catch{/* The tool can return the filter directly when invoked in Work chat. */}
 }
 
-async function openFromWidget(revision:number,name:string,args:Record<string,unknown>,options:{collapseMenu?:boolean;autoStart?:boolean}={}){
- const request=app.callServerTool({name,arguments:args});
- if(args.driver==='human'&&name==='open_grand_prix_strategy')prepareDriveOutput();
+async function openFromWidget(revision:number,args:Record<string,unknown>,options:{collapseMenu?:boolean;autoStart?:boolean}={}){
+ const request=app.callServerTool({name:'open_grand_prix',arguments:args});
+ if(args.driver==='human')prepareDriveOutput();
  const result=await request;
  await applyResult(revision,result,options);
  if(currentResult(revision))void shareResultFilter(result);
@@ -533,15 +533,6 @@ async function applyResult(revision:number,result:Result,options:{collapseMenu?:
   return;
  }
  const connection=result._meta?.connection as {origin:string;token:string;hosted:HostedRoom}|undefined;
- const seatRoom=(result.structuredContent as {room?:unknown;strategyPractice?:unknown}|undefined);
- if(!connection&&seatRoom?.strategyPractice===true&&isRoomId(seatRoom.room)){
-  // Some MCP Apps hosts drop _meta from the tool result; claim the unstarted seat once instead.
-  const claimed=await app.callServerTool({name:'claim_grand_prix_strategy_seat',arguments:{room:seatRoom.room}});
-  const claimedContent=(claimed.structuredContent??structuredFromText(claimed)) as {seat?:Result['_meta']}|undefined;
-  const seat=claimed.isError?undefined:(claimed._meta?.liveInvitation?claimed._meta:claimedContent?.seat);
-  if(!seat?.liveInvitation)throw new Error('Could not connect to your race seat. Reopen the app and try again.');
-  return applyResult(revision,{...result,_meta:seat},options);
- }
  if(!connection?.hosted)throw new Error('Could not connect to the race. Reopen the app and try again.');
  origin=raceOrigin(connection.origin);
  ++mountSequence;
@@ -765,22 +756,26 @@ setup.onsubmit=async event=>{
   const immediateAutoStart=!multiplayer&&!needsKey;
   let configured=false;
   if(canConfigureLobby&&live&&practiceKey){
-    const request=app.callServerTool({
-     name:'configure_grand_prix_strategy',
-     arguments:{room:live.room,key:practiceKey,circuit,laps,driver,multiplayer},
-    });
-    if(driver==='human'&&strategyDriver!=='human')prepareDriveOutput();
-    const result=await request;
+   const request=fetch(`${origin}/api/rooms/${live.room}/strategy-configure`,{
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({key:practiceKey,circuit,laps,driver,multiplayer}),
+   });
+   if(driver==='human'&&strategyDriver!=='human')prepareDriveOutput();
+   const response=await request;
+   if(!currentResult(revision))return;
+   if(response.ok){
+    const result=await response.json() as Result;
+    await applyResult(revision,result,{collapseMenu:!needsKey,autoStart:immediateAutoStart});
     if(!currentResult(revision))return;
-    if(!result.isError){
-     await applyResult(revision,result,{collapseMenu:!needsKey,autoStart:immediateAutoStart});
-     if(!currentResult(revision))return;
-     void shareResultFilter(result);
-     configured=true;
-    }
+    void shareResultFilter(result);
+    configured=true;
+   }else if(response.status!==404&&response.status!==409){
+    throw new Error('Could not update the strategy lobby.');
+   }
   }
   if(!configured){
-   await openFromWidget(revision,'open_grand_prix_strategy',{circuit,laps,driver,multiplayer},{collapseMenu:!needsKey,autoStart:immediateAutoStart});
+   await openFromWidget(revision,{circuit,laps,driver,multiplayer},{collapseMenu:!needsKey,autoStart:immediateAutoStart});
   }
   if(!currentResult(revision))return;
   if(needsKey){
@@ -817,8 +812,12 @@ async function stopActiveRace(){
   stopBusy=true;
   refreshSetup();
   try{
-   const result=await app.callServerTool({name:'stop_grand_prix_chat_strategy',arguments:{room:live.room,key:practiceKey}});
-   if(result.isError)throw new Error('Could not stop the race.');
+   const response=await fetch(`${origin}/api/rooms/${live.room}/strategy-stop`,{
+    method:'POST',
+    headers:{'Content-Type':'application/json'},
+    body:JSON.stringify({key:practiceKey}),
+   });
+   if(!response.ok)throw new Error('Could not stop the race.');
    if(currentResult(revision))knownLive='stopped';
   }catch{if(currentResult(revision)){error.textContent='Could not stop the race.';error.hidden=false;}}
   finally{stopBusy=false;if(!disposed){refreshSetup();updateStatus();}}
@@ -862,9 +861,7 @@ joinForm.onsubmit=async event=>{
  const revision=++resultRevision;
  refreshSetup();
  try{
-  const legacy=watch||invite.startsWith('jev:')||/^https?:/i.test(invite);
-  const name=legacy?'open_grand_prix':'open_grand_prix_strategy';
-  await openFromWidget(revision,name,{invite,driver},{collapseMenu:!needsKey,autoStart:false});
+  await openFromWidget(revision,{invite,driver},{collapseMenu:!needsKey,autoStart:false});
   if(!currentResult(revision))return;
   if(needsKey){
    if(!live||!practiceKey||!strategySeat)throw new Error('Could not bind driver API key to Team B.');

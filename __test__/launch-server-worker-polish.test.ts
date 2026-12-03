@@ -67,7 +67,7 @@ it('rejects overlarge MCP bodies before dispatching and hides backend errors fro
  expect(large.status).toBe(413);
  expect(stub.fetch).not.toHaveBeenCalled();
  const reply=await send(JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{
-  name:'open_grand_prix_strategy',arguments:{},
+  name:'open_grand_prix',arguments:{},
  }}));
  const body=await reply.text();
  expect(body).toContain('Unable to open a strategy seat.');
@@ -322,7 +322,7 @@ it('bounds MCP room creation even when callers rotate claimed session IDs',async
  const env={ROOM_CREATION:{limit}};
  const worker=createWorker();
  const body=JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{
-  name:'open_grand_prix_strategy',arguments:{},
+  name:'open_grand_prix',arguments:{},
  }});
  for(let i=0;i<61;i++){
   const response=await worker.fetch(new Request(origin+'/mcp',{

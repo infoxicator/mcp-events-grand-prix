@@ -47,7 +47,7 @@ const replayNotice=eventNoticeBase.extend({
 
 export const strategyEventDefinition={
  name:STRATEGY_EVENT,
- description:'Your strategy seat needs a radio response. Open a seat with open_grand_prix_strategy or open_grand_prix_replay and use its event_filter. Respond using submit_grand_prix_radio or read full telemetry with get_grand_prix_strategy_event. If driverQuestion is present, use its event_id with action=hold and a short spoken reply in radio.',
+ description:'Your strategy seat needs a radio response. Open a seat with open_grand_prix or open_grand_prix_replay and use its event_filter. Respond using submit_grand_prix_radio or read full telemetry with get_grand_prix_strategy_event. If driverQuestion is present, use its event_id with action=hold and a short spoken reply in radio.',
  delivery:['webhook'],
  inputSchema:z.toJSONSchema(strategyFilter),
  payloadSchema:z.toJSONSchema(z.union([eventNoticeBase.extend({
