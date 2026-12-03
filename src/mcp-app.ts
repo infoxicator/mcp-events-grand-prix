@@ -43,6 +43,10 @@ const status=element('mcp-status'),menu=element<HTMLDialogElement>('mcp-menu'),r
  joinSubmit=joinForm.querySelector<HTMLButtonElement>('button[type=submit]')!,
  backToFeed=element<HTMLButtonElement>('mcp-back-feed'),web=element<HTMLButtonElement>('mcp-web'),
  expand=element<HTMLButtonElement>('mcp-fullscreen'),ownerControl=element<HTMLButtonElement>('mcp-owner');
+const shell=raceApp.parentElement!;
+const setupFields=menu.querySelector<HTMLElement>('.mcp-setup-fields')!;
+const setupCard=menu.querySelector<HTMLElement>('.mcp-menu-dialog')!;
+const runningCard=runningMenu.querySelector<HTMLElement>('.mcp-menu-dialog')!;
 
 let disposed=false;
 let view:MountedView|null=null,mode:'inline'|'fullscreen'='inline';
@@ -152,13 +156,44 @@ function setRadio(name:string,value:string){
  if(input)input.checked=true;
 }
 
+function syncMenuHeight(){
+ const setupModal=menu.matches(':modal');
+ const dialog=setupModal?menu:runningMenu;
+ if(!dialog.open)return;
+ const card=setupModal?setupCard:runningCard;
+ const padding=getComputedStyle(dialog);
+ const verticalPadding=parseFloat(padding.paddingTop)+parseFloat(padding.paddingBottom);
+ // Account for overflow from the fixed controls and the scrollable setup fields.
+ const cardOverflow=card.scrollHeight-card.clientHeight;
+ const fieldsOverflow=setupModal?setupFields.scrollHeight-setupFields.clientHeight:0;
+ shell.style.setProperty('--mcp-modal-height',`${Math.ceil(card.getBoundingClientRect().height+cardOverflow+fieldsOverflow+verticalPadding)}px`);
+}
+
+const menuResize=new ResizeObserver(syncMenuHeight);
+for(const node of [menu,runningMenu,setupCard,runningCard,...setupFields.children])menuResize.observe(node,{box:'border-box'});
+
 function setMenuOpen(open:boolean,screen:'setup'|'race'='setup'){
  if(!open&&!view)return;
  const target=screen==='setup'?menu:runningMenu;
+ const inline=target===menu&&!view;
  const wasOpen=menu.open||runningMenu.open;
+ const changingPresentation=open&&target.open&&target.hasAttribute('data-inline')!==inline;
+ const focused=changingPresentation&&document.activeElement instanceof HTMLElement&&target.contains(document.activeElement)
+  ?document.activeElement:null;
+ const scrollTop=changingPresentation?(inline?setupFields.scrollTop:window.scrollY):0;
  for(const dialog of [menu,runningMenu])if(dialog.open&&(!open||dialog!==target))dialog.close();
- if(open&&!target.open)target.showModal();
+ if(changingPresentation)target.close();
+ if(open&&!target.open){
+  if(inline){target.dataset.inline='true';target.show();}
+  else{delete target.dataset.inline;target.showModal();}
+ }
  refreshSetup();
+ syncMenuHeight();
+ if(changingPresentation){
+  focused?.focus({preventScroll:true});
+  if(inline)window.scrollTo(0,scrollTop);
+  else setupFields.scrollTop=scrollTop;
+ }
  if(!open&&wasOpen&&document.activeElement===document.body)menuToggle.focus();
 }
 
@@ -306,7 +341,10 @@ function context(c:McpUiHostContext){
   document.body.style.padding=`${top}px ${right}px ${bottom}px ${left}px`;
  }
  if(c.availableDisplayModes)expand.hidden=!c.availableDisplayModes.includes('fullscreen');
- if(c.displayMode==='inline'||c.displayMode==='fullscreen')mode=c.displayMode;
+ if(c.displayMode==='inline'||c.displayMode==='fullscreen'){
+  mode=c.displayMode;
+  document.documentElement.dataset.mcpDisplayMode=mode;
+ }
  expand.textContent=mode==='fullscreen'?'Exit fullscreen':'Expand';
  refreshSetup();
 }
@@ -344,6 +382,9 @@ async function showLive(revision:number,invite:LiveInvitation,phase:LivePhase='r
  const reuseView=Boolean(view&&live&&live.room===invite.room&&live.key===invite.key&&
   strategyPractice===nextPractice&&strategySeat===nextSeat&&practiceKey===nextKey&&nextDriveView===prevDriveView);
  const seq=reuseView?mountSequence:++mountSequence;
+ // Keep the current content measurable while the cockpit chunk loads.
+ const driverView=!reuseView&&nextDriveView?await import('./race/drive-view'):null;
+ if(!currentResult(revision)||seq!==mountSequence)return;
  if(!reuseView)clearRaceView();
  live=invite;
  knownLive=phase;
@@ -375,18 +416,14 @@ async function showLive(revision:number,invite:LiveInvitation,phase:LivePhase='r
    startCommand.run(()=>view?.connection.send({type:'start',startKey:strategyKey}));
   };
 
-  if(nextDriveView&&strategySeat&&strategyKey){
-   const driverView=import('./race/drive-view');
+  if(driverView&&strategySeat&&strategyKey){
    prepareDriveOutput();
    const output=driveOutput;driveOutput=null;
    try{
-    const {mountDrive}=await driverView;
-    if(!currentResult(revision)||seq!==mountSequence){void output?.close().catch(()=>{});return;}
     const driverRoom={room:invite.room,token:strategyKey,links:null,origin,live:true};
-    view=mountDrive(driverRoom,{team:strategySeat,circuit:settings?.circuit,audioOutput:output,embedded:true,openLink,spectatorURL:liveSpectatorURL(origin,invite),sendDriverQuestion:chatRadio,canStart,startReady,onStart});
+    view=driverView.mountDrive(driverRoom,{team:strategySeat,circuit:settings?.circuit,audioOutput:output,embedded:true,openLink,spectatorURL:liveSpectatorURL(origin,invite),sendDriverQuestion:chatRadio,canStart,startReady,onStart});
    }catch(error){void output?.close().catch(()=>{});throw error;}
   }else{
-   if(disposed||seq!==mountSequence)return;
    const radioSeat=nextKey?strategySeat:undefined;
    const broadcastRoom={room:invite.room,token:radioSeat&&nextKey?nextKey:invite.key,links:null,origin,live:true};
    view=mountRace(broadcastRoom,{team:null,controller:false,openLink,telemetry,strategySeat:radioSeat,sendDriverQuestion:chatRadio,canStart,startReady,onStart});
@@ -529,6 +566,7 @@ function teardown(){
  clearSuspend();
  clearRaceView();
  releaseDriveOutput();cancelPreparedCircuit();observer.disconnect();
+ menuResize.disconnect();
  stopSizeNotifications?.();
  clearInterval(statusTimer);clearTimeout(setupNoteTimer);
  app.onhostcontextchanged=undefined;app.ontoolinput=undefined;app.ontoolresult=undefined;app.onerror=undefined;

@@ -84,7 +84,7 @@
  place-items:start center;
  overflow-y:auto;
  overscroll-behavior:contain;
- padding:clamp(14px,4vh,36px) clamp(12px,3vw,24px);
+ padding:clamp(14px,3vw,36px) clamp(12px,3vw,24px);
  box-sizing:border-box;
  background:rgba(8,10,13,.76);
  backdrop-filter:blur(8px);
@@ -450,6 +450,19 @@
 #mcp-menu .mcp-menu-dialog{display:flex;flex-direction:column;max-height:100%;min-height:0}
 #mcp-menu .mcp-card-head{flex:none}
 .mcp-setup-fields{min-height:0;overflow:auto;overscroll-behavior:contain;margin-inline:-4px;padding:4px}
+#mcp-menu[open][data-inline=true] {
+ position:static;
+ inset:auto;
+ height:auto;
+ max-height:none;
+ grid-template-rows:auto;
+ overflow:visible;
+ background:transparent;
+}
+#mcp-menu[data-inline=true] :is(.mcp-menu-dialog,.mcp-setup-fields){max-height:none;overflow:visible}
+[data-mcp-app=true]:not([data-mcp-display-mode=fullscreen]) .mcp-shell:has(>.mcp-menu:modal) {
+ min-height:var(--mcp-modal-height,0px);
+}
 #mcp-running-menu .mcp-menu-dialog{max-width:430px;padding:12px}
 #mcp-running-menu .mcp-card-head{align-items:center;margin-bottom:8px}
 #mcp-running-menu .mcp-menu-actions{margin-top:0;padding-top:8px;gap:6px}
@@ -461,9 +474,42 @@
 .mcp-join-driver{font-size:12px;margin:4px 0 8px}
 .mcp-join-driver button{margin-left:4px;padding:3px 6px}
 [data-mcp-app=true] #app .feed-top{min-height:30px;padding:2px 8px}
-[data-mcp-app=true] #app .viewport{--picture-height:clamp(260px,46dvh,570px)}
+[data-mcp-app=true] #app .viewport{--picture-height:clamp(300px,48vw,560px)}
+[data-mcp-app=true][data-mcp-display-mode=fullscreen] #app .viewport{--picture-height:clamp(260px,46dvh,570px)}
+[data-mcp-app=true] #app>.drive-mode {
+ position:relative;
+ inset:auto;
+ width:100%;
+ height:clamp(460px,56vw,680px);
+ overflow:clip;
+}
+[data-mcp-app=true][data-mcp-display-mode=fullscreen] body:has(#app>.drive-mode) {
+ box-sizing:border-box;
+ height:100dvh;
+}
+[data-mcp-app=true][data-mcp-display-mode=fullscreen] .mcp-shell:has(#app>.drive-mode) {
+ display:flex;
+ flex-direction:column;
+ height:100%;
+}
+[data-mcp-app=true][data-mcp-display-mode=fullscreen] .mcp-shell:has(#app>.drive-mode)>:not(#app){flex-shrink:0}
+[data-mcp-app=true][data-mcp-display-mode=fullscreen] #app:has(>.drive-mode) {
+ display:flex;
+ flex:1;
+ flex-direction:column;
+ min-height:0;
+ overflow:auto;
+}
+[data-mcp-app=true][data-mcp-display-mode=fullscreen] #app>.drive-mode {
+ flex:0 0 100%;
+ height:auto;
+ margin:0;
+ border:0;
+ border-radius:0;
+}
 @media(max-width:580px){
- [data-mcp-app=true] #app .viewport{--picture-height:clamp(240px,40dvh,360px)}
+ [data-mcp-app=true] #app .viewport{--picture-height:clamp(240px,60vw,360px)}
+ [data-mcp-app=true][data-mcp-display-mode=fullscreen] #app .viewport{--picture-height:clamp(240px,40dvh,360px)}
  body:is([data-phase=lights],[data-phase=racing]) .mcp-shell:has(>#app[data-strategy-practice]) .mcp-header-title{flex-wrap:nowrap}
  body:is([data-phase=lights],[data-phase=racing]) .mcp-shell:has(>#app[data-strategy-practice]) .mcp-brand strong,
  body:is([data-phase=lights],[data-phase=racing]) #app[data-strategy-practice] .race-heading{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}

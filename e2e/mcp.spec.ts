@@ -16,6 +16,84 @@ async function openRadioTestHost(page:Page,baseURL:string,rejectFirst=false){
  return page.frameLocator('#app-frame').frameLocator('iframe');
 }
 
+for(const driver of ['autopilot','human']){
+ test(`MCP reports a usable height from setup through the ${driver} race`,async({page,baseURL})=>{
+  const host=new URL(baseURL!);
+  host.port=String(Number(host.port)+1);
+  host.searchParams.set('driver',driver);
+  await page.setViewportSize({width:driver==='human'?420:917,height:1100});
+  await page.addInitScript(()=>{
+   if(window!==window.top)return;
+   const heights:number[]=[];
+   Object.assign(window,{appHeights:heights});
+   document.addEventListener('DOMContentLoaded',()=>{
+    const frame=document.querySelector<HTMLIFrameElement>('#app-frame')!;
+    frame.style.flex='none';
+    frame.style.height='58px';
+   });
+   window.addEventListener('message',event=>{
+    const frame=document.querySelector<HTMLIFrameElement>('#app-frame');
+    if(!frame||event.source!==frame.contentWindow||event.data?.method!=='ui/notifications/size-changed')return;
+    const height=event.data.params.height;
+    heights.push(height);
+    frame.style.height=`${height}px`;
+   });
+  });
+  const heights=()=>page.evaluate(()=>(window as Window&{appHeights?:number[]}).appHeights??[]);
+  const height=async()=>(await heights()).at(-1)??0;
+  let releaseResult!:()=>void;
+  const resultGate=new Promise<void>(resolve=>{releaseResult=resolve;});
+  await page.route(baseURL+'/mcp',async route=>{
+   if(route.request().method()==='POST'&&route.request().postDataJSON().method==='tools/call')await resultGate;
+   await route.continue();
+  });
+  await page.route('**/mcp/assets/monza-mcp.glb-*.gz',route=>route.abort());
+  try{
+   await page.goto(host.href);
+   const app=page.frameLocator('#app-frame').frameLocator('iframe');
+   const menu=app.getByRole('dialog',{name:'Race setup'});
+   const join=menu.getByText('Use a race invitation');
+   await expect.poll(async()=>(await heights()).length).toBeGreaterThan(0);
+   expect((await heights())[0]).toBeGreaterThanOrEqual(400);
+   await expect(menu).toHaveAttribute('data-inline','true');
+   await expect(app.locator('#app')).toBeEmpty();
+   const initialHeight=await height();
+   await join.click();
+   await expect.poll(height).toBeGreaterThan(initialHeight);
+   await expect(join).toBeFocused();
+
+   releaseResult();
+   await expect(menu).toHaveCSS('position','fixed');
+   await expect(join).toBeFocused();
+   const accept=menu.getByRole('button',{name:'Set up race',exact:true});
+   await expect(accept).toBeEnabled();
+   await expect(accept).toBeInViewport();
+   const lobbyHeight=await height();
+   await menu.getByRole('radio',{name:'Jev System 1'}).check();
+   const key=menu.getByLabel('TypeSafe API key');
+   await expect(key).toBeInViewport();
+   await expect.poll(height).toBeGreaterThan(lobbyHeight);
+   const expandedHeight=await height();
+   await menu.getByRole('radio',{name:driver==='human'?'Manual':'Autopilot'}).check();
+   await expect(key).toBeHidden();
+   await expect.poll(height).toBeLessThan(expandedHeight);
+
+   await accept.click();
+   await expect(menu).toBeHidden();
+   await expect(app.locator('body')).toHaveAttribute('data-phase','racing',{timeout:30_000});
+   const race=app.locator(driver==='human'?'#drive-root':'#viewport');
+   await expect(race).toBeVisible();
+   const beforeResize=(await heights()).length;
+   await page.setViewportSize({width:driver==='human'?450:850,height:1100});
+   await expect.poll(async()=>(await heights()).length).toBeGreaterThan(beforeResize);
+   await expect.poll(height).toBeGreaterThanOrEqual(Math.ceil((await race.boundingBox())!.height));
+   const reported=await heights();
+   expect(reported.length).toBeGreaterThanOrEqual(4);
+   expect(Math.min(...reported),`Received heights: ${reported.join(', ')}`).toBeGreaterThanOrEqual(400);
+  }finally{releaseResult();}
+ });
+}
+
 test('MCP autopilot sends a driver question to chat and airs the strategist reply',async({page,baseURL})=>{
  await page.setViewportSize({width:420,height:840});
  const app=await openRadioTestHost(page,baseURL!,true);
@@ -191,7 +269,7 @@ test('MCP lists the current resource and resolves older widget URIs',async({requ
   const {tools}=await client.listTools();
   const open=tools.find(tool=>tool.name==='open_grand_prix')!;
   const uri=getToolUiResourceUri(open)!;
-  expect(uri).toBe('ui://jev-grand-prix/pit-wall-v43.html');
+  expect(uri).toBe('ui://jev-grand-prix/pit-wall-v44.html');
   expect(open._meta?.['openai/outputTemplate']).toBe(uri);
   const {contents:[content]}=await client.readResource({uri});
   expect(content.mimeType).toBe(RESOURCE_MIME_TYPE);
@@ -203,7 +281,7 @@ test('MCP lists the current resource and resolves older widget URIs',async({requ
   const module=await request.get(script!,{headers:{Origin:'http://127.0.0.1:5389'}});
   expect(module.headers()['access-control-allow-origin']).toBe('*');
   expect(module.headers()['content-type']).toContain('javascript');
-  for(const alias of ['pit-wall.html','pit-wall-v2.html','pit-wall-v40.html','pit-wall-v41.html','pit-wall-v42.html']){
+  for(const alias of ['pit-wall.html','pit-wall-v2.html','pit-wall-v40.html','pit-wall-v41.html','pit-wall-v42.html','pit-wall-v43.html']){
    const cached=await client.readResource({uri:'ui://jev-grand-prix/'+alias});
    expect(cached.contents[0]).toMatchObject({text:html});
   }

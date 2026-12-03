@@ -12,7 +12,7 @@ import {parseLiveInvitation,parseStrategySeatInvitation,strategySeatInvitation,C
 import {STRATEGY_EVENT} from '../src/race/strategy-events';
 import {strategySettingsInput} from './strategy-room-http';
 
-const RACE_RESOURCE_VERSION=43;
+const RACE_RESOURCE_VERSION=44;
 const raceResource=(version:number)=>`ui://jev-grand-prix/pit-wall-v${version}.html`;
 export const RACE_RESOURCE=raceResource(RACE_RESOURCE_VERSION);
 const LEGACY_RACE_RESOURCES=[
