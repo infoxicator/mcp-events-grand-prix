@@ -166,7 +166,7 @@
  outline:2px solid #ff3448;
  outline-offset:3px;
 }
-.mcp-menu button,.mcp-header button,.mcp-multiplayer-bar button,.mcp-legacy-bar button {
+.mcp-menu button,.mcp-header button,.mcp-multiplayer-bar button {
  min-height:36px;
  padding:7px 13px;
  border:1px solid #3f4a4d;
@@ -177,9 +177,9 @@
  font-weight:600;
  cursor:pointer;
 }
-.mcp-menu button:hover:not(:disabled),.mcp-header button:hover,.mcp-multiplayer-bar button:hover,.mcp-legacy-bar button:hover{background:#2d373a}
+.mcp-menu button:hover:not(:disabled),.mcp-header button:hover,.mcp-multiplayer-bar button:hover{background:#2d373a}
 .mcp-header button{min-height:32px;padding:5px 10px;white-space:nowrap}
-.mcp-menu button:disabled,.mcp-legacy-bar button:disabled{opacity:.5;cursor:default}
+.mcp-menu button:disabled{opacity:.5;cursor:default}
 .mcp-menu .mcp-primary{border-color:#f83847;background:#ff3448;color:#fff}
 .mcp-menu .mcp-primary:hover:not(:disabled){background:#ed1c30}
 .mcp-menu .mcp-danger{margin-left:auto;border-color:#6c4647;color:#ffc5ba}
@@ -384,8 +384,7 @@
 
 .mcp-invite-form label{display:block;margin-bottom:5px;font-size:12px;font-weight:600;color:#d6ddd8}
 .mcp-menu input:not([type=radio]):not([type=checkbox]),
-.mcp-multiplayer-bar input,
-.mcp-legacy-bar input {
+.mcp-multiplayer-bar input {
  width:100%;
  min-width:0;
  min-height:36px;
@@ -397,29 +396,11 @@
  font:12px 'Space Grotesk',sans-serif;
  box-sizing:border-box;
 }
-.mcp-menu input[readonly],.mcp-multiplayer-bar input[readonly],.mcp-legacy-bar input[readonly]{font-family:'Space Mono',monospace;font-size:10px;color:#cbd3d1}
+.mcp-menu input[readonly],.mcp-multiplayer-bar input[readonly]{font-family:'Space Mono',monospace;font-size:10px;color:#cbd3d1}
 .mcp-menu input::placeholder{color:#8fa0a0}
 .mcp-field-actions{display:flex;gap:6px;flex-wrap:wrap;align-items:stretch}
 .mcp-field-actions input{flex:1 1 160px}
 .mcp-field-actions button{flex:none}
-.mcp-invite-form a{display:inline-block;margin-top:7px;color:#ff3448;font-size:12px}
-
-/* Legacy bar (hidden for default ChatGPT strategy mode) */
-.mcp-legacy-bar {
- width:min(calc(100% - 2 * clamp(14px,3.1vw,36px)),1144px);
- margin:0 auto 10px;
- padding:10px 14px;
- box-sizing:border-box;
- border:1px solid #2e363a;
- border-radius:8px;
- background:#171c1f;
- display:flex;
- flex-wrap:wrap;
- align-items:center;
- gap:10px;
-}
-.mcp-legacy-bar[hidden]{display:none}
-.mcp-legacy-bar .mcp-invite-form{flex:1 1 260px}
 
 .mcp-menu-actions {
  display:flex;

@@ -41,7 +41,7 @@ test('a cached v36 MCP widget loads its original models and paints Silverstone',
   await route.fulfill({body:await readFile(legacy(file)),contentType:file.endsWith('.css')?'text/css':'text/javascript',
    headers:{'Access-Control-Allow-Origin':'*','Cross-Origin-Resource-Policy':'cross-origin'}});
  });
- await page.goto('http://127.0.0.1:8799/?player=both&autoplay=1&circuit=silverstone');
+ await page.goto('http://127.0.0.1:8799/?circuit=silverstone');
  const app=page.frameLocator('#app-frame').frameLocator('iframe'),feed=app.locator('#viewport');
  await expect(feed).toHaveAttribute('data-feed-view',/^(3d|map)$/,{timeout:25_000});
  expect(assetErrors).toEqual([]);

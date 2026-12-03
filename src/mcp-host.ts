@@ -84,15 +84,12 @@ try{
   signal.throwIfAborted();
   resize=new ResizeObserver(()=>bridge?.sendHostContextChange({containerDimensions:dimensions()}));
   resize.observe(frame);
-  // The local host opens read-only. Starting the two agents requires an explicit UI click.
+  // The local host opens the strategy lobby without starting the race.
   const args={
    ...(params.has('circuit')?{circuit:params.get('circuit')}:{}),
    ...(params.has('laps')?{laps:Number(params.get('laps'))}:{}),
    ...(params.has('driver')?{driver:params.get('driver')}:{}),
    ...(params.has('multiplayer')?{multiplayer:params.get('multiplayer')==='1'}:{}),
-   ...(params.has('autoplay')?{autoplay:params.get('autoplay')==='1'}:{}),
-   ...(params.has('player')?{player:params.get('player')}:{}),
-   ...(params.has('matchup')?{matchup:params.get('matchup')}:{}),
    ...(params.has('invite')?{invite:params.get('invite')}:{}),
   };
   bridge.sendToolInput({arguments:args});

@@ -330,7 +330,7 @@ describe('worker DO protection', () => {
     if (u.pathname.startsWith('/internal-create')) {
      roomExpired = false;
      const id = u.searchParams.get('room')!;
-     return Response.json({links: {room: id, expiresAt: Date.now() + 60_000, owner: '', a: '', b: '', spectator: ''}, mcpToken: 'tok', state: {}});
+     return Response.json({links: {room: id, expiresAt: Date.now() + 60_000, owner: '', a: '', b: '', spectator: ''}});
     }
     if (roomExpired) {
      return Response.json({error: 'Race expired'}, {status: 404, headers: {'X-Race-Expired': '1'}});
@@ -379,6 +379,44 @@ describe('worker DO protection', () => {
   expect(doCalls).toBe(3);
  });
 
+ it('publishes the five strategy fields in open_grand_prix on both MCP endpoints', async () => {
+  const workerModulePath = '../worker/' + 'index';
+  const {createWorker} = await import(/* @vite-ignore */ workerModulePath) as {createWorker: () => {fetch: (req: Request, env: unknown, ctx: unknown) => Promise<Response>}};
+  const worker = createWorker();
+  const env = {SEP_EVENTS_AUTH_TOKEN: 'e'.repeat(64)};
+  for (const path of ['/mcp', '/mcp/sep-events']) {
+   const listing = await worker.fetch(new Request('https://example.test' + path, {
+    method: 'POST',
+    headers: {'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream'},
+    body: JSON.stringify({jsonrpc: '2.0', id: 1, method: 'tools/list'}),
+   }), env, {});
+   expect(listing.status).toBe(200);
+   const body = await listing.text();
+   const data = body.split('\n').find(line => line.startsWith('data: '))?.slice(6) ?? body;
+   const {result: {tools}} = JSON.parse(data);
+   expect(tools.map((tool: {name: string}) => tool.name).sort()).toEqual([
+    'get_grand_prix_strategy_event', 'list_grand_prix_replays', 'open_grand_prix',
+    'open_grand_prix_replay', 'submit_grand_prix_radio',
+   ]);
+   const tool = tools.find((tool: {name: string}) => tool.name === 'open_grand_prix');
+   expect(Object.keys(tool.inputSchema.properties).sort()).toEqual(['circuit', 'driver', 'invite', 'laps', 'multiplayer']);
+   expect(tool.inputSchema).toMatchObject({
+    additionalProperties: false,
+    properties: {
+     circuit: {enum: ['monza', 'las-vegas', 'silverstone'], default: 'monza'},
+     driver: {enum: ['autopilot', 'human', 'jev', 'luna'], default: 'autopilot'},
+     laps: {type: 'integer', minimum: 3, maximum: 20},
+     multiplayer: {type: 'boolean', default: false},
+     invite: {type: 'string'},
+    },
+   });
+   expect(tool.inputSchema.required ?? []).toEqual([]);
+   expect(tool.inputSchema.properties.circuit.description).toContain('silverstone');
+   expect(tool.description).toContain('Silverstone');
+   expect(tool._meta.ui.resourceUri).toBe('ui://jev-grand-prix/pit-wall-v43.html');
+  }
+ });
+
  it('uses dedicated MCP_ROOM_CREATION limiter keyed by Mcp-Session-Id for /mcp tool calls', async () => {
   const workerModulePath = '../worker/' + 'index';
   const {createWorker} = await import(/* @vite-ignore */ workerModulePath) as {createWorker: () => {fetch: (req: Request, env: unknown, ctx: unknown) => Promise<Response>}};
@@ -408,27 +446,6 @@ describe('worker DO protection', () => {
    ASSETS: {fetch: async () => new Response('ok')},
   };
   const worker = createWorker();
-  for (const path of ['/mcp', '/mcp/sep-events']) {
-   const listing = await worker.fetch(new Request('https://example.test' + path, {
-    method: 'POST',
-    headers: {'Content-Type': 'application/json', 'Accept': 'application/json, text/event-stream'},
-    body: JSON.stringify({jsonrpc: '2.0', id: 1, method: 'tools/list'}),
-   }), env, {});
-   expect(listing.status).toBe(200);
-   const body = await listing.text();
-   const data = body.split('\n').find(line => line.startsWith('data: '))?.slice(6) ?? body;
-   const {result: {tools}} = JSON.parse(data);
-   expect(tools.map((tool: {name: string}) => tool.name).sort()).toEqual([
-    'get_grand_prix_strategy_event', 'list_grand_prix_replays', 'open_grand_prix',
-    'open_grand_prix_replay', 'submit_grand_prix_radio',
-   ]);
-   const tool = tools.find((tool: {name: string}) => tool.name === 'open_grand_prix');
-   expect(tool.inputSchema.properties.circuit.enum).toContain('silverstone');
-   expect(tool.inputSchema.properties.circuit.description).toContain('silverstone');
-   expect(tool.description).toContain('Silverstone');
-   expect(tool._meta.ui.resourceUri).toBe('ui://jev-grand-prix/pit-wall-v42.html');
-  }
-
   const res = await worker.fetch(new Request('https://example.test/mcp', {
    method: 'POST',
    headers: {

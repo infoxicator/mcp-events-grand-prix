@@ -59,7 +59,7 @@ for(const driver of ['autopilot','human'])test(`MCP ${driver} releases the rende
  const host=page.locator('#app-frame');
  const app=page.frameLocator('#app-frame').frameLocator('iframe');
  await app.locator('#mcp-accept:enabled').waitFor();
- await app.locator('input[name=driver][value="'+driver+'"]').evaluate((el:HTMLInputElement)=>el.click());
+ await expect(app.locator('input[name=driver][value="'+driver+'"]')).toBeChecked();
  await app.locator('#mcp-accept').click();
  const canvas=app.locator('canvas[aria-label]');
  await expect(app.locator('body')).toHaveAttribute('data-phase','racing',{timeout:30_000});
@@ -110,7 +110,7 @@ test('MCP Silverstone reopens after host teardown during and after asset load',a
  const open=async()=>{
   await page.goto(url);
   await app.locator('#mcp-accept:enabled').waitFor();
-  await app.locator('input[name=circuit][value=silverstone]').evaluate((input:HTMLInputElement)=>input.click());
+  await expect(app.locator('input[name=circuit][value=silverstone]')).toBeChecked();
   await app.locator('#mcp-accept').click();
  };
  const close=async()=>{
@@ -185,7 +185,7 @@ test('MCP Silverstone keeps one canvas through camera cuts, first service and ci
  const open=async()=>{
   await page.goto('http://127.0.0.1:5388/?circuit=silverstone');
   await app.locator('#mcp-accept:enabled').waitFor();
-  await app.locator('input[name=circuit][value=silverstone]').evaluate((input:HTMLInputElement)=>input.click());
+  await expect(app.locator('input[name=circuit][value=silverstone]')).toBeChecked();
   await app.locator('#mcp-accept').click();
   await expect(canvas).toBeVisible({timeout:45_000});
  };

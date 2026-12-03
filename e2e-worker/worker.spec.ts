@@ -23,6 +23,31 @@ for(const circuit of ['monza','las-vegas'])test(`local Worker Durable Object dri
    const stats=(window as Window&{__renderStats?:{modelsReady:boolean;modelError?:string}}).__renderStats;
    return {ready:stats?.modelsReady??false,error:stats?.modelError??null};
   }),{timeout:60_000}).toEqual({ready:true,error:null});expect(errors).toEqual([]);
- const client=new Client({name:'Worker mock verification',version:'1'});await client.connect(new StreamableHTTPClientTransport(new URL('/mcp',baseURL!)));const tools=await client.listTools(),open=tools.tools.find(t=>t.name==='open_grand_prix')!;const resource=await client.readResource({uri:getToolUiResourceUri(open)!});expect(resource.contents[0].mimeType).toBe('text/html;profile=mcp-app');expect(resource.contents[0]._meta).toMatchObject({ui:{csp:{connectDomains:[baseURL,baseURL!.replace(/^http/,'ws')],resourceDomains:[baseURL]}},'openai/widgetCSP':{redirect_domains:[baseURL]}});expect(resource.contents[0]._meta?.ui).not.toHaveProperty('csp.frameDomains');const created=await client.callTool({name:'open_grand_prix',arguments:{player:'a',matchup:'jev-vs-luna',circuit}});const invite=(created._meta as {invitation:string}).invitation;const joined=await client.callTool({name:'open_grand_prix',arguments:{invite}});expect(joined.isError).not.toBe(true);expect((joined.structuredContent as {circuit:string}).circuit).toBe(circuit);expect((joined.structuredContent as {matchup:string}).matchup).toBe('jev-vs-luna');expect((joined.structuredContent as {room:string}).room).toBe((created.structuredContent as {room:string}).room);await client.close();console.log('PASS: workerd assets, Durable Object fixed-step physics, both Jev intents, engineer radio, independent disconnect, owner authorization and MCP invitations; paid calls=0.');
+  const client=new Client({name:'Worker strategy verification',version:'1'});
+  await client.connect(new StreamableHTTPClientTransport(new URL('/mcp',baseURL!)));
+  try{
+   const {tools}=await client.listTools();
+   const open=tools.find(tool=>tool.name==='open_grand_prix')!;
+   const resource=await client.readResource({uri:getToolUiResourceUri(open)!});
+   expect(resource.contents[0].mimeType).toBe('text/html;profile=mcp-app');
+   expect(resource.contents[0]._meta).toMatchObject({
+    ui:{csp:{connectDomains:[baseURL,baseURL!.replace(/^http/,'ws')],resourceDomains:[baseURL]}},
+    'openai/widgetCSP':{redirect_domains:[baseURL]},
+   });
+   expect(resource.contents[0]._meta?.ui).not.toHaveProperty('csp.frameDomains');
+   const created=await client.callTool({name:'open_grand_prix',arguments:{circuit,multiplayer:true}});
+   expect(created.isError).toBeFalsy();
+   const {room}=(created.structuredContent as {room:string});
+   const invite=created._meta!.guestInvitation as string;
+   try{
+    const joined=await client.callTool({name:'open_grand_prix',arguments:{invite}});
+    expect(joined.isError).toBeFalsy();
+    expect(joined.structuredContent).toMatchObject({room,circuit,multiplayer:true,player:'b',strategy_team:'Mercedes'});
+    expect(joined._meta).toMatchObject({strategySeat:'b',liveInvitation:created._meta!.liveInvitation});
+    expect(joined._meta).not.toHaveProperty('guestInvitation');
+   }finally{
+    await request.post(`/api/rooms/${room}/strategy-stop`,{data:{key:created._meta!.strategyKey}});
+   }
+  }finally{await client.close();}
  }finally{await ca.close();await cb.close();}
 });

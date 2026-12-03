@@ -55,6 +55,12 @@ describe('race UI loading and recovery',()=>{
   expect(close).toMatch(/\bdisabled\b/);
  });
 
+ it('renders only the Team B invitation controls in the widget',()=>{
+  const html=readFileSync(new URL('../mcp-app.html',import.meta.url),'utf8');
+  expect(html).toContain('id="mcp-guest-invite"');
+  expect(html).not.toMatch(/id="mcp-(legacy-bar|play|sharing|invite|copy|release-seat|join-web)"/);
+ });
+
  it('limits room navigation to HTTP and HTTPS links without credentials',()=>{
   const base='https://race.test';
   expect(httpLink('/?room=abc#token=def',base)?.href).toBe(base+'/?room=abc#token=def');

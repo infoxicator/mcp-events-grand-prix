@@ -1,21 +1,18 @@
 import {raceServiceErrorMessage} from './service-error';
-import {sameCredential} from './room-protocol';
 import {startReplayInput,type ReplayBenchmarkAccess,type ReplayStrategyEvent,type StartReplayInput} from './replay-benchmark';
 import {replayRaceName,type ReplayRace} from '../src/race/replay';
 import {eventInput,radioInput,type LiveStrategyRead,type RadioInput} from './strategy-events';
-import {CIRCUITS,type CircuitId} from '../src/race/track';
+import type {CircuitId} from '../src/race/track';
 import {McpServer} from '@modelcontextprotocol/server';
 import {registerAppTool,registerAppResource,RESOURCE_MIME_TYPE} from '@modelcontextprotocol/ext-apps/server';
 import {z} from 'zod';
-import type {Matchup} from '../src/race/matchup';
-import type {RaceState,RoomLinks,StrategyDriver,Team} from '../src/race/types';
+import type {RaceState,StrategyDriver,Team} from '../src/race/types';
 import {PERSONAS} from '../src/race/types';
-import {parseInvitation,invitationCode} from '../src/race/invitation';
 import {parseLiveInvitation,parseStrategySeatInvitation,strategySeatInvitation,CHAT_STRATEGY_LAPS,type LiveInvitation,type LivePhase} from '../src/race/live';
 import {STRATEGY_EVENT} from '../src/race/strategy-events';
 import {strategySettingsInput} from './strategy-room-http';
 
-const RACE_RESOURCE_VERSION=42;
+const RACE_RESOURCE_VERSION=43;
 const raceResource=(version:number)=>`ui://jev-grand-prix/pit-wall-v${version}.html`;
 export const RACE_RESOURCE=raceResource(RACE_RESOURCE_VERSION);
 const LEGACY_RACE_RESOURCES=[
@@ -23,11 +20,8 @@ const LEGACY_RACE_RESOURCES=[
  'ui://jev-grand-prix/pit-wall.html',
 ];
 export type {StrategyDriver};
-export interface McpRoom {links:RoomLinks;mcpToken:string;state:RaceState;}
 export type StrategySeatAccess=LiveInvitation&{phase:LivePhase;strategyKey:string;subscriptionKey?:string;guestInviteKey?:string;laps?:number;driver?:StrategyDriver};
 export interface RaceGateway {
- create:(matchup:Matchup,circuit:CircuitId,solo?:boolean)=>Promise<McpRoom>;
- get:(id:string)=>Promise<McpRoom|null>;
  html:()=>Promise<string>;
  sepEvents?:boolean;
  replayCatalog?:()=>Promise<ReplayRace[]>;
@@ -41,7 +35,6 @@ export interface RaceGateway {
  watchLive?:(invitation:LiveInvitation)=>Promise<RaceState|null>;
 }
 
-const tokenFrom=(link:string)=>new URLSearchParams(new URL(link).hash.slice(1)).get('token')!;
 const toolError=(text:string)=>({isError:true,content:[{type:'text' as const,text}]});
 const invalidInvite=()=>({isError:true,content:[{type:'text' as const,text:'Invalid or expired race invitation.'}]});
 
@@ -121,7 +114,7 @@ export function createRaceMcp(origin:string,gateway:RaceGateway){
   });
  }
 
- async function strategyRace(circuit:CircuitId,invite?:LiveInvitation,laps?:number,driver:StrategyDriver='autopilot',multiplayer=false){
+ async function strategyRace(circuit:CircuitId,invite:LiveInvitation|undefined,laps:number|undefined,driver:StrategyDriver,multiplayer:boolean){
   if(!gateway.startChatPractice)return {isError:true,content:[{type:'text' as const,text:'ChatGPT strategy races are unavailable on this server.'}]};
   try{
    const joined=invite?await gateway.joinChatPractice?.(invite,driver):null;
@@ -137,61 +130,29 @@ export function createRaceMcp(origin:string,gateway:RaceGateway){
  registerAppTool(server,'open_grand_prix',{
   title:'Open MCP Grand Prix',
   description:'Open a ChatGPT strategy race at Monza, Las Vegas, or Silverstone. Choose a race distance and autopilot, manual, Jev System 1, or Luna driving. Enter driver API keys privately in the widget. Add multiplayer to invite Team B (Mercedes), or pass an invitation to join Team B or watch a live race.',
-  inputSchema:z.object({
-   ...strategySettingsInput.partial().shape,
+  inputSchema:z.strictObject({
+   circuit:strategySettingsInput.shape.circuit.default('monza'),
+   laps:strategySettingsInput.shape.laps.optional(),
+   driver:strategySettingsInput.shape.driver.default('autopilot'),
+   multiplayer:strategySettingsInput.shape.multiplayer.default(false),
    invite:z.string().max(2048).optional().describe('A Team B strategy invitation or a live spectator invitation.'),
-   autoplay:z.boolean().optional().describe('Legacy mock race readiness.'),
-   solo:z.boolean().optional().describe('Legacy single-car mock race.'),
-   player:z.enum(['a','b','both','spectator']).optional().describe('Legacy mock race seat.'),
-   matchup:z.enum(['jev-vs-jev','jev-vs-luna']).optional().describe('Legacy mock race driver matchup.'),
-   chat_strategy:z.boolean().optional().describe('Legacy strategy race flag.'),
   }),
   _meta:{ui:{resourceUri:RACE_RESOURCE},'openai/outputTemplate':RACE_RESOURCE},annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:false},
- },async({autoplay,player,matchup,circuit='monza',invite,solo,chat_strategy,laps,driver='autopilot',multiplayer=false})=>{
-  const legacyRequest=Boolean(solo||autoplay||player!==undefined||matchup!==undefined);
-  if((chat_strategy||(!legacyRequest&&gateway.startChatPractice))&&!invite){
-   return strategyRace(circuit,undefined,laps,driver,multiplayer);
-  }
-  let room:McpRoom|null;
-  let assigned=player??'a';
-  if(invite){
-   try{
-    const seat=parseStrategySeatInvitation(invite);
-    if(seat)return strategyRace(circuit,seat,laps,driver,true);
-    const live=parseLiveInvitation(invite,origin);
-    if(live){
-     const state=await gateway.watchLive?.(live);
-     if(!state)return invalidInvite();
-     return {
-      content:[{type:'text',text:`Watching existing MCP Grand Prix race ${live.room}.`}],
-      structuredContent:{circuit:state.race.circuit,room:live.room,player:'spectator',solo:state.solo===true,mode:state.mode,matchup:state.matchup,live:true},
-      _meta:{...setupCapabilities,liveInvitation:live,origin,phase:state.live,...(state.strategyPractice?{strategyPractice:true}:{})},
-     };
-    }
-    const parsed=parseInvitation(invite,origin);
-    room=await gateway.get(parsed.room);
-    if(!room||!room.links[parsed.team]||!sameCredential(parsed.credential,tokenFrom(room.links[parsed.team])))return invalidInvite();
-    assigned=parsed.team;
-   }catch{return invalidInvite();}
-  }else{
-   if(solo)assigned='a';
-   try{room=await gateway.create(solo?'jev-vs-jev':(matchup??'jev-vs-jev'),circuit,Boolean(solo));}
-   catch(error){return toolError(raceServiceErrorMessage(error,'Unable to create a race.'));}
-  }
-
-  const links=room.links,own=assigned==='a'||assigned==='b'?assigned:null,opponent:Team=own==='b'?'a':'b';
-  const token=assigned==='both'?tokenFrom(links.owner):own?tokenFrom(links[own]):'';
-  const safeLinks={...links,owner:'',a:assigned==='a'||assigned==='both'?links.a:'',b:assigned==='b'||assigned==='both'?links.b:''};
-  const invitation=!room.state.solo&&!invite&&assigned!=='spectator'?invitationCode(links.room,opponent,tokenFrom(links[opponent])):'';
-  return {
-   content:[{type:'text',text:`MCP Grand Prix · ${CIRCUITS[room.state.race.circuit].name}.${own?` Team ${own.toUpperCase()}.`:''} Spectator: ${links.spectator}.`}],
-   structuredContent:{circuit:room.state.race.circuit,room:links.room,player:assigned,autoplay:Boolean(autoplay),solo:room.state.solo===true,mode:room.state.mode,strategist:'local',matchup:room.state.matchup,players:room.state.players},
-   _meta:{
-    ...setupCapabilities,
-    connection:{origin,token:room.mcpToken,hosted:{room:links.room,token,links:safeLinks}},
-    ...(invitation?{invitation,inviteTeam:opponent,joinURL:links[opponent]}:{}),
-   },
-  };
+ },async({circuit,invite,laps,driver,multiplayer})=>{
+  if(invite===undefined)return strategyRace(circuit,undefined,laps,driver,multiplayer);
+  try{
+   const seat=parseStrategySeatInvitation(invite);
+   if(seat)return strategyRace(circuit,seat,laps,driver,true);
+   const live=parseLiveInvitation(invite,origin);
+   if(!live)return invalidInvite();
+   const state=await gateway.watchLive?.(live);
+   if(!state)return invalidInvite();
+   return {
+    content:[{type:'text',text:`Watching existing MCP Grand Prix race ${live.room}.`}],
+    structuredContent:{circuit:state.race.circuit,room:live.room,player:'spectator',solo:state.solo===true,mode:state.mode,matchup:state.matchup,live:true},
+    _meta:{...setupCapabilities,liveInvitation:live,origin,phase:state.live,...(state.strategyPractice?{strategyPractice:true}:{})},
+   };
+  }catch{return invalidInvite();}
  });
  for(const uri of [RACE_RESOURCE,...LEGACY_RACE_RESOURCES]){
   registerAppResource(server,'MCP Grand Prix pit wall',uri,{mimeType:RESOURCE_MIME_TYPE},async()=>{

@@ -137,10 +137,11 @@ test('Drive selects Silverstone and the MCP host renders its decoder-free model'
  await expect(page.locator('#drive-hud')).toBeVisible();
  await expect(page.locator('canvas[aria-label="Live 3D Silverstone circuit"]')).toBeVisible();
  const host=new URL(baseURL!);host.port=String(Number(host.port)+1);
- host.searchParams.set('player','both');host.searchParams.set('circuit','silverstone');
+ host.searchParams.set('multiplayer','1');host.searchParams.set('circuit','silverstone');
  const asset=page.waitForResponse(r=>r.url().includes('/mcp/assets/silverstone-mcp.glb-')&&r.ok());
  await page.goto(host.href);
  const app=page.frameLocator('#app-frame').frameLocator('iframe');
+ await app.getByRole('button',{name:'Set up race',exact:true}).click();
  await expect(app.locator('body')).toHaveAttribute('data-circuit','silverstone');
  await asset;
  await expect(app.locator('#viewport')).toHaveAttribute('data-feed-view','3d',{timeout:30000});

@@ -96,7 +96,6 @@ async function changeLiveSubscription(input:ReturnType<typeof subscribeInput.par
 function create(mock=false,matchup:Matchup=initialMatchup as Matchup,circuit:CircuitId=initialCircuit as CircuitId,clock=speed,solo=false,laps=3,drive=false,watchMode=false){requireRoomCapacity();const r=new RaceRoom(crypto.randomUUID(),origin,mock?{JEV_MOCK:'1'}:process.env,clock,solo?'jev-vs-jev':matchup,{},circuit,solo,laps,drive,watchMode);rooms.set(r.id,r);roomActivity.set(r.id,Date.now());return r;}
 const defaultRoom=create();
 defaultRoom.expiresAt=8_640_000_000_000_000;
-const data=(r:RaceRoom)=>({links:r.links(),mcpToken:r.mcpToken,state:r.state()});
 const replays=new Map<string,ReplayBenchmark>();
 const replayAsset=async <T>(name:string)=>JSON.parse(await readFile(resolve(production?'dist':'public','replays',name+'.json'),'utf8')) as T;
 const replayRequest=(id:string,path:string,body:unknown,headers?:HeadersInit)=>replays.get(id)?.handle(
@@ -115,8 +114,6 @@ async function startReplay(input:StartReplayInput){
 const gateway:RaceGateway={
  replayCatalog:async()=>replayCatalog(await replayAsset<ReplayRace[]>('index'),await replayAsset<ReplayRace[]>('archive').catch(()=>[])),
  startReplay,
- create:async (matchup,circuit,solo)=>data(create(true,matchup,circuit,speed,solo)),
- get:async id=>{const r=rooms.get(id);return r&&!r.live&&r.expiresAt>Date.now()?data(r):null;},
  watchLive:async invite=>{const r=rooms.get(invite.room);return r&&r.live&&sameCredential(invite.key,r.viewerKey)&&r.expiresAt>Date.now()?r.state():null;},
  startChatPractice:async (circuit,lapsInput=CHAT_STRATEGY_LAPS,driver:StrategyDriver='autopilot')=>{
   requireRoomCapacity();

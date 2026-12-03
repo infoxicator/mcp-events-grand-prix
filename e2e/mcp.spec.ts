@@ -1,5 +1,7 @@
 import {test,expect,type Page} from '@playwright/test';import {Client,StreamableHTTPClientTransport} from '@modelcontextprotocol/client';import {RESOURCE_MIME_TYPE,getToolUiResourceUri} from '@modelcontextprotocol/ext-apps/app-bridge';
 import type {RaceState} from '../src/race/types';
+import {parseStrategySeatInvitation} from '../src/race/live';
+import {invitationCode} from '../src/race/invitation';
 
 async function openRadioTestHost(page:Page,baseURL:string,rejectFirst=false){
  const host=new URL(baseURL);
@@ -109,8 +111,9 @@ test('MCP shows a live map and waits at the grid until a delayed 3D frame is vis
  await page.route('**/mcp/assets/monza-mcp.glb-*.gz',async route=>{await circuit;await route.continue();});
  await page.route('**/mcp/assets/pit-equipment.glb-*.gz',async route=>{await pit;await route.continue();});
  try{
-  await page.goto('http://127.0.0.1:5388/?player=both&autoplay=1');
+  await page.goto('http://127.0.0.1:5388/?multiplayer=1');
   const app=page.frameLocator('#app-frame').frameLocator('iframe');
+  await app.getByRole('button',{name:'Set up race',exact:true}).click();
   const feed=app.locator('#viewport'),start=app.getByRole('button',{name:'Start this race',exact:true});
   const map=app.getByRole('img',{name:'Live circuit map'}),canvas=feed.locator('canvas[aria-label]');
   await expect(app.locator('body')).toHaveAttribute('data-connected','true',{timeout:15_000});
@@ -126,7 +129,7 @@ test('MCP shows a live map and waits at the grid until a delayed 3D frame is vis
   await expect(app.getByRole('img',{name:'Live circuit map'})).toBeHidden();
   await expect(start).toBeEnabled();
   await start.click();
-  await expect(app.locator('body')).toHaveAttribute('data-phase','racing');
+  await expect(app.locator('body')).toHaveAttribute('data-phase','racing',{timeout:15_000});
   await expect(feed).toHaveAttribute('data-feed-view','3d',{timeout:15_000});
   releasePit();
   await canvas.evaluate(element=>{
@@ -145,37 +148,17 @@ test('MCP shows a live map and waits at the grid until a delayed 3D frame is vis
 
 test('MCP can start from a live map when the circuit model is unavailable',async({page})=>{
  await page.route('**/mcp/assets/monza-mcp.glb-*.gz',route=>route.abort());
- await page.goto('http://127.0.0.1:5388/?player=both&autoplay=1');
+ await page.goto('http://127.0.0.1:5388/?multiplayer=1');
  const app=page.frameLocator('#app-frame').frameLocator('iframe');
+ await app.getByRole('button',{name:'Set up race',exact:true}).click();
  await expect(app.locator('#viewport')).toHaveAttribute('data-feed-view','map',{timeout:15_000});
  await expect(app.getByText('3D unavailable · Live map')).toBeVisible();
  await expect(app.getByRole('img',{name:'Live circuit map'})).toBeVisible();
  const start=app.getByRole('button',{name:'Start this race',exact:true});
  await expect(start).toBeEnabled();
  await start.click();
- await expect(app.locator('body')).toHaveAttribute('data-phase','racing');
+ await expect(app.locator('body')).toHaveAttribute('data-phase','racing',{timeout:15_000});
  await expect(app.getByRole('img',{name:'Live circuit map'})).toBeVisible();
-});
-
-test('MCP opens the invited seat in a browser and retains only Team A',async({page,request,baseURL})=>{
- const host=new URL(baseURL!);
- host.port=String(Number(host.port)+1);
- host.searchParams.set('player','both');
- host.searchParams.set('autoplay','1');
- await page.goto(host.href);
- const app=page.frameLocator('#app-frame').frameLocator('iframe');
- const invite=app.getByRole('link',{name:/Open invited seat in browser/});
- await expect(app.locator('body')).toHaveAttribute('data-connected','true');
- const room=await app.locator('body').getAttribute('data-room');
- const connected=async()=>((await request.get('/api/rooms/'+room+'/status').then(response=>response.json())) as RaceState).connected;
- const [browser]=await Promise.all([page.context().waitForEvent('page'),invite.click()]);
- try{
-  await expect(browser.locator('body')).toHaveAttribute('data-view','b');
-  await expect.poll(connected).toEqual({a:true,b:true});
-  await expect(app.getByRole('button',{name:'Leave team A'})).toBeVisible();
-  await app.getByRole('button',{name:'Leave team A'}).click();
-  await expect.poll(connected).toEqual({a:false,b:true});
- }finally{await browser.close();}
 });
 
 test('MCP upgrades the live map to 3D when a slow circuit download finishes',async({page})=>{
@@ -186,13 +169,14 @@ test('MCP upgrades the live map to 3D when a slow circuit download finishes',asy
   await route.continue();
  });
  try{
-  await page.goto('http://127.0.0.1:5388/?player=both&autoplay=1&circuit=silverstone');
+  await page.goto('http://127.0.0.1:5388/?multiplayer=1&circuit=silverstone');
   const app=page.frameLocator('#app-frame').frameLocator('iframe'),feed=app.locator('#viewport');
+  await app.getByRole('button',{name:'Set up race',exact:true}).click();
   await expect(app.locator('body')).toHaveAttribute('data-connected','true',{timeout:15_000});
   await expect(feed).toHaveAttribute('data-feed-view','map',{timeout:17_000});
   await expect(app.getByRole('status').filter({hasText:'Live map · Loading 3D…'})).toBeVisible();
   await app.getByRole('button',{name:'Start this race',exact:true}).click();
-  await expect(app.locator('body')).toHaveAttribute('data-phase','racing');
+  await expect(app.locator('body')).toHaveAttribute('data-phase','racing',{timeout:15_000});
   release();
   await expect(feed).toHaveAttribute('data-feed-view','3d',{timeout:15_000});
   await expect(feed.locator('canvas[aria-label="Live 3D Silverstone circuit"]')).toBeVisible();
@@ -200,74 +184,112 @@ test('MCP upgrades the live map to 3D when a slow circuit download finishes',asy
  }finally{release();}
 });
 
-for(const circuit of ['monza','las-vegas'])test(`two MCP app contexts join by invitation and a browser spectator watches the same race (${circuit})`,async({browser,request,baseURL})=>{
- const client=new Client({name:'Grand Prix verification',version:'1.0.0'});await client.connect(new StreamableHTTPClientTransport(new URL('/mcp',baseURL!)));const tools=await client.listTools();const open=tools.tools.find(t=>t.name==='open_grand_prix')!;expect(open).toBeTruthy();const resource=await client.readResource({uri:getToolUiResourceUri(open)!});expect(open._meta?.['openai/outputTemplate']).toBe(getToolUiResourceUri(open));expect(resource.contents[0].mimeType).toBe(RESOURCE_MIME_TYPE);const html='text' in resource.contents[0]?resource.contents[0].text:'';expect(html).toContain('MCP Grand Prix');expect(Buffer.byteLength(html)).toBeLessThan(64*1024);const script=html.match(/<script[^>]+src="([^"]+)"/)?.[1];expect(script).toMatch(new RegExp('^'+baseURL+'/mcp/assets/'));const module=await request.get(script!,{headers:{Origin:'http://127.0.0.1:5389'}});expect(module.headers()['access-control-allow-origin']).toBe('*');expect(module.headers()['content-type']).toContain('javascript');for(const alias of ['pit-wall.html','pit-wall-v2.html','pit-wall-v40.html','pit-wall-v41.html']){const cached=await client.readResource({uri:'ui://jev-grand-prix/'+alias});expect(cached.contents[0]).toMatchObject({text:html});}expect(html).not.toContain('TypeSafeClient');expect(html).not.toContain('fixture-only');
- const contexts=await Promise.all([0,1,2].map(()=>browser.newContext({viewport:{width:1440,height:1100}}))),pages=await Promise.all(contexts.map(c=>c.newPage())),[hostA,hostB,spectator]=pages,errors:string[]=[];pages.forEach(p=>{p.on('pageerror',e=>errors.push(e.message));p.on('console',m=>{if(m.type()==='error'&&!m.text().includes('clipboard')){if(m.text().includes('403')&&/\/api\/rooms\/[^/]+\/links$/.test(m.location().url))return;errors.push(m.text());}});});
+test('MCP lists the current resource and resolves older widget URIs',async({request,baseURL})=>{
+ const client=new Client({name:'Grand Prix verification',version:'1.0.0'});
+ await client.connect(new StreamableHTTPClientTransport(new URL('/mcp',baseURL!)));
  try{
-  await hostA.goto('http://127.0.0.1:5388/?player=a&autoplay=1&matchup=jev-vs-luna&circuit='+circuit);const a=hostA.frameLocator('#app-frame').frameLocator('iframe');await expect(a.locator('html')).toHaveAttribute('data-mcp-ready','true',{timeout:15_000});const invite=await a.locator('#mcp-invite').inputValue();expect(invite).toMatch(/^jev:.*:b:/);const room=invite.split(':')[1];
-  await a.locator('#mcp-invite').evaluate(e=>{Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{throw new Error('Clipboard blocked by sandbox');}}});document.execCommand=()=>false;});await a.getByRole('button',{name:'Copy invitation',exact:true}).click();await expect(a.locator('#mcp-copy')).toHaveText('Selected — press ⌘C / Ctrl+C');expect(await a.locator('#mcp-invite').evaluate(e=>(e as HTMLInputElement).selectionStart)).toBe(0);
-  const joined=await client.callTool({name:'open_grand_prix',arguments:{invite,autoplay:true}});expect(joined.isError).not.toBe(true);expect((joined.structuredContent as {room?:string})?.room).toBe(room);const privateData=joined._meta as {connection:{hosted:{links:{owner:string;a:string;b:string}}};invitation?:string};expect(privateData.connection.hosted.links.owner).toBe('');expect(privateData.connection.hosted.links.a).toBe('');expect(privateData.invitation).toBeUndefined();
-  await hostB.goto('http://127.0.0.1:5388/?autoplay=1&invite='+encodeURIComponent(invite));const b=hostB.frameLocator('#app-frame').frameLocator('iframe');await expect(b.locator('html')).toHaveAttribute('data-mcp-ready','true',{timeout:15_000});await spectator.goto(`${baseURL}/?room=${room}&spectate`);
-  const read=async()=>request.get(`/api/rooms/${room}/status`).then(r=>r.json()) as Promise<RaceState>;await expect.poll(async()=>(await read()).connected).toEqual({a:true,b:true});
-  for(const frame of [a,b])await expect.poll(()=>frame.locator('html').evaluate(()=>(window as any).__renderStats?.modelsReady),{timeout:30000}).toBe(true);
-  expect((await read()).race).toMatchObject({phase:'lobby',tick:0});
-  await hostA.bringToFront();
-  await a.getByRole('button',{name:'Start this race',exact:true}).click();
-  await expect.poll(async()=>(await read()).race.phase).toBe('racing');
-  await expect.poll(async()=>(await read()).intents.a).toBeGreaterThan(3);await expect.poll(async()=>(await read()).intents.b).toBeGreaterThan(3);await expect(a.locator('body')).toHaveAttribute('data-room',room);await expect(b.locator('body')).toHaveAttribute('data-room',room);await expect(spectator.locator('body')).toHaveAttribute('data-room',room);expect((await read()).paidCalls).toBe(0);expect((await read()).race.circuit).toBe(circuit);await expect(spectator.locator('body')).toHaveAttribute('data-circuit',circuit);await expect(b.locator('body')).toHaveAttribute('data-circuit',circuit);expect((await read()).matchup).toBe('jev-vs-luna');expect((await read()).players.b.engine).toBe('luna');
-  await expect.poll(async()=>(await read()).race.cars.a.lap,{timeout:60000}).toBeGreaterThan(0);await hostA.screenshot({path:`artifacts/mcp-team-a${circuit==='las-vegas'?'-vegas':''}.png`});const status=await read();expect(status.room).toBe(room);expect(status.intents.a).toBeGreaterThan(3);
-  // A wrong-side code cannot take the opposing seat; owner reset is denied to joiners.
-  const before=(await read()).race.tick;const result=await b.locator('#mcp-play').innerText();expect(result).toContain('B');
-  const menuToggle=b.getByRole('button',{name:'Race menu',exact:true});
-  await expect(menuToggle).toHaveAttribute('aria-expanded','false');
-  await menuToggle.click();
-  await b.getByRole('button',{name:'Expand',exact:true}).click();
-  await expect(hostB.locator('body')).toHaveClass(/fullscreen/);
-  await hostA.getByRole('button',{name:'Close app',exact:true}).click();await expect.poll(async()=>(await read()).connected).toEqual({a:false,b:true});const paused=(await read()).race.tick;await spectator.waitForTimeout(300);expect((await read()).race.tick).toBe(paused);expect(paused).toBeGreaterThan(before);expect(errors).toEqual([]);
-  // Browser invitation entry joins the same free seat (using A's original credential privately in test).
-  const hostData=await client.callTool({name:'open_grand_prix',arguments:{player:'a'}});const meta=hostData._meta as {invitation:string};const freshRoom=String((hostData.structuredContent as {room?:string})?.room);await spectator.goto(`${baseURL}/?spectate`);await spectator.getByRole('button',{name:'Join by invitation'}).click();await spectator.getByLabel('Team invitation').fill(meta.invitation);await spectator.getByRole('button',{name:'Join team',exact:false}).click();await spectator.waitForURL(url=>url.searchParams.get('room')===freshRoom);
-  await spectator.waitForFunction(()=>(window as unknown as {__raceState?:RaceState}).__raceState?.connected.b===true,undefined,{timeout:30000});
-  await expect(spectator.locator('body')).toHaveAttribute('data-room',freshRoom);
-  expect(errors).toEqual([]);console.log(JSON.stringify({mcpResource:getToolUiResourceUri(open),sharedRoom:room,circuit,intents:(await read()).intents,paidCalls:(await read()).paidCalls,clipboardFallback:true,independentTeardown:true,browserInvitation:true,errors}));
- }finally{await Promise.all(contexts.map(c=>c.close()));await client.close();}
+  const {tools}=await client.listTools();
+  const open=tools.find(tool=>tool.name==='open_grand_prix')!;
+  const uri=getToolUiResourceUri(open)!;
+  expect(uri).toBe('ui://jev-grand-prix/pit-wall-v43.html');
+  expect(open._meta?.['openai/outputTemplate']).toBe(uri);
+  const {contents:[content]}=await client.readResource({uri});
+  expect(content.mimeType).toBe(RESOURCE_MIME_TYPE);
+  const html='text' in content?content.text:'';
+  expect(html).toContain('MCP Grand Prix');
+  expect(Buffer.byteLength(html)).toBeLessThan(64*1024);
+  const script=html.match(/<script[^>]+src="([^"]+)"/)?.[1];
+  expect(script).toMatch(new RegExp('^'+baseURL+'/mcp/assets/'));
+  const module=await request.get(script!,{headers:{Origin:'http://127.0.0.1:5389'}});
+  expect(module.headers()['access-control-allow-origin']).toBe('*');
+  expect(module.headers()['content-type']).toContain('javascript');
+  for(const alias of ['pit-wall.html','pit-wall-v2.html','pit-wall-v40.html','pit-wall-v41.html','pit-wall-v42.html']){
+   const cached=await client.readResource({uri:'ui://jev-grand-prix/'+alias});
+   expect(cached.contents[0]).toMatchObject({text:html});
+  }
+  expect(html).not.toContain('TypeSafeClient');
+  expect(html).not.toContain('fixture-only');
+ }finally{await client.close();}
 });
 
-test('mock watch links use the MCP host to open the selected circuit in a browser',async({page,baseURL})=>{
- const cspErrors:string[]=[];
- page.on('console',message=>{
-  if(message.type()==='error'&&message.text().includes('frame-src'))cspErrors.push(message.text());
- });
- await page.goto('http://127.0.0.1:5388/?player=a&circuit=las-vegas');
- const app=page.frameLocator('#app-frame').frameLocator('iframe');
- const body=app.locator('body');
- await expect(body).toHaveAttribute('data-circuit','las-vegas');
- const room=await body.getAttribute('data-room');
- await app.locator('html').evaluate(()=>{
-  const policy=document.createElement('meta');
-  policy.httpEquiv='Content-Security-Policy';
-  policy.content="frame-src 'none'";
-  document.head.append(policy);
- });
- await expect(app.getByRole('button',{name:'Clean broadcast'})).toBeHidden();
- {
-  const link=app.locator('.watch-entry');
-  const target=new URL((await link.getAttribute('href'))!);
-  expect(target.origin).toBe(baseURL);
-  expect(target.searchParams.has('watch')).toBe(true);
-  expect(target.searchParams.get('circuit')).toBe('las-vegas');
-  const [popup]=await Promise.all([page.context().waitForEvent('page'),link.click()]);
-  try{
-   await popup.waitForURL(url=>url.origin===baseURL&&url.searchParams.has('watch'));
-   await expect(popup.locator('body')).toHaveAttribute('data-circuit','las-vegas');
-   await expect.poll(()=>popup.evaluate(()=>(window as Window&{__raceState?:RaceState}).__raceState?.speed)).toBe(1);
-   await expect(body).toHaveAttribute('data-room',room!);
-  }finally{await popup.close();}
- }
- expect(cspErrors).toEqual([]);
+for(const circuit of ['monza','las-vegas'])test(`two MCP strategy seats and a browser spectator share one race (${circuit})`,async({browser,baseURL})=>{
+ const host=new URL(baseURL!);
+ host.port=String(Number(host.port)+1);
+ const contexts=await Promise.all([0,1].map(()=>browser.newContext({viewport:{width:1440,height:1100}})));
+ const [hostA,hostB]=await Promise.all(contexts.map(context=>context.newPage()));
+ const errors:string[]=[];
+ for(const page of [hostA,hostB])page.on('pageerror',error=>errors.push(error.message));
+ const a=hostA.frameLocator('#app-frame').frameLocator('iframe');
+ const b=hostB.frameLocator('#app-frame').frameLocator('iframe');
+ const state=(app:typeof a)=>app.locator('body').evaluate(()=>(window as Window&{__raceState?:RaceState}).__raceState);
+ try{
+  await hostA.goto(new URL('/?multiplayer=1&circuit='+circuit,host).href);
+  await a.getByRole('button',{name:'Set up race',exact:true}).click();
+  const field=a.getByLabel('Team B invitation',{exact:true});
+  await expect(field).toBeVisible();
+  const invite=await field.inputValue();
+  const {room}=parseStrategySeatInvitation(invite)!;
+  expect(room).toBeTruthy();
+  await field.evaluate(()=>{
+   Object.defineProperty(navigator,'clipboard',{configurable:true,value:{writeText:async()=>{throw new Error('Clipboard blocked by sandbox');}}});
+   document.execCommand=()=>false;
+  });
+  const copy=a.getByRole('button',{name:'Copy Team B invitation',exact:true});
+  await copy.click();
+  await expect(a.locator('#mcp-guest-copy')).toHaveText('Selected — press ⌘C / Ctrl+C');
+  expect(await field.evaluate(e=>(e as HTMLInputElement).selectionStart)).toBe(0);
+
+  await hostB.goto(new URL('/?invite='+encodeURIComponent(invite),host).href);
+  await expect(b.locator('#mcp-status')).toContainText('Team B (Mercedes)');
+  await expect(a.locator('#mcp-multiplayer-status')).toHaveText('Strategist connected');
+  await expect.poll(()=>state(a)).toMatchObject({room,race:{circuit,phase:'lobby',tick:0}});
+  const start=a.getByRole('button',{name:'Start this race',exact:true});
+  await hostA.bringToFront();
+  await start.click();
+  await expect(a.locator('body')).toHaveAttribute('data-phase','racing',{timeout:15_000});
+  await a.getByRole('button',{name:'Race menu',exact:true}).click();
+  const spectatorPopup=hostA.context().waitForEvent('page');
+  await a.getByRole('button',{name:/Open spectator/}).click();
+  const spectator=await spectatorPopup;
+  spectator.on('pageerror',error=>errors.push(error.message));
+  await spectator.waitForURL(url=>url.origin===baseURL&&url.searchParams.get('live')===room);
+  for(const view of [a,b,spectator]){
+   await expect(view.locator('body')).toHaveAttribute('data-room',room);
+   await expect(view.locator('body')).toHaveAttribute('data-circuit',circuit);
+   await expect(view.locator('body')).toHaveAttribute('data-phase','racing',{timeout:15_000});
+  }
+  await expect(spectator.getByRole('button',{name:'Start this race',exact:true})).toBeHidden();
+  await expect.poll(()=>state(b)).toMatchObject({paidCalls:0,driverMode:{a:'autopilot',b:'autopilot'}});
+
+  await hostB.bringToFront();
+  await b.getByRole('button',{name:'Race menu',exact:true}).click();
+  await b.getByRole('button',{name:'Expand',exact:true}).click();
+  await expect(hostB.locator('body')).toHaveClass(/fullscreen/);
+  const tick=(await state(b))!.race.tick;
+  await hostA.getByRole('button',{name:'Close app',exact:true}).click();
+  await expect.poll(async()=>(await state(b))!.race.tick).toBeGreaterThan(tick);
+  expect(errors).toEqual([]);
+ }finally{await Promise.all(contexts.map(context=>context.close()));}
+});
+
+test('the browser Pit Wall joins a web room by team invitation',async({page,request,baseURL})=>{
+ const links=await request.post('/api/rooms',{headers:{Origin:baseURL!}}).then(response=>response.json());
+ const credential=new URLSearchParams(new URL(links.b).hash.slice(1)).get('token')!;
+ const invite=invitationCode(links.room,'b',credential);
+ await page.goto('/?spectate&view=telemetry');
+ await page.getByRole('button',{name:'Join by invitation'}).click();
+ await page.getByLabel('Team invitation').fill(invite);
+ await page.getByRole('button',{name:'Join team',exact:false}).click();
+ await page.waitForURL(url=>url.searchParams.get('room')===links.room);
+ await expect(page.locator('body')).toHaveAttribute('data-room',links.room);
+ await expect.poll(async()=>{
+  const state=await request.get(`/api/rooms/${links.room}/status`).then(response=>response.json()) as RaceState;
+  return state.connected;
+ }).toEqual({a:false,b:true});
 });
 
 test('MCP pit wall keeps its dark palette on a light host',async({page})=>{
- await page.goto('http://127.0.0.1:5388/?player=b');
+ await page.goto('http://127.0.0.1:5388/');
  const app=page.frameLocator('#app-frame').frameLocator('iframe');
  const body=app.locator('body');
  await expect(body).toHaveAttribute('data-circuit','monza');

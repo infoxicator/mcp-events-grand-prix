@@ -53,7 +53,7 @@ it('bounds chunked request bodies by bytes and lets Node return a 413 before clo
  expect(await readSmallBody(new Response(stream),10)).toBeNull();
 });
 
-it('rejects overlarge MCP bodies before dispatching and hides backend errors from tool results',async()=>{
+it('rejects invalid MCP requests before dispatching and hides backend errors from tool results',async()=>{
  const stub={fetch:vi.fn(async()=>{throw new Error('private upstream details');})};
  const env={
   ROOMS:{idFromName:(id:string)=>id,get:()=>stub},
@@ -65,6 +65,11 @@ it('rejects overlarge MCP bodies before dispatching and hides backend errors fro
  }),env,{});
  const large=await send('a'.repeat(1024*1024+1));
  expect(large.status).toBe(413);
+ expect(stub.fetch).not.toHaveBeenCalled();
+ const obsolete=await send(JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{
+  name:'open_grand_prix',arguments:{autoplay:true,solo:true,player:'a',matchup:'jev-vs-jev',chat_strategy:true},
+ }}));
+ expect(await obsolete.json()).toMatchObject({result:{isError:true}});
  expect(stub.fetch).not.toHaveBeenCalled();
  const reply=await send(JSON.stringify({jsonrpc:'2.0',id:1,method:'tools/call',params:{
   name:'open_grand_prix',arguments:{},

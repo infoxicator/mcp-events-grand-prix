@@ -134,8 +134,6 @@ describe('In-memory Jev System 1 and Luna AI driver keys',()=>{
 
  it('MCP tool schema accepts jev and luna driver modes without accepting API keys',()=>{
   const server=createRaceMcp('https://race.example',{
-   create:async()=>{throw new Error('unused');},
-   get:async()=>null,
    html:async()=>'',
    startChatPractice:async(circuit,laps,driver)=>({
     room:crypto.randomUUID(),

@@ -13,10 +13,10 @@ import {ReplayBenchmark,isReplayAuthorization,startReplayInput,type ReplayBenchm
 import {isArchiveReplay,isReplayId,replayCatalog,type ReplayRace,type ReplayTiming} from '../src/race/replay';
 import {archiveRequest,archivedTiming,serveArchive} from '../server/replay-archive';
 import {RaceRoom,type Peer} from '../server/race-room';
-import {createRaceMcp,strategySeatResult,type McpRoom,type StrategySeatAccess} from '../server/race-mcp';
+import {createRaceMcp,strategySeatResult,type StrategySeatAccess} from '../server/race-mcp';
 import {isCircuit,type CircuitId} from '../src/race/track';
 import {isMatchup,type Matchup} from '../src/race/matchup';
-import {TEAMS,isJevProvider,isStrategyDriver,type Team,type Race,type RaceState} from '../src/race/types';
+import {TEAMS,isJevProvider,isStrategyDriver,type Team,type Race,type RaceState,type RoomLinks} from '../src/race/types';
 import {isLiveKey,isRoomId,newLiveKey,LIVE_CALL_LIMIT,LIVE_DRIVER_INTERVAL_MS,LIVE_PAIR_PATH,LIVE_TIME_MS,OWNER_LIVE_PATH,
  CHAT_STRATEGY_LAPS,CHAT_STRATEGY_MAX_LAPS,CHAT_STRATEGY_TIME_MS,strategyTimeBudgetMs,PAIR_TTL_MS,ROOM_EXPIRED_CLOSE_CODE,FINISHED_GRACE_MS,STRATEGY_LOBBY_TTL_MS,STRATEGY_IDLE_STOP_MS,STRATEGY_MAX_CONSECUTIVE_FAILURES,type LivePhase} from '../src/race/live';
 import {handleOwnerLive,handlePairing,roomStub,type LiveControls} from './owner-live';
@@ -35,17 +35,11 @@ export interface Env extends LiveBindings, SepEventsBindings {
  MCP_ROOM_CREATION?: RateLimit;
 }
 
-async function create(env:Env,origin:string,matchup:Matchup='jev-vs-jev',circuit:CircuitId='monza',clock=4,solo=false,drive=false,laps=3,watchMode=false):Promise<McpRoom>{
+async function create(env:Env,origin:string,matchup:Matchup='jev-vs-jev',circuit:CircuitId='monza',clock=4,solo=false,drive=false,laps=3,watchMode=false):Promise<{links:RoomLinks}>{
  const id=crypto.randomUUID();
  const response=await roomStub(env,id).fetch(new Request(`${origin}/internal-create?room=${id}&matchup=${matchup}&circuit=${circuit}&clock=${clock}&solo=${solo}&drive=${drive}&laps=${laps}&watch=${watchMode}`,{method:'POST'}));
  if(!response.ok)throw new Error('Unable to create race');
  return response.json();
-}
-
-async function get(env:Env,origin:string,id:string):Promise<McpRoom|null>{
- if(!isRoomId(id))return null;
- const response=await roomStub(env,id).fetch(`${origin}/internal-data`);
- return response.ok?response.json():null;
 }
 
 export function createWorker(fetchKeys:typeof fetch=fetch): ExportedHandler<Env>{
@@ -165,13 +159,6 @@ export function createWorker(fetchKeys:typeof fetch=fetch): ExportedHandler<Env>
      if(!created.ok)throw new RaceServiceError(created.status===404?'This historical race is unavailable.':'Could not open the historical replay.');
      return created.json<ReplayBenchmarkAccess>();
     },
-    create:async (matchup,circuit,solo)=>{
-     if(!(await allowMcpCreate()).success)throw new RaceServiceError('Room creation limit reached. Try again shortly.');
-     const created=await create(env,origin,matchup,circuit,4,solo);
-     expiredRooms.delete(created.links.room);
-     return created;
-    },
-    get:id=>get(env,origin,id),
     liveAvailable:livePairingAvailable(env),
     liveOptions:{provider:liveAvailable(env),chatgpt:liveAvailable(env,'jev-vs-jev','chatgpt'),luna:liveAvailable(env,'jev-vs-luna')},
     startChatPractice:async (circuit,laps,driver='autopilot')=>{
@@ -1057,8 +1044,8 @@ export class GameRoom extends DurableObject<Env> {
     await this.save();
     return json(this.controls());
    }
-  }else if(path==='/internal-data'||path==='/internal-create'){
-   return json({links:current.links(),mcpToken:current.mcpToken,state:current.state()});
+  }else if(path==='/internal-create'){
+   return json({links:current.links()});
   }
   return json({error:'Not found'},404);
  }
