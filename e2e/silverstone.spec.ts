@@ -40,13 +40,15 @@ test('Eight British GP broadcast views render with the live Wing, heritage apron
  const {race,pose,send}=await setup(page,request);
  for(const [name,mode,label,d] of [
   ['wing','wing','◉ The Wing',31],['maggotts','maggotts','↗ Maggotts',3450],
-  ['aerial','helicopter','↗ Aerial',3760],['cockpit','cockpit-a','44 Onboard',63],
+  ['aerial','helicopter','Aerial',3760],['cockpit','cockpit-a','Onboard',63],
   ['pits','pits','Pit lane',5680],['hangar','chase','Chase',3940],['fanzone','fanzone','Fan zone',155],['rain','wing','◉ The Wing',40]
  ] as const){
   pose(d);
   if(name==='cockpit')race.cars.a.offset=-4.7;
   if(name==='rain')Object.assign(race.control!,{rain:'light',wetness:.59});
-  send();await page.keyboard.press('c');await page.getByRole('button',{name:label,exact:true}).click();
+  send();await page.keyboard.press('c');
+  if(!['helicopter','cockpit-a','chase'].includes(mode))await page.getByText('More cameras',{exact:true}).click();
+  await page.getByRole('button',{name:label,exact:true}).click();
   await expect.poll(()=>page.evaluate(()=>(window as any).__renderStats.cameraMode)).toBe(mode);
   if(name==='wing'||name==='maggotts'){
    const start=name==='wing'?3.25:14.45;
@@ -120,10 +122,13 @@ test('Only the owner changes circuit and each venue exposes its own cameras in t
     await expect(p.locator('body')).toHaveAttribute('data-circuit',id);
     await expect(p.locator('#viewport canvas')).toHaveCount(1);
     await expect.poll(()=>p.evaluate(()=>(window as any).__renderStats?.modelsReady)).toBe(true);
+    const more=p.getByText('More cameras',{exact:true});
+    await more.click();
     for(const lens of ['wing','maggotts','fanzone','sphere','strip']){
      const available=(lens==='wing'||lens==='maggotts'||lens==='fanzone')?id==='silverstone':id==='las-vegas';
      await expect(p.locator('#'+lens+'-camera')).toBeVisible({visible:available});
     }
+    if(p!==page||id!=='silverstone')await more.click();
    }
    if(id==='silverstone')await page.locator('#wing-camera').click();
    else await expect(page.locator('#viewport')).toHaveAttribute('data-camera','broadcast');

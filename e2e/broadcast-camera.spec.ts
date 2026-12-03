@@ -22,7 +22,6 @@ for(const circuit of ['monza','las-vegas'] as const)test(`broadcast rotates thro
  const current=()=>page.evaluate(()=>(window as any).__renderStats.cameraMode);
  try{
   await page.goto('/?spectate&cameraDebug');await page.waitForFunction(()=>!!(window as any).__renderStats?.modelsReady);
-  await page.evaluate(()=>{document.querySelector<HTMLElement>('#viewport')!.style.cssText='position:fixed;inset:0;width:100vw;height:100vh;z-index:1000';});
   await page.locator('button[data-camera="broadcast"]').click();
   await page.evaluate(()=>{const w=window as any;w.__shots=[];w.__recordShots=true;function frame(now:number){const mode=w.__renderStats?.cameraMode;if(w.__shots.at(-1)?.mode!==mode)w.__shots.push({mode,now});if(w.__recordShots)requestAnimationFrame(frame);}requestAnimationFrame(frame);});
   const captured=new Set<string>();
@@ -38,8 +37,8 @@ for(const circuit of ['monza','las-vegas'] as const)test(`broadcast rotates thro
   const shots=await page.evaluate(()=>{const w=window as any;w.__recordShots=false;return w.__shots as {mode:string;now:number}[];});
   expect(shots.map(s=>s.mode)).toEqual([...BROADCAST_SHOTS.map(s=>s.mode),'side']);
   for(let i=1;i<shots.length;i++)expect(shots[i].now-shots[i-1].now).toBeGreaterThanOrEqual(BROADCAST_SHOTS[i-1].seconds*1000-150);
-  await page.locator('button[data-camera="side"]').click();await page.waitForTimeout(10000);expect(await current()).toBe('side');
-  await page.locator('button[data-camera="cockpit-b"]').click();await expect.poll(current).toBe('cockpit-b');
+  await page.getByText('More cameras',{exact:true}).click();await page.locator('button[data-camera="side"]').click();await page.waitForTimeout(10000);expect(await current()).toBe('side');
+  await page.getByText('More cameras',{exact:true}).click();await page.locator('button[data-camera="cockpit-b"]').click();await expect.poll(current).toBe('cockpit-b');
   await page.locator('button[data-camera="broadcast"]').click();await expect.poll(current).toBe('side');
   expect(errors).toEqual([]);expect(fixture.paidCalls).toBe(0);
   await writeFile(`${out}/shots.json`,JSON.stringify({shots,errors,paidCalls:fixture.paidCalls,manualHold:true},null,2)+'\n');
@@ -66,18 +65,18 @@ test('broadcast holds the active pit crew through overlapping Ferrari and Merced
  }));
  await page.goto('/?spectate&cameraDebug');
  await page.waitForFunction(()=>!!(window as any).__renderStats?.modelsReady);
- const label=page.locator('#camera-name');
- await expect(label).toHaveText('PIT BOX / MERCEDES');
+ const label=page.locator('#viewport');
+ await expect(label).toHaveAttribute('data-camera-label','PIT BOX / MERCEDES');
  Object.assign(b,{distance:mercedesBox,pit:'stopped',speed:0,offset:BOX_OFFSET,pitTime:.7});
  Object.assign(a,{distance:ferrariBox,pit:'stopped',speed:0,pitTime:.2,offset:BOX_OFFSET});
  send!();await expect(page.locator('body')).toHaveAttribute('data-tick',String(fixture.race.tick));
- await expect(label).toHaveText('PIT BOX / MERCEDES');
+ await expect(label).toHaveAttribute('data-camera-label','PIT BOX / MERCEDES');
  Object.assign(b,{distance:mercedesBox+17,pit:'exit',speed:12});send!();
- await expect(label).toHaveText('PIT BOX / FERRARI');
- await page.locator('button[data-camera="side"]').click();
- await expect(label).toContainText('SIDE');
- await page.locator('button[data-camera="pits"]').click();
- await expect(label).toHaveText('PIT BOX / FERRARI');
+ await expect(label).toHaveAttribute('data-camera-label','PIT BOX / FERRARI');
+ await page.getByText('More cameras',{exact:true}).click();await page.locator('button[data-camera="side"]').click();
+ await expect(label).toHaveAttribute('data-camera-label',/SIDE/);
+ await page.getByText('More cameras',{exact:true}).click();await page.locator('button[data-camera="pits"]').click();
+ await expect(label).toHaveAttribute('data-camera-label','PIT BOX / FERRARI');
 });
 
 for(const circuit of ['monza','las-vegas'] as const)test('two neighbouring field constructors service cars together at '+circuit,async({page,request})=>{
@@ -104,12 +103,12 @@ for(const circuit of ['monza','las-vegas'] as const)test('two neighbouring field
  await page.waitForFunction(()=>!!(window as any).__renderStats?.modelsReady);
  await page.evaluate(()=>{document.querySelector<HTMLElement>('#viewport')!.style.cssText='position:fixed;inset:0;width:100vw;height:100vh;z-index:1000';});
  await expect(page.locator('#waiting')).toBeHidden();
- const label=page.locator('#camera-name');
- await expect(label).toHaveText('PIT BOX / RED BULL RACING');
+ const label=page.locator('#viewport');
+ await expect(label).toHaveAttribute('data-camera-label','PIT BOX / RED BULL RACING');
  const out='artifacts/constructor-pits';await mkdir(out,{recursive:true});
  await page.locator('#viewport').screenshot({path:out+'/'+circuit+'-parallel.png'});
  set('VER',24,'exit',0);fixture.race.tick+=120;fixture.race.time+=1;send();
- await expect(label).toHaveText('PIT BOX / MCLAREN');
+ await expect(label).toHaveAttribute('data-camera-label','PIT BOX / MCLAREN');
  await page.locator('#viewport').screenshot({path:out+'/'+circuit+'-stack.png'});
  expect(errors).toEqual([]);
 });
@@ -161,13 +160,13 @@ test('T-cam halo shows the selected driver’s live telemetry and running lap',a
  await page.setViewportSize({width:1280,height:720});
  Object.assign(a,{speed:57,gear:5,throttle:0,brake:1,ersPowerKw:-95});fixture.race.time+=.5;fixture.race.tick+=60;send!();
  await expect(field('kph')).toHaveText('205');await expect(field('flow')).toHaveText('RECHARGE');await expect(hud.locator('.brake .lit')).toHaveCount(9);
- await page.keyboard.press('c');await page.getByRole('button',{name:'63 T-cam'}).click();
+ await page.keyboard.press('c');await page.getByText('More cameras',{exact:true}).click();await page.getByRole('button',{name:'63 T-cam'}).click();
  await expect(field('surname')).toHaveText('RUSSELL');await expect(field('kph')).toHaveText('140');await expect(field('tyre')).toHaveText('M');
  await page.setViewportSize({width:390,height:640});
  const vpMob=await expectHaloAligned();
  const compactLeft=(await hud.locator('.compact-wing-left').boundingBox())!;
  expect(compactLeft.x).toBeGreaterThanOrEqual(vpMob.x-2);
  await page.locator('#viewport').screenshot({path:info.outputPath('tcam-mobile.png')});
- await page.keyboard.press('c');await page.getByRole('button',{name:'63 Onboard'}).click();
+ await page.keyboard.press('c');await page.getByText('More cameras',{exact:true}).click();await page.getByRole('button',{name:'63 Onboard'}).click();
  await expect(hud).toBeHidden();
 });

@@ -31,6 +31,7 @@ for(const accepted of [false,true])test('matchup survives owner transport loss '
   await seat.close();
   await expect.poll(()=>owner.evaluate(()=>(window as Window&{__raceState?:RaceState}).__raceState?.connected.b)).toBe(false);
   seat=await seatContext.newPage();await seat.goto(links.b);await expect.poll(()=>seat.evaluate(()=>(window as Window&{__raceState?:RaceState}).__raceState?.connected.b)).toBe(true);
+  await owner.getByRole('button',{name:'Race menu'}).click();
   const selector=owner.getByLabel('Driver matchup');await expect(selector).toBeEnabled();
   const choice=(await selector.inputValue())==='jev-vs-jev'?'jev-vs-luna':'jev-vs-jev';
   await selector.selectOption(choice);

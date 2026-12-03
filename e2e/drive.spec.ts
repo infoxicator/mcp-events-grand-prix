@@ -30,7 +30,7 @@ test.describe('Local-First Drive Mode with On-Demand Room Promotion', () => {
   await startBtn.click();
   await expect(page.locator('#drive-lobby')).toBeHidden();
   await expect(page.locator('#drive-hud')).toBeVisible();
-  await expect(page.locator('#drive-conn-pill')).toHaveText('LOCAL');
+  await expect(page.locator('#drive-conn-pill')).toBeHidden();
 
   // Wait for 5-second lights sequence to complete and racing to start
   await expect.poll(
@@ -50,7 +50,7 @@ test.describe('Local-First Drive Mode with On-Demand Room Promotion', () => {
    await watch.waitForURL(url=>url.searchParams.has('watch')&&url.searchParams.get('circuit')==='monza');
    expect(new URL(watch.url()).searchParams.has('room')).toBe(false);
    expect(await page.evaluate(()=>(window as Window&{__raceState?:{room:string}}).__raceState?.room)).toBe(localRoom);
-   await expect(page.locator('#drive-conn-pill')).toHaveText('LOCAL');
+   await expect(page.locator('#drive-conn-pill')).toBeHidden();
   }finally{await watch.close();}
   await menu.getByRole('button',{name:'Close menu'}).click();
 
@@ -74,7 +74,9 @@ test.describe('Local-First Drive Mode with On-Demand Room Promotion', () => {
   }
 
   // 2) Switch live to Jev (AI)
+  await page.locator('#drive-menu-btn').click();
   await page.locator('#drive-mode-switcher button[data-dmode="jev"]').click();
+  await page.getByRole('button',{name:'Close menu'}).click();
   await expect.poll(
    () => page.evaluate(() => (window as unknown as {__raceState?: {driverMode?: {a: string}; intents: {a: number}}}).__raceState?.driverMode?.a),
   ).toBe('jev');
@@ -88,7 +90,9 @@ test.describe('Local-First Drive Mode with On-Demand Room Promotion', () => {
   }
 
   // 3) Switch live to Autopilot (still 0 server calls / 0 WS)
+  await page.locator('#drive-menu-btn').click();
   await page.locator('#drive-mode-switcher button[data-dmode="autopilot"]').click();
+  await page.getByRole('button',{name:'Close menu'}).click();
   await expect.poll(
    () => page.evaluate(() => (window as unknown as {__raceState?: {driverMode?: {a: string}}}).__raceState?.driverMode?.a),
   ).toBe('autopilot');
@@ -100,6 +104,7 @@ test.describe('Local-First Drive Mode with On-Demand Room Promotion', () => {
   expect(wsOpens).toBe(0);
 
   // 4) Choose a joined engineer to promote the race to an online room.
+  await page.locator('#drive-menu-btn').click();
   await page.locator('#drive-eng-pill').click();
   await page.locator('#mfd-engineer-menu').click();
   await page.locator('#pause-eng-seg [data-emode="joined"]').click();
@@ -150,6 +155,7 @@ test.describe('Local-First Drive Mode with On-Demand Room Promotion', () => {
   }
 
   // 5) Switch engineer back to Mocked Engineer
+  await page.locator('#drive-menu-btn').click();
   await page.locator('#drive-eng-pill').click();
   await page.locator('#mfd-engineer-menu').click();
   await page.locator('#pause-eng-seg [data-emode="mock"]').click();
@@ -171,7 +177,7 @@ for(const engine of ['jev','luna'] as const)test(`Drive configures a session-onl
   requests.push({team,engine,controlStyle,provider});
   await route.continue();
  });
- await page.goto('/?drive');
+ await page.goto('/');
  const start=page.locator('#drive-start-btn');
  await expect(start).toBeEnabled();
  const assists=page.getByText('Driving assists',{exact:true});

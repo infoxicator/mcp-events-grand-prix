@@ -1767,3 +1767,47 @@ dialog.drive-overlay::backdrop{background:#070b12a6}
 }
 .drive-share-action:hover:not(:disabled) { background: #222e3d; }
 .drive-share-action[aria-expanded="true"] { border-color: #2be4cb; }
+
+.mode-topbar + .drive-mode #drive-lobby {
+ grid-template-rows: minmax(0, 1fr);
+ padding: clamp(8px, 2dvh, 18px);
+ overflow: hidden;
+ backdrop-filter: none;
+ background: radial-gradient(ellipse at center, #080e184f, #080e1877);
+}
+.mode-topbar + .drive-mode #drive-lobby .drive-card {
+ box-sizing: border-box;
+ display: flex;
+ flex-direction: column;
+ max-height: 100%;
+ overflow: hidden;
+ padding-bottom: 14px;
+}
+.mode-topbar + .drive-mode #drive-lobby .drive-card-head,
+.mode-topbar + .drive-mode #drive-lobby .drive-cta-row {
+ flex: none;
+}
+.mode-topbar + .drive-mode #drive-lobby .drive-cta-row {
+ position: static;
+ margin: 0;
+ border-top: 1px solid var(--border);
+ background: none;
+}
+.drive-setup-fields {
+ min-height: 0;
+ overflow-y: auto;
+ overscroll-behavior: contain;
+ scrollbar-width: thin;
+ scrollbar-gutter: stable;
+ padding: 0 5px 8px 0;
+}
+.mode-topbar + .drive-mode .drive-quick-actions { flex-wrap: nowrap; }
+.mode-topbar + .drive-mode .drive-strategy-strip:not(:has(> :not([hidden]))) { display: none; }
+.drive-menu-controls { display: flex; flex-wrap: wrap; gap: 8px; margin-bottom: 14px; }
+.mode-topbar + .drive-mode .drive-follow-up { position: absolute; right: 16px; top: 55px; }
+@media (max-width: 700px) {
+ .mode-topbar + .drive-mode .drive-topbar { flex-wrap: nowrap; justify-content: flex-end; }
+ .mode-topbar + .drive-mode .drive-brand-nav { width: auto; margin-right: auto; }
+ .mode-topbar + .drive-mode .drive-corner-pill { max-width: none; }
+ .mode-topbar + .drive-mode .drive-quick-actions b { display: none; }
+}

@@ -33,6 +33,7 @@ export function mountReplay(params:URLSearchParams){
  const app=document.getElementById('app')!;
  app.className='history-app';
  const benchmark=params.get('benchmark');
+ const showBenchmark=params.has('benchmark');
  const key=new URLSearchParams(location.hash.slice(1)).get('key');
  const auth={Authorization:'Bearer '+(key??'')};
  const path=(action:string)=>'/api/replay-benchmarks/'+encodeURIComponent(benchmark??'')+'/'+action;
@@ -84,7 +85,7 @@ export function mountReplay(params:URLSearchParams){
      </section>
      <section class="history-panel history-control"><h2>Race control</h2><ul id="replay-reports"></ul></section>
     </div>
-    <section class="history-panel history-benchmark" aria-label="Model benchmark">
+    <section class="history-panel history-benchmark" aria-label="Model benchmark"${showBenchmark?'':' hidden'}>
      <div class="history-benchmark-header"><div><h2>Model strategy benchmark</h2><p id="replay-benchmark-description">Compare pit calls with the recorded race.</p></div>
       <button type="button" id="replay-next" class="history-primary" hidden>Start benchmark</button>
      </div>

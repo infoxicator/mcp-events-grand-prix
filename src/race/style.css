@@ -876,3 +876,123 @@ body[data-phase=lobby] .viewport:has(>.waiting:not([hidden]))> :is(.hud-grid,.co
  [data-mcp-app=true] .telemetry-strip{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));row-gap:12px}
  [data-mcp-app=true] .telemetry-strip>div{min-width:0}
 }
+
+.standalone-broadcast {
+ padding: 0;
+ max-width: none;
+}
+.standalone-broadcast .feed-top {
+ position: relative;
+ z-index: 7;
+ display: flex;
+ flex-wrap: nowrap;
+ height: 46px;
+ padding: 0 clamp(8px, 2vw, 24px);
+ border-radius: 0;
+}
+.standalone-broadcast .feed-actions { display: flex; flex-wrap: nowrap; flex: none; }
+.broadcast-identity, .broadcast-identity .track-meta {
+ display: flex;
+ align-items: center;
+ flex-wrap: nowrap;
+ gap: clamp(8px, 1.5vw, 20px);
+ min-width: 0;
+}
+.broadcast-identity .eyebrow {
+ overflow: hidden;
+ margin: 0;
+ color: #f6f8fb;
+ font: 700 13px/1.2 var(--numeric);
+ white-space: nowrap;
+ text-overflow: ellipsis;
+}
+.broadcast-identity .track-meta > b { display: none; }
+.broadcast-identity .track-meta > :is(span,small) {
+ color: var(--silver);
+ font: 600 10px/1.2 var(--numeric);
+ white-space: nowrap;
+}
+.standalone-broadcast .viewport:not(.telemetry-only) { --picture-height: clamp(340px, calc(100dvh - 175px), 1050px); }
+.standalone-broadcast .viewport:not([data-feed-view=map],[data-feed-view=loading],[data-camera=showroom],.telemetry-only) { --rail-height: 46px; }
+.standalone-broadcast .telemetry-strip[hidden] { display: none; }
+.standalone-broadcast .camera-dock {
+ justify-content: center;
+ padding-inline: 4px;
+}
+.standalone-broadcast :is(.camera-dock,.broadcast-menu) .camera-controls {
+ justify-content: center;
+ align-items: center;
+ flex-wrap: nowrap;
+ width: max-content;
+ margin-inline: auto;
+ background: #181d26;
+ border: 1px solid var(--hair);
+ border-radius: 999px;
+}
+.standalone-broadcast .camera-group { flex-wrap: nowrap; }
+.standalone-broadcast .camera-group button {
+ min-height: 28px;
+ font-size: 11px;
+ padding: 5px 9px;
+}
+.camera-more, .race-control-menu { position: relative; }
+.standalone-broadcast :is(.camera-more,.race-control-menu) > summary {
+ display: inline-flex;
+ align-items: center;
+ gap: 5px;
+ margin: 0;
+ padding: 5px 8px;
+ border: 1px solid var(--hair);
+ border-radius: 999px;
+ background: #222936;
+ color: #edf3fb;
+ font: 600 11px 'Space Grotesk', sans-serif;
+ white-space: nowrap;
+ list-style: none;
+ cursor: pointer;
+}
+.standalone-broadcast :is(.camera-more,.race-control-menu) > summary::after { content: '▾'; }
+.standalone-broadcast :is(.camera-more,.race-control-menu)[open] > summary { background: #303948; }
+.standalone-broadcast :is(.camera-panel,#race-control-buttons) {
+ position: absolute;
+ z-index: 8;
+ width: max-content;
+ max-width: calc(100vw - 16px);
+ padding: 8px;
+ border: 1px solid #4b5565;
+ border-radius: 8px;
+ background: #151b25;
+ box-shadow: 0 12px 30px #0009;
+}
+.standalone-broadcast .camera-panel { bottom: calc(100% + 9px); right: 0; }
+.standalone-broadcast .camera-panel .camera-group { flex-wrap: wrap; }
+.standalone-broadcast .camera-panel .camera-group:has(button:not([hidden])) + .camera-group:has(button:not([hidden])) {
+ margin-top: 4px;
+ padding-top: 4px;
+ border-top: 1px solid var(--hair);
+}
+.standalone-broadcast .camera-panel .camera-group:not(:has(button:not([hidden]))) { display: none; }
+.standalone-broadcast #race-control-buttons {
+ top: calc(100% + 9px);
+ right: 0;
+ width: min(420px, calc(100vw - 16px));
+ margin: 0;
+ min-inline-size: 0;
+ max-height: calc(100dvh - 110px);
+ overflow: auto;
+}
+.standalone-broadcast #race-control-buttons legend { position: absolute; clip-path: inset(50%); }
+.standalone-broadcast #race-control-buttons .rc-groups { grid-template-columns: 1fr; }
+.standalone-broadcast #race-control-buttons .rc-group-buttons { display: flex; flex-wrap: wrap; }
+.race-provider-status { color: var(--silver); font-size: 11px; }
+@media (max-width: 780px) {
+ .broadcast-identity .track-meta { display: none; }
+ .standalone-broadcast .feed-actions { gap: 3px; }
+ .standalone-broadcast .feed-actions :is(button,summary) { padding-inline: 6px; }
+}
+@media (max-width: 500px) {
+ .standalone-broadcast .feed-actions #clean-broadcast { font-size: 0; }
+ .standalone-broadcast .feed-actions #clean-broadcast::after { content: '⛶'; font-size: 15px; }
+ .standalone-broadcast :is(.camera-group button,.camera-more > summary) { font-size: 10px; padding-inline: 5px; }
+ .standalone-broadcast .broadcast-menu .camera-controls { max-width: 100%; flex-wrap: wrap; }
+}

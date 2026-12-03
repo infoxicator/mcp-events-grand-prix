@@ -50,7 +50,7 @@ test('exported Ferrari in every registered inspection view and finish',async({pa
   }
   if(name==='parts'){
    await page.locator('#exit-studio').evaluate((el:HTMLButtonElement)=>el.click());
-   await expect(page.locator('#camera-name')).not.toContainText('STUDIO');
+   await expect(page.locator('#viewport')).not.toHaveAttribute('data-camera-label',/STUDIO/);
   }
  }
  expect(errors).toEqual([]);

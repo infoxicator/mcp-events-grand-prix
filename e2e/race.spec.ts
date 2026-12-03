@@ -31,8 +31,12 @@ for(const [circuit,matchup] of [['monza','jev-vs-jev'],['monza','jev-vs-luna'],[
   await spectator.bringToFront();
   await spectator.getByRole('button',{name:'Race again'}).click();
   await expect.poll(async()=>(await state(spectator)).race.phase).toBe('lobby');
-  await spectator.getByRole('button',{name:'Race menu'}).click();
-  await spectator.getByRole('button',{name:'Title sequence'}).click();await expect(spectator.locator('#title-card')).toBeVisible();await spectator.getByRole('button',{name:'Continue to race'}).click();
+  const intro=new URL(telemetry(links.owner,true));
+  intro.searchParams.set('intro','');
+  await spectator.goto(intro.href);
+  await expect(spectator.locator('#title-card')).toBeVisible();
+  await spectator.getByRole('button',{name:'Continue to race'}).click();
+  await expect.poll(async()=>(await state(spectator))?.race.phase).toBe('lobby');
   expect((await state(spectator)).race).toMatchObject({phase:'lobby',tick:0});
   await spectator.getByRole('button',{name:'Start this race',exact:true}).click();
   await expect.poll(async()=>(await state(spectator)).race.phase).toBe('racing');

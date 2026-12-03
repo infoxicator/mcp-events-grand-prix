@@ -7,7 +7,9 @@ import type {HostedRoom} from './race/types';
 import {createWebRoom,httpLink,webURL} from './race/web-links';
 
 function parseRoute(params:URLSearchParams){
- const view=(['replay','drive','strategy','track','solo','watch'] as const).find(flag=>params.has(flag))??'race';
+ const explicit=(['replay','drive','strategy','track','solo','watch'] as const).find(flag=>params.has(flag));
+ const legacy=['room','live','events','spectate','team','broadcast','intro'].some(flag=>params.has(flag));
+ const view=explicit??(legacy?'race':'home');
  const requested=params.get('circuit');
  const circuit=isCircuit(requested)?requested:'monza';
  const laps=Number(params.get('laps'));
@@ -19,16 +21,15 @@ function parseRoute(params:URLSearchParams){
 async function acquireRoom(route:ReturnType<typeof parseRoute>,params:URLSearchParams,signal:AbortSignal):Promise<HostedRoom>{
  const {view,circuit,laps,existing,online}=route;
  const requestedMatchup=params.get('matchup');
- if(existing||!['drive','solo','watch'].includes(view))return prepareRoom();
- const local=view==='drive'?!online:view==='solo'?params.has('local'):!params.has('online');
+ if(existing||view==='race')return prepareRoom();
+ const drive=view==='drive'||view==='home';
+ const local=view==='home'||(drive?!online:view==='solo'?params.has('local'):!online);
  if(local)return {room:crypto.randomUUID(),token:'',links:null,local:{
-  circuit,laps,speed:view==='solo'?4:1,solo:view!=='watch',drive:view==='drive',watch:view==='watch',...(isMatchup(requestedMatchup)?{matchup:requestedMatchup}:{}),
+  circuit,laps,speed:view==='solo'?4:1,solo:view!=='watch',drive,watch:view==='watch',...(isMatchup(requestedMatchup)?{matchup:requestedMatchup}:{}),
  }};
  const flags:Record<string,string>={[view]:'',circuit,laps:String(laps)};
  if(isMatchup(requestedMatchup))flags.matchup=requestedMatchup;
- if(view==='drive'){
-  if(params.has('multiplayer'))flags.multiplayer='';
- }
+ if(params.has('multiplayer'))flags.multiplayer='';
  const links=await createWebRoom(location.origin,flags,signal);
  signal.throwIfAborted();
  const url=httpLink(links.owner,location.origin);
@@ -57,10 +58,11 @@ async function mount(signal:AbortSignal){
    const {mountTrackTour}=await import('./race/flythrough');
    signal.throwIfAborted();return mountTrackTour(document.getElementById('app')!,route.circuit);
   }
+  case 'home':
   case 'drive':{
    const {mountDrive}=await import('./race/drive-view');
    const room=await acquireRoom(route,params,signal);
-   signal.throwIfAborted();return mountDrive(room).dispose;
+   signal.throwIfAborted();return mountDrive(room,{launchPad:route.view==='home'}).dispose;
   }
   default:{
    const {mountRace}=await import('./race/ui');
@@ -87,6 +89,6 @@ mount(signal).then(dispose=>{
 }).catch(()=>{
  if(signal.aborted)return;
  const app=document.getElementById('app')!;
- app.innerHTML='<main class="web-recovery"><h1>Race unavailable</h1><p>This race may have expired or the link may be incomplete.</p><a>Back to the pit wall</a></main>';
+ app.innerHTML='<main class="web-recovery"><h1>Race unavailable</h1><p>This race may have expired or the link may be incomplete.</p><a>Back to Race setup</a></main>';
  app.querySelector('a')!.href=webURL(location.origin,{}).href;
 });

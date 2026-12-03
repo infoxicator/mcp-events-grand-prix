@@ -4,9 +4,14 @@ test('strategy screen displays each call and its consequence',async({page})=>{
  await page.setViewportSize({width:390,height:700});
  await page.goto('/?strategy');
  await expect(page.getByRole('heading',{name:'Strategy lab'})).toBeVisible();
- const scenario=page.getByLabel('Scenario');
+ const scenario=page.getByRole('group',{name:'Scenario'});
+ await expect(scenario.getByRole('button',{name:'Corner judgement'})).toHaveAttribute('aria-pressed','true');
  await expect(page.getByRole('img',{name:'Track distance × lateral offset'})).toBeVisible();
- await expect(page.getByRole('columnheader',{name:'Deadlines missed'})).toBeVisible();
+ const deadlines=page.getByRole('columnheader',{name:'Deadlines missed'});
+ await expect(deadlines).toBeHidden();
+ await expect(page.getByText('Completed runs',{exact:true})).toBeVisible();
+ await page.getByText('Detailed splits',{exact:true}).click();
+ await expect(deadlines).toBeVisible();
  const table=page.getByRole('region',{name:'Strategy comparison'});
  const frame=table.locator('..');
  await expect(frame).toHaveClass(/can-scroll-right/);
@@ -21,9 +26,12 @@ test('strategy screen displays each call and its consequence',async({page})=>{
   ['pit','Cover the rival’s stop','Stays on track this lap'],
   ['weather','Box for intermediates','Intermediates · 0 intermediate set'],
   ['team','Swap back. The pass did not happen.','Jev ahead · +0 team points'],
-  ['pit-replay','The current pit exit puts us in traffic','Boxing now is 2.70 s slower'],
+  ['pit-replay','The current pit exit puts us in traffic','2.70 s slower'],
  ]){
-  await scenario.selectOption(id);
+  const choice=scenario.locator(`[data-scenario="${id}"]`);
+  await choice.click();
+  await expect(choice).toHaveAttribute('aria-pressed','true');
+  if(id==='battery'||id==='pit-replay')await page.getByText('Detailed splits',{exact:true}).first().click();
   await expect(page.getByText(call,{exact:false}).first()).toBeVisible();
   await expect(page.getByText(outcome,{exact:false}).first()).toBeVisible();
   if(id==='battery')await expect(page.getByText('Fourth is out of range. Release the boost to attack second.',{exact:false})).toBeVisible();
@@ -42,12 +50,12 @@ test('live strategy presents provider results, escapes radio text and cancels wh
   await route.fulfill({json:{model:'fixture-gpt',variants}});
  });
  await page.goto('/?strategy');
- await page.getByLabel('Scenario').selectOption('battery');
+ await page.locator('[data-scenario="battery"]').click();
  await page.getByRole('button',{name:'Run live ChatGPT benchmark'}).click();
  await expect(page.getByRole('status')).toHaveText('Live benchmark complete.');
  await expect(page.getByText('ChatGPT · fixture-gpt', {exact:false})).toBeVisible();
  await expect(page.getByText('<b>Hold defence</b>',{exact:true}).first()).toBeVisible();
- await expect(page.getByText('Call recorded before deployment · 95 ms').first()).toBeVisible();
+ await expect(page.getByText('95 ms',{exact:true}).first()).toBeVisible();
 
  let started!:()=>void;
  const intercepted=new Promise<void>(resolve=>{started=resolve;});
@@ -58,11 +66,11 @@ test('live strategy presents provider results, escapes radio text and cancels wh
   await held;
   await route.fulfill({json:{model:'late-fixture',runs:[]}}).catch(()=>{});
  });
- await page.getByLabel('Scenario').selectOption('corner');
+ await page.locator('[data-scenario="corner"]').click();
  await page.getByRole('button',{name:'Run live Jev benchmark'}).click();
  await intercepted;
  await expect(page.getByRole('button',{name:'Cancel benchmark'})).toBeVisible();
- await page.getByLabel('Scenario').selectOption('fuel');
+ await page.locator('[data-scenario="fuel"]').click();
  release();
  await expect(page.getByRole('heading',{name:'Fuel by sector'})).toBeVisible();
  await expect(page.getByRole('status')).toBeHidden();

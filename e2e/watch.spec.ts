@@ -10,14 +10,12 @@ test('default private watch runs 100% locally at 1x with zero server rooms or We
  expect(await page.evaluate(()=>(window as Window&{__raceState?:RaceState}).__raceState?.speed)).toBe(1);
  expect(roomPosts).toBe(0);
  expect(wsOpens).toBe(0);
- await expect(page.locator('#race-phase')).toHaveText('LOBBY');
+ await expect(page.locator('body')).toHaveAttribute('data-phase',/lights|racing/);
  await expect(page.locator('.private-watch')).toHaveAttribute('href',/circuit=las-vegas/);
  await page.keyboard.press('Escape');await expect(page.locator('#clean-broadcast')).toBeVisible();
  await expect(page.locator('#country-flag')).toHaveAttribute('aria-label','United States');await page.keyboard.press('b');
  await page.keyboard.press('c');await page.locator('.audio-toggle').click();await expect(page.locator('.audio-toggle')).toHaveText('Mute sound');
  await page.keyboard.press('Escape');
- await page.getByRole('button',{name:'Start this race',exact:true}).click();
- await expect(page.locator('#lights')).toBeVisible();
  expect(roomPosts).toBe(0);
  expect(wsOpens).toBe(0);
 });
@@ -32,8 +30,8 @@ test('online watch uses a single WebSocket, preserves the watch circuit and room
  const room=new URL(page.url()).searchParams.get('room');
  await expect(page.locator('.private-watch')).toHaveAttribute('href',/circuit=las-vegas/);
  await page.reload();await page.waitForFunction(()=>document.body.dataset.connected==='true');
- await expect(page.locator('#race-phase')).toHaveText('LOBBY');
- await expect(page.getByRole('button',{name:'Start this race',exact:true})).toBeEnabled();
+ await expect(page.locator('body')).toHaveAttribute('data-phase',/lights|racing/);
+ await expect(page.getByRole('button',{name:'Start this race',exact:true})).toBeHidden();
  expect(new URL(page.url()).searchParams.get('room')).toBe(room);
  for(const size of [{width:1280,height:800},{width:1920,height:1080}]){
   await page.setViewportSize(size);await expect.poll(()=>page.locator('#viewport').boundingBox()).toEqual({x:0,y:0,...size});
@@ -44,14 +42,12 @@ test('online watch uses a single WebSocket, preserves the watch circuit and room
  await page.keyboard.press('c');await page.locator('.audio-toggle').click();await expect(page.locator('.audio-toggle')).toHaveText('Mute sound');
  const peer=await page.context().newPage();await peer.goto('/?room='+room+'&broadcast');
  await expect(peer.getByRole('button',{name:'Start this race',exact:true})).toBeHidden();
- await expect(peer.locator('.broadcast-menu summary')).toBeVisible();
+ await expect(peer.locator('.broadcast-menu > summary')).toBeVisible();
  await peer.keyboard.press('c');await expect(peer.locator('.broadcast-menu')).toHaveAttribute('open','');
  await peer.locator('.audio-toggle').click();await expect(peer.locator('.audio-toggle')).toHaveText('Sound in another tab');
  await page.locator('.audio-toggle').click();await peer.locator('.audio-toggle').click();await expect(peer.locator('.audio-toggle')).toHaveText('Mute sound');
  await peer.locator('.audio-toggle').click();await peer.close();
  await page.keyboard.press('Escape');
- await page.getByRole('button',{name:'Start this race',exact:true}).click();
- await expect(page.locator('#lights')).toBeVisible();
  const other=await browser.newPage();await other.goto('/?team=a');
  await expect(other.getByRole('navigation').getByRole('link',{name:'Watch',exact:true})).toHaveAttribute('href','/?watch');await other.close();
 });
@@ -72,7 +68,8 @@ test('provisional classification, replay completion and onboard cuts keep the wo
  await expect(page.locator('#provisional-summary')).toContainText('5 running');await page.locator('#provisional-summary').click();
  await expect(page.locator('#provisional-rows>div')).toHaveCount(22);await expect(page.locator('#results')).toBeHidden();
  for(const camera of ['cockpit-a','cockpit-b','cockpit-a','broadcast']){
-  await page.locator('[data-camera="'+camera+'"]').filter({hasNot:page.locator('canvas')}).last().click();await page.waitForTimeout(450);
+  if(camera==='cockpit-b')await page.getByText('More cameras',{exact:true}).click();
+  await page.locator('button[data-camera="'+camera+'"]').first().click();await page.waitForTimeout(450);
  }
  s.race.phase='finished';s.race.field.forEach((c:{finishTime:number|null},i:number)=>{c.finishTime??=490+i;});update();
  await expect(page.locator('#result-rows>div')).toHaveCount(22);

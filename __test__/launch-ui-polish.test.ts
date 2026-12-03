@@ -4,6 +4,7 @@ import {copyField} from '../src/clipboard';
 import {blocksRaceHotkey,createDriveControls} from '../src/race/drive-controls';
 import {updateHudGauge,updateLitSegments} from '../src/race/tcam-telemetry';
 import {httpLink,pendingRaceCommand,roomURL} from '../src/race/web-links';
+import {parseInvitation,playerURL} from '../src/race/invitation';
 import type {HostedRoom} from '../src/race/types';
 
 afterEach(()=>vi.unstubAllGlobals());
@@ -27,6 +28,13 @@ describe('race UI loading and recovery',()=>{
   expect(roomURL(online,'spectator','a').href).toBe(origin+'/?room=race&spectate');
   expect(roomURL({...online,links:null},'spectator','b').href).toBe(origin+'/?room=race&spectate=');
   expect(roomURL(online,'engineer','a').href).toBe(origin+'/?room=race&team=a&engineer=#token=driver-a');
+ });
+
+ it('round-trips a hosted Watch AI team link through Join by invitation',()=>{
+  const invitation={room:crypto.randomUUID(),team:'b',credential:crypto.randomUUID(),watch:true} as const;
+  const url=playerURL(origin,invitation);
+  expect(parseInvitation(url,origin)).toEqual(invitation);
+  expect(new URL(url).searchParams.get('view')).toBe('pit-wall');
  });
 
  it('sends a race command once until it is acknowledged or times out',()=>{

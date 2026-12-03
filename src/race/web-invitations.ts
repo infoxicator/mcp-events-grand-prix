@@ -39,7 +39,7 @@ export function bindJoinInvitation(root: HTMLElement, origin: string, drive = fa
  };
 }
 
-export function renderInvitations(container: HTMLElement, links: RoomLinks, origin: string, teams: readonly Team[], drive = false) {
+export function renderInvitations(container: HTMLElement, links: RoomLinks, origin: string, teams: readonly Team[], view?: 'drive' | 'watch') {
  const rows = document.createDocumentFragment();
  function addCopyRow(label: string, value: string, copyLabel: string, href?: string) {
   const row = document.createElement('div');
@@ -72,7 +72,7 @@ export function renderInvitations(container: HTMLElement, links: RoomLinks, orig
   const url = httpLink(links[team], origin);
   const token = url && new URLSearchParams(url.hash.slice(1)).get('token');
   if (!url || !token) continue;
-  const value = drive ? playerURL(origin,{room:links.room,team,credential:token,drive:true}) : invitationCode(links.room,team,token);
+  const value = view ? playerURL(origin,{room:links.room,team,credential:token,[view]:true}) : invitationCode(links.room,team,token);
   addCopyRow(`Team ${team.toUpperCase()} invitation`,value,`Copy ${team.toUpperCase()} invitation`);
  }
  const spectator = httpLink(links.spectator, origin);
