@@ -1,3 +1,4 @@
+import {isAiDriver,JEV_PROVIDER_COPY,submitDriverKey} from './race/driver-key';
 import {normalizeStrategyFilter} from './race/strategy-filter';
 import {STRATEGY_EVENT} from './race/strategy-events';
 import {App,applyDocumentTheme,applyHostStyleVariables,applyHostFonts,type McpUiHostContext} from '@modelcontextprotocol/ext-apps';
@@ -17,7 +18,6 @@ import './mcp.css';
 
 type MountedView={connection:Connection;suspend3D:()=>void;dispose:()=>void};
 type Result=Parameters<NonNullable<App['ontoolresult']>>[0];
-const isAiDriver=(driver:StrategyDriver):driver is 'jev'|'luna'=>driver==='jev'||driver==='luna';
 const driverLabel=(driver:string|undefined)=>driver==='human'?'Manual':driver==='jev'?'Jev System 1':driver==='luna'?'Luna':'Autopilot';
 
 const app=new App({name:'MCP Grand Prix',version:'1.0.0'},{},{autoResize:false});
@@ -80,11 +80,6 @@ const selectedDriver=():StrategyDriver=>{
  return isStrategyDriver(value)?value:'autopilot';
 };
 const selectedJevProvider=():JevProvider=>isJevProvider(jevProviderSelect.value)?jevProviderSelect.value:'typesafe';
-const JEV_PROVIDER_COPY:Record<JevProvider,{label:string;placeholder:string}>={
- typesafe:{label:'TypeSafe API key',placeholder:'Paste TypeSafe API key'},
- openrouter:{label:'OpenRouter API key',placeholder:'Paste OpenRouter API key (sk-or-...)'},
- vercel:{label:'Vercel AI Gateway key',placeholder:'Paste Vercel AI Gateway key (vck_...)'},
-};
 function setKeyError(message:string){
  driverKeyError.textContent=message;
  driverKeyError.hidden=!message;
@@ -132,19 +127,6 @@ function selectedControlStyle():AiControlStyle{
  const style=driverControlSelect.value;
  return isAiControlStyle(style)?style:'tactical';
 }
-async function submitDriverKey(roomId:string,seat:Team,key:string,engine:'jev'|'luna',apiKey:string,controlStyle:AiControlStyle,provider?:JevProvider){
- const response=await fetch(`${origin}/api/rooms/${roomId}/driver-key`,{
-  method:'POST',
-  headers:{'Content-Type':'application/json',Authorization:`Bearer ${key}`},
-  body:JSON.stringify({team:seat,engine,...(engine==='jev'?{provider}:{}),apiKey,controlStyle}),
-  signal:lifetime.signal,
- });
- if(!response.ok){
-  const body=await response.json().catch(()=>null) as {error?:unknown}|null;
-  throw new Error(typeof body?.error==='string'?body.error:'Could not configure driver API key.');
- }
-}
-
 function isRaceStarted(){
  const phase=view?.connection.state?.race.phase;
  if(phase!=='lights'&&phase!=='racing')return false;
@@ -681,7 +663,7 @@ setup.onsubmit=async event=>{
   if(!currentResult(revision))return;
   if(needsKey){
    if(!live||!practiceKey||!strategySeat)throw new Error('Could not bind driver API key to this race seat.');
-   await submitDriverKey(live.room,strategySeat,practiceKey,driver,apiKey,controlStyle,jevProvider);
+   await submitDriverKey(origin,live.room,practiceKey,{team:strategySeat,engine:driver,provider:jevProvider,apiKey,controlStyle},lifetime.signal);
    if(!currentResult(revision))return;
    clearDriverKeyInput();
    setupComplete=true;
@@ -759,7 +741,7 @@ joinForm.onsubmit=async event=>{
   if(!currentResult(revision))return;
   if(needsKey){
    if(!live||!practiceKey||!strategySeat)throw new Error('Could not bind driver API key to Team B.');
-   await submitDriverKey(live.room,strategySeat,practiceKey,driver,apiKey,controlStyle,jevProvider);
+   await submitDriverKey(origin,live.room,practiceKey,{team:strategySeat,engine:driver,provider:jevProvider,apiKey,controlStyle},lifetime.signal);
    if(!currentResult(revision))return;
    clearDriverKeyInput();
    setupComplete=true;

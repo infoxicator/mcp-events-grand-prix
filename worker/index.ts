@@ -1,7 +1,6 @@
 import {RaceServiceError} from '../server/service-error';
-import {asClientMessage,canJoinLive,sameCredential,ROOM_PEER_LIMIT,SOCKET_MESSAGE_LIMIT,SOCKET_MESSAGES_PER_SECOND,
+import {asClientMessage,canJoinLive,parseDriverKey,sameCredential,ROOM_PEER_LIMIT,SOCKET_MESSAGE_LIMIT,SOCKET_MESSAGES_PER_SECOND,
  SOCKET_JOIN_TIMEOUT_MS,SOCKET_HEARTBEAT_MS,SOCKET_HEARTBEAT_CLOSE_CODE,MCP_BODY_LIMIT,DRIVER_KEY_BODY_LIMIT} from '../server/room-protocol';
-import {isAiControlStyle} from '../src/race/ai-controls';
 import {strategyEventDefinition,eventInput,radioInput,type LiveStrategyRead} from '../server/strategy-events';
 import {STRATEGY_EVENT,WEBHOOK_STRATEGY_RESPONSE_MS,type LiveStrategist,type StrategyEventNotice} from '../src/race/strategy-events';
 import {postStrategyEvent,postSepStrategyEvent,postSepTermination,subscribeInput,unsubscribeInput,verifyStrategyWebhook,webhookId,subscriptionId,type CallbackFailure,type SepStrategyWebhook,type StrategyWebhook} from './strategy-webhook';
@@ -16,7 +15,7 @@ import {RaceRoom,type Peer} from '../server/race-room';
 import {createRaceMcp,strategySeatResult,type StrategySeatAccess} from '../server/race-mcp';
 import {isCircuit,type CircuitId} from '../src/race/track';
 import {isMatchup,type Matchup} from '../src/race/matchup';
-import {TEAMS,isJevProvider,isStrategyDriver,type Team,type Race,type RaceState,type RoomLinks} from '../src/race/types';
+import {TEAMS,isStrategyDriver,type Team,type Race,type RaceState,type RoomLinks} from '../src/race/types';
 import {isLiveKey,isRoomId,newLiveKey,LIVE_CALL_LIMIT,LIVE_DRIVER_INTERVAL_MS,LIVE_PAIR_PATH,LIVE_TIME_MS,OWNER_LIVE_PATH,
  CHAT_STRATEGY_LAPS,CHAT_STRATEGY_MAX_LAPS,CHAT_STRATEGY_TIME_MS,strategyTimeBudgetMs,PAIR_TTL_MS,ROOM_EXPIRED_CLOSE_CODE,FINISHED_GRACE_MS,STRATEGY_LOBBY_TTL_MS,STRATEGY_IDLE_STOP_MS,STRATEGY_MAX_CONSECUTIVE_FAILURES,type LivePhase} from '../src/race/live';
 import {handleOwnerLive,handlePairing,roomStub,type LiveControls} from './owner-live';
@@ -301,7 +300,7 @@ const strategyWebhook=(seat:SavedStrategySeat|undefined)=>seat?.sep?seat.sepWebh
 type SepVerificationReply={failure:CallbackFailure|null}|{error:{code:number;message:string;data?:object}};
 
 interface Saved {
- speed?:number;solo?:boolean;drive?:boolean;watchMode?:boolean;driverMode?:RaceRoom['driverMode'];engineerMode?:RaceRoom['engineerMode'];matchup?:Matchup;id:string;origin:string;race:Race;tokens:RaceRoom['tokens'];mcpToken:string;expiresAt:number;
+ speed?:number;solo?:boolean;drive?:boolean;driveLobby?:boolean;watchMode?:boolean;driverMode?:RaceRoom['driverMode'];engineerMode?:RaceRoom['engineerMode'];matchup?:Matchup;id:string;origin:string;race:Race;tokens:RaceRoom['tokens'];mcpToken:string;expiresAt:number;
  intents:RaceState['intents'];engineerCalls:RaceState['engineerCalls'];
  live?:{phase:LivePhase;key:string;deadline:number;lobbyDeadline?:number;strategyPractice?:boolean;guestInviteKey?:string;subscriptionKey?:string;webhook?:StrategyWebhook;strategySeats?:Partial<Record<Team,SavedStrategySeat>>;
   state:Pick<RaceState,'players'|'mode'|'paidCalls'|'driverStats'|'decisions'|'latestChatRadio'|'driverConsultRadio'|'guestChatStrategy'>};
@@ -351,7 +350,7 @@ export class GameRoom extends DurableObject<Env> {
    const paidLobby=waiting&&!saved.live?.strategyPractice&&saved.solo===true&&saved.live?.strategySeats?.a?.subscriptionKey&&
     liveAvailable(this.env,'jev-vs-jev','chatgpt');
    const room=this.room=paidLobby?this.createPaidRace(saved.id,saved.origin,'jev-vs-jev',saved.race.circuit,true)
-    :new RaceRoom(saved.id,saved.origin,{JEV_MOCK:'1'},saved.speed??4,saved.matchup??'jev-vs-jev',{},saved.race.circuit??'monza',saved.solo??false,saved.race.laps??3,saved.drive??false,saved.watchMode??false);
+    :new RaceRoom(saved.id,saved.origin,{JEV_MOCK:'1'},saved.speed??4,saved.matchup??'jev-vs-jev',{},saved.race.circuit??'monza',saved.solo??false,saved.race.laps??3,saved.drive??false,saved.watchMode??false,saved.driveLobby??saved.drive??false);
    Object.assign(room.tokens,saved.tokens);
    room.mcpToken=saved.mcpToken;
    room.race={...saved.race,field:saved.race.field??(saved.race.phase==='lobby'?room.race.field:[]),circuit:saved.race.circuit??'monza'};
@@ -480,8 +479,10 @@ export class GameRoom extends DurableObject<Env> {
    const seat=this.strategySeats[team];
    if(seat)strategySeats[team]={key:seat.key,subscriptionKey:seat.sep?undefined:seat.subscriptionKey,webhook:seat.webhook,sep:seat.sep,sepWebhook:seat.sepWebhook};
   }
+  const driverMode={...room.driverMode};
+  if(!room.live)for(const team of TEAMS)if(room.hasCustomDriver(team))driverMode[team]='autopilot';
   const saved:Saved={
-   speed:room.speed,solo:room.solo,drive:room.drive,watchMode:room.watchMode,driverMode:room.driverMode,engineerMode:room.engineerMode,matchup:room.matchup,id:room.id,origin:room.origin,race:room.race,tokens:room.tokens,
+   speed:room.speed,solo:room.solo,drive:room.drive,driveLobby:room.driveLobby,watchMode:room.watchMode,driverMode,engineerMode:room.engineerMode,matchup:room.matchup,id:room.id,origin:room.origin,race:room.race,tokens:room.tokens,
    mcpToken:room.mcpToken,expiresAt:room.expiresAt,intents:room.intents,engineerCalls:room.engineerCalls,
    live:room.live?{phase:room.live,key:room.viewerKey!,deadline:this.liveDeadline,lobbyDeadline:this.lobbyDeadline||undefined,strategyPractice:room.strategyPractice,guestInviteKey:this.guestInviteKey,
     strategySeats,state:{
@@ -1098,37 +1099,37 @@ export class GameRoom extends DurableObject<Env> {
    return json(result);
   }
   if(url.pathname.endsWith('/driver-key')&&req.method==='POST'){
-   if(!room.strategyPractice||room.live!=='running'||room.race.phase==='finished')return json({error:'Strategy race is not active.'},409);
+   const live=Boolean(room.live);
+   const active=()=>this.room===room&&Date.now()<room.expiresAt&&(live
+    ?room.strategyPractice&&room.live==='running'&&Date.now()<this.liveDeadline&&room.race.phase!=='finished'
+    :room.driveLobby&&room.race.phase==='lobby');
+   if(!active())return json({error:'Driver setup is unavailable for this race.'},409);
    let rawBody:string|null;
    try{rawBody=await readSmallBody(req,DRIVER_KEY_BODY_LIMIT);}catch{return json({error:'Invalid JSON body.'},400);}
    if(rawBody===null)return json({error:'Request too large.'},413);
-   let payload:{team?:unknown;engine?:unknown;provider?:unknown;apiKey?:unknown;controlStyle?:unknown};
+   let payload:unknown;
    try{payload=JSON.parse(rawBody);}catch{return json({error:'Invalid JSON body.'},400);}
-   if(this.room!==room||room.live!=='running'||Date.now()>=this.liveDeadline||(room.race.phase as Race['phase'])==='finished')return json({error:'Strategy race is not active.'},409);
-   if(!payload||typeof payload!=='object'||Array.isArray(payload))return json({error:'Invalid JSON body.'},400);
-   const team=payload.team==='a'||payload.team==='b'?payload.team:null;
-   if(!team)return json({error:'Invalid seat.'},400);
-   const expectedKey=this.strategySeats[team]?.key;
-   if(!expectedKey||!sameCredential(req.headers.get('Authorization'),`Bearer ${expectedKey}`))return json({error:'Seat authorization required.'},403);
-   const engine=payload.engine==='jev'||payload.engine==='luna'?payload.engine:null;
-   if(!engine)return json({error:'Driver engine must be jev or luna.'},400);
-   const provider=payload.provider===undefined?undefined:isJevProvider(payload.provider)?payload.provider:null;
-   if(engine==='jev'&&provider===null)return json({error:'Invalid Jev provider.'},400);
-   const controlStyle=payload.controlStyle===undefined?'tactical':payload.controlStyle;
-   if(!isAiControlStyle(controlStyle))return json({error:'Invalid AI control style.'},400);
-   const apiKey=typeof payload.apiKey==='string'?payload.apiKey.trim():'';
-   if(!apiKey||apiKey.length>512||/[\x00-\x1f\x7f]/.test(apiKey))return json({error:'Provide a valid API key.'},400);
-   const abort=this.liveAbort??=new AbortController();
+   if(!active())return json({error:'Driver setup is unavailable for this race.'},409);
+   const input=parseDriverKey(payload);
+   if(!input.settings)return json({error:input.error},400);
+   const {team,controlStyle}=input.settings;
+   const authorization=req.headers.get('Authorization');
+   const seatKey=live?this.strategySeats[team]?.key:room.tokens[team];
+   if((!live&&room.solo&&team==='b')||!(seatKey&&sameCredential(authorization,`Bearer ${seatKey}`)||
+     !live&&sameCredential(authorization,`Bearer ${room.tokens.owner}`))){
+    return json({error:'Seat authorization required.'},403);
+   }
+   const abort=live?(this.liveAbort??=new AbortController()):undefined;
    let calls=0;
    const guardedFetch:typeof fetch=async(input,init)=>{
-    if(room.live!=='running'||abort.signal.aborted||Date.now()>=this.liveDeadline||++calls>1500){
-     throw new Error('Live race request limit');
+    if(this.room!==room||Date.now()>=room.expiresAt||++calls>1500||
+       (live&&(room.live!=='running'||abort?.signal.aborted||Date.now()>=this.liveDeadline))){
+     throw new Error('Race request limit');
     }
     const signal=init?.signal??(input instanceof Request?input.signal:null);
-    return this.outbound(input,{...init,redirect:'manual',signal:signal?AbortSignal.any([signal,abort.signal]):abort.signal});
+    return this.outbound(input,{...init,redirect:'manual',signal:abort?(signal?AbortSignal.any([signal,abort.signal]):abort.signal):signal});
    };
-   const configured=room.setCustomDriver(team,{engine,provider:engine==='jev'?(provider??'typesafe'):undefined,apiKey,controlStyle,intervalMs:controlStyle==='tactical'?(engine==='luna'?600:800):undefined},guardedFetch);
-   // Save only non-secret driverMode/players metadata. The API key stays in memory only.
+   const configured=room.setCustomDriver(team,input.settings,guardedFetch);
    await this.save();
    return json({ok:true,...configured,controlStyle});
   }

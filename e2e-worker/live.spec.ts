@@ -919,3 +919,32 @@ test('native MCP Events verifies the subscription, starts a race and delivers si
   await client.close();
  }
 });
+
+test('standalone Drive uses a seat-authorized key and makes decisions without MCP',async({page,request,baseURL})=>{
+ const created=await request.post('/api/rooms?drive&laps=5&circuit=silverstone',{headers:{Origin:baseURL!}});
+ expect(created.ok()).toBe(true);
+ const links=await created.json();
+ const seat=new URL(links.a);
+ seat.searchParams.set('drive','');
+ const token=new URLSearchParams(seat.hash.slice(1)).get('token');
+ const endpoint=`/api/rooms/${links.room}/driver-key`;
+ const settings={team:'a',engine:'luna',apiKey:'fixture-only',controlStyle:'step-locked'};
+ expect((await request.post(endpoint,{data:settings})).status()).toBe(403);
+ expect((await request.post(endpoint,{headers:{Authorization:`Bearer ${token}`},data:{...settings,team:'b'}})).status()).toBe(403);
+ const before=await readCalls(request);
+ await page.goto(seat.href);
+ await page.getByRole('button',{name:'Luna',exact:true}).click();
+ await page.locator('#lobby-driver-key').fill(settings.apiKey);
+ await page.getByRole('combobox',{name:'Driving mode'}).selectOption(settings.controlStyle);
+ await page.locator('#drive-start-btn').click();
+ await expect(page.locator('#drive-lobby')).toBeHidden();
+ await expect(page.locator('#race-event-log')).toHaveCount(0);
+ await expect.poll(async()=>(await readCalls(request)).luna,{timeout:15000}).toBeGreaterThan(before.luna);
+ const status=async()=>await request.get(`/api/rooms/${links.room}/status`).then(r=>r.json()) as RaceState;
+ await expect.poll(async()=>(await status()).decisions.a?.source).toBe('luna');
+ const state=await status();
+ expect(state.race).toMatchObject({laps:5,circuit:'silverstone'});
+ expect(state.aiControlStyle?.a).toBe('step-locked');
+ expect(JSON.stringify(state)).not.toContain(settings.apiKey);
+ expect((await request.post(endpoint,{headers:{Authorization:`Bearer ${token}`},data:settings})).status()).toBe(409);
+});

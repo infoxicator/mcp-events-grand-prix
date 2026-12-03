@@ -11,7 +11,7 @@ export function watchURL(origin:string,circuit:string) {
  return webURL(origin,{watch:'',circuit});
 }
 
-export function roomURL(room:HostedRoom, view:'spectator'|'pit-wall'|'engineer', team:Team, circuit=room.local?.circuit) {
+export function roomURL(room:HostedRoom, view:'spectator'|'engineer', team:Team, circuit=room.local?.circuit) {
  const origin=room.origin??location.origin;
  if(room.local&&view==='spectator')return watchURL(origin,circuit??room.local.circuit);
  if(room.live)return webURL(origin,{live:room.room},room.token);

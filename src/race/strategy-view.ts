@@ -1,3 +1,4 @@
+import {webTopbar} from './web-topbar';
 import '@fontsource/space-grotesk/600.css';
 import '@fontsource/space-grotesk/700.css';
 import '@fontsource/space-mono/400.css';
@@ -72,10 +73,7 @@ export function mountStrategy() {
  const app = document.querySelector<HTMLElement>('#app')!;
  const options = Object.entries(strategyScenarios).map(([id,s]) => `<option value="${id}">${s.name}</option>`).join('');
  app.innerHTML = `
- <header class="mode-topbar">
-  <a class="mode-topbar-brand" href="/"><span class="mode-topbar-mark" aria-hidden="true"></span><span>MCP <b>Grand Prix</b></span></a>
-  <nav aria-label="Race modes"><a href="/?watch">Watch</a><a href="/?strategy" aria-current="page">Strategy lab</a><a href="/?replay">Historical races</a><a href="/?drive">Drive</a></nav>
- </header>
+ ${webTopbar('strategy')}
  <main class="strategy">
   <h1>Strategy lab</h1>
   <div class="strategy-actions">

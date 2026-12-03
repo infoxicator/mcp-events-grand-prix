@@ -1,8 +1,7 @@
 import {RaceServiceError} from './service-error';
 import {BodyTooLarge,readNodeJson} from './http-body';
-import {asClientMessage,canJoinLive,sameCredential,ROOM_PEER_LIMIT,SOCKET_MESSAGE_LIMIT,SOCKET_MESSAGES_PER_SECOND,
+import {asClientMessage,canJoinLive,parseDriverKey,sameCredential,ROOM_PEER_LIMIT,SOCKET_MESSAGE_LIMIT,SOCKET_MESSAGES_PER_SECOND,
  SOCKET_JOIN_TIMEOUT_MS,SOCKET_HEARTBEAT_MS,SOCKET_HEARTBEAT_CLOSE_CODE,MCP_BODY_LIMIT,DRIVER_KEY_BODY_LIMIT} from './room-protocol';
-import {isAiControlStyle} from '../src/race/ai-controls';
 import {benchmarkNames,runLiveStrategy,strategyModels,type BenchmarkName} from './strategy-benchmarks';
 import {isCircuit,type CircuitId} from '../src/race/track';
 import {CHAT_STRATEGY_LAPS,CHAT_STRATEGY_MAX_LAPS,newLiveKey,ROOM_EXPIRED_CLOSE_CODE,FINISHED_GRACE_MS,strategyTimeBudgetMs} from '../src/race/live';
@@ -24,7 +23,6 @@ import {isMatchup,type Matchup} from '../src/race/matchup';
 import {RaceRoom} from './race-room';
 import {createRaceMcp,strategySeatResult,type RaceGateway,type StrategyDriver} from './race-mcp';
 import {roomControlHeaders,STRATEGY_CONTROL_BODY_LIMIT,parseStrategyControl} from './strategy-room-http';
-import {isJevProvider} from '../src/race/types';
 loadEnv({path:'.env.local',quiet:true});
 if(Number(process.versions.node.split('.')[0])<22)throw new Error('Node.js 22+ is required.');
 const configuredSpeed=Number(process.env.RACE_SPEED??4);
@@ -307,37 +305,37 @@ async function handleHttp(req:import('node:http').IncomingMessage,res:import('no
    return;
   }
   const entry=strategyRooms.get(id);
-  const r=entry?.room;
-  if(!entry||!r||r.expiresAt<=Date.now()){json({error:'Race expired'},404);return;}
-  if(!r.strategyPractice||r.live!=='running'||r.race.phase==='finished'){json({error:'Strategy race is not active.'},409);return;}
-  let payload:{team?:unknown;engine?:unknown;provider?:unknown;apiKey?:unknown;controlStyle?:unknown};
-  try{payload=await readNodeJson(req,DRIVER_KEY_BODY_LIMIT) as typeof payload;}
+  const r=rooms.get(id);
+  if(!r||r.expiresAt<=Date.now()){json({error:'Race expired'},404);return;}
+  const active=()=>r.expiresAt>Date.now()&&(entry
+   ?r.strategyPractice&&r.live==='running'&&r.race.phase!=='finished'
+   :!r.live&&r.driveLobby&&r.race.phase==='lobby');
+  if(!active()){json({error:'Driver setup is unavailable for this race.'},409);return;}
+  let payload:unknown;
+  try{payload=await readNodeJson(req,DRIVER_KEY_BODY_LIMIT);}
   catch(error){
    if(error instanceof BodyTooLarge){json({error:'Request too large.'},413);return;}
    json({error:'Invalid JSON body.'},400);return;
   }
-  if(!payload||typeof payload!=='object'||Array.isArray(payload)){json({error:'Invalid JSON body.'},400);return;}
-  if(r.expiresAt<=Date.now()||r.live!=='running'||(r.race.phase as string)==='finished'){json({error:'Strategy race is not active.'},409);return;}
-  const team=payload.team==='a'||payload.team==='b'?payload.team:null;
-  if(!team){json({error:'Invalid seat.'},400);return;}
-  const expectedKey=entry.seats[team]?.key;
-  if(!expectedKey||!sameCredential(req.headers.authorization,`Bearer ${expectedKey}`)){json({error:'Seat authorization required.'},403);return;}
-  const engine=payload.engine==='jev'||payload.engine==='luna'?payload.engine:null;
-  if(!engine){json({error:'Driver engine must be jev or luna.'},400);return;}
-  const provider=payload.provider===undefined?undefined:isJevProvider(payload.provider)?payload.provider:null;
-  if(engine==='jev'&&provider===null){json({error:'Invalid Jev provider.'},400);return;}
-  const controlStyle=payload.controlStyle===undefined?'tactical':payload.controlStyle;
-  if(!isAiControlStyle(controlStyle)){json({error:'Invalid AI control style.'},400);return;}
-  const apiKey=typeof payload.apiKey==='string'?payload.apiKey.trim():'';
-  if(!apiKey||apiKey.length>512||/[\x00-\x1f\x7f]/.test(apiKey)){json({error:'Provide a valid API key.'},400);return;}
-  const abort=entry.driverAbort??=new AbortController();
+  if(!active()){json({error:'Driver setup is unavailable for this race.'},409);return;}
+  const input=parseDriverKey(payload);
+  if(!input.settings){json({error:input.error},400);return;}
+  const {team,controlStyle}=input.settings;
+  const authorization=req.headers.authorization;
+  const seatKey=entry?entry.seats[team]?.key:r.tokens[team];
+  if((!entry&&r.solo&&team==='b')||!(seatKey&&sameCredential(authorization,`Bearer ${seatKey}`)||
+    !entry&&sameCredential(authorization,`Bearer ${r.tokens.owner}`))){
+   json({error:'Seat authorization required.'},403);
+   return;
+  }
+  const abort=entry?(entry.driverAbort??=new AbortController()):undefined;
   let calls=0;
   const guardedFetch:typeof fetch=async(input,init)=>{
-   if(r.live!=='running'||abort.signal.aborted||Date.now()>=r.expiresAt||++calls>1500)throw new Error('Live race request limit');
+   if((r.live&&r.live!=='running')||abort?.signal.aborted||Date.now()>=r.expiresAt||++calls>1500)throw new Error('Race request limit');
    const signal=init?.signal??(input instanceof Request?input.signal:null);
-   return fetch(input,{...init,redirect:'manual',signal:signal?AbortSignal.any([signal,abort.signal]):abort.signal});
+   return fetch(input,{...init,redirect:'manual',signal:abort?(signal?AbortSignal.any([signal,abort.signal]):abort.signal):signal});
   };
-  const configured=r.setCustomDriver(team,{engine,provider:engine==='jev'?(provider??'typesafe'):undefined,apiKey,controlStyle,intervalMs:controlStyle==='tactical'?(engine==='luna'?600:800):undefined},guardedFetch);
+  const configured=r.setCustomDriver(team,input.settings,guardedFetch);
   json({ok:true,...configured,controlStyle});
   return;
  }

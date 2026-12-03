@@ -379,6 +379,7 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
    }
    if (msg.type === 'reset') { reset(); return; }
    if (msg.type === 'circuit' && isCircuit(msg.circuit)) { race.circuit = msg.circuit; reset(); return; }
+   if (msg.type === 'laps' && cfg.drive && race.phase === 'lobby') { race.laps = msg.laps; reset(); return; }
    if (msg.type === 'matchup' && !cfg.solo && isMatchup(msg.matchup)) { matchup = msg.matchup; players = makePlayers(matchup); reset(); return; }
    if (msg.type === 'replay') { c.onReplay(structuredClone(replay.length ? replay : history)); return; }
    if (msg.type === 'race-control') {

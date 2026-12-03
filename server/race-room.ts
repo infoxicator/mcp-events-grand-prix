@@ -71,13 +71,13 @@ export class RaceRoom {
  driverMode:Record<Team,DriverControlMode>={a:'jev',b:'jev'};
  engineerMode:Record<Team,EngineerControlMode>={a:'mock',b:'mock'};
  private humanInputs:Partial<Record<Team,{input:HumanControlInput;at:number}>>={};
- constructor(readonly id:string,readonly origin:string,private readonly env:Record<string,string|undefined>={},readonly speed=4,public matchup:Matchup='jev-vs-jev',transports:{luna?:typeof fetch;engineer?:typeof fetch;jev?:Parameters<typeof createRaceDriver>[1]}={},circuit:CircuitId='monza',readonly solo=false,laps=3,public drive=false,readonly watchMode=false){
+ constructor(readonly id:string,readonly origin:string,private readonly env:Record<string,string|undefined>={},readonly speed=4,public matchup:Matchup='jev-vs-jev',transports:{luna?:typeof fetch;engineer?:typeof fetch;jev?:Parameters<typeof createRaceDriver>[1]}={},circuit:CircuitId='monza',readonly solo=false,laps=3,public drive=false,readonly watchMode=false,readonly driveLobby=drive){
   this.race=createRace(laps,circuit);const roster=driverRoster(env,matchup);this.mode=roster.mode;this.players=roster.players;this.jevDriver=createRaceDriver(providerConfig(env),transports.jev);this.engineer=createRaceEngineer(env,transports.engineer);if(matchup==='jev-vs-luna')this.lunaDriver=createLunaDriver(lunaConfig(env),transports.luna);
   if(solo&&!this.players.b.mock){
    this.players.b={...this.players.b,mock:true,provider:'mock',intervalMs:200};
    this.mode=this.players.a.mock?'mock':'mixed';
   }
-  if(drive)this.driverMode.a='human';
+  if(drive)this.driverMode={a:'human',b:solo?'autopilot':'human'};
  }
  private recomputeMode(){
   const relevant=this.solo&&!this.customDrivers.b?[this.players.a]:Object.values(this.players);
@@ -113,7 +113,7 @@ export class RaceRoom {
    this.players={...this.players,[team]:{engine:'jev',name:engineLabel('jev'),model:config.model,provider:config.provider,mock:false,intervalMs}};
   }
   this.driverMode[team]=input.engine;
-  this.drive=this.driverMode.a==='human'||this.driverMode.b==='human';
+  this.drive=this.driveLobby||this.driverMode.a==='human'||this.driverMode.b==='human';
   delete this.humanInputs[team];
   this.decisions[team]=null;
   this.driverStats[team]={attempts:0,successes:0,fallbacks:0};
@@ -138,6 +138,7 @@ export class RaceRoom {
    this.players={...this.players,[team]:{engine:'jev',name:'JEV',model:'mock',provider:'mock',mock:true,intervalMs:200}};
    this.recomputeMode();
   }else if(had){
+   this.driverMode[team]='autopilot';
    const roster=driverRoster(this.env,this.matchup);
    this.players={...this.players,[team]:roster.players[team]};
    this.recomputeMode();
@@ -788,11 +789,16 @@ export class RaceRoom {
  }
 
  driveLive(now:number){
-  if(this.live!=='running'||this.race.phase!=='racing')return;
+  if((this.live&&this.live!=='running')||this.race.phase!=='racing')return;
+  if(!this.live){
+   if(!this.hasCustomDriver('a')&&!this.hasCustomDriver('b'))return;
+   const seats=this.connected();
+   if(!seats.a||!seats.b)return;
+  }
   const generation=this.generation;
   for(const team of TEAMS){
    const aiMode=this.driverMode[team]==='jev'||this.driverMode[team]==='luna';
-   if(!aiMode)continue;
+   if(!aiMode||!this.live&&this.customDrivers[team]?.engine!==this.driverMode[team])continue;
    if(this.solo&&team==='b'&&!this.customDrivers.b)continue;
    const stepLocked=this.isStepLocked(team);
    if(stepLocked&&(this.stepTicks||this.stepReady.has(team)))continue;
@@ -813,7 +819,7 @@ export class RaceRoom {
  }
 
  private isStepLocked(team:Team){
-  return this.live==='running'&&this.customDrivers[team]?.controlStyle==='step-locked'
+  return (!this.live||this.live==='running')&&this.customDrivers[team]?.controlStyle==='step-locked'
    &&this.customDrivers[team]?.engine===this.driverMode[team]&&this.race.cars[team].finishTime===null;
  }
 
@@ -862,7 +868,7 @@ export class RaceRoom {
    const {requestId,...api}=decision.api;
    decision={...decision,api};
   }
-  if(signal.aborted||generation!==this.generation||this.live!=='running'||this.race.phase!=='racing'
+  if(signal.aborted||generation!==this.generation||(this.live&&this.live!=='running')||this.race.phase!=='racing'
    ||this.race.cars[team].finishTime!==null||(custom&&this.driverMode[team]!==custom.engine))return;
   if(decision.attempted){
    const stats=this.driverStats[team];
@@ -1063,10 +1069,12 @@ export class RaceRoom {
   if(msg.type==='start'&&(p.owner||p.team)){this.start();return;}
   if(msg.type==='matchup'&&p.owner&&!this.solo){if(!isMatchup(msg.matchup)){p.send({type:'error',message:'Invalid matchup'});return;}const roster=driverRoster(this.env,msg.matchup);if(msg.matchup==='jev-vs-luna')this.lunaDriver??=createLunaDriver(lunaConfig(this.env));this.players=roster.players;this.mode=roster.mode;this.matchup=msg.matchup;this.driverStats={a:{attempts:0,successes:0,fallbacks:0},b:{attempts:0,successes:0,fallbacks:0}};this.reset();return;}
   if(msg.type==='circuit'&&p.owner){if(!isCircuit(msg.circuit)){p.send({type:'error',message:'Invalid circuit'});return;}this.race.circuit=msg.circuit;this.reset();return;}
+  if(msg.type==='laps'&&p.owner&&this.driveLobby&&this.race.phase==='lobby'&&this.race.laps!==msg.laps){this.race.laps=msg.laps;this.reset();return;}
   if(msg.type==='reset'&&p.owner){this.reset();return;}
   if(msg.type==='driver-mode'&&(p.team||p.owner)){
    const team=p.team??'a';
    if(p.role!=='engineer'&&(msg.mode==='human'||msg.mode==='jev'||msg.mode==='autopilot')&&this.driverMode[team]!==msg.mode){
+    if(this.customDrivers[team]?.engine!==msg.mode)this.clearCustomDriver(team);
     this.driverMode[team]=msg.mode;
     this.decisions[team]=null;
     p.request?.abort();
@@ -1110,6 +1118,7 @@ export class RaceRoom {
   }
   if(msg.type==='radio'&&p.team){const i=msg.instruction;if(i&&['push','balanced','manage'].includes(i.pace)&&['deploy','balanced','harvest'].includes(i.ers)&&compounds.includes(i.tyre)&&['attack','defend','hold'].includes(i.tactic)&&typeof i.box==='boolean'&&typeof i.line==='string'&&i.line.length<=180){this.manualUntil[p.team]=Date.now()+3000;this.radio(p.team,{pace:i.pace,ers:i.ers,box:i.box,tyre:i.tyre,tactic:i.tactic,line:i.line},p.role==='engineer'||'joined'===this.engineerMode[p.team]?'live':'mock');this.broadcast();}return;}
   if(!p.team||p.role==='engineer')return;const team=p.team;
+  if(this.hasCustomDriver(team)&&(msg.type==='decide'||msg.type==='intent'))return;
   if(msg.type==='decide'&&this.driverMode[team]==='jev'&&!p.busy&&Date.now()-p.lastDecision>=150&&this.race.phase==='racing'){
    const request=p.request=new AbortController();
    p.busy=true;p.lastDecision=Date.now();

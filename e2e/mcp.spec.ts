@@ -355,9 +355,11 @@ test('the browser Pit Wall joins a web room by team invitation',async({page,requ
  const credential=new URLSearchParams(new URL(links.b).hash.slice(1)).get('token')!;
  const invite=invitationCode(links.room,'b',credential);
  await page.goto('/?spectate&view=telemetry');
- await page.getByRole('button',{name:'Join by invitation'}).click();
- await page.getByLabel('Team invitation').fill(invite);
- await page.getByRole('button',{name:'Join team',exact:false}).click();
+ await page.getByRole('button',{name:'Race menu'}).click();
+ const menu=page.getByRole('dialog',{name:'Race menu'});
+ await menu.getByText('Join by invitation',{exact:true}).click();
+ await menu.getByLabel('Race invitation').fill(invite);
+ await menu.getByRole('button',{name:'Join race',exact:true}).click();
  await page.waitForURL(url=>url.searchParams.get('room')===links.room);
  await expect(page.locator('body')).toHaveAttribute('data-room',links.room);
  await expect.poll(async()=>{
@@ -381,9 +383,8 @@ test('MCP pit wall keeps its dark palette on a light host',async({page})=>{
  await expect(body).toHaveCSS('background-color','rgb(255, 255, 255)');
  await expect(app.locator('#app')).toHaveCSS('background-color','rgb(10, 13, 18)');
  await expect(app.locator('#app')).toHaveCSS('color-scheme','dark');
- for(const selector of ['.brand b','.race-heading > h1']){
-  await expect(app.locator(selector)).toHaveCSS('color','rgb(246, 248, 251)');
- }
+ await expect(app.locator('.mcp-brand strong')).toHaveCSS('color','rgb(245, 247, 250)');
+ await expect(app.locator('.race-heading > h1')).toHaveCSS('color','rgb(246, 248, 251)');
  await expect(app.locator('#circuit-name')).toHaveCSS('color','rgb(255, 255, 255)');
 });
 

@@ -108,9 +108,13 @@ test('Only the owner changes circuit and each venue exposes its own cameras in t
  const errors=[monitor(page),monitor(other)];
  try{
   await page.goto(links.owner.replace('#','&team=a#'));await other.goto(links.spectator);
-  await expect(other.getByLabel('Circuit',{exact:true})).toBeDisabled();
+  await other.getByRole('button',{name:'Race menu'}).click();
+  await expect(other.getByLabel('Circuit',{exact:true})).toBeHidden();
+  await other.keyboard.press('Escape');
   for(const id of ['silverstone','las-vegas','silverstone','monza']){
+   await page.getByRole('button',{name:'Race menu'}).click();
    await page.getByLabel('Circuit',{exact:true}).selectOption(id);
+   await page.keyboard.press('Escape');
    for(const p of [page,other]){
     await expect(p.locator('body')).toHaveAttribute('data-room',links.room);
     await expect(p.locator('body')).toHaveAttribute('data-circuit',id);

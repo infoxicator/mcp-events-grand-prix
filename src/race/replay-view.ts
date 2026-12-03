@@ -1,3 +1,4 @@
+import {webTopbar} from './web-topbar';
 import '@fontsource/space-grotesk/400.css';
 import '@fontsource/space-grotesk/600.css';
 import '@fontsource/space-grotesk/700.css';
@@ -38,10 +39,7 @@ export function mountReplay(params:URLSearchParams){
  let view=params.get('view')==='3d'?'3d':params.get('view')==='telemetry'||benchmark?'telemetry':'3d';
  document.title='Historical race replay · MCP Grand Prix';
  app.innerHTML=`
-  <header class="mode-topbar">
-   <a class="mode-topbar-brand" href="/"><span class="mode-topbar-mark" aria-hidden="true"></span><span>MCP <b>Grand Prix</b></span></a>
-   <nav aria-label="Race modes"><a href="/?watch">Watch</a><a href="/?strategy">Strategy lab</a><a href="/?replay" aria-current="page">Historical races</a><a href="/?drive">Drive</a></nav>
-  </header>
+  ${webTopbar('replay')}
   <main class="history-main">
    <div class="history-heading">
     <div class="history-heading-meta">

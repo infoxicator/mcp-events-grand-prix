@@ -19,12 +19,11 @@ export function broadcastView(viewport:HTMLElement,initial:boolean,watchURL:stri
  const audio=raceAudio(audioButton,menu.querySelector('input')!,connection);
  const watch=document.createElement('a');
  watch.className='watch-entry';
+ watch.hidden=!!openLink;
  watch.textContent='Watch a new race';
  document.querySelector('#start-race')!.after(watch);
  const watchLinks=[watch,privateWatch];
- const nav=document.querySelector<HTMLAnchorElement>('a[data-view="broadcast"]')!;
- const landing=!location.search;
- function setWatchURL(url:string){for(const link of watchLinks)link.href=url;if(landing&&!openLink)nav.href=url;}
+ function setWatchURL(url:string){for(const link of watchLinks)link.href=url;}
  setWatchURL(watchURL);
  const driveEntry=menu.querySelector<HTMLAnchorElement>('.drive-entry')!;if(openLink){driveEntry.onclick=event=>{event.preventDefault();openLink(webURL(watchURL,{drive:''}).href);};}if(openLink)for(const link of watchLinks){
   link.onclick=event=>{event.preventDefault();openLink(link.href);};
@@ -47,12 +46,6 @@ export function broadcastView(viewport:HTMLElement,initial:boolean,watchURL:stri
  enter.onclick=()=>set(true);exit.onclick=()=>set(false);
  menu.querySelector<HTMLButtonElement>('.feed-replay')!.onclick=()=>{menu.open=false;document.querySelector<HTMLButtonElement>('#replay-button')!.click();};
  toolbar.addEventListener('click',()=>{if(clean){menu.open=false;summary.focus();}},{signal});
- if(document.body.dataset.view==='spectator'&&!landing&&!openLink){
-  nav.addEventListener('click',e=>{e.preventDefault();set(true);},{signal});
- }else if(document.body.dataset.view!=='spectator'){
-  const world=new URL(nav.href);world.searchParams.set('broadcast','');nav.href=world.href;
-  nav.target='_blank';nav.rel='noopener';nav.textContent='World feed ↗';
- }
  function key(e:KeyboardEvent){
   if(openLink||e.repeat||blocksRaceHotkey(e))return;
   if(e.key==='Escape'&&clean){if(menu.open){menu.open=false;summary.focus();}else set(false);e.preventDefault();}

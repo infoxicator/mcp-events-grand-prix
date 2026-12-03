@@ -53,7 +53,7 @@ test('online watch uses a single WebSocket, preserves the watch circuit and room
  await page.getByRole('button',{name:'Start this race',exact:true}).click();
  await expect(page.locator('#lights')).toBeVisible();
  const other=await browser.newPage();await other.goto('/?team=a');
- await expect(other.getByRole('link',{name:/World feed/})).toHaveAttribute('target','_blank');await other.close();
+ await expect(other.getByRole('navigation').getByRole('link',{name:'Watch',exact:true})).toHaveAttribute('href','/?watch');await other.close();
 });
 
 test('provisional classification, replay completion and onboard cuts keep the world feed coherent',async({page,request})=>{

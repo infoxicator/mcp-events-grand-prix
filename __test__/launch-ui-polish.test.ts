@@ -23,9 +23,9 @@ describe('race UI loading and recovery',()=>{
   expect(roomURL(online,'spectator','a','silverstone').href).toBe(origin+'/?room=race&spectate');
  });
 
- it('opens Classic Pit Wall with a spectator link and preserves the engineer invitation',()=>{
-  expect(roomURL(online,'pit-wall','a').href).toBe(origin+'/?room=race&spectate');
-  expect(roomURL({...online,links:null},'pit-wall','b').href).toBe(origin+'/?room=race&spectate=');
+ it('preserves credential-free spectator links and engineer invitations',()=>{
+  expect(roomURL(online,'spectator','a').href).toBe(origin+'/?room=race&spectate');
+  expect(roomURL({...online,links:null},'spectator','b').href).toBe(origin+'/?room=race&spectate=');
   expect(roomURL(online,'engineer','a').href).toBe(origin+'/?room=race&team=a&engineer=#token=driver-a');
  });
 

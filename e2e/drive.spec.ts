@@ -10,7 +10,7 @@ test.describe('Local-First Drive Mode with On-Demand Room Promotion', () => {
   page.on('websocket', () => { wsOpens++; });
 
   await page.setViewportSize({width: 1440, height: 900});
-  await page.goto('/?drive&circuit=monza');
+  await page.goto('/?drive&circuit=monza&engineer');
 
   await expect(page.locator('#drive-lobby')).toBeVisible();
   await expect(page.locator('#lobby-pad-badge')).toBeHidden();
@@ -162,4 +162,54 @@ test.describe('Local-First Drive Mode with On-Demand Room Promotion', () => {
   await engPage.close();
   expect(errors).toEqual([]);
  });
+});
+
+for(const engine of ['jev','luna'] as const)test(`Drive configures a session-only ${engine} key in an online room`,async({page,request})=>{
+ const requests:{team:string;engine:string;controlStyle:string;provider?:string}[]=[];
+ await page.route('**/api/rooms/*/driver-key',async route=>{
+  const {team,engine,controlStyle,provider}=route.request().postDataJSON();
+  requests.push({team,engine,controlStyle,provider});
+  await route.continue();
+ });
+ await page.goto('/?drive');
+ const start=page.locator('#drive-start-btn');
+ await expect(start).toBeEnabled();
+ const assists=page.getByText('Driving assists',{exact:true});
+ const keyboard=page.getByText('Keyboard controls',{exact:true});
+ await expect(assists).toBeVisible();
+ await expect(keyboard).toBeVisible();
+ await page.getByRole('button',{name:'Autopilot',exact:true}).click();
+ await expect(assists).toBeHidden();
+ await expect(keyboard).toBeHidden();
+ await page.getByRole('button',{name:engine==='jev'?'Jev System 1':'Luna',exact:true}).click();
+ const provider=page.getByLabel('Provider',{exact:true});
+ const mode=page.getByLabel('Driving mode',{exact:true});
+ await expect(mode.locator('option')).toHaveText(['Tactical','Raw controls','Step-locked raw','Hybrid without traffic assist']);
+ await expect(page.getByText('Session only · never stored')).toBeVisible();
+ if(engine==='jev'){
+  await expect(provider.locator('option')).toHaveText(['TypeSafe','OpenRouter','Vercel AI Gateway']);
+  await provider.selectOption('openrouter');
+ }else await expect(provider).toBeHidden();
+ const key=page.locator('#lobby-driver-key');
+ await start.click();
+ await expect(page.locator('#lobby-key-error')).toHaveText('Enter an API key to use this driver.');
+ await expect(key).toBeFocused();
+ expect(requests).toEqual([]);
+ await key.fill('drive-test-fixture-key');
+ await expect(key).toHaveAttribute('type','password');
+ await page.getByRole('button',{name:'Show',exact:true}).click();
+ await expect(key).toHaveAttribute('type','text');
+ await page.getByRole('button',{name:'Hide',exact:true}).click();
+ await mode.selectOption('step-locked');
+ await page.getByRole('button',{name:'5 laps',exact:true}).click();
+ await start.click();
+ await expect(page.locator('#drive-lobby')).toBeHidden();
+ await expect(key).toHaveValue('');
+ expect(requests).toEqual([{team:'a',engine,controlStyle:'step-locked',provider:engine==='jev'?'openrouter':undefined}]);
+ const room=new URL(page.url()).searchParams.get('room');
+ const state=await request.get('/api/rooms/'+room+'/status').then(r=>r.json());
+ expect(state.race.laps).toBe(5);
+ expect(state.driverMode.a).toBe(engine);
+ expect(state.aiControlStyle.a).toBe('step-locked');
+ expect(JSON.stringify(state)).not.toContain('drive-test-fixture-key');
 });

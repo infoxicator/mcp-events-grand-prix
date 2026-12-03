@@ -358,10 +358,6 @@
 .waiting h2{margin:0;font:700 clamp(25px,6vw,38px)/1.05 var(--numeric);letter-spacing:-.04em}
 .waiting p{margin:0 0 3px;color:#c5cfdb;font-size:12px}
 .waiting.grid-ready{width:min(90%,320px);background:var(--glass);border-top:3px solid var(--red)}
-.waiting.grid-ready .watch-entry{display:none}
-.lobby-seats{display:flex;flex-wrap:wrap;justify-content:center;gap:6px}
-.waiting .lobby-seats a{color:#c5cfdb;background:transparent}
-.waiting .lobby-seats a:hover{color:#fff}
 #start-race{font-size:14px;font-weight:700;min-height:36px;padding:6px 15px}
 
 
@@ -426,8 +422,8 @@
 }
 .feed-top>span{display:flex;align-items:center;gap:7px;color:white;font:700 9px/1.2 var(--numeric);letter-spacing:.07em;white-space:nowrap}
 .feed-top #view-label{color:var(--silver);border-inline-start:1px solid var(--hair);padding-inline-start:8px}
-.feed-actions,.feed-primary,#owner-setup,.feed-secondary{display:flex;align-items:center;gap:4px;min-width:0}
-.feed-actions,.feed-secondary{flex-wrap:wrap;justify-content:flex-end}
+.feed-actions,.feed-primary{display:flex;align-items:center;gap:4px;min-width:0}
+.feed-actions{flex-wrap:wrap;justify-content:flex-end}
 .feed-actions{gap:5px}
 .feed-actions>div:not(:has(> :not([hidden]))){display:none}
 .feed-actions>div:not([hidden]):has(> :not([hidden]))~div:not([hidden]){border-inline-start:1px solid var(--hair);padding-inline-start:5px}
@@ -446,7 +442,6 @@
 .eng-presets button:hover,#eng-send:hover,#replay-button:enabled:hover,.track-tour a.track-tour-back:hover{
  background-color:#303948;border-color:#64738a;color:#fff;text-decoration:none;
 }
-.feed-secondary :is(a,button){border-color:transparent;background:transparent;color:#bdc7d5}
 .feed-primary #clean-broadcast{background:#38202b;border-color:#784050;color:#ffe8eb}
 .feed-primary #clean-broadcast:hover{background:#532432;border-color:#bc596b}
 .broadcast-menu[open]>summary{background:#303948;border-color:#64738a}
@@ -779,9 +774,6 @@ body[data-circuit="silverstone"] .title-card{background:linear-gradient(126deg,#
 /* HUD rails share the stage width. The radio composer has its own row below it. */
 .hud-grid,.hud-side{display:contents}
 .title-card:not([open]){display:none}
-#share-codes{display:grid;grid-template-columns:1fr auto;align-items:start;gap:10px;margin-bottom:12px}
-#share-codes button{margin:0}
-#share-codes summary{cursor:pointer;padding:7px 0}
 .title-card{width:min(90%,560px);margin:auto;padding:clamp(20px,7vw,60px);border-radius:12px}
 .title-card h2{font-size:clamp(48px,12vw,110px);margin:0}
 .title-footer{margin-top:24px}
@@ -819,8 +811,6 @@ body[data-circuit="silverstone"] .title-card{background:linear-gradient(126deg,#
  .feed-actions{display:contents}
  .feed-primary{margin-inline-start:auto}
  .feed-actions>div:not([hidden]):has(> :not([hidden]))~div:not([hidden]){border-inline-start:0;padding-inline-start:0}
- .feed-secondary{justify-content:flex-start;gap:3px}
- .feed-secondary :is(a,button){padding-inline:6px}
  .race-heading{flex-wrap:wrap;gap:5px}
  .race-heading .track-meta{flex-wrap:wrap}
  .viewport{--rail-height:116px}
