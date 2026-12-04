@@ -59,7 +59,7 @@ export class Suspension {
  private offset=0;
  update(track:Track,c:LoadState,now:number,studio:boolean){
   const dt=this.time===null?Infinity:(now-this.time)/1000;
-  const cut=studio||dt<0||dt>.20||Math.abs(c.distance-this.distance)>40;
+  const cut=studio||!Number.isFinite(dt)||dt<0||dt>.20||Math.abs(c.distance-this.distance)>40;
   const accel=studio?0:c.acceleration??0,lateral=studio?0:c.lateralG??0;
   const pressure=studio?0:Math.min(1,c.speed*c.speed/8100);
   const yaw=c.heading??0,cs=Math.cos(yaw),sn=Math.sin(yaw),offset=c.offset??0;
@@ -84,6 +84,6 @@ export class Suspension {
   }
   const flapTarget=!studio&&c.drs?-.43:0,flapRate=flapTarget===0?5.1:2.9;
   this.flap=cut?flapTarget:MathUtils.clamp(flapTarget,this.flap-dt*flapRate,this.flap+dt*flapRate);
-  this.time=now;this.distance=c.distance;this.offset=offset;
+  this.time=Number.isFinite(now)?now:null;this.distance=c.distance;this.offset=offset;
  }
 }

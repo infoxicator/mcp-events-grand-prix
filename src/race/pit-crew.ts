@@ -110,6 +110,7 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
   }
   build=team=>{
    const group=new T.Group(),kit=new Map<string,T.InstancedMesh>();
+   group.visible=false;root.add(group);
    // Three also traverses invisible groups when updating world matrices.
    // A pooled rig only needs its bones and equipment placed during service.
    const updatePose=group.updateMatrixWorld;
@@ -203,7 +204,7 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
     distantCrews.set(group,distant);group.add(distant.mesh);
    }
    const lines=pitHoses();group.add(lines.mesh);hoses.set(group,lines);
-   group.visible=false;root.add(group);kits.set(group,kit);return group;
+   kits.set(group,kit);return group;
   }
   freeGroups.push(build('Ferrari'),build('Mercedes'));
   ready=true;
@@ -343,6 +344,7 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
    .sub(scratch(0,.018*size,.050*size).applyQuaternion(glove));
  }
  function update(team:Constructor,car:(PitTelemetry&{steering?:number})|undefined,time:number,camera:T.Vector3,driver?:string,actorPixels=Infinity,frustum?:T.Frustum,poseTime?:number){
+  if(disposed||!ready)return;
   vectorIndex=0;rotationIndex=0;
   if(import.meta.env.MCP_APP==='true')displays.get(team)?.setCameraRange(camera);
   if(!car&&!groups.has(team))return;
@@ -352,6 +354,7 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
   if(!group){
    group=freeGroups.pop()??build?.(team);if(!group)return;
    groups.set(team,group);
+   hoses.get(group)?.reset();
    const helmet=kits.get(group)!.get('Helmet')!.material as T.MeshPhysicalMaterial;
    helmet.color.set(constructors[team][0]);helmet.userData.stripe.value.set(constructors[team][1]);
    for(const actor of crews.get(group)!)actor.mesh.material=fabrics.get(team)!;
@@ -580,7 +583,7 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
   return fabricUploads.length>0;
  },setMirrorHidden(hidden:boolean){root.visible=!hidden;},get distantSuit(){return distantCrews.values().next().value?.mesh;},get ready(){return ready},get error(){return error},dispose(){
   if(disposed)return;
-  disposed=true;loadingAssets.abort();build=undefined;batchedActors=undefined;freeGroups.length=0;fabricUploads.length=0;fabrics.clear();
+  disposed=true;ready=false;loadingAssets.abort();build=undefined;batchedActors=undefined;freeGroups.length=0;fabricUploads.length=0;fabrics.clear();
   for(const display of displays.values())display.dispose();
   root.removeFromParent();resources.collect(root).dispose();root.clear();
   groups.clear();kits.clear();crews.clear();distantCrews.clear();gearLods.clear();hoses.clear();displays.clear();

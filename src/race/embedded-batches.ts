@@ -15,8 +15,8 @@ export function batchCircuit(root:T.Group,potentialCasters?:ReadonlySet<T.Mesh>)
   if(!(o instanceof T.Mesh)||o instanceof T.SkinnedMesh||Array.isArray(o.material)||o.material.transparent||!o.visible||o.children.length)return;
   for(let p=o.parent;p&&p!==root;p=p.parent)if(p instanceof T.LOD)return;
   const m=o.material;
-  if(!/^(StandApron|StandPlinth|StandCheek|StandPrint|StandDrape|ServiceFinishes|Armco|Asphalt|RepairCourse|Concrete|Steel|White|Red|Green|Dark|Glass|Windows|WarmWindows|RoofSheet|DistantRidge|FarDownland|Grass|Gravel|Sign|Gold|Ice|Barrier|Stage|Roof|ParkHorizon|CityGround|KerbBlock|ApronStripe|Bracken|TowerIron|RunoffPaint|LeafLitter|RoughMeadow|BarrierPrint|Astroturf|UpperCurtain|UpperStone|UpperRibbon|TarSeam|Fence|UnionJack|ItalianFlagGreen|ItalianFlagWhite|ItalianFlagRed|CopperRoof|Travertine|RecessGlass|StoreGlass|ImpactIvory|ImpactRed)$/.test(m.name))return;
-  if(o instanceof T.InstancedMesh&&(o.instanceColor||o.morphTexture))return;
+  if(!/^(StandApron|StandPlinth|StandCheek|StandPrint|StandDrape|ServiceFinishes|Armco|Asphalt|RepairCourse|Concrete|Steel|White|Red|Green|Dark|Glass|Windows|WarmWindows|RoofSheet|DistantRidge|FarDownland|Grass|Gravel|Sign|Gold|Ice|Barrier|Stage|Roof|ParkHorizon|CityGround|Kerb|KerbBlock|ApronStripe|Bracken|TowerIron|RunoffPaint|LeafLitter|RoughMeadow|BarrierPrint|Astroturf|UpperCurtain|UpperStone|UpperRibbon|TarSeam|Fence|UnionJack|ItalianFlagGreen|ItalianFlagWhite|ItalianFlagRed|CopperRoof|Travertine|RecessGlass|StoreGlass|ImpactIvory|ImpactRed)$/.test(m.name))return;
+  if(o instanceof T.InstancedMesh&&(!o.count||o.instanceColor||o.morphTexture))return;
   const layout=attributeLayout(o.geometry);
   const key=[m.uuid,layout,Boolean(o.geometry.index),o.renderOrder,o.layers.mask,o.receiveShadow].join('/');
   const meshes=buckets.get(key)??[];meshes.push(o);buckets.set(key,meshes);

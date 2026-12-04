@@ -26,7 +26,7 @@ export interface DriveAudio {
  dispose(): void;
 }
 
-const clamp = (v: number, lo: number, hi: number) => Math.max(lo, Math.min(hi, v));
+const clamp = (v: number, lo: number, hi: number) => Number.isFinite(v) ? Math.max(lo, Math.min(hi, v)) : lo;
 
 export function createDriveAudio(prepared:AudioContext|null=null): DriveAudio {
  let ctx: AudioContext | null = null;
@@ -50,26 +50,37 @@ export function createDriveAudio(prepared:AudioContext|null=null): DriveAudio {
  let kerbOsc: OscillatorNode | null = null;
 
  let enabled = true;
+ let disposed = false;
+ let nodes: AudioNode[] = [];
+ let sources: AudioScheduledSourceNode[] = [];
+ const cues = new Map<OscillatorNode, GainNode>();
  let attemptedPlayback = false;
  let volume = 0.36;
  let lastGear = 1;
  let shiftCutUntil = 0;
 
  function ensureContext(): AudioContext | null {
+  if (disposed) return null;
   if (ctx) return ctx;
   const Ctor =
-   window.AudioContext ||
-   (window as unknown as {webkitAudioContext?: typeof AudioContext}).webkitAudioContext;
-  if (!Ctor) return null;
+   globalThis.window?.AudioContext ||
+   (globalThis.window as {webkitAudioContext?: typeof AudioContext} | undefined)?.webkitAudioContext;
   try {
    if(prepared){ctx=prepared;prepared=null;}
-   else ctx=new Ctor();
+   else if(Ctor)ctx=new Ctor();
+   else return null;
+   buildGraph(ctx);
   } catch {
+   closeGraph();
    return null;
   }
+  return ctx;
+ }
 
+ function buildGraph(ctx: AudioContext) {
   master = ctx.createGain();
-  master.gain.value = enabled ? volume : 0;
+  master.gain.value = 0;
+  master.gain.setTargetAtTime(enabled ? volume : 0, ctx.currentTime, .02);
   master.connect(ctx.destination);
 
   // V6 hybrid engine bank (1.6L V6 fires 3x per rev -> f = rpm / 20)
@@ -158,28 +169,36 @@ export function createDriveAudio(prepared:AudioContext|null=null): DriveAudio {
   kerbFilter.connect(kerbGain);
   kerbGain.connect(master);
 
-  oscMain.start();
-  oscSub.start();
-  oscHarm.start();
-  mguOsc.start();
-  windSrc.start();
-  tyreSrc.start();
-  kerbOsc.start();
-
-  return ctx;
+  const continuous = [oscMain, oscSub, oscHarm, mguOsc, windSrc, tyreSrc, kerbOsc];
+  nodes = [...continuous, master, engineFilter, engineGain, subGain, harmGain, mguGain,
+   windFilter, windGain, tyreFilter, tyreGain, kerbFilter, kerbGain];
+  for (const source of continuous) {
+   source.start();
+   sources.push(source);
+  }
  }
 
  function unlock() {
+  if (!enabled) return;
   const c = ensureContext();
-  if (c && c.state === 'suspended') {
-   c.resume().catch(() => {});
+  if (c && c.state !== 'running' && c.state !== 'closed') {
+   void c.resume().catch(() => {});
   }
  }
 
  function setEnabled(on: boolean) {
+  if (disposed || enabled === on) return;
   enabled = on;
   // Visibility changes restore an existing engine. Allocate it on a gesture or the first audible sample.
-  if (enabled && ctx?.state === 'suspended') void ctx.resume().catch(() => {});
+  if (enabled && ctx) unlock();
+  else if (ctx) {
+   const now = ctx.currentTime;
+   for (const [source, gain] of cues) {
+    gain.gain.cancelScheduledValues(now);
+    gain.gain.setTargetAtTime(0, now, .008);
+    source.stop(now + .04);
+   }
+  }
   if (ctx && master) {
    master.gain.setTargetAtTime(enabled ? volume : 0, ctx.currentTime, 0.04);
   }
@@ -193,9 +212,9 @@ export function createDriveAudio(prepared:AudioContext|null=null): DriveAudio {
  }
 
  function update(s: DriveAudioSample) {
-  if (!ctx && enabled && s.active && !attemptedPlayback) {
+  if (!ctx && !disposed && enabled && s.active && !attemptedPlayback) {
    attemptedPlayback = true;
-   unlock();
+   ensureContext();
   }
   if (!ctx || !enabled || ctx.state !== 'running') return;
   const now = ctx.currentTime;
@@ -216,6 +235,7 @@ export function createDriveAudio(prepared:AudioContext|null=null): DriveAudio {
   lastGear = s.gear;
 
   const rpm = clamp(s.rpm, 3200, 13400);
+  const throttle = clamp(s.throttle, 0, 1), brake = clamp(s.brake, 0, 1);
   // V6 3-per-rev firing frequency (~180 Hz idle -> ~660 Hz at 13,200 RPM)
   const limiterFlutter = s.onRevLimiter ? (Math.sin(now * 95) > 0 ? 1 : 0.92) : 1;
   const baseFreq = (rpm / 20) * limiterFlutter;
@@ -224,12 +244,12 @@ export function createDriveAudio(prepared:AudioContext|null=null): DriveAudio {
   oscSub!.frequency.setTargetAtTime(baseFreq * 0.5, now, 0.025);
   oscHarm!.frequency.setTargetAtTime(baseFreq * 2.01, now, 0.025);
 
-  const load = 0.35 + s.throttle * 0.65;
+  const load = 0.35 + throttle * 0.65;
   const cutoff = 520 + (rpm / 13200) * 2600 * load;
   engineFilter!.frequency.setTargetAtTime(cutoff, now, 0.03);
 
   const inCut = now < shiftCutUntil;
-  const targetEngine = inCut ? 0.05 : 0.14 + s.throttle * 0.14 + (rpm / 13200) * 0.09;
+  const targetEngine = inCut ? 0.05 : 0.14 + throttle * 0.14 + (rpm / 13200) * 0.09;
   engineGain!.gain.setTargetAtTime(targetEngine, now, inCut ? 0.008 : 0.035);
 
   // MGU-H / MGU-K whine
@@ -238,9 +258,9 @@ export function createDriveAudio(prepared:AudioContext|null=null): DriveAudio {
   mguOsc!.frequency.setTargetAtTime(mguFreq, now, 0.04);
   const mguVol = s.ersDeploying
    ? 0.065
-   : s.brake > 0.2 && s.speed > 18
-     ? 0.035 * s.brake
-     : 0.014 + s.throttle * 0.018;
+   : brake > 0.2 && s.speed > 18
+     ? 0.035 * brake
+     : 0.014 + throttle * 0.018;
   mguGain!.gain.setTargetAtTime(mguVol, now, 0.05);
 
   // Aero wind rush
@@ -262,7 +282,15 @@ export function createDriveAudio(prepared:AudioContext|null=null): DriveAudio {
   kerbGain!.gain.setTargetAtTime(rumbleLevel, now, 0.03);
  }
 
- function playTone(freq: number, duration: number, gainPeak: number, type: OscillatorType = 'sine', delay = 0) {
+ function releaseCue(source: OscillatorNode, gain: GainNode) {
+  source.onended = null;
+  source.stop();
+  source.disconnect();
+  gain.disconnect();
+  cues.delete(source);
+ }
+
+ function playTone(freq: number, duration: number, gainPeak: number, type: OscillatorType = 'sine', delay = 0, endFreq?: number) {
   if (!enabled) return;
   const c = ensureContext();
   if (!c || !master || c.state !== 'running') return;
@@ -271,11 +299,18 @@ export function createDriveAudio(prepared:AudioContext|null=null): DriveAudio {
   const g = c.createGain();
   osc.type = type;
   osc.frequency.setValueAtTime(freq, now);
+  if (endFreq !== undefined) osc.frequency.exponentialRampToValueAtTime(endFreq, now + duration - .02);
   g.gain.setValueAtTime(0.0001, now);
   g.gain.linearRampToValueAtTime(gainPeak, now + 0.008);
   g.gain.exponentialRampToValueAtTime(0.0001, now + duration);
   osc.connect(g);
   g.connect(master);
+  cues.set(osc, g);
+  osc.onended = () => {
+   osc.disconnect();
+   g.disconnect();
+   cues.delete(osc);
+  };
   osc.start(now);
   osc.stop(now + duration + 0.02);
  }
@@ -294,48 +329,35 @@ export function createDriveAudio(prepared:AudioContext|null=null): DriveAudio {
  }
 
  function playImpact(severity: number) {
-  if (!enabled) return;
-  const c = ensureContext();
-  if (!c || !master || c.state !== 'running') return;
   const s = clamp(severity, 0.15, 1);
-  const now = c.currentTime;
-  const osc = c.createOscillator();
-  const g = c.createGain();
-  osc.type = 'sawtooth';
-  osc.frequency.setValueAtTime(125 + s * 60, now);
-  osc.frequency.exponentialRampToValueAtTime(28, now + 0.22);
-  g.gain.setValueAtTime(0.28 * s, now);
-  g.gain.exponentialRampToValueAtTime(0.0001, now + 0.24);
-  osc.connect(g);
-  g.connect(master);
-  osc.start(now);
-  osc.stop(now + 0.26);
+  playTone(125 + s * 60, .24, .28 * s, 'sawtooth', 0, 28);
  }
 
  function playFlashback() {
-  if (!enabled) return;
-  const c = ensureContext();
-  if (!c || !master || c.state !== 'running') return;
-  const now = c.currentTime;
-  const osc = c.createOscillator();
-  const g = c.createGain();
-  osc.type = 'sine';
-  osc.frequency.setValueAtTime(920, now);
-  osc.frequency.exponentialRampToValueAtTime(240, now + 0.26);
-  g.gain.setValueAtTime(0.16, now);
-  g.gain.exponentialRampToValueAtTime(0.0001, now + 0.28);
-  osc.connect(g);
-  g.connect(master);
-  osc.start(now);
-  osc.stop(now + 0.3);
+  playTone(920, .28, .16, 'sine', 0, 240);
+ }
+
+ function closeGraph() {
+  for (const [source, gain] of cues) releaseCue(source, gain);
+  for (const source of sources) source.stop();
+  for (const node of nodes) node.disconnect();
+  sources = [];
+  nodes = [];
+  oscMain = oscSub = oscHarm = mguOsc = kerbOsc = null;
+  engineFilter = windFilter = tyreFilter = null;
+  master = engineGain = mguGain = windGain = tyreGain = kerbGain = null;
+  if (ctx) {
+   if (ctx.state !== 'closed') void ctx.close().catch(() => {});
+   ctx = null;
+  }
  }
 
  function dispose() {
+  if (disposed) return;
+  disposed = true;
+  enabled = false;
   if(prepared){void prepared.close().catch(()=>{});prepared=null;}
-  if (ctx) {
-   ctx.close().catch(() => {});
-   ctx = null;
-  }
+  closeGraph();
  }
 
  return {

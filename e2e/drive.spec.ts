@@ -10,10 +10,10 @@ test.describe('Local-First Drive Mode with On-Demand Room Promotion', () => {
   page.on('websocket', () => { wsOpens++; });
 
   await page.setViewportSize({width: 1440, height: 900});
-  await page.goto('/?drive&circuit=monza');
+  await page.goto('/?drive&circuit=monza&engineer');
 
   await expect(page.locator('#drive-lobby')).toBeVisible();
-  await expect(page.locator('#lobby-pad-badge')).toContainText('Local Race · 0ms');
+  await expect(page.locator('#lobby-pad-badge')).toBeHidden();
   await expect(page.locator('#lobby-driver-seg button[data-dmode="human"]')).toHaveClass(/selected/);
   await expect(page.locator('#lobby-eng-seg button[data-emode="mock"]')).toHaveClass(/selected/);
 
@@ -30,7 +30,7 @@ test.describe('Local-First Drive Mode with On-Demand Room Promotion', () => {
   await startBtn.click();
   await expect(page.locator('#drive-lobby')).toBeHidden();
   await expect(page.locator('#drive-hud')).toBeVisible();
-  await expect(page.locator('#drive-conn-pill')).toHaveText('LOCAL · 0MS');
+  await expect(page.locator('#drive-conn-pill')).toBeHidden();
 
   // Wait for 5-second lights sequence to complete and racing to start
   await expect.poll(
@@ -40,7 +40,19 @@ test.describe('Local-First Drive Mode with On-Demand Room Promotion', () => {
   const radio = page.getByRole('region', {name: 'Race radio'});
   await expect(radio.getByRole('heading', {name: 'Hamilton'})).toBeVisible();
   await expect(radio.locator('canvas.radio-wave')).toBeVisible();
-  await expect(radio.locator('.radio-speaker')).toHaveText('Strategy engineer · Mocked');
+  await expect(radio.locator('.radio-speaker')).toHaveText('Engineer · Simulated');
+
+  const localRoom=await page.evaluate(()=>(window as Window&{__raceState?:{room:string}}).__raceState?.room);
+  await page.getByRole('button',{name:/^Menu/}).click();
+  const menu=page.getByRole('dialog',{name:'Cockpit menu'});
+  const [watch]=await Promise.all([context.waitForEvent('page'),menu.getByRole('link',{name:/World Feed/}).click()]);
+  try{
+   await watch.waitForURL(url=>url.searchParams.has('watch')&&url.searchParams.get('circuit')==='monza');
+   expect(new URL(watch.url()).searchParams.has('room')).toBe(false);
+   expect(await page.evaluate(()=>(window as Window&{__raceState?:{room:string}}).__raceState?.room)).toBe(localRoom);
+   await expect(page.locator('#drive-conn-pill')).toBeHidden();
+  }finally{await watch.close();}
+  await menu.getByRole('button',{name:'Close menu'}).click();
 
   // 1) Drive manually with W + D (0ms local physics)
   await page.keyboard.down('KeyW');
@@ -62,7 +74,9 @@ test.describe('Local-First Drive Mode with On-Demand Room Promotion', () => {
   }
 
   // 2) Switch live to Jev (AI)
+  await page.locator('#drive-menu-btn').click();
   await page.locator('#drive-mode-switcher button[data-dmode="jev"]').click();
+  await page.getByRole('button',{name:'Close menu'}).click();
   await expect.poll(
    () => page.evaluate(() => (window as unknown as {__raceState?: {driverMode?: {a: string}; intents: {a: number}}}).__raceState?.driverMode?.a),
   ).toBe('jev');
@@ -76,7 +90,9 @@ test.describe('Local-First Drive Mode with On-Demand Room Promotion', () => {
   }
 
   // 3) Switch live to Autopilot (still 0 server calls / 0 WS)
+  await page.locator('#drive-menu-btn').click();
   await page.locator('#drive-mode-switcher button[data-dmode="autopilot"]').click();
+  await page.getByRole('button',{name:'Close menu'}).click();
   await expect.poll(
    () => page.evaluate(() => (window as unknown as {__raceState?: {driverMode?: {a: string}}}).__raceState?.driverMode?.a),
   ).toBe('autopilot');
@@ -87,8 +103,12 @@ test.describe('Local-First Drive Mode with On-Demand Room Promotion', () => {
   expect(roomPosts).toBe(0);
   expect(wsOpens).toBe(0);
 
-  // 4) Click ENG: MOCKED -> switches to ENG: JOIN and transparently promotes to a live room
+  // 4) Choose a joined engineer to promote the race to an online room.
+  await page.locator('#drive-menu-btn').click();
   await page.locator('#drive-eng-pill').click();
+  await page.locator('#mfd-engineer-menu').click();
+  await page.locator('#pause-eng-seg [data-emode="joined"]').click();
+  await page.getByRole('button',{name:'Close menu'}).click();
   await expect.poll(() => new URL(page.url()).searchParams.get('room'), {timeout: 10_000}).toBeTruthy();
   await expect.poll(
    () => page.evaluate(() => (window as unknown as {__driveDebug: {getMode: () => {local: boolean; engineerMode: string}}}).__driveDebug.getMode()),
@@ -115,7 +135,7 @@ test.describe('Local-First Drive Mode with On-Demand Room Promotion', () => {
 
   // Driver cockpit should immediately see Strategy Engineer LIVE connected
   await expect(page.locator('#drive-eng-pill')).toHaveAttribute('data-state', 'connected', {timeout: 10_000});
-  await expect(page.locator('#drive-eng-label')).toHaveText('ENG: LIVE');
+  await expect(page.locator('#drive-eng-label')).toHaveText('Pit Wall');
 
   // Joined Strategy Engineer transmits "Box · Hard" order over live team radio
   await engPage.locator('#engineer-console button[data-preset="box-hard"]').click();
@@ -126,7 +146,7 @@ test.describe('Local-First Drive Mode with On-Demand Room Promotion', () => {
 
   // Driver cockpit HUD receives the live Strategy Engineer radio call & flashing BOX THIS LAP badge
   await expect(radio).toBeVisible({timeout: 8000});
-  await expect(radio.locator('.radio-speaker')).toHaveText('Strategy engineer · Live pit wall');
+  await expect(radio.locator('.radio-speaker')).toHaveText('Engineer · Live');
   await expect(radio.locator('.radio-transcript')).toContainText('Hard tyres');
   await expect(page.locator('#dst-box')).toBeVisible();
 
@@ -135,13 +155,67 @@ test.describe('Local-First Drive Mode with On-Demand Room Promotion', () => {
   }
 
   // 5) Switch engineer back to Mocked Engineer
+  await page.locator('#drive-menu-btn').click();
   await page.locator('#drive-eng-pill').click();
+  await page.locator('#mfd-engineer-menu').click();
+  await page.locator('#pause-eng-seg [data-emode="mock"]').click();
+  await page.getByRole('button',{name:'Close menu'}).click();
   await expect.poll(
    () => page.evaluate(() => (window as unknown as {__raceState?: {engineerMode?: {a: string}}}).__raceState?.engineerMode?.a),
   ).toBe('mock');
-  await expect(page.locator('#drive-eng-label')).toHaveText('ENG: MOCKED');
+  await expect(page.locator('#drive-eng-label')).toHaveText('Pit Wall');
 
   await engPage.close();
   expect(errors).toEqual([]);
  });
+});
+
+for(const engine of ['jev','luna'] as const)test(`Drive configures a session-only ${engine} key in an online room`,async({page,request})=>{
+ const requests:{team:string;engine:string;controlStyle:string;provider?:string}[]=[];
+ await page.route('**/api/rooms/*/driver-key',async route=>{
+  const {team,engine,controlStyle,provider}=route.request().postDataJSON();
+  requests.push({team,engine,controlStyle,provider});
+  await route.continue();
+ });
+ await page.goto('/');
+ const start=page.locator('#drive-start-btn');
+ await expect(start).toBeEnabled();
+ const assists=page.getByText('Driving assists',{exact:true});
+ const keyboard=page.getByText('Keyboard controls',{exact:true});
+ await expect(assists).toBeVisible();
+ await expect(keyboard).toBeVisible();
+ await page.getByRole('button',{name:'Autopilot',exact:true}).click();
+ await expect(assists).toBeHidden();
+ await expect(keyboard).toBeHidden();
+ await page.getByRole('button',{name:engine==='jev'?'Jev System 1':'Luna',exact:true}).click();
+ const provider=page.getByLabel('Provider',{exact:true});
+ const mode=page.getByLabel('Driving mode',{exact:true});
+ await expect(mode.locator('option')).toHaveText(['Tactical','Raw controls','Step-locked raw','Hybrid without traffic assist']);
+ await expect(page.getByText('Session only · never stored')).toBeVisible();
+ if(engine==='jev'){
+  await expect(provider.locator('option')).toHaveText(['TypeSafe','OpenRouter','Vercel AI Gateway']);
+  await provider.selectOption('openrouter');
+ }else await expect(provider).toBeHidden();
+ const key=page.locator('#lobby-driver-key');
+ await start.click();
+ await expect(page.locator('#lobby-key-error')).toHaveText('Enter an API key to use this driver.');
+ await expect(key).toBeFocused();
+ expect(requests).toEqual([]);
+ await key.fill('drive-test-fixture-key');
+ await expect(key).toHaveAttribute('type','password');
+ await page.getByRole('button',{name:'Show',exact:true}).click();
+ await expect(key).toHaveAttribute('type','text');
+ await page.getByRole('button',{name:'Hide',exact:true}).click();
+ await mode.selectOption('step-locked');
+ await page.getByRole('button',{name:'5 laps',exact:true}).click();
+ await start.click();
+ await expect(page.locator('#drive-lobby')).toBeHidden();
+ await expect(key).toHaveValue('');
+ expect(requests).toEqual([{team:'a',engine,controlStyle:'step-locked',provider:engine==='jev'?'openrouter':undefined}]);
+ const room=new URL(page.url()).searchParams.get('room');
+ const state=await request.get('/api/rooms/'+room+'/status').then(r=>r.json());
+ expect(state.race.laps).toBe(5);
+ expect(state.driverMode.a).toBe(engine);
+ expect(state.aiControlStyle.a).toBe('step-locked');
+ expect(JSON.stringify(state)).not.toContain('drive-test-fixture-key');
 });

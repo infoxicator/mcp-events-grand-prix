@@ -23,7 +23,7 @@ import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
 import {createCar,prepareRaceCars,type Finish} from './car-model';
 import {pitCrew} from './pit-crew';
 import {BOX_OFFSET,garageVisits,garageBay,pitBox,type Constructor,type GarageVisit} from './pit-service';
-import {createShowroom} from './showroom';
+import {createShowroom,ShowroomTurntable} from './showroom';
 import reviewViews from './assets/review-views.json';
 import referenceCameras from './assets/reference-cameras.json';
 import {BroadcastDirector} from './broadcast-camera';
@@ -36,6 +36,11 @@ import type {RaceControl} from './race-control';
 import {StandaloneSunShadow,standaloneShadowMotion,standaloneShadowQuality,warmStandalonePitShadows} from './standalone-shadows';
 
 export type CameraMode='broadcast'|'side'|'cockpit-a'|'cockpit-b'|'helicopter'|'flythrough'|'detail'|'sphere'|'strip'|'wing'|'fanzone'|'maggotts'|'showroom'|'tcam-a'|'tcam-b'|'chase'|'pits'|'trackside'|'chase-a'|'chase-b'|'nose-a'|'nose-b';
+export function circuitCamera(mode:CameraMode,circuit:Track['id']):CameraMode{
+ if(mode==='sphere'||mode==='strip')return circuit==='las-vegas'?mode:'side';
+ if(mode==='wing'||mode==='fanzone'||mode==='maggotts')return circuit==='silverstone'?mode:'side';
+ return mode;
+}
 export interface RenderCar{brake?:number;throttle?:number;lockup?:number;lastImpact?:{time:number;source:string};distance:number;offset:number;speed:number;steering?:number;pit?:string;pitTime?:number;totalStop?:number;instruction?:{tyre?:string};heading?:number;acceleration?:number;lateralG?:number;compound?:string;drs?:boolean;gear?:number;rpm?:number;ers?:number;lastLap?:number;bestLap?:number}
 export interface RenderRace{countdown?:number;field?:FieldCar[];control?:RaceControl;laps?:number;cars:Record<'a'|'b',RenderCar>;time:number;phase:string}
 const embeddedHDR=new Map<string,Promise<ReturnType<HDRLoader['parse']>>>();
@@ -108,7 +113,8 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
  sun.shadow.camera.layers.enable(2);
  if(embedded){camera.layers.enable(1);sun.shadow.camera.layers.enable(1);}
  const hemisphere=new T.HemisphereLight(night?'#93a8cb':'#cfdef0',night?'#101323':'#504c3e',fillPower);scene.add(sun,hemisphere);if(sun instanceof T.DirectionalLight)scene.add(sun.target);else{sun.position.set(-80,sunHeight,-50);sun.shadow.camera.far=200;sun.shadow.mapSize.setScalar(1024);}
- const pmrem=new T.PMREMGenerator(renderer);let environment:T.WebGLRenderTarget|undefined,disposed=false;
+ let pmrem=new T.PMREMGenerator(renderer),environment:T.WebGLRenderTarget|undefined,disposed=false;
+ let reflectionHDR:ReturnType<HDRLoader['parse']>|undefined;
  let drySky:T.Texture|null=null,stormSky:T.DataTexture|undefined,stormEnvironment:T.WebGLRenderTarget|undefined;
  function overcast(){
   if(stormSky)return;
@@ -125,9 +131,9 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   if(!night)stormEnvironment=pmrem.fromEquirectangular(stormSky);
  }
  let reflectionError:string|null=null;
- const loadReflections=()=>reflectionData(night?stripReflectionURL:daylightURL,loadingAssets.signal,embedded).then(hdr=>{
-  if(disposed)return;
-  const map=new T.DataTexture(hdr.data,hdr.width,hdr.height,T.RGBAFormat,hdr.type);
+ function uploadReflections(hdr:ReturnType<HDRLoader['parse']>){
+  const map=drySky&&!night&&!british?drySky:new T.DataTexture(hdr.data,hdr.width,hdr.height,T.RGBAFormat,hdr.type);
+  const keepSky=!night&&!british;
   map.mapping=T.EquirectangularReflectionMapping;map.magFilter=T.LinearFilter;map.minFilter=T.LinearFilter;map.flipY=true;map.needsUpdate=true;
   // Only the reflection panorama carries the low apron, roof and tree belt.
   // Keep the unfiltered sky resource available for the visible background.
@@ -155,11 +161,20 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    surround=new T.DataTexture(data,hdr.width,hdr.height,T.RGBAFormat,hdr.type);
    surround.mapping=map.mapping;surround.flipY=true;surround.needsUpdate=true;
   }
-  environment=pmrem.fromEquirectangular(surround);if(surround!==map)surround.dispose();scene.environment=environment.texture;
-  scene.environmentIntensity=night?.82:.65;
-  if(night||british)map.dispose();
-  else{drySky=map;scene.background=map;scene.backgroundIntensity=.8;scene.backgroundRotation.y=1.3;scene.environmentRotation.y=1.3;}
- }).catch(error=>{reflectionError=String(error);});
+  try{
+   environment=pmrem.fromEquirectangular(surround);scene.environment=environment.texture;
+   scene.environmentIntensity=night?.82:.65;
+   if(keepSky){drySky=map;scene.background=map;scene.backgroundIntensity=.8;scene.backgroundRotation.y=1.3;scene.environmentRotation.y=1.3;}
+  }finally{
+   if(surround!==map)surround.dispose();
+   if(drySky!==map)map.dispose();
+  }
+ }
+ const loadReflections=()=>reflectionData(night?stripReflectionURL:daylightURL,loadingAssets.signal,embedded).then(hdr=>{
+  if(disposed)return;
+  reflectionHDR=hdr;
+  if(!contextLost&&!gl.isContextLost())uploadReflections(hdr);
+ }).catch(error=>{if(!disposed)reflectionError=String(error);});
  if(night){
   // Equirectangular city sky. Warm scattered light stays near the skyline.
   const sky=document.createElement('canvas');sky.width=1024;sky.height=256;
@@ -302,13 +317,16 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
  let mirrorDeferred=false;
  let standaloneShadowDirty=true;
  let studioSeat:'a'|'b'=params.get('subject')==='b'?'b':'a';
- let studio:ReturnType<typeof createShowroom>|undefined;let finish:Finish='colour',turntable=true;
+ let studio:ReturnType<typeof createShowroom>|undefined;let finish:Finish='colour';
+ const turntable=new ShowroomTurntable();
  const field=createField(track,circuit.heightAt,paintSheet,surfaceWater);scene.add(field.root,field.signage);
  const crew=pitCrew(scene,track,field.inkMap);
  const loading=document.createElement('div');loading.className='model-loading';loading.setAttribute('elementtiming','race-loading');loading.textContent='LOADING MCP GP';if(!embedded)container.append(loading);
  let assetsLoaded=false,presentationReady=false,mirrorMs=0,mainMs=0,contextLost=false;
  let warmStep=0,warmSubmitted=false,warmFence:WebGLSync|null=null;
- let embeddedWarming=false,embeddedWarmed=false,atlasUploaded=false,reflectionReady=!embedded;
+ let programsWarming=false,programsWarmed=false,atlasUploaded=false,reflectionReady=!embedded;
+ const reflectionDeadline=performance.now()+600;
+ let warmupError:string|null=null;
  // Compile the final lit materials once. Adding the environment after the first
  // visible draw used to invalidate the PBR variants on the following frames.
  if(embedded)void loadReflections().finally(()=>{reflectionReady=true;});
@@ -325,25 +343,49 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    warmFrame=requestAnimationFrame(()=>{warmFrame=0;resumeWarm=undefined;resolve();});
   });
  }
- const onContextLost=(e:Event)=>{e.preventDefault();cancelWarmFrame();warmFence=null;contextLost=true;presentationReady=false;renderer.domElement.style.visibility='hidden';};
+ const onContextLost=(e:Event)=>{
+  e.preventDefault();cancelWarmFrame();
+  contextLost=true;presentationReady=false;warmSubmitted=false;warmFence=null;
+  renderer.domElement.style.visibility='hidden';
+  loading.hidden=false;
+ };
  const onContextRestored=()=>{
-  mirrorQueue.length=submittedMeshes=0;mirrorSeen.clear();mirrorReady=false;mirrorSeed=0;
+  mirrorQueue.length=submittedMeshes=0;queuedEarly=false;mirrorSeen.clear();mirrorReady=false;mirrorSeed=0;
   onboardQueue.length=startingVenueQueue.length=0;
-  queuedEarly=false;atlasUploaded=false;contextLost=false;embeddedWarming=false;embeddedWarmed=false;
-  if(!embedded){
-   // Three replaces the shadow map renderer when it recreates WebGL state.
-   releaseShadowMaterials();releaseShadowMaterials=trackShadowMaterials(renderer,standaloneSunShadow);
-   standaloneShadowDirty=true;mirrorSeat=undefined;mirrorDeferred=false;
+  surveyDepth?.dispose();surveyDepth=undefined;warmupError=null;atlasUploaded=false;contextLost=false;programsWarming=false;programsWarmed=false;
+  warmStep=mirrorFrame=mirrorSide=0;lastShadow=lastSpot=lastRearRefresh=-Infinity;
+  // Three replaces the shadow renderer and discards framebuffer contents.
+  releaseShadowMaterials();releaseShadowMaterials=trackShadowMaterials(renderer,standaloneSunShadow);
+  standaloneShadowDirty=true;mirrorSeat=undefined;mirrorDeferred=false;
+  for(const id of seats){
+   cars[id].setMirror(null);
+   if(cars[id].root.parent===studio?.scene)scene.add(cars[id].root);
   }
+  studio?.dispose();studio=undefined;
+  circuit.puddles.reset();
+  environment?.dispose();environment=undefined;scene.environment=null;
+  stormEnvironment?.dispose();stormEnvironment=undefined;
+  if(scene.background===stormSky)scene.background=drySky;
+  stormSky?.dispose();stormSky=undefined;
+  pmrem.dispose();pmrem=new T.PMREMGenerator(renderer);
+  try{
+   circuit.restoreEnvironment(pmrem);
+   if(reflectionHDR)uploadReflections(reflectionHDR);
+  }catch(error){reflectionError=String(error);}
  };
  renderer.domElement.addEventListener('webglcontextlost',onContextLost);
  renderer.domElement.addEventListener('webglcontextrestored',onContextRestored);
  const cameraDebug=params.has('cameraDebug');
- if(!embedded)void Promise.all([cars.a.loaded,cars.b.loaded,circuit.loaded,crew!.loaded,field.loaded,loadReflections()]).then(async()=>{
+ if(!embedded)void Promise.all([cars.a.loaded,cars.b.loaded,circuit.loaded,crew.loaded,field.loaded,loadReflections()]).then(()=>{
   if(disposed)return;
-  if(reflectionError||!cars.a.ready||!cars.b.ready||!circuit.ready||!crew!.ready||!field.ready){
+  if(!cars.a.ready||!cars.b.ready||!circuit.ready||!crew.ready||!field.ready){
    loading.textContent='3D ASSET UNAVAILABLE';return;
   }
+  assetsLoaded=true;
+ }).catch(err=>{if(!disposed){reflectionError=String(err);loading.textContent='3D ASSET UNAVAILABLE';}});
+ function warmStandalone(){
+  const generation=warmGeneration;
+  programsWarming=true;
   // WebGL variants differ between the scene and the LDR mirror. Queue both
   // before querying any uniforms, then spread driver reflection over frames.
   const previousTarget=renderer.getRenderTarget();
@@ -354,26 +396,21 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    // Scenery also enters the actual mirror on the first onboard frame.
    renderer.compile(scene,rearCamera);
   }finally{renderer.setRenderTarget(previousTarget);}
-  const parallel=gl.getExtension('KHR_parallel_shader_compile');
-  let slice=performance.now();
-  for(const entry of renderer.info.programs?.slice()??[]){
-   while(parallel&&!disposed&&entry.program&&!gl.getProgramParameter(entry.program as WebGLProgram,parallel.COMPLETION_STATUS_KHR)){
-    await nextWarmFrame();
-    slice=performance.now();
-   }
-   if(disposed)return;
-   if(!entry.program)continue;
-   entry.getUniforms();
-   entry.getAttributes();
-   if(performance.now()-slice>5){await nextWarmFrame();slice=performance.now();}
-  }
-  if(!disposed)assetsLoaded=true;
- }).catch(err=>{if(!disposed){reflectionError=String(err);loading.textContent='3D ASSET UNAVAILABLE';}});
- const pan=new T.Vector3();let panAnchor=-1,panTime=0,orbitYaw=0,orbitPitch=0,zoom=1,pointer:number|null=null;
+  void warmPrograms(generation).then(()=>{
+   if(warmIsCurrent(generation))programsWarmed=true;
+  }).catch(error=>{
+   if(warmIsCurrent(generation)){warmupError=String(error);loading.textContent='3D ASSET UNAVAILABLE';}
+  });
+ }
+ const pan=new T.Vector3(),orbit=new T.Spherical();let panAnchor=-1,panTime=0,orbitYaw=0,orbitPitch=0,zoom=1,pointer:number|null=null;
  const element=renderer.domElement;
- const orbitStart=(e:PointerEvent)=>{if(selectedMode!=='showroom'||reviewView||e.button!==0)return;pointer=e.pointerId;element.setPointerCapture(pointer);turntable=false;};
+ const orbitStart=(e:PointerEvent)=>{if(selectedMode!=='showroom'||reviewView||e.button!==0||pointer!==null)return;pointer=e.pointerId;element.setPointerCapture(pointer);if(turntable.isRunning){turntable.setRunning(false);element.dispatchEvent(new CustomEvent('turntablechange',{bubbles:true,detail:{running:false}}));}};
  const orbitMove=(e:PointerEvent)=>{if(e.pointerId!==pointer)return;orbitYaw-=e.movementX*.007;orbitPitch=T.MathUtils.clamp(orbitPitch+e.movementY*.005,-.8,1.2);};
  const orbitEnd=()=>{pointer=null;};
+ function releaseOrbit(){
+  if(pointer!==null&&element.hasPointerCapture(pointer))element.releasePointerCapture(pointer);
+  pointer=null;
+ }
  const orbitZoom=(e:WheelEvent)=>{if(selectedMode!=='showroom'||reviewView)return;e.preventDefault();zoom=T.MathUtils.clamp(zoom*Math.exp(.001*e.deltaY),.42,2.8);};
  element.addEventListener('pointerdown',orbitStart);element.addEventListener('pointermove',orbitMove);element.addEventListener('lostpointercapture',orbitEnd);element.addEventListener('wheel',orbitZoom,{passive:false});
  let selectedMode:CameraMode='broadcast',activeMode:CameraMode='side',cameraLabel='SIDE / STABILISED';
@@ -383,7 +420,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
  const aerial=new TrackingCameraRig(AERIAL_CAMERA),side=new TrackingCameraRig(SIDE_CAMERA),chase=new TrackingCameraRig(CHASE_CAMERA),target=new T.Vector3(),desired=new T.Vector3();
  const carPosA=new T.Vector3(),carPosB=new T.Vector3(),focusPos=new T.Vector3(),rearPos=new T.Vector3(),upAxis=new T.Vector3(0,1,0),detailPos=new T.Vector3(),detailOffset=new T.Vector3(0,.45,0);
  const visitMap=new Map<Constructor,GarageVisit>();
- const locationOnTrack={x:0,z:0};
+ const locationOnTrack={x:0,z:0},carTangent={x:0,z:0},roadHere={x:0,z:0},roadAhead={x:0,z:0};
  const carPosition=(c:Pick<RenderCar,'distance'|'offset'>,out=new T.Vector3())=>{const q=pointAt(c.distance,c.offset,locationOnTrack);return out.set(q.x,circuit.heightAt(c.distance),q.z);};
  let covering:Constructor|undefined;
  const garages=Object.keys(garageBay) as Constructor[];
@@ -586,22 +623,26 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
  }
  async function warmEmbedded(race:RenderRace,now:number){
   const generation=warmGeneration;
-  embeddedWarming=true;
+  programsWarming=true;
   const previousTarget=renderer.getRenderTarget();
   try{
    renderer.setRenderTarget(null);
    drawFrame(race,now,undefined,true);
-   scene.updateMatrixWorld();
+   const renderScene=activeMode==='showroom'?studio!.scene:scene;
+   renderScene.updateMatrixWorld();
    const frustum=new T.Frustum().setFromProjectionMatrix(new T.Matrix4().multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
    const view=new T.Group();
-   scene.traverseVisible(o=>{
+   renderScene.traverseVisible(o=>{
     if(o instanceof T.LOD&&o.autoUpdate)o.update(camera);
     if(o instanceof T.Mesh&&o.layers.test(camera.layers)&&(!o.frustumCulled||o.intersectsFrustum(frustum)))view.children.push(o);
    });
-   gatherMirrorMeshes();
-   surveyDepth=compileSurveyShadow();
-   compileFramebuffers();
-   gatherOpeningGeometry();
+   renderer.compile(view,camera,renderScene);
+   if(activeMode!=='showroom'){
+    gatherMirrorMeshes();
+    surveyDepth=compileSurveyShadow();
+    compileFramebuffers();
+    gatherOpeningGeometry();
+   }
    // Upload each visible material's maps while its programs link. The first
    // broadcast frame uses the same circuit and livery textures as the cockpit.
    const maps=new Set<T.Texture>(),materials=new Set<T.Material>();
@@ -618,81 +659,84 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    }
    for(const map of maps)renderer.initTexture(map);
    gl.flush();
-   // Include the early queue as well as both framebuffer variants.
-   if(parallelCompile)for(const entry of renderer.info.programs?.slice()??[]){
-    if(!entry.program)continue;
-    while(!disposed&&!contextLost&&generation===warmGeneration&&!gl.getProgramParameter(entry.program as WebGLProgram,parallelCompile.COMPLETION_STATUS_KHR))
-     await new Promise<void>(resolve=>setTimeout(resolve,0));
-   }
-   if(disposed||contextLost||generation!==warmGeneration)return;
-   warmRacePasses();
   }finally{renderer.setRenderTarget(previousTarget);}
-  const parallel=gl.getExtension('KHR_parallel_shader_compile');
-  const yieldWarm=()=>new Promise<void>(resolve=>setTimeout(resolve,0));
-  // The onboard transition also changes dashboard textures, fittings and
-  // survey LODs. Exercise that code while the loading cover is still up.
-  function warmCut(mode:CameraMode){
-   const test=renderer.getScissorTest(),scissor=renderer.getScissor(new T.Vector4());
-   renderer.setScissor(0,0,1,1);renderer.setScissorTest(true);
-   try{drawFrame(race,now,mode);}
-   finally{renderer.setScissor(scissor);renderer.setScissorTest(test);}
-  }
-  for(const mode of ['tcam-a','tcam-b'] as const){
-   await yieldWarm();
-   if(disposed||generation!==warmGeneration)return;
-   warmCut(mode);
-  }
-  director.reset();
-  // Prepare the actual vertex bindings in two scissored submissions. All
-  // objects keep their live materials, instance attributes and world matrices.
-  const target=renderer.getRenderTarget(),shadow=renderer.shadowMap.autoUpdate;
-  const scissor=new T.Vector4(),test=renderer.getScissorTest(),clear=renderer.autoClear;
-  renderer.getScissor(scissor);
-  const mainMeshes=[...new Set([...mirrorQueue,...onboardQueue,...startingVenueQueue])];
-  const flags=mainMeshes.map(mesh=>[mesh.visible,mesh.frustumCulled]);
-  const restoreRanges=warmGeometry(mainMeshes);
-  const lights=mirrorLights.children;
-  try{
-   renderer.shadowMap.autoUpdate=false;renderer.autoClear=false;
-   for(const mesh of mainMeshes){mesh.visible=true;mesh.frustumCulled=false;}
-   for(const rear of [false,true]){
-    mirrorLights.children=lights.concat(rear?mirrorQueue.filter(mesh=>mesh.layers.test(rearCamera.layers)):mainMeshes);
-    warmCamera.copy(rear?rearCamera:camera,false);warmCamera.name='Shader warmup';
-    renderer.setRenderTarget(rear?mirrorTarget():null);renderer.setScissor(0,0,1,1);renderer.setScissorTest(true);
-    renderer.render(mirrorLights,warmCamera);
+  // Let the main and mirror programs link before the first GPU submission.
+  await warmPrograms(generation);
+  if(!warmIsCurrent(generation))return;
+  if(activeMode!=='showroom'){
+   warmRacePasses();
+   // The onboard transition also changes dashboard textures, fittings and
+   // survey LODs. Exercise that code while the loading cover is still up.
+   function warmCut(mode:CameraMode){
+    const test=renderer.getScissorTest(),scissor=renderer.getScissor(new T.Vector4());
+    renderer.setScissor(0,0,1,1);renderer.setScissorTest(true);
+    try{drawFrame(race,now,mode);}
+    finally{renderer.setScissor(scissor);renderer.setScissorTest(test);}
    }
-  }finally{
-   restoreRanges();
-   mainMeshes.forEach((mesh,i)=>{[mesh.visible,mesh.frustumCulled]=flags[i];});
-   mirrorLights.children=lights;renderer.setRenderTarget(target);renderer.setScissor(scissor);renderer.setScissorTest(test);
-   renderer.shadowMap.autoUpdate=shadow;renderer.autoClear=clear;
+   for(const mode of ['tcam-a','tcam-b'] as const){
+    await nextWarmFrame();
+    if(!warmIsCurrent(generation))return;
+    warmCut(mode);
+   }
+   director.reset();
+   // Prepare the actual vertex bindings in two scissored submissions. All
+   // objects keep their live materials, instance attributes and world matrices.
+   const target=renderer.getRenderTarget(),shadow=renderer.shadowMap.autoUpdate;
+   const scissor=new T.Vector4(),test=renderer.getScissorTest(),clear=renderer.autoClear;
+   renderer.getScissor(scissor);
+   const mainMeshes=[...new Set([...mirrorQueue,...onboardQueue,...startingVenueQueue])];
+   const flags=mainMeshes.map(mesh=>[mesh.visible,mesh.frustumCulled]);
+   const restoreRanges=warmGeometry(mainMeshes);
+   const lights=mirrorLights.children;
+   try{
+    renderer.shadowMap.autoUpdate=false;renderer.autoClear=false;
+    for(const mesh of mainMeshes){mesh.visible=true;mesh.frustumCulled=false;}
+    for(const rear of [false,true]){
+     mirrorLights.children=lights.concat(rear?mirrorQueue.filter(mesh=>mesh.layers.test(rearCamera.layers)):mainMeshes);
+     warmCamera.copy(rear?rearCamera:camera,false);warmCamera.name='Shader warmup';
+     renderer.setRenderTarget(rear?mirrorTarget():null);renderer.setScissor(0,0,1,1);renderer.setScissorTest(true);
+     renderer.render(mirrorLights,warmCamera);
+    }
+   }finally{
+    restoreRanges();
+    mainMeshes.forEach((mesh,i)=>{[mesh.visible,mesh.frustumCulled]=flags[i];});
+    mirrorLights.children=lights;renderer.setRenderTarget(target);renderer.setScissor(scissor);renderer.setScissorTest(test);
+    renderer.shadowMap.autoUpdate=shadow;renderer.autoClear=clear;
+   }
+   mirrorQueue.length=onboardQueue.length=startingVenueQueue.length=0;mirrorReady=true;
+   while(crew.warmNextFabric(renderer)){/* Upload the remaining fabric textures before the real onboard cut. */}
+   // Run the two halves through the live mirror path, then draw the chassis
+   // with its assigned texture before exposing the canvas.
+   for(let i=0;i<4&&mirrorSeed<2;i++)warmCut('side');
+   surveyDepth?.dispose();surveyDepth=undefined;
+   director.reset();
   }
-  mirrorQueue.length=onboardQueue.length=startingVenueQueue.length=0;mirrorReady=true;
-  while(crew.warmNextFabric(renderer)){/* Upload the remaining fabric textures before the real onboard cut. */}
-  // Run the two halves through the live mirror path, then draw the chassis
-  // with its assigned texture before exposing the canvas.
-  for(let i=0;i<4&&mirrorSeed<2;i++)warmCut('side');
-  surveyDepth?.dispose();surveyDepth=undefined;
-  director.reset();
+  await warmPrograms(generation);
+  if(warmIsCurrent(generation)){
+   warmFence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);gl.flush();
+   programsWarmed=true;
+  }
+ }
+ function warmIsCurrent(generation:number){
+  return generation===warmGeneration&&!disposed&&!contextLost&&!gl.isContextLost();
+ }
+ async function warmPrograms(generation:number){
+  const parallel=gl.getExtension('KHR_parallel_shader_compile');
   let slice=performance.now();
   for(const entry of renderer.info.programs?.slice()??[]){
    if(!entry.program)continue;
-   while(parallel&&generation===warmGeneration&&!disposed&&!contextLost&&!gl.isContextLost()&&!gl.getProgramParameter(entry.program as WebGLProgram,parallel.COMPLETION_STATUS_KHR)){
-    await yieldWarm();
+   while(parallel&&warmIsCurrent(generation)&&!gl.getProgramParameter(entry.program as WebGLProgram,parallel.COMPLETION_STATUS_KHR)){
+    await nextWarmFrame();
     slice=performance.now();
    }
-   if(generation!==warmGeneration||disposed||contextLost||gl.isContextLost())return;
+   if(!warmIsCurrent(generation))return;
    // After a successful link, skip the three synchronous compiler-log
    // queries Three otherwise issues per program. Failed links keep full diagnostics.
    const check=renderer.debug.checkShaderErrors;
    if(!gl.getProgramParameter(entry.program as WebGLProgram,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(entry.program as WebGLProgram)??"Shader link failed");
-   if(check&&!cameraDebug)renderer.debug.checkShaderErrors=false;
+   if(check&&embedded&&!cameraDebug)renderer.debug.checkShaderErrors=false;
    try{entry.getUniforms();entry.getAttributes();}finally{renderer.debug.checkShaderErrors=check;}
-   if(performance.now()-slice>16){await yieldWarm();slice=performance.now();}
-  }
-  if(!disposed&&generation===warmGeneration){
-   warmFence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);gl.flush();
-   embeddedWarmed=true;
+   if(performance.now()-slice>5){await nextWarmFrame();slice=performance.now();}
   }
  }
  // Reduce secondary-view work under sustained frame pressure. Hysteresis
@@ -737,29 +781,41 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   }
  }
  function render(race:RenderRace,now:number){
+  if(disposed||!hasSize)return;
+  if(contextLost||gl.isContextLost()){
+   presentationReady=false;
+   element.style.visibility='hidden';
+   return;
+  }
+  for(const id of seats){
+   const {distance,offset,speed,heading=0,steering=0,acceleration=0,lateralG=0}=race.cars[id];
+   if(!Number.isFinite(distance)||!Number.isFinite(offset)||!Number.isFinite(speed)||!Number.isFinite(heading)
+     ||!Number.isFinite(steering)||!Number.isFinite(acceleration)||!Number.isFinite(lateralG))return;
+  }
   if(embedded)dispatchDelay=performance.now()-now;
   updateQuality(now);
   if(embedded){
-   if(contextLost||gl.isContextLost()){
-    presentationReady=false;
-    renderer.domElement.style.visibility='hidden';
-    return;
-   }
-   if(!reflectionReady||!hasSize||!field.ready||!crew.ready||!circuit.ready||!cars.a.ready||!cars.b.ready){
+   const waitForLighting=!reflectionReady&&now<reflectionDeadline;
+   // The field and pit equipment load in parallel and can join after the
+   // opening frame. A slow optional asset must not hold the grid on the map.
+   if(waitForLighting||!circuit.ready||!cars.a.ready||!cars.b.ready){
     // The grid and both cars use this sheet. Transfer it while the selected
     // venue is loading, before the first race frame needs the sampler.
-    if(parallelCompile&&reflectionReady&&hasSize&&!queuedEarly&&(cars.a.ready||field.ready||crew.ready)){
+    if(parallelCompile&&reflectionReady&&!queuedEarly&&(cars.a.ready||field.ready||crew.ready)){
      queuedEarly=true;
      gatherMirrorMeshes();
      try{compileFramebuffers();}catch(error){if(!disposed&&!contextLost)reflectionError=String(error);}
     }
-    if(hasSize&&!atlasUploaded){
+    if(!atlasUploaded){
      atlasUploaded=true;renderer.initTexture(paintSheet);
     }
     return;
    }
-   if(!embeddedWarmed){
-    if(!embeddedWarming)void warmEmbedded(race,now).catch(error=>{if(!disposed&&!contextLost)reflectionError=String(error);});
+   if(!programsWarmed){
+    if(!programsWarming){
+     const generation=warmGeneration;
+     void warmEmbedded(race,now).catch(error=>{if(warmIsCurrent(generation))warmupError=String(error);});
+    }
     return;
    }
    if(warmFence){
@@ -775,9 +831,14 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    }
    return;
   }
-  if(assetsLoaded&&!warmSubmitted){
-   if(warmStep===0)warmRacePasses();
-   if(warmStep<2){
+  if(!assetsLoaded)return;
+  if(!programsWarmed){
+   if(!programsWarming)warmStandalone();
+   return;
+  }
+  if(!warmSubmitted){
+   if(warmStep===0&&selectedMode!=='showroom')warmRacePasses();
+   if(warmStep<2&&selectedMode!=='showroom'){
     warmRivalMirror(warmStep++===0?cars.a.root:cars.b.root);return;
    }
    if(warmStep===2){
@@ -793,6 +854,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    if(selectedMode==='broadcast'&&warmStep++===3){drawFrame(race,now,'tcam-a');return;}
    director.reset();
    drawFrame(race,now);
+   if(gl.isContextLost())return;
    warmSubmitted=true;
    warmFence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
    gl.flush();
@@ -811,9 +873,66 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
  const inBox=(v:GarageVisit|undefined)=>v&&(v.car.pit==='stopped'||(v.car.pit==='entry'&&v.gap>=-20&&v.gap<1)||(v.car.pit==='exit'&&v.gap>=0&&v.gap<14));
  const seats=['a','b'] as const;
  const recentImpact=(car:RenderCar,time:number)=>car.lastImpact&&time>=car.lastImpact.time&&time-car.lastImpact.time<.45;
+ function drawShowroom(race:RenderRace,now:number,prepare:boolean){
+  if(activeMode!=='showroom'&&safetyCar)safetyCar.car.visible=false;
+  activeMode='showroom';
+  mirrorDeferred=false;mirrorMs=0;surfaceWater.value=0;
+  renderer.info.reset();container.classList.toggle('visor-edge',false);
+  if(camera.view?.enabled)camera.clearViewOffset();
+  if(!studio){
+   studio=createShowroom(renderer,reviewPose?-.34*stageProgress:0,reviewView);
+   studio.setStageFinish(finish);
+  }
+  const featuredCar=cars[studioSeat];
+  if(featuredCar.root.parent!==studio.scene){
+   studio.scene.add(featuredCar.root);
+   featuredCar.root.visible=true;
+   featuredCar.root.position.set(0,0,0);featuredCar.root.rotation.set(0,0,0);
+   featuredCar.setMirror(null);
+  }
+  featuredCar.update({...race.cars[studioSeat],steering:0,drs:false},true,true,now);
+  const angle=params.get('angle')??'front';
+  const key=reviewView?(reviewView==='hero'?finish:reviewView):angle==='front'?finish:angle==='wheel'?'front-corner':angle==='diffuser'?'diffuser-wire':angle==='steering'?'steering':null;
+  let roll=0;
+  if(key){
+   const shot=referenceCameras[key];
+   target.fromArray(shot.target);
+   desired.fromArray(shot.direction).normalize().multiplyScalar(shot.distance);
+   if(!reviewView&&!params.has('angle'))desired.applyAxisAngle(upAxis,turntable.update(now,!reducedMotion.matches));
+   camera.position.copy(target).add(desired);
+   roll=T.MathUtils.degToRad(shot.roll);
+   camera.fov=2*T.MathUtils.radToDeg(Math.atan(shot.width/(2*shot.distance*camera.aspect)));
+   const width=1000*camera.aspect;
+   camera.setViewOffset(width,1000,shot.shift[0]*width,-shot.shift[1]*width,width,1000);
+  }else{
+   const pos=angle==='halo'?[-1,1.08,-1.1]:angle==='airbox'?[-.6,1.2,.65]:angle==='sidepod'?[-1.8,.85,1.9]:angle==='rear'?[-2.7,3.4,-6.6]:angle==='side'?[-8.6,1.2,0]:[-6,3.88,4.47];
+   const aim=angle==='halo'?[-.25,.70,-.48]:angle==='airbox'?[0,.94,-.6]:angle==='sidepod'?[-.55,.54,.35]:[0,.42,0];
+   camera.position.fromArray(pos);target.fromArray(aim);
+   camera.fov=['rear','side'].includes(angle)?T.MathUtils.clamp(2*T.MathUtils.radToDeg(Math.atan(Math.tan(Math.PI/10)*4/(3*camera.aspect))),23,66):36;
+  }
+  if((orbitPitch||orbitYaw||zoom!==1)&&!reviewView){orbit.setFromVector3(desired.copy(camera.position).sub(target));orbit.theta+=orbitYaw;orbit.phi=T.MathUtils.clamp(orbit.phi-orbitPitch,.09,Math.PI*.496);orbit.radius*=zoom;camera.position.copy(desired.setFromSpherical(orbit)).add(target);}
+  camera.lookAt(target);camera.rotateZ(roll);
+  cameraLabel=`MCP GP / STUDIO / ${finish.toUpperCase()}`;
+  camera.near=reviewView==='steering'||angle==='steering'?referenceCameras.steering.near:.06;
+  camera.updateProjectionMatrix();camera.updateMatrixWorld();
+  if(prepare)return;
+  const mainStart=cameraDebug?performance.now():0;
+  beauty.scene=studio.scene;
+  if(bloom)bloom.strength=.042;
+  renderer.shadowMap.autoUpdate=true;
+  try{
+   if(embedded)renderer.render(beauty.scene,camera);
+   else composer!.render();
+  }finally{renderer.shadowMap.autoUpdate=false;}
+  if(cameraDebug)mainMs=performance.now()-mainStart;
+ }
  function drawFrame(race:RenderRace,now:number,warmMode?:CameraMode,prepare=false){
+  if((warmMode??selectedMode)==='showroom'){
+   drawShowroom(race,now,prepare);
+   return;
+  }
   if(presentationReady)crew?.warmNextFabric(renderer);
-  const safety=race.phase==='racing'&&selectedMode!=='showroom'?race.control?.safetyCar:undefined;
+  const safety=race.phase==='racing'?race.control?.safetyCar:undefined;
   if(safety){
    if(!safetyCar){safetyCar=createSafetyCar(!embedded&&night);scene.add(safetyCar.car);}
    const point=pointAt(safety.distance,safety.offset),tangent=tangentAt(safety.distance);
@@ -838,13 +957,15 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   const mode=warmMode??(selectedMode==='broadcast'?(featured?'pits':director.update(now,!!(recentImpact(race.cars.a,race.time)||recentImpact(race.cars.b,race.time)))):selectedMode);
   const previousMode=activeMode,cameraCut=mode!==previousMode;
   if(cameraCut){aerial.reset();side.reset();chase.reset();driverHead.reset();activeMode=mode;}
+  if(previousMode==='showroom'&&cars[studioSeat].root.parent===studio?.scene)scene.add(cars[studioSeat].root);
+  surfaceWater.value=race.control?.wetness??0;
   renderer.info.reset();container.classList.toggle('visor-edge',params.has('visor')&&mode.startsWith('cockpit'));
-  for(const id of seats){const c=race.cars[id],p=carPosition(c,id==='a'?carPosA:carPosB),t=tangentAt(c.distance);cars[id].root.position.copy(p);cars[id].root.position.y=p.y+.026;cars[id].root.rotation.set(Math.atan2(circuit.heightAt(c.distance-3)-circuit.heightAt(c.distance+3),6),Math.atan2(t.x,t.z)+(c.heading??0),0,'YXZ');const flag=race.control?.safetyCar||(race.control?.yellowUntil??0)>race.time?'yellow':(race.cars[id==='a'?'b':'a'].distance-c.distance>track.LENGTH?'blue':'green');
+  for(const id of seats){const c=race.cars[id],p=carPosition(c,id==='a'?carPosA:carPosB),t=tangentAt(c.distance,carTangent);cars[id].root.position.copy(p);cars[id].root.position.y=p.y+.026;cars[id].root.rotation.set(Math.atan2(circuit.heightAt(c.distance-3)-circuit.heightAt(c.distance+3),6),Math.atan2(t.x,t.z)+(c.heading??0),0,'YXZ');const flag=race.control?.safetyCar||(race.control?.yellowUntil??0)>race.time?'yellow':(race.cars[id==='a'?'b':'a'].distance-c.distance>track.LENGTH?'blue':'green');
    const cockpit=mode===`cockpit-${id}`;
-   // The iframe T-cam has a telemetry overlay. Its helmet obscures the LCD
-   // and inner fittings, so reserve their canvas uploads for the cockpit.
-   const dash=cockpit||(!embedded&&mode===`tcam-${id}`)||mode==='detail'||mode==='showroom';
-   cars[id].update(c,cockpit,mode==='showroom',now,dash,flag,!embedded&&!balanced);}
+   // The elevated T-cam has a separate telemetry overlay. Under iframe
+   // pressure, skip the small dashboard and fittings behind the helmet.
+   const dash=cockpit||(mode===`tcam-${id}`&&(!embedded||embeddedTier===0))||mode==='detail';
+   cars[id].update(c,cockpit,false,now,dash,flag,!embedded&&!balanced);}
   const onboard=mode.startsWith('cockpit')||mode.startsWith('tcam');
   const playerCam=onboard||mode.startsWith('chase-')||mode.startsWith('nose-');
   const leader=race.cars.a.distance>=race.cars.b.distance?'a':'b';
@@ -861,7 +982,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    sun.shadow.radius=extent===8?2:1;
   }
   const chequered=race.phase==='finished'||(race.phase==='racing'&&race.laps!==undefined&&(Math.max(race.cars.a.distance,race.cars.b.distance)>=race.laps*track.LENGTH||!!race.field?.some(car=>car.finishTime!==null)));
-  circuit.britishShow?.update(race,track,elapsed,chequered);
+  circuit.britishShow?.update(race,track,elapsed,chequered,reducedMotion.matches);
   redArrows?.update(race,elapsed,chequered,reducedMotion.matches);
   circuit.sphereShow?.update(race,track,elapsed,chequered);
   if(sphereSpill&&circuit.sphereShow){const u=circuit.sphereShow.material.uniforms;sphereSpill.color.set('#ffbd62').lerp(darkBlue,u.helmetMix.value).lerp(flagWhite,u.flagMix.value);}
@@ -905,33 +1026,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   }
   if(sun instanceof T.DirectionalLight){sun.position.set(p.x-80,p.y+sunHeight,p.z-50);sun.target.position.copy(p);}
   if(camera.view?.enabled)camera.clearViewOffset();
-  if(mode==='showroom'){
-   if(!studio){
-    studio=createShowroom(renderer,reviewPose?-.34*stageProgress:0,reviewView);
-    studio.setStageFinish(finish);
-   }
-   const featuredCar=cars[studioSeat];studio.scene.add(featuredCar.root);featuredCar.root.visible=true;
-   featuredCar.root.position.set(0,0,0);featuredCar.root.rotation.set(0,0,0);featuredCar.update({...race.cars[studioSeat],steering:0,drs:false},true,true,now);
-   const angle=params.get('angle')??'front';
-   const key=reviewView?(reviewView==='hero'?finish:reviewView):angle==='front'?finish:angle==='wheel'?'front-corner':angle==='diffuser'?'diffuser-wire':angle==='steering'?'steering':null;
-   if(key){
-    const shot=referenceCameras[key];
-    target.fromArray(shot.target);
-    desired.fromArray(shot.direction).normalize().multiplyScalar(shot.distance);
-    if(turntable&&!reviewView&&!params.has('angle'))desired.applyAxisAngle(upAxis,elapsed*.10);
-    camera.position.copy(target).add(desired);camera.lookAt(target);camera.rotateZ(T.MathUtils.degToRad(shot.roll));
-    camera.fov=2*T.MathUtils.radToDeg(Math.atan(shot.width/(2*shot.distance*camera.aspect)));
-    const width=1000*camera.aspect;
-    camera.setViewOffset(width,1000,shot.shift[0]*width,-shot.shift[1]*width,width,1000);
-   }else{
-    const pos=angle==='halo'?[-1,1.08,-1.1]:angle==='airbox'?[-.6,1.2,.65]:angle==='sidepod'?[-1.8,.85,1.9]:angle==='rear'?[-2.7,3.4,-6.6]:angle==='side'?[-8.6,1.2,0]:[-6,3.88,4.47];
-    const aim=angle==='halo'?[-.25,.70,-.48]:angle==='airbox'?[0,.94,-.6]:angle==='sidepod'?[-.55,.54,.35]:[0,.42,0];
-    camera.position.fromArray(pos);target.fromArray(aim);camera.lookAt(target);
-    camera.fov=['rear','side'].includes(angle)?T.MathUtils.clamp(2*T.MathUtils.radToDeg(Math.atan(Math.tan(Math.PI/10)*4/(3*camera.aspect))),23,66):36;
-   }
-   if((orbitPitch||orbitYaw||zoom!==1)&&!reviewView){const orbit=new T.Spherical().setFromVector3(desired.copy(camera.position).sub(target));orbit.theta+=orbitYaw;orbit.phi=T.MathUtils.clamp(orbit.phi-orbitPitch,.09,Math.PI*.496);orbit.radius*=zoom;camera.position.copy(desired.setFromSpherical(orbit)).add(target);camera.lookAt(target);}
-   cameraLabel=`MCP GP / STUDIO / ${finish.toUpperCase()}`;
-  }else if(mode.startsWith('cockpit')||mode.startsWith('tcam')){
+  if(mode.startsWith('cockpit')||mode.startsWith('tcam')){
    const id=mode.endsWith('-a')?'a':'b',v=race.cars[id];
    const tc=mode.startsWith('tcam'),{height,back,pitch,fov,offset}=onboardLens(tc);
    const mount=cars[id].chassis;
@@ -944,8 +1039,8 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
     camera.fov=68;cameraLabel=`REAR VIEW / ${id==='a'?'FERRARI':'MERCEDES'}`;
    }else{
     // Read the line the driver will see in half a second, in the car's frame.
-    const here=pointAt(v.distance),ahead=pointAt(v.distance+Math.max(7,v.speed*.55));
-    const tangent=tangentAt(v.distance),dx=ahead.x-here.x,dz=ahead.z-here.z;
+    const here=pointAt(v.distance,0,roadHere),ahead=pointAt(v.distance+Math.max(7,v.speed*.55),0,roadAhead);
+    const tangent=tangentAt(v.distance,carTangent),dx=ahead.x-here.x,dz=ahead.z-here.z;
     const roadAngle=Math.atan2(dx*tangent.z-dz*tangent.x,dx*tangent.x+dz*tangent.z)-(v.heading??0);
     if(!tc)driverHead.update(now,roadAngle,v.steering??0,v.speed,v.acceleration??0,v.lateralG??0);
     const eyeX=offset+(tc?0:driverHead.lateral),eyeZ=-back+(tc?0:driverHead.forward);
@@ -980,15 +1075,15 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    cameraLabel=`${nose?'NOSE CAM':'CHASE CAM'} / ${id==='a'?'FERRARI':'MERCEDES'}`;
   }else if(mode==='wing'&&british){
    const q=pointAt(-136,58),sp=circuit.britanniaCentre;
-   camera.position.set(q.x,29,q.z);camera.lookAt(sp.x-12,18,sp.z+116);camera.fov=49;cameraLabel='THE WING / HAMILTON STRAIGHT';
+   camera.position.set(q.x,29,q.z);camera.lookAt(target.set(sp.x-12,18,sp.z+116));camera.fov=49;cameraLabel='THE WING / HAMILTON STRAIGHT';
   }else if(mode==='fanzone'&&british){
    const q=pointAt(160,-37),aim=pointAt(155,-70);
-   camera.position.set(q.x,circuit.heightAt(160)+5.50,q.z);camera.lookAt(aim.x,circuit.heightAt(155)+2.7,aim.z);camera.fov=54;cameraLabel='PADDOCK / THE CHEQUERED FLAG ARMS';
+   camera.position.set(q.x,circuit.heightAt(160)+5.50,q.z);camera.lookAt(target.set(aim.x,circuit.heightAt(155)+2.7,aim.z));camera.fov=54;cameraLabel='PADDOCK / THE CHEQUERED FLAG ARMS';
   }else if(mode==='maggotts'&&british){
    const q=pointAt(3210,-126),aim=pointAt(3695,-12);
-   camera.position.set(q.x,98,q.z);camera.lookAt(aim.x,12,aim.z);camera.fov=51;cameraLabel='MAGGOTTS / BECKETTS / CHAPEL';
-  }else if(mode==='sphere'&&vegas){const sp=vegas.spherePosition;const direction=params.get('angle')==='reverse'?-1:1;camera.position.set(sp.x+direction*190,88,sp.z+direction*200);camera.lookAt(sp.x,42,sp.z);camera.fov=52;cameraLabel='SPHERE / NIGHT SESSION';
-  }else if(mode==='strip'&&vegas){const q=track.project(-115.1719,36.1093),target=track.project(-115.1730,36.1145);camera.position.set(q.x,117,q.z);camera.lookAt(target.x,30,target.z);camera.fov=59;cameraLabel='THE STRIP / NIGHT AERIAL';
+   camera.position.set(q.x,98,q.z);camera.lookAt(target.set(aim.x,12,aim.z));camera.fov=51;cameraLabel='MAGGOTTS / BECKETTS / CHAPEL';
+  }else if(mode==='sphere'&&vegas){const sp=vegas.spherePosition;const direction=params.get('angle')==='reverse'?-1:1;camera.position.set(sp.x+direction*190,88,sp.z+direction*200);camera.lookAt(target.set(sp.x,42,sp.z));camera.fov=52;cameraLabel='SPHERE / NIGHT SESSION';
+  }else if(mode==='strip'&&vegas){const q=track.project(-115.1719,36.1093),aim=track.project(-115.1730,36.1145);camera.position.set(q.x,117,q.z);camera.lookAt(target.set(aim.x,30,aim.z));camera.fov=59;cameraLabel='THE STRIP / NIGHT AERIAL';
   }else if(mode==='trackside'){
    const station=track.wrap(c.distance),anchor=track.wrap(Math.floor(station/85)*85+55);
    const lens=pointAt(anchor,track.trackHalfWidth(anchor)+1.15);
@@ -1005,7 +1100,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
     const q=pointAt(box+(british?3.8:5.9),BOX_OFFSET+(british?5.4:4.4));
     const a=pointAt(box,car.pit==='stopped'?(car.offset??BOX_OFFSET):BOX_OFFSET),floor=circuit.heightAt(box);
     camera.position.set(q.x,floor+(british?3.05:2.75),q.z);
-    camera.lookAt(a.x,floor+(british?.75:.65),a.z);
+    camera.lookAt(target.set(a.x,floor+(british?.75:.65),a.z));
     camera.fov=british?49:52;cameraLabel='PIT BOX / '+featured.entry.team.toUpperCase();
     let neighbour:GarageVisit|undefined;
     if(car.pit==='stopped')for(const v of visits.values())if(v.entry.team!==featured.entry.team&&v.car.pit==='stopped'&&Math.abs(pitBox(track,v.entry.team)-box)<=28.01){neighbour=v;break;}
@@ -1015,15 +1110,15 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
      const distance=Math.max(24,22/(Math.tan(camera.fov*Math.PI/360)*camera.aspect));
      const lens=pointAt(middle+3,BOX_OFFSET+distance),aim=pointAt(middle,BOX_OFFSET);
      camera.position.set(lens.x,circuit.heightAt(middle)+distance*(british?.48:.31),lens.z);
-     camera.lookAt(aim.x,circuit.heightAt(middle)+1,aim.z);
+     camera.lookAt(target.set(aim.x,circuit.heightAt(middle)+1,aim.z));
     }
    }else{
-    const q=pointAt(track.LENGTH-126,night?20.0:30.5),a=pointAt(track.LENGTH-178,-26);camera.position.set(q.x,circuit.heightAt(track.LENGTH-126)+8.8,q.z);camera.lookAt(a.x,circuit.heightAt(track.LENGTH-178)+4.1,a.z);camera.fov=46;cameraLabel='PIT LANE / GRANDSTANDS';
+    const q=pointAt(track.LENGTH-126,night?20.0:30.5),a=pointAt(track.LENGTH-178,-26);camera.position.set(q.x,circuit.heightAt(track.LENGTH-126)+8.8,q.z);camera.lookAt(target.set(a.x,circuit.heightAt(track.LENGTH-178)+4.1,a.z));camera.fov=46;cameraLabel='PIT LANE / GRANDSTANDS';
    }
   }else if(mode==='detail'){
    const root=cars[focus].root;const angle=params.get('angle')??'front';if(angle==='rear')detailPos.set(-4.4,1.75,-6.1);else if(angle==='side')detailPos.set(-7,1.1,0);else if(angle==='top')detailPos.set(.01,10,.01);else detailPos.set(-4.1,1.65,6.1);desired.copy(root.localToWorld(detailPos));camera.position.copy(desired);target.copy(root.position).add(detailOffset);camera.lookAt(target);camera.fov=35;cameraLabel='CAR DETAIL / MCP GP';
   }else if(mode==='flythrough'){
-   const fp=pointAt(elapsed*90,45),ahead=pointAt(elapsed*90+90);camera.position.set(fp.x,55,fp.z);camera.lookAt(ahead.x,0,ahead.z);camera.fov=48;cameraLabel=`${track.name.toUpperCase()} / CIRCUIT TOUR`;
+   const fp=pointAt(elapsed*90,45),ahead=pointAt(elapsed*90+90);camera.position.set(fp.x,55,fp.z);camera.lookAt(target.set(ahead.x,0,ahead.z));camera.fov=48;cameraLabel=`${track.name.toUpperCase()} / CIRCUIT TOUR`;
   }else{
    // Each external shot follows continuously for its entire hold: no moving
    // trackside anchors, leader-swap jumps or gap-triggered zoom changes.
@@ -1035,7 +1130,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   // The cockpit lens resolves the wheel centimetres away. From the aircraft
   // that same near plane aliases centimetre-separated road, paint and verge
   // layers into the same depth value. Set the range for the actual shot.
-  camera.near=mode==='helicopter'?8:mode==='strip'||mode==='sphere'||mode==='maggotts'?3:mode==='flythrough'?1:mode==='side'?.5:mode==='showroom'&&(reviewView==='steering'||params.get('angle')==='steering')?referenceCameras.steering.near:.06;
+  camera.near=mode==='helicopter'?8:mode==='strip'||mode==='sphere'||mode==='maggotts'?3:mode==='flythrough'?1:mode==='side'?.5:.06;
   camera.updateProjectionMatrix();camera.updateMatrixWorld();
   const signal=circuit.signals.update(race,camera.position,now);
   circuit.people.update(elapsed,cars.a.root.position,cars.b.root.position,race.phase==='racing'&&race.cars.a.distance<track.LENGTH,race.phase==='racing'&&race.cars.b.distance<track.LENGTH,chequered,signal);
@@ -1058,12 +1153,11 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   // pressure, keep fine fittings on cars that still occupy enough pixels.
   const detailHeight=embedded?renderer.domElement.height/(1+embeddedTier*.32):highQuality?0:renderer.domElement.height;
   if(embedded)for(const id of seats){
-   const protectedView=id===focus&&(onboard||mode==='detail'||mode==='showroom'||mode==='pits');
+   const protectedView=id===focus&&(onboard||mode==='detail'||mode==='pits');
    const range=protectedView?Infinity:Math.min(30/(1+embeddedTier*.23),Math.max(12,detailHeight/(2*Math.tan(camera.fov*Math.PI/360))*2/58));
    cars[id].setLodRange(range);
   }
   const rainfall=weather.update(race,camera,mode,elapsed,reducedMotion.matches,renderer.domElement.height);
-  surfaceWater.value=mode==='showroom'?0:race.control?.wetness??0;
   hemisphere.intensity=fillPower*(1+rainfall*.26);scene.environmentIntensity=(night?.82:.65)*(1-rainfall*.19);
   sun.intensity=drySun*(1-rainfall*(night?.16:.78));
   scene.fog!.color.copy(dryFog).lerp(rainFog,rainfall);
@@ -1074,13 +1168,13 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    scene.backgroundBlurriness=rainfall*.54;
    scene.backgroundIntensity=night?1:rainfall>=.9?.94:.8-rainfall*.19;
   }
-  const limitDetail=balanced&&mode!=='showroom';
+  const limitDetail=balanced;
   circuit.update(british?(reducedMotion.matches?0:elapsed):race.time,p,camera.position,extent,limitDetail,highQuality);
   // Prefer callbacks that arrived early for periodic work. Both deadlines
   // have a bounded adjustment so the mirror and moving shadows keep updating.
   const cadenceOffset=embedded&&presentationReady?(dispatchDelay<1.2?-16:dispatchDelay>2.1?16:0):0;
   if(embedded){
-   renderer.shadowMap.autoUpdate=!balanced||cameraCut||mode==='showroom'||now<lastShadow||now-lastShadow>=64+embeddedTier*12+cadenceOffset;
+   renderer.shadowMap.autoUpdate=!balanced||cameraCut||now<lastShadow||now-lastShadow>=64+embeddedTier*12+cadenceOffset;
    // The previous map covers the car during a close cut, or a nearby
    // incident cut from the aerial lens. Refresh on the next presented frame.
    if(cameraCut&&sun.shadow.map&&(
@@ -1107,9 +1201,8 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    refreshMirror=Math.floor(now*.06)!==Math.floor(lastRearRefresh*.06);
   }
   let refreshSun=false,refreshSpot=false;
-  const studioView=mode==='showroom';
   const safetyOnTrack=!embedded&&!!safetyCar?.car.visible;
-  if(!embedded&&!studioView){
+  if(!embedded){
    const forced=standaloneShadowDirty||cameraCut||now<lastShadow||!sun.shadow.map||shadowMotion!.cut(camera);
    const close=onboard||mode==='detail'||mode==='pits';
    const cadence=highQuality?0:standaloneTier===0?32:(close?48:64)+(standaloneTier-1)*21;
@@ -1129,7 +1222,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
      refreshMirror=false;mirrorDeferred=true;
     }
    }else mirrorDeferred=false;
-  }else mirrorDeferred=false;
+  }
   if(seedMirror||refreshMirror){
    lastRearRefresh=now;
    const hideMirrorCrew=embedded||crewProjectionHeight>0;
@@ -1190,23 +1283,21 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   }
   // Dry daylight has one scenery frustum per view. At full detail, use the
   // authored LOD distances while sharing the distant tree and crowd draws.
-  const shareDaylightInstances=!night&&surfaceWater.value===0&&mode!=='showroom'&&camera.zoom===1;
-  circuit.viewDetail(limitDetail||shareDaylightInstances||(!highQuality&&mode!=='showroom')?camera:null,limitDetail?.54/(1+(embedded?embeddedTier:Math.max(0,standaloneTier-1))*.20):1,
+  const shareDaylightInstances=!night&&surfaceWater.value===0&&camera.zoom===1;
+  circuit.viewDetail(limitDetail||shareDaylightInstances||!highQuality?camera:null,limitDetail?.54/(1+(embedded?embeddedTier:Math.max(0,standaloneTier-1))*.20):1,
    limitDetail?.8:1,embedded?detailHeight:highQuality?0:renderer.domElement.height,!highQuality);
-  if(mode==='showroom'){cars.a.setMirror(null);cars.b.setMirror(null);}
-  else field.update(race.field,camera,p,extent,false,limitDetail,embedded?renderer.shadowMap.autoUpdate:refreshSun||refreshSpot,detailHeight,race.time);
+  field.update(race.field,camera,p,extent,false,limitDetail,embedded?renderer.shadowMap.autoUpdate:refreshSun||refreshSpot,detailHeight,race.time);
   if(prepare){lastShadow=-Infinity;return;}
   const mainStart=cameraDebug?performance.now():0;
-  if(racingLine){if(racingLineMode!=='off'&&mode!=='showroom')racingLine.update(race.cars[racingLineSeat] as any,racingLineMode,race.control?.wetness??0);else racingLine.mesh.visible=false;}
-  if(mode!=='showroom')for(const id of seats)if(cars[id].root.parent!==scene)scene.add(cars[id].root);
-  if(highQuality&&mode!=='showroom')circuit.puddles.update(renderer,scene,camera,p,now,surfaceWater.value,cameraCut);
+  if(racingLine){if(racingLineMode!=='off')racingLine.update(race.cars[racingLineSeat] as any,racingLineMode,race.control?.wetness??0);else racingLine.mesh.visible=false;}
+  if(highQuality)circuit.puddles.update(renderer,scene,camera,p,now,surfaceWater.value,cameraCut);
   else circuit.puddles.visible.value=0;
   panStep.value.set(0,0);panSubject=focus;
   panSpeed=composer&&!reducedMotion.matches&&(mode==='side'||mode==='trackside')?Math.max(0,c.speed-14):0;
-  beauty.scene=mode==='showroom'?studio!.scene:scene;
-  if(bloom)bloom.strength=mode==='showroom'?.042:night?.37:.08;
+  beauty.scene=scene;
+  if(bloom)bloom.strength=night?.37:.08;
   const rival=cars[focus==='a'?'b':'a'].root,rivalVisible=rival.visible;
-  if(!highQuality&&mode!=='showroom'&&rivalVisible){
+  if(!highQuality&&rivalVisible){
    carBounds.center.copy(rival.position);carBounds.center.y+=.55;
    const casts=(embedded?renderer.shadowMap.autoUpdate:refreshSun||refreshSpot)&&rival.position.distanceToSquared(p)<(3*extent+65)**2;
    rival.visible=casts||crewFrustum.intersectsSphere(carBounds);
@@ -1226,7 +1317,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
     }
     sun.shadow.autoUpdate=refreshSun;
     if(spot)spot.shadow.needsUpdate=refreshSpot;
-    renderer.shadowMap.autoUpdate=studioView||refreshSun||refreshSpot;
+    renderer.shadowMap.autoUpdate=refreshSun||refreshSpot;
     try{composer!.render();}
     finally{renderer.shadowMap.autoUpdate=false;}
     if(refreshSun){
@@ -1245,6 +1336,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   bloom?.setSize(2*Math.max(1,Math.round(width*scale)),2*Math.max(1,Math.round(height*scale)));
  }
  function sizeScene(){
+  if(disposed)return;
   const w=container.clientWidth,h=container.clientHeight;
   hasSize=w>0&&h>0;
   if(!hasSize||(w===lastWidth&&h===lastHeight))return;
@@ -1255,15 +1347,30 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
  return {render,get activeCamera(){return activeMode;},get audioPose(){
   const right=camera.matrixWorld.elements;
   return {position:camera.position,right:{x:right[0],y:right[1],z:right[2]}};
- },audioElevation:(distance:number)=>circuit.heightAt(distance),get ready(){return presentationReady;},get contextLost(){return contextLost||gl.isContextLost();},get startupError(){return reflectionError??cars.a.error??cars.b.error??circuit.error??crew.error??field.error??(contextLost||gl.isContextLost()?'WebGL context lost':null);},setMode:(next:CameraMode)=>{selectedMode=next;director.reset();aerial.reset();side.reset();chase.reset();cars[studioSeat].setFinish(next==='showroom'?finish:'colour');},setStudioSeat:(seat:'a'|'b')=>{if(seat!==studioSeat){scene.add(cars[studioSeat].root);cars[studioSeat].setFinish('colour');studioSeat=seat;cars[seat].setFinish(finish);}},setFinish:(next:Finish)=>{finish=next;cars[studioSeat].setFinish(next);studio?.setStageFinish(next);},setTurntable:(on:boolean)=>{turntable=on;},setLookBack:(on:boolean)=>{lookBack=on;},setHideCar:(team:'a'|'b'|null)=>{hiddenCar=team;if(!team){cars.a.root.visible=true;cars.b.root.visible=true;}},setRacingLine:(m:RacingLineMode,seat:'a'|'b'='a')=>{racingLineMode=m;racingLineSeat=seat;if(m!=='off'&&!racingLine){racingLine=createRacingLine(track,circuit.heightAt);scene.add(racingLine.mesh);}if(racingLine&&m==='off')racingLine.mesh.visible=false;},get label(){return cameraLabel;},get info(){return {...renderer.info.render,...(cameraDebug?{mirrorMs,mainMs,flypastSeconds:redArrows?.flightSeconds,britishProgramme:circuit.britishShow?.programme,bulldogGaze:circuit.britishShow?.gaze,reflectionWidth:circuit.puddles.width,bloomWidth:bloom?.enabled?bloom.renderTargetBright.width:0,stormSkyActive:!!stormSky&&scene.background===stormSky,lensBeads:weather.beads,rainDrops:weather.drops,sprayPackets:weather.spray,cameraMode:activeMode,selectedCamera:selectedMode,cameraLabel,cameraFov:camera.fov,cameraPosition:camera.position.toArray(),cameraQuaternion:camera.quaternion.toArray(),cameraTarget:target.toArray()}:{}),sparks:sparks?.active??0,safetyCarReady:safetyCar?.ready??false,safetyCarOnTrack:safetyCar?.car.visible??false,circuit:track.id,modelsReady:presentationReady,modelError:reflectionError??cars.a.error??cars.b.error??circuit.error??crew?.error??safetyCar?.error??field.error,finish};},dispose:()=>{
+ },audioElevation:(distance:number)=>circuit.heightAt(distance),get ready(){return presentationReady;},get contextLost(){return contextLost||gl.isContextLost();},get startupError(){return warmupError??cars.a.error??cars.b.error??circuit.error??(!embedded?(crew?.error??field.error):undefined)??(contextLost||gl.isContextLost()?'WebGL context lost':null);},setMode:(next:CameraMode)=>{
+  selectedMode=circuitCamera(next,track.id);
+  if(selectedMode!=='showroom'){releaseOrbit();turntable.pauseClock();}
+  director.reset();aerial.reset();side.reset();chase.reset();
+  cars[studioSeat].setFinish(selectedMode==='showroom'?finish:'colour');
+ },setStudioSeat:(seat:'a'|'b')=>{
+  if(seat===studioSeat)return;
+  const previousCar=cars[studioSeat];
+  if(previousCar.root.parent!==scene)scene.add(previousCar.root);
+  previousCar.setFinish('colour');
+  studioSeat=seat;
+  cars[seat].setFinish(selectedMode==='showroom'?finish:'colour');
+ },setFinish:(next:Finish)=>{finish=next;if(selectedMode==='showroom')cars[studioSeat].setFinish(next);studio?.setStageFinish(next);},setTurntable:(on:boolean)=>{turntable.setRunning(on);},setLookBack:(on:boolean)=>{lookBack=on;},setHideCar:(team:'a'|'b'|null)=>{hiddenCar=team;if(!team){cars.a.root.visible=true;cars.b.root.visible=true;}},setRacingLine:(m:RacingLineMode,seat:'a'|'b'='a')=>{racingLineMode=m;racingLineSeat=seat;if(m!=='off'&&!racingLine){racingLine=createRacingLine(track,circuit.heightAt);scene.add(racingLine.mesh);}if(racingLine&&m==='off')racingLine.mesh.visible=false;},get label(){return cameraLabel;},get info(){return {...renderer.info.render,...(cameraDebug?{mirrorMs,mainMs,flypastSeconds:redArrows?.flightSeconds,britishProgramme:circuit.britishShow?.programme,bulldogGaze:circuit.britishShow?.gaze,reflectionWidth:circuit.puddles.width,bloomWidth:bloom?.enabled?bloom.renderTargetBright.width:0,stormSkyActive:!!stormSky&&scene.background===stormSky,lensBeads:weather.beads,rainDrops:weather.drops,sprayPackets:weather.spray,cameraMode:activeMode,selectedCamera:selectedMode,cameraLabel,cameraFov:camera.fov,cameraPosition:camera.position.toArray(),cameraQuaternion:camera.quaternion.toArray(),cameraTarget:target.toArray()}:{}),sparks:sparks?.active??0,safetyCarReady:safetyCar?.ready??false,safetyCarOnTrack:safetyCar?.car.visible??false,circuit:track.id,modelsReady:presentationReady,modelError:warmupError??reflectionError??cars.a.error??cars.b.error??circuit.error??crew?.error??safetyCar?.error??field.error,finish};},dispose:()=>{
   if(disposed)return;
-  disposed=true;loadingAssets.abort();cancelWarmFrame();resize.disconnect();
+  disposed=true;presentationReady=false;loadingAssets.abort();cancelWarmFrame();resize.disconnect();
+  mirrorQueue.length=0;mirrorSeen.clear();mirrorLights.children.length=0;
+  mirrorLights.environment=null;mirrorLights.fog=null;
   onboardQueue.length=0;
   startingVenueQueue.length=0;
   element.removeEventListener('pointerdown',orbitStart);element.removeEventListener('pointermove',orbitMove);
   element.removeEventListener('lostpointercapture',orbitEnd);element.removeEventListener('wheel',orbitZoom);
+  releaseOrbit();
   element.removeEventListener('webglcontextlost',onContextLost);element.removeEventListener('webglcontextrestored',onContextRestored);
-  if(warmFence)gl.deleteSync(warmFence);
+  if(warmFence&&!gl.isContextLost())gl.deleteSync(warmFence);
   redArrows?.dispose();safetyCar?.dispose();crew?.dispose();field.dispose();circuit.dispose();cars.a.dispose();cars.b.dispose();
   for(const geometry of morphGeometry.values())geometry.dispose();
   morphGeometry.clear();
@@ -1272,10 +1379,12 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   scene.traverse(o=>{if(o instanceof SunLight||o instanceof T.DirectionalLight||o instanceof T.PointLight||o instanceof T.SpotLight)o.shadow.dispose();});
   new MeshResources().collect(scene).dispose();
   drySky?.dispose();stormSky?.dispose();stormEnvironment?.dispose();
-  scene.background=null;scene.environment=null;scene.clear();
+  drySky=null;stormSky=stormEnvironment=environment=rearTarget=undefined;
+  scene.background=null;scene.environment=null;scene.clear();reflectionHDR=undefined;
+  container.classList.remove('visor-edge');
   releaseShadowMaterials();
-  renderer.renderLists.dispose();renderer.dispose();
-  if(embedded&&!gl.isContextLost())renderer.forceContextLoss();
+  renderer.dispose();
+  if(!gl.isContextLost())renderer.forceContextLoss();
   element.remove();loading.remove();
  }};
 }

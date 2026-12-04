@@ -33,17 +33,34 @@ export async function resolveSepCallback(hostname:string){
  });
 }
 
+async function resolveWithAbort(resolve:typeof resolveSepCallback,hostname:string,signal:AbortSignal){
+ signal.throwIfAborted();
+ let cancel:()=>void=()=>{};
+ try{
+  return await Promise.race([
+   resolve(hostname),
+   new Promise<never>((_,reject)=>{
+    cancel=()=>reject(signal.reason);
+    if(signal.aborted)cancel();
+    else signal.addEventListener('abort',cancel,{once:true});
+   }),
+  ]);
+ }finally{signal.removeEventListener('abort',cancel);}
+}
+
 export function sepCallbackTransport(outbound:typeof fetch,resolve=resolveSepCallback):typeof fetch{
  return async(input,init)=>{
   const url=httpsCallbackUrl(input instanceof Request?input.url:String(input));
   if(!url||isIP(url.hostname.replace(/^\[|\]$/g,'')))throw new CallbackTransportError('challenge_failed');
-  const addresses=await resolve(url.hostname);
+  const requestSignal=init?.signal??(input instanceof Request?input.signal:undefined);
+  const signal=requestSignal?AbortSignal.any([requestSignal,AbortSignal.timeout(6000)]):AbortSignal.timeout(6000);
+  const addresses=await resolveWithAbort(resolve,url.hostname,signal);
   if(addresses.length===0||addresses.some(address=>!isPublicCallbackAddress(address)))throw new CallbackTransportError('challenge_failed');
-  init?.signal?.throwIfAborted();
+  signal.throwIfAborted();
   // The Worker enables global_fetch_strictly_public, so the connection itself is restricted to public destinations.
-  try{return await outbound(url.href,{...init,redirect:'manual'});}
+  try{return await outbound(url.href,{...init,signal,redirect:'manual'});}
   catch(error){
-   if(init?.signal?.aborted)throw error;
+   if(signal.aborted)throw error;
    throw new CallbackTransportError(error instanceof Error&&/tls|ssl|certificate/i.test(error.message)?'tls_error':'connection_refused');
   }
  };

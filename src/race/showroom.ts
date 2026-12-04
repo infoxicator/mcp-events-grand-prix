@@ -3,6 +3,27 @@ import {Reflector} from 'three/addons/objects/Reflector.js';
 import {RectAreaLightUniformsLib} from 'three/addons/lights/RectAreaLightUniformsLib.js';
 import type {Finish} from './car-model';
 import contactURL from './assets/jgp26-contact.png?url';
+
+export class ShowroomTurntable {
+ private angle=0;
+ private lastTime:number|undefined;
+ private running=true;
+ get isRunning(){return this.running;}
+ pauseClock(){this.lastTime=undefined;}
+ setRunning(running:boolean){
+  if(this.running===running)return;
+  this.running=running;this.pauseClock();
+ }
+ update(now:number,animate=true){
+  const dt=now-(this.lastTime??now);
+  this.lastTime=now;
+  if(this.running&&animate&&dt>0&&dt<=250)this.angle=(this.angle+dt*.0001)%(2*Math.PI);
+  return this.angle;
+ }
+}
+
+let studioUniformsReady=false;
+
 /** Neutral studio rig, independent of circuit daylight/night lighting. */
 export function createShowroom(renderer:T.WebGLRenderer,stageOffset=0,view:string|null=null){
  const scene=new T.Scene();scene.background=new T.Color('#101318');scene.fog=new T.Fog('#101318',18,65);
@@ -12,7 +33,8 @@ export function createShowroom(renderer:T.WebGLRenderer,stageOffset=0,view:strin
   const panel=new T.Mesh(new T.PlaneGeometry(w,h),new T.MeshBasicMaterial({color:new T.Color(power,power,power),side:T.DoubleSide}));panel.position.set(x,y,z);panel.up.set(0,0,1);panel.lookAt(0,.3,0);room.add(panel);
  }
  const env=pmrem.fromScene(room,.025);room.traverse(o=>{if(o instanceof T.Mesh){o.geometry.dispose();(o.material as T.Material).dispose();}});pmrem.dispose();scene.environment=env.texture;scene.environmentIntensity=.79;
- RectAreaLightUniformsLib.init();const overhead=new T.RectAreaLight('#fff8ee',2.8,2.1,6.7);overhead.position.set(-1,5,0);overhead.lookAt(0,0,0);scene.add(overhead);
+ if(!studioUniformsReady){RectAreaLightUniformsLib.init();studioUniformsReady=true;}
+ const overhead=new T.RectAreaLight('#fff8ee',2.8,2.1,6.7);overhead.position.set(-1,5,0);overhead.lookAt(0,0,0);scene.add(overhead);
  const key=new T.DirectionalLight('#fff4ea',.85);key.position.set(-3,7,4);key.castShadow=true;key.shadow.mapSize.set(2048,2048);Object.assign(key.shadow.camera,{left:-4,right:4,top:4,bottom:-4,near:.1,far:20});key.shadow.normalBias=.002;key.shadow.bias=-.0001;key.shadow.radius=4;const sky=new T.HemisphereLight('#e1edff','#292c33',.50);scene.add(key,sky);
  const sideFill=new T.RectAreaLight('#f6f3ed',1.95,5.8,1.45);sideFill.position.set(-4,2.1,1);sideFill.lookAt(0,.4,0);scene.add(sideFill);
  const fill=new T.RectAreaLight('#d8e1ef',1.6,2.3,5.5);fill.position.set(5,3,-4);fill.lookAt(0,.4,0);scene.add(fill);
@@ -47,12 +69,13 @@ export function createShowroom(renderer:T.WebGLRenderer,stageOffset=0,view:strin
  const contact={value:null as T.Texture|null};let disposed=false;
  const shadow=new T.Mesh(new T.PlaneGeometry(4,7),new T.ShaderMaterial({uniforms:{ao:contact},vertexShader:'varying vec2 vUv;void main(){vUv=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',fragmentShader:'uniform sampler2D ao;varying vec2 vUv;void main(){float a=1.-texture2D(ao,vUv).r;gl_FragColor=vec4(0.,0.,0.,a*.92);}',transparent:true,depthWrite:false}));shadow.rotation.x=-Math.PI/2;shadow.position.y=.001;shadow.visible=false;scene.add(shadow);
  const contactReady=new Promise<boolean>(resolve=>{
+  if(stageOffset!==0){resolve(false);return;}
   new T.TextureLoader().load(contactURL,tex=>{
    if(disposed){tex.dispose();resolve(false);return;}
    tex.flipY=false;contact.value=tex;shadow.visible=true;resolve(true);
   },undefined,()=>resolve(false));
  });
- floor.position.y+=stageOffset;mirror.position.y+=stageOffset;shadow.visible=stageOffset===0;
+ floor.position.y+=stageOffset;mirror.position.y+=stageOffset;
  if(view==='front-corner'){
   const fill=new T.RectAreaLight('#fffaf3',3.25,1.30,.62);
   fill.position.set(-1.91,.78,2.52);fill.lookAt(-.785,.241,2.41);scene.add(fill);
@@ -123,5 +146,12 @@ export function createShowroom(renderer:T.WebGLRenderer,stageOffset=0,view:strin
   floor.material.roughness=assembled?.90:.79;
   floor.material.metalness=assembled?.12:.03;
  }
- return {scene,contactReady,setStageFinish,dispose(){disposed=true;ring.geometry.dispose();ring.material.dispose();cyclorama.geometry.dispose();cyclorama.material.dispose();env.dispose();key.shadow.dispose();mirror.dispose();floor.geometry.dispose();(floor.material as T.Material).dispose();shadow.geometry.dispose();shadow.material.dispose();contact.value?.dispose();}};
+ return {scene,contactReady,setStageFinish,dispose(){
+  if(disposed)return;
+  disposed=true;
+  ring.geometry.dispose();ring.material.dispose();cyclorama.geometry.dispose();cyclorama.material.dispose();
+  scene.environment=null;env.dispose();key.shadow.dispose();mirror.geometry.dispose();mirror.dispose();
+  floor.geometry.dispose();floor.material.dispose();shadow.geometry.dispose();shadow.material.dispose();
+  contact.value?.dispose();contact.value=null;scene.clear();
+ }};
 }

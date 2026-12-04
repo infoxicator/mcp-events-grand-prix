@@ -41,8 +41,7 @@
         "limit": 100,
         "period": 60
       }
-    }
-  ,
+    },
     {
       "name": "MCP_ROOM_CREATION",
       "namespace_id": "1794564602",

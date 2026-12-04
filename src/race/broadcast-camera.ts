@@ -14,8 +14,11 @@ export class BroadcastDirector {
  private since:number|null=null;
  private incidentUntil=-Infinity;
  private lastIncident=-Infinity;
- reset(){this.index=0;this.since=null;this.incidentUntil=this.lastIncident=-Infinity;}
+ private lastTime=-Infinity;
+ reset(){this.index=0;this.since=null;this.lastTime=this.incidentUntil=this.lastIncident=-Infinity;}
  update(now:number,incident=false){
+  if(now<this.lastTime)this.reset();
+  this.lastTime=now;
   if(incident&&now-this.lastIncident>12000){this.incidentUntil=now+1600;this.lastIncident=now;}
   if(now<this.incidentUntil)return 'trackside';
   if(this.since===null||now<this.since)this.since=now;

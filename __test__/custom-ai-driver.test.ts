@@ -134,8 +134,6 @@ describe('In-memory Jev System 1 and Luna AI driver keys',()=>{
 
  it('MCP tool schema accepts jev and luna driver modes without accepting API keys',()=>{
   const server=createRaceMcp('https://race.example',{
-   create:async()=>{throw new Error('unused');},
-   get:async()=>null,
    html:async()=>'',
    startChatPractice:async(circuit,laps,driver)=>({
     room:crypto.randomUUID(),
@@ -194,7 +192,7 @@ describe('AI driving experiments',()=>{
   await vi.waitFor(()=>expect(room.decisions.a?.source).toBe(engine));
   expect(room.decisions.a?.control).toEqual({style:'raw',steer:'hard-left',throttle:'half',brake:'none'});
   room.advance(12);
-  expect(car.steering).toBeLessThan(-.15);
+  expect(car.steering).toBeGreaterThan(.15);
   expect(car.throttle).toBe(.5);
   expect(car.brake).toBe(0);
 
@@ -204,7 +202,7 @@ describe('AI driving experiments',()=>{
   },{interval:10});
   const initialSpeed=car.speed;
   room.advance(24);
-  expect(car.steering).toBeGreaterThan(.15);
+  expect(car.steering).toBeLessThan(-.15);
   expect(car.throttle).toBe(0);
   expect(car.brake).toBe(1);
   expect(car.speed).toBeLessThan(initialSpeed);

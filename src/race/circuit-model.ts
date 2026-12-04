@@ -137,6 +137,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
  const bayProbe=new T.DataTexture(bayPixels,64,32);bayProbe.colorSpace=T.SRGBColorSpace;
  bayProbe.mapping=T.EquirectangularReflectionMapping;bayProbe.magFilter=bayProbe.minFilter=T.LinearFilter;bayProbe.needsUpdate=true;
  let garageEnvironment:T.WebGLRenderTarget|undefined;
+ const garageMaterials=new Set<T.MeshStandardMaterial>();
  const data=new Uint8Array(1024*4);
  for(let i=0;i<1024;i++){
   const d=track.LENGTH*i/1024;data[4*i]=Math.round((track.racingLineOffset(d)+16)*255/32);
@@ -163,6 +164,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
  `;
  let reflectionMs=import.meta.env.MCP_APP==='true'?50:33.33;
  let circuitRoot:T.Group|undefined;
+ let sourceResources:MeshResources|undefined;
  const mirrorObjects:T.Mesh[]=[];
  const mirrorSurface=/^(Asphalt|RepairCourse|White|Red|Concrete|Armco|Grass|CityGround|UpperRibbon|Sphere)$/;
  let batches:T.BatchedMesh[]=[];
@@ -187,11 +189,26 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
  const previousEye=new T.Vector3(Infinity,0,0);
  let previousCamera:T.PerspectiveCamera|null=null,previousDetail=-1,previousRange=-1,previousCrowdLimit=-1,detailRevision=-1;
  const draco=import.meta.env.MCP_APP==='true'?null:new DRACOLoader().setDecoderPath({js:decoderJS,wasm:decoderWasm}).setWorkerLimit(2);
- const source=import.meta.env.MCP_APP==='true'?takeCircuit(track.id,loadingAssets.signal):gzipBytes(venue.web,loadingAssets.signal).then(b=>new GLTFLoader().setDRACOLoader(draco!).parseAsync(b,''));
+ const source=embedded?takeCircuit(track.id,loadingAssets.signal):gzipBytes(venue.web,loadingAssets.signal).then(bytes=>{
+  loadingAssets.signal.throwIfAborted();
+  return new GLTFLoader().setDRACOLoader(draco!).parseAsync(bytes,'');
+ });
+ function disposeCircuitRoot(){
+  if(!circuitRoot)return;
+  circuitRoot.removeFromParent();
+  const assets=(sourceResources??new MeshResources()).collect(circuitRoot);
+  for(const batch of batches){assets.geometries.delete(batch.geometry);batch.dispose();}
+  for(const texture of [lineMap,terrainNormal,normal,grit,litter,limestone,canopyLight,...signals.textures])if(texture)assets.textures.delete(texture);
+  assets.dispose();circuitRoot.clear();circuitRoot=undefined;sourceResources=undefined;
+  batches=[];distantInstances=undefined;britishShow=undefined;sphereShow=undefined;
+  distant.length=casters.length=highCasters.length=receivers.length=detailProps.length=surveyRanges.length=0;
+  circuitLods.length=otherLods.length=visibleLods.length=wetMaterials.length=mirrorObjects.length=0;
+  crowdCells.clear();previousCamera=null;
+ }
  const loaded=source.then(gltf=>{
-  draco?.dispose();
   const original=new MeshResources().collect(gltf.scene);
   if(disposed){original.dispose();return;}
+  sourceResources=original;
   circuitRoot=gltf.scene;
   // Partition Blender EXT_mesh_gpu_instancing by spatial tile for culling and shadows.
   gltf.scene.updateMatrixWorld(true);
@@ -199,7 +216,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
   const farCrowns=new Map<string,T.BufferGeometry>(),lodSources:T.Mesh[]=[];
   gltf.scene.traverse(o=>{
    if(!(o instanceof T.Mesh)||!(o.name.startsWith('LOD_Canopy')||o.name.startsWith('LOD_DistantCanopy')||o.name.startsWith('LOD_StandFinish')||o.name.startsWith('LOD_Grandstand')||o.name.startsWith('LOD_Staff')||/^LOD_(TecPro|MarshalPost|Motorhome)/.test(o.name)))return;
-   const geometry=o.geometry.clone(),position=geometry.getAttribute('position');
+   const geometry=o.geometry.clone(),position=geometry.getAttribute('position');original.geometries.add(geometry);
    if(position.normalized){
     // Apply the MCP export's placement in metres without clipping it back to [-1,1].
     const floats=new T.Float32BufferAttribute(new Float32Array(position.count*3),3);
@@ -406,6 +423,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
      // Filter the local probe with the scene-owned generator so its programs
      // share the same lifetime as the daylight and wet-weather environments.
      garageEnvironment??=pmrem.fromEquirectangular(bayProbe);
+     garageMaterials.add(m);
      m.envMap=garageEnvironment.texture;m.envMapIntensity=1.35;m.envMapRotation.y=Math.atan2(tangent.x,tangent.z);
     }
     if(['WorkshopBack','GarageInterior','GarageShutter','GarageJamb'].includes(m.name)){
@@ -1174,8 +1192,8 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
    if(embedded||(!Array.isArray(o.material)&&mirrorSurface.test(o.material.name)))mirrorObjects.push(o);
   });
   const active=new MeshResources().collect(gltf.scene);
-  for(const geometry of farCrowns.values())original.geometries.add(geometry);
   original.dispose(active);
+  sourceResources=undefined;
   scene.add(gltf.scene);
   // Finalize the appended batches as well. The venue stays in survey space for
   // its entire lifetime. Main, mirror and shadow renders can reuse these matrices.
@@ -1183,8 +1201,19 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
   gltf.scene.updateMatrixWorld=()=>{};
   if(!lakeBounds.isEmpty()){reflection=lakeReflection(lakeBounds,()=>reflectionMs);scene.add(reflection);}
   previousCullCamera.x=Infinity;previousCamera=null;ready=true;
- }).catch(e=>{draco?.dispose();if(disposed)return;error=String(e);console.error('Blender circuit asset failed',e);});
- return {get root(){return circuitRoot;},mirrorObjects,setReflectionCadence(ms:number){reflectionMs=ms;},loaded,heightAt,spherePosition,people,signals,puddles,britanniaCentre,get britishShow(){return britishShow;},get sphereShow(){return sphereShow;},get ready(){return ready;},get error(){return error;},viewDetail(camera:T.PerspectiveCamera|null,detail=1,drawDistance=1,viewHeight=0,cullCrowds=false){
+ }).catch(e=>{
+  if(disposed)return;
+  disposeCircuitRoot();error=String(e);console.error('Blender circuit asset failed',e);
+ }).finally(()=>draco?.dispose());
+ return {get root(){return circuitRoot;},mirrorObjects,setReflectionCadence(ms:number){reflectionMs=ms;},loaded,heightAt,spherePosition,people,signals,puddles,britanniaCentre,get britishShow(){return britishShow;},get sphereShow(){return sphereShow;},get ready(){return ready;},get error(){return error;},
+ restoreEnvironment(generator:T.PMREMGenerator){
+  pmrem=generator;
+  if(!garageEnvironment)return;
+  garageEnvironment.dispose();
+  garageEnvironment=pmrem.fromEquirectangular(bayProbe);
+  for(const material of garageMaterials)material.envMap=garageEnvironment.texture;
+ },
+ viewDetail(camera:T.PerspectiveCamera|null,detail=1,drawDistance=1,viewHeight=0,cullCrowds=false){
   if(!camera&&!manualDetail)return;
   if(manualDetail!==!!camera){
    manualDetail=!!camera;
@@ -1284,10 +1313,6 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
    }
   }
  },dispose:()=>{if(disposed)return;disposed=true;loadingAssets.abort();
-  if(circuitRoot){
-   circuitRoot.removeFromParent();const assets=new MeshResources().collect(circuitRoot);
-   for(const batch of batches){assets.geometries.delete(batch.geometry);batch.dispose();}
-   assets.dispose();circuitRoot=undefined;
-  }
-  garageEnvironment?.dispose();bayProbe.dispose();people.dispose();puddles.dispose();signals.dispose();lineMap.dispose();terrainNormal.dispose();normal.dispose();grit?.dispose();litter?.dispose();limestone?.dispose();canopyLight?.dispose();if(reflection){reflection.removeFromParent();reflection.geometry.dispose();reflection.dispose();}}};
+  ready=false;disposeCircuitRoot();
+  garageEnvironment?.dispose();garageMaterials.clear();bayProbe.dispose();people.dispose();puddles.dispose();signals.dispose();lineMap.dispose();terrainNormal.dispose();normal.dispose();grit?.dispose();litter?.dispose();limestone?.dispose();canopyLight?.dispose();if(reflection){reflection.removeFromParent();reflection.geometry.dispose();reflection.dispose();reflection=undefined;}}};
 }

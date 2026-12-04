@@ -7,7 +7,7 @@ import type {RenderRace} from './scene';
  * short ballistic trails, never an engine exhaust or an always-on fire effect. */
 const roadCrowns=new WeakMap<Track,Float32Array>();
 export function sparkContact(speed:number,distance:number,pit:string='none',track:Track=getTrack()){
- if(pit!=='none'||speed<67)return 0;
+ if(pit!=='none'||!(speed>=67)||!Number.isFinite(distance))return 0;
  let crowns=roadCrowns.get(track);
  if(!crowns){crowns=new Float32Array(Math.ceil(track.LENGTH)).fill(NaN);roadCrowns.set(track,crowns);}
  const station=Math.floor(track.wrap(distance));
@@ -48,11 +48,13 @@ export function createSparks(scene:T.Scene,track:Track,heightAt:(d:number)=>numb
   }`});
  const glow=new T.InstancedMesh(geometry,glowMaterial,22);
  mesh.name='Titanium sparks';glow.name='Spark glow';
- for(const batch of [mesh,glow]){
+ const batches=[mesh,glow];
+ for(const batch of batches){
   batch.setColorAt(0,new T.Color());batch.frustumCulled=false;
   batch.instanceMatrix.setUsage(T.DynamicDrawUsage);batch.count=0;scene.add(batch);
  }
  const pose=new T.Object3D(),colour=new T.Color(),rand=(n:number)=>T.MathUtils.euclideanModulo(Math.sin(n*12.9898)*43758.5453,1);
+ const position={x:0,z:0},tangent={x:0,z:0};
  function contactAt(speed:number,offset:number,d:number){
   const edge=Math.abs(offset)-track.trackHalfWidth(d);
   if(edge>0){const kerb=kerbHeight(track,d,offset);return kerb>0?kerb*speed*.12:0;}
@@ -63,14 +65,16 @@ export function createSparks(scene:T.Scene,track:Track,heightAt:(d:number)=>numb
   if(race.phase!=='racing')return;
   for(let i=0;i<2+(race.field?.length??0);i++){
    const car=i===0?race.cars.a:i===1?race.cars.b:race.field![i-2];
-   if(car.speed<64||car.pit&&car.pit!=='none')continue;
+   if(!(car.speed>=64)||!Number.isFinite(car.distance)||!Number.isFinite(car.offset)||car.pit&&car.pit!=='none')continue;
    if(Math.abs(car.offset)>track.trackHalfWidth(car.distance)&&kerbHeight(track,car.distance,car.offset)===0)continue;
-   const at=track.pointAt(car.distance,car.offset);
-   if(focus&&Math.hypot(at.x-focus.x,at.z-focus.z)>170)continue;
+   if(focus){
+    const at=track.pointAt(car.distance,car.offset,position);
+    if((at.x-focus.x)**2+(at.z-focus.z)**2>170**2)continue;
+   }
 
    const heat=contactAt(car.speed,car.offset,car.distance);
-   if(heat>.06){
-    const d=car.distance-1.95,p=track.pointAt(d,car.offset),t=track.tangentAt(d);
+   if(heat>.06&&glow.count<glow.instanceMatrix.count){
+    const d=car.distance-1.95,p=track.pointAt(d,car.offset,position),t=track.tangentAt(d,tangent);
     pose.position.set(p.x,heightAt(d)+.076,p.z);pose.rotation.set(-Math.PI/2,Math.atan2(t.x,t.z),0,'YXZ');
     pose.scale.set(1.42,2.36,1);pose.updateMatrix();glow.setMatrixAt(glow.count,pose.matrix);
     glow.setColorAt(glow.count++,colour.setScalar(Math.min(1,heat)));
@@ -80,7 +84,7 @@ export function createSparks(scene:T.Scene,track:Track,heightAt:(d:number)=>numb
     const emission=car.distance-car.speed*age;
     const contact=contactAt(car.speed,car.offset,emission);
     if(contact<=rand(seed)*.8)continue;
-    const d=car.distance-car.speed*age*.75-2.2,p=track.pointAt(d,car.offset+(rand(seed+1)-.5)*(.7+age*7)),t=track.tangentAt(d);
+    const d=car.distance-car.speed*age*.75-2.2,p=track.pointAt(d,car.offset+(rand(seed+1)-.5)*(.7+age*7),position),t=track.tangentAt(d,tangent);
     const launch=.45+rand(seed+2)*1.5,hit=(launch+Math.sqrt(launch*launch+1.372))/9.8,after=age-hit;
     const h=after<=0?.07+launch*age-4.9*age*age:Math.max(0,.38*(9.8*hit-launch)*after-4.9*after*after);
     pose.position.set(p.x,heightAt(d)+.024+h,p.z);
@@ -90,6 +94,6 @@ export function createSparks(scene:T.Scene,track:Track,heightAt:(d:number)=>numb
     const fade=1-age/.6;colour.setRGB(2.5+2.5*fade,.42+2.65*fade*fade,.06+1.64*fade**3);mesh.setColorAt(mesh.count++,colour);
    }
   }
-  for(const batch of [mesh,glow])if(batch.count){batch.instanceMatrix.needsUpdate=true;batch.instanceColor!.needsUpdate=true;}
- },dispose(){geometry.dispose();material.dispose();glowMaterial.dispose();for(const batch of [mesh,glow]){batch.dispose();batch.removeFromParent();}}};
+  for(const batch of batches)if(batch.count){batch.instanceMatrix.needsUpdate=true;batch.instanceColor!.needsUpdate=true;}
+ },dispose(){geometry.dispose();material.dispose();glowMaterial.dispose();for(const batch of batches){batch.dispose();batch.removeFromParent();}}};
 }

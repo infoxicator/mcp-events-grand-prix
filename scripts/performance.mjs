@@ -113,7 +113,7 @@ try{if(await fetch(origin+'/health').then(()=>true).catch(()=>false))throw new E
   console.error('Standalone renderer startup',JSON.stringify({views,pageErrors}));
   throw error;
  }
- await pages.at(-1).getByRole('button',{name:'Start race',exact:true}).click();
+ await pages.at(-1).getByRole('button',{name:'Start this race',exact:true}).click();
  await pages.at(-1).waitForFunction(()=>window.__raceState?.race.phase==='racing');
  if(disableMSAA)await Promise.all(pages.map(page=>page.evaluate(()=>window.__startPerfAblation?.())));
  await pages.at(-1).waitForTimeout(3500);

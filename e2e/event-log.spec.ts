@@ -58,7 +58,7 @@ test('event log opens by default, hides driver events, filters cleanly, and pres
   });
  });
 
- await page.goto('/?spectate&view=telemetry');
+ await page.goto('/?spectate&view=telemetry&events');
  await page.waitForFunction(()=>Boolean((window as Window&{__raceState?:RaceState}).__raceState));
 
  const log=page.locator('#race-event-log');

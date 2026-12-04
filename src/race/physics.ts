@@ -77,7 +77,7 @@ export function grip(c:Car,wetness=0){
  const thermal=1-Math.min(.26,Math.abs(c.temperature-opt)*.0032);
  return TYRES[c.compound].grip*(1-c.wear*.28-Math.max(0,c.wear-.65)*.8)*thermal*wetGrip(c.compound,wetness);
 }
-export function aero(c:Car,rival:FieldCar,distance=c.distance){const gap=rival.distance-distance,aligned=Math.abs(c.offset-rival.offset)<2.6;return {slipstream:gap>5&&gap<110&&aligned?(1-gap/110):0,dirtyAir:gap>3&&gap<55&&aligned?.22*(1-gap/55):0};}
+export function aero(c:Car,rival:FieldCar,distance=c.distance){if(rival.finishTime!==null)return {slipstream:0,dirtyAir:0};const gap=rival.distance-distance,aligned=Math.abs(c.offset-rival.offset)<2.6;return {slipstream:gap>5&&gap<110&&aligned?(1-gap/110):0,dirtyAir:gap>3&&gap<55&&aligned?.22*(1-gap/55):0};}
 export function drsAllowed(c:Car,track:Track=getTrack()){const {inZone,DRS_ZONES,isDrsZone}=track;return c.pit==='none'&&c.eligible.some((ok,i)=>ok&&inZone(c.distance,DRS_ZONES[i].start,DRS_ZONES[i].end))&&isDrsZone(c.distance)&&c.brake<.1;}
 function crossedLine(before:number,after:number,mark:number,LENGTH:number){return Math.floor((before-mark)/LENGTH)<Math.floor((after-mark)/LENGTH);}
 // Precompute geometry only; grip, fuel, wake and strategy remain dynamic.
@@ -199,7 +199,7 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
    }
   }
   const traffic=trafficAhead(c,s.field,110);
-  const wake=traffic&&(rival.distance<=c.distance||traffic.distance<rival.distance)?traffic:rival;
+  const wake=traffic&&(rival.finishTime!==null||rival.distance<=c.distance||traffic.distance<rival.distance)?traffic:rival;
   const air=aero(c,wake),mode=c.instruction.pace,mass=VEHICLE.dryMass+c.fuel,g=grip(c,sectorWet);
   const rawInput=controls?.[team];
   const aiControl=aiControls?.[team],pit=c.pit!=='none';
@@ -374,7 +374,7 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
   if(c.pit==='entry'&&!waiting&&crossed(before,c.distance,PIT_STOP)){c.distance=Math.floor((c.distance-PIT_STOP)/LENGTH)*LENGTH+PIT_STOP;c.pit='stopped';c.pitTime=0;c.totalStop=PIT_STOP_SECONDS+damageRepairSeconds(c.damage);c.speed=0;}
   if(c.pit==='exit'&&crossed(before,c.distance,PIT_EXIT)){c.pit='none';event(s,'pit',team,'Pit exit clear. Push now.');}
   if(c.pit==='none'&&Math.abs(c.offset)>trackHalfWidth(c.distance)+.8&&s.time-c.lastLimit>5){c.lastLimit=s.time;c.warnings++;if(c.warnings%3===0)c.penalty+=5;event(s,'limits',team,`TRACK LIMITS · warning ${c.warnings}${c.warnings%3===0?' / +5s':''}`);}
-  for(let i=0;i<DRS_ZONES.length;i++)if(crossed(before,c.distance,DRS_ZONES[i].detection)){const delta=wake.distance-c.distance;c.eligible[i]=delta>0&&delta/Math.max(wake.speed,25)<=1&&(wake!==rival||rival.pit==='none');}
+  for(let i=0;i<DRS_ZONES.length;i++)if(crossed(before,c.distance,DRS_ZONES[i].detection)){const delta=wake.distance-c.distance;c.eligible[i]=delta>0&&delta/Math.max(wake.speed,25)<=1&&wake.finishTime===null&&(wake!==rival||rival.pit==='none');}
   const lap=Math.max(0,Math.floor(c.distance/LENGTH));
   const sec=wrap(c.distance)<SECTORS[1]?0:wrap(c.distance)<SECTORS[2]?1:2;
   if(sec!==c.sector&&c.distance>0){const split=s.time-c.sectorStart,old=c.bestSectors[c.sector],rivalBest=rival.bestSectors[c.sector];c.splits[c.sector]=split;c.splitColours[c.sector]=(!old||split<old)&&(!rivalBest||split<rivalBest)?'purple':!old||split<=old?'green':'yellow';c.bestSectors[c.sector]=old?Math.min(old,split):split;c.sectorStart=s.time;c.sector=sec;}

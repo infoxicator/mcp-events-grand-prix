@@ -10,7 +10,7 @@ const tool='submit_grand_prix_radio';
 test.each(['modern','legacy'])('driver radio accepts a spoken reply in a %s MCP call',async(protocol)=>{
  const args={room:crypto.randomUUID(),event_id:crypto.randomUUID(),team:'b',action:'hold',radio:'One more lap, then box.'};
  const submitStrategy=vi.fn(async(input:RadioInput)=>({team:'b' as const,line:input.radio}));
- const gateway:RaceGateway={create:vi.fn(),get:vi.fn(),html:vi.fn(),strategyEvent:vi.fn(),submitStrategy};
+ const gateway:RaceGateway={html:vi.fn(),strategyEvent:vi.fn(),submitStrategy};
  const factory=()=>createRaceMcp(origin,gateway);
  const modern=protocol==='modern';
  const request=new Request(origin+'/mcp',{

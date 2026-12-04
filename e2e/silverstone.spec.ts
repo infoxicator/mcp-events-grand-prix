@@ -40,13 +40,15 @@ test('Eight British GP broadcast views render with the live Wing, heritage apron
  const {race,pose,send}=await setup(page,request);
  for(const [name,mode,label,d] of [
   ['wing','wing','◉ The Wing',31],['maggotts','maggotts','↗ Maggotts',3450],
-  ['aerial','helicopter','↗ Aerial',3760],['cockpit','cockpit-a','44 Onboard',63],
+  ['aerial','helicopter','Aerial',3760],['cockpit','cockpit-a','Onboard',63],
   ['pits','pits','Pit lane',5680],['hangar','chase','Chase',3940],['fanzone','fanzone','Fan zone',155],['rain','wing','◉ The Wing',40]
  ] as const){
   pose(d);
   if(name==='cockpit')race.cars.a.offset=-4.7;
   if(name==='rain')Object.assign(race.control!,{rain:'light',wetness:.59});
-  send();await page.keyboard.press('c');await page.getByRole('button',{name:label,exact:true}).click();
+  send();await page.keyboard.press('c');
+  if(!['helicopter','cockpit-a','chase'].includes(mode))await page.getByText('More cameras',{exact:true}).click();
+  await page.getByRole('button',{name:label,exact:true}).click();
   await expect.poll(()=>page.evaluate(()=>(window as any).__renderStats.cameraMode)).toBe(mode);
   if(name==='wing'||name==='maggotts'){
    const start=name==='wing'?3.25:14.45;
@@ -108,18 +110,25 @@ test('Only the owner changes circuit and each venue exposes its own cameras in t
  const errors=[monitor(page),monitor(other)];
  try{
   await page.goto(links.owner.replace('#','&team=a#'));await other.goto(links.spectator);
-  await expect(other.getByLabel('Circuit',{exact:true})).toBeDisabled();
+  await other.getByRole('button',{name:'Race menu'}).click();
+  await expect(other.getByLabel('Circuit',{exact:true})).toBeHidden();
+  await other.keyboard.press('Escape');
   for(const id of ['silverstone','las-vegas','silverstone','monza']){
+   await page.getByRole('button',{name:'Race menu'}).click();
    await page.getByLabel('Circuit',{exact:true}).selectOption(id);
+   await page.keyboard.press('Escape');
    for(const p of [page,other]){
     await expect(p.locator('body')).toHaveAttribute('data-room',links.room);
     await expect(p.locator('body')).toHaveAttribute('data-circuit',id);
     await expect(p.locator('#viewport canvas')).toHaveCount(1);
     await expect.poll(()=>p.evaluate(()=>(window as any).__renderStats?.modelsReady)).toBe(true);
+    const more=p.getByText('More cameras',{exact:true});
+    await more.click();
     for(const lens of ['wing','maggotts','fanzone','sphere','strip']){
      const available=(lens==='wing'||lens==='maggotts'||lens==='fanzone')?id==='silverstone':id==='las-vegas';
      await expect(p.locator('#'+lens+'-camera')).toBeVisible({visible:available});
     }
+    if(p!==page||id!=='silverstone')await more.click();
    }
    if(id==='silverstone')await page.locator('#wing-camera').click();
    else await expect(page.locator('#viewport')).toHaveAttribute('data-camera','broadcast');
@@ -137,10 +146,11 @@ test('Drive selects Silverstone and the MCP host renders its decoder-free model'
  await expect(page.locator('#drive-hud')).toBeVisible();
  await expect(page.locator('canvas[aria-label="Live 3D Silverstone circuit"]')).toBeVisible();
  const host=new URL(baseURL!);host.port=String(Number(host.port)+1);
- host.searchParams.set('player','both');host.searchParams.set('circuit','silverstone');
+ host.searchParams.set('multiplayer','1');host.searchParams.set('circuit','silverstone');
  const asset=page.waitForResponse(r=>r.url().includes('/mcp/assets/silverstone-mcp.glb-')&&r.ok());
  await page.goto(host.href);
  const app=page.frameLocator('#app-frame').frameLocator('iframe');
+ await app.getByRole('button',{name:'Set up race',exact:true}).click();
  await expect(app.locator('body')).toHaveAttribute('data-circuit','silverstone');
  await asset;
  await expect(app.locator('#viewport')).toHaveAttribute('data-feed-view','3d',{timeout:30000});

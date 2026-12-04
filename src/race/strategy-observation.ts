@@ -5,7 +5,7 @@ import {getTrack,type CircuitId,type Track} from './track';
 import {VEHICLE} from './vehicle';
 import type {Car,Compound,Race,Team} from './types';
 import {classification,opponents,playerEntry,teammateEntry,type FieldCar,type OpponentCar} from './grid';
-import {raceControlTelemetry,sectorWetnessOf,wetGrip,wetGripTable} from './race-control';
+import {raceControlTelemetry,sectorWetnessOf,speedRestriction,wetGrip,wetGripTable} from './race-control';
 
 const r1=(n:number)=>Math.round(n*10)/10;
 const r2=(n:number)=>Math.round(n*100)/100;
@@ -43,7 +43,7 @@ export function estimatedFuelLapSeconds(car:Car,circuit:CircuitId){
 
 export function projectFuelAtFlag(race:Race,team:Team){
  const car=race.cars[team],{LENGTH}=getTrack(race.circuit);
- const remainingMetres=Math.max(0,race.laps*LENGTH-Math.max(0,car.distance));
+ const remainingMetres=car.finishTime===null?Math.max(0,race.laps*LENGTH-Math.max(0,car.distance)):0;
  const remainingSeconds=(remainingMetres/LENGTH)*estimatedFuelLapSeconds(car,race.circuit);
  return car.fuel-remainingSeconds*NOMINAL_FUEL_BURN_PER_SEC;
 }
@@ -81,7 +81,7 @@ export function observeStrategy(race: Race, team: Team, gapHistory: ReturnType<t
  const raceControl=raceControlTelemetry(race);
  const racePace=race.control?.safetyCar?.speed??(raceControl.speedLimitKph??216)/3.6;
  const repairSeconds=damageRepairSeconds(car.damage);
- const pitLossSeconds=laneLength*(1/track.PIT_LIMIT-1/racePace)+track.PIT_STOP_SECONDS+repairSeconds;
+ const pitLossSeconds=laneLength*Math.max(0,1/track.PIT_LIMIT-1/racePace)+track.PIT_STOP_SECONDS+repairSeconds;
  const refSpeed=referenceSpeed(car,track);
 
  // Classification, compact standings tower, and rejoin traffic projection.
@@ -99,7 +99,9 @@ export function observeStrategy(race: Race, team: Team, gapHistory: ReturnType<t
 
  for(const entry of orderList){
   const rival=entry.car;
-  if(rival===car||rival.finishTime!==null||(rival.pit&&rival.pit!=='none'))continue;
+  if(rival===car)continue;
+  if(rival.finishTime!==null){estimatedRejoinPosition++;continue;}
+  if(rival.pit&&rival.pit!=='none')continue;
   if(rival.distance>rejoinDistance)estimatedRejoinPosition++;
   const gap=(car.distance-rival.distance)/Math.max(35,refSpeed)-pitLossSeconds;
   if(estimatedRejoinGapSeconds===null||Math.abs(gap)<Math.abs(estimatedRejoinGapSeconds))estimatedRejoinGapSeconds=gap;
@@ -142,7 +144,8 @@ export function observeStrategy(race: Race, team: Team, gapHistory: ReturnType<t
  const mateFieldCar=mateEntry?race.field[mateEntry.index]:undefined;
  const teammateInPitLane=Boolean(mateFieldCar?.pit&&mateFieldCar.pit!=='none');
 
- const remainingRecoveryKJ=Math.max(0,2000-car.ersRecovered/1000)+Math.max(0,lapsRemaining-1)*2000;
+ const remainingRecoveryKJ=car.finishTime===null&&lapsRemaining>0
+  ? Math.max(0,2000-car.ersRecovered/1000)+(lapsRemaining-1)*2000 : 0;
  const commitment=pitCommitmentPoint(track.PIT_ENTRY);
  const lapPos=track.wrap(car.distance);
  const pastCommitment=car.distance>=0&&car.pit==='none'&&lapPos>commitment;
@@ -179,7 +182,9 @@ export function observeStrategy(race: Race, team: Team, gapHistory: ReturnType<t
    speedKph:Math.round(car.speed*3.6),
    position:ourIndex+1,stops:car.stops,
    warnings:car.warnings,penaltySeconds:car.penalty,
-   drsEligible:car.eligible.some(Boolean),inDrsZone:drsAllowed(car,track),
+   drsEligible:car.eligible.some(Boolean),inDrsZone:track.isDrsZone(car.distance),
+   drsAvailable:car.finishTime===null&&drsAllowed(car,track)&&!Number.isFinite(speedRestriction(race.control))
+    &&sectorWetnessOf(race.control,car.sector)<.3&&race.time>20,
    ersUsedThisLapKJ:Math.round((car.ersUsed??0)/1000),ersLapLimitKJ:4000,
   },
   lapTimes:car.lapTimes,sectorTimes:car.splits,

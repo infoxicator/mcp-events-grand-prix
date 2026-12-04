@@ -6,6 +6,7 @@ import {pavementHeight} from './pavement';
 import {wheelStations} from './suspension';
 
 type Puff={d:number;x:number;time:number;vx:number;vz:number;size:number;dust:number;seed:number};
+const sides=[-1,1];
 export function surfaceEffects(scene:T.Scene,track:Track,heightAt:(d:number)=>number){
  const capacity=320,puffs:Puff[]=Array.from({length:capacity},(_,i)=>({d:0,x:0,time:-Infinity,vx:0,vz:0,size:0,dust:0,seed:(i*17.73)%91}));
  // One billboard batch, stretched along the view projection of the tyre path.
@@ -44,7 +45,7 @@ export function surfaceEffects(scene:T.Scene,track:Track,heightAt:(d:number)=>nu
  #include <tonemapping_fragment>
  #include <colorspace_fragment>
  }`});
- const mesh=new T.Mesh(geo,material);mesh.name='Tyre smoke';mesh.frustumCulled=false;mesh.renderOrder=2;geo.instanceCount=0;scene.add(mesh);
+ const mesh=new T.Mesh(geo,material);mesh.name='Tyre smoke';mesh.frustumCulled=false;mesh.renderOrder=2;geo.instanceCount=0;mesh.visible=false;scene.add(mesh);
  const marks=new T.InstancedMesh(new T.PlaneGeometry(.305,1),new T.MeshStandardMaterial({color:'#232426',roughness:.72,metalness:0,transparent:true,opacity:.76,depthWrite:false,polygonOffset:true,polygonOffsetFactor:-2}),384);
  const markTime={value:0},laid=new T.InstancedBufferAttribute(new Float32Array(384),1).setUsage(T.DynamicDrawUsage);
  const pressure=new T.InstancedBufferAttribute(new Float32Array(384),1).setUsage(T.DynamicDrawUsage);
@@ -58,6 +59,7 @@ export function surfaceEffects(scene:T.Scene,track:Track,heightAt:(d:number)=>nu
  const pose=new T.Object3D(),trail=new Float64Array(22).fill(NaN);const lastOffset=new Float64Array(22),lastYaw=new Float64Array(22),lastAxle=new Float64Array(22);let markIndex=0,lastMark=-Infinity;
  const fromPoint={x:0,z:0},toPoint={x:0,z:0},direction={x:0,z:0};
  const impactTime=new Float64Array(22).fill(-1);
+ const position={x:0,z:0},tangent={x:0,z:0};
  const ribbons=new T.InstancedMesh(new T.PlaneGeometry(1,1,1,6),new T.MeshBasicMaterial({color:'#dce7ef',transparent:true,opacity:.15,depthWrite:false,side:T.DoubleSide}),44);
  ribbons.count=0;ribbons.frustumCulled=false;scene.add(ribbons);
  ribbons.material.onBeforeCompile=shader=>{
@@ -65,16 +67,21 @@ export function surfaceEffects(scene:T.Scene,track:Track,heightAt:(d:number)=>nu
   shader.fragmentShader='varying vec2 st;\n'+shader.fragmentShader.replace('#include <alphamap_fragment>','#include <alphamap_fragment>\ndiffuseColor.a*=sin(st.y*3.14159)*smoothstep(0.,.5,min(st.x,1.-st.x));');
  };
  const launchStation=new Float64Array(22).fill(NaN),corner=cornerService(0,0);
- const previous:string[]=[],last=new Float64Array(22).fill(-100);let before=-1,index=0,used=0;
+ const previous:string[]=[],last=new Float64Array(22).fill(-100);let before=-Infinity,phase='',index=0,used=0;
  function emit(d:number,x:number,time:number,vx:number,vz:number,size:number,dust:number){
   used=Math.min(capacity,used+1);const puff=puffs[index];puff.d=d;puff.x=x;puff.time=time;puff.vx=vx;puff.vz=vz;puff.size=size;puff.dust=dust;index=(index+1)%capacity;
  }
  return {pools:[mesh,marks,ribbons],update(r:RenderRace,_height:number,highQuality=true){
   ribbons.count=0;
-  if(before>r.time||r.time-before>2){used=0;index=0;launchStation.fill(NaN);last.fill(-100);previous.length=0;trail.fill(NaN);marks.count=0;markIndex=0;}
-  before=r.time;markTime.value=r.time;
-  if(r.time-lastMark>16){marks.count=0;markIndex=0;}
-  for(let i=0;i<2+(r.field?.length??0);i++){
+  const reset=before>r.time||phase!==r.phase&&(r.phase==='lobby'||r.phase==='lights');
+  if(reset||r.time-lastMark>16){marks.count=0;markIndex=0;lastMark=-Infinity;}
+  if(reset)impactTime.fill(-1);
+  if(reset||r.phase!=='racing'||r.time-before>2){
+   used=0;index=0;launchStation.fill(NaN);last.fill(-100);previous.length=0;trail.fill(NaN);
+  }
+  before=r.time;phase=r.phase;markTime.value=r.time;
+  const carCount=phase==='racing'?Math.min(last.length,2+(r.field?.length??0)):0;
+  for(let i=0;i<carCount;i++){
    const car=i===0?r.cars.a:i===1?r.cars.b:r.field![i-2];
    const pit=car.pit??'none',exit=pit==='exit'&&previous[i]==='stopped';previous[i]=pit;
    if(pit==='stopped')launchStation[i]=car.distance;
@@ -83,13 +90,13 @@ export function surfaceEffects(scene:T.Scene,track:Track,heightAt:(d:number)=>nu
    const locked=pit==='none'&&'lockup' in car&&(car.lockup??0)>.12;
    const wheelspin=pit==='none'&&'throttle' in car&&(car.throttle??0)>.85&&velocity>3&&velocity<14;
    const dirt=pit==='none'&&Math.abs(car.offset)>track.trackHalfWidth(car.distance)+.6;
-   if(highQuality&&car.lastImpact?.source==='BARRIER'&&r.time-car.lastImpact.time<.32&&impactTime[i]!==car.lastImpact.time){
+   if(highQuality&&car.lastImpact?.source==='BARRIER'&&car.lastImpact.time<=r.time&&r.time-car.lastImpact.time<.32&&impactTime[i]!==car.lastImpact.time){
     impactTime[i]=car.lastImpact.time;
     for(let j=0;j<10;j++)emit(car.distance-j*.13,car.offset,r.time,Math.sin(j)*.7,velocity*.15,.31+j*.036,.27);
    }
    if(highQuality&&velocity>48&&(r.control?.wetness??0)>.32){
-    for(const side of [-1,1]){
-     const d=car.distance-3.8,p=track.pointAt(d,car.offset+side*.77),t=track.tangentAt(d);
+    for(const side of sides){
+     const d=car.distance-3.8,p=track.pointAt(d,car.offset+side*.77,position),t=track.tangentAt(d,tangent);
      pose.position.set(p.x,heightAt(d)+.89,p.z);pose.rotation.set(-Math.PI/2,Math.atan2(t.x,t.z),0,'YXZ');
      pose.scale.set(.065,2.6,1);pose.updateMatrix();ribbons.setMatrixAt(ribbons.count++,pose.matrix);
     }
@@ -103,7 +110,7 @@ export function surfaceEffects(scene:T.Scene,track:Track,heightAt:(d:number)=>nu
      const dt=Math.min(.09,r.time-last[i]),spacing=dirt?1.05:.65;
      if(dt*velocity>=spacing||dt>=.06){
       const samples=Math.min(8,Math.max(1,Math.ceil(dt*velocity/spacing)));
-      for(let j=0;j<samples;j++)for(const side of [-1,1]){
+      for(let j=0;j<samples;j++)for(const side of sides){
        const age=dt*j/samples,time=r.time-age,wobble=Math.sin(time*17+i);
        emit(car.distance+axle*Math.cos(yaw)+side*halfTrack*Math.sin(yaw)-velocity*age,car.offset+side*halfTrack*Math.cos(yaw)-axle*Math.sin(yaw),time,
         side*.34+wobble*.14,velocity*.48,.30+Math.abs(lateral)*.035,dirt?1:0);
@@ -115,7 +122,7 @@ export function surfaceEffects(scene:T.Scene,track:Track,heightAt:(d:number)=>nu
     if(!dirt&&travel>.035&&travel<10){
      const continuing=Number.isFinite(trail[i]),priorYaw=continuing?lastYaw[i]:yaw;
      const priorOffset=continuing?lastOffset[i]:car.offset;
-     for(const side of [-1,1]){
+     for(const side of sides){
       const wheel=side*halfTrack;
       const start=car.distance-travel+axle*Math.cos(priorYaw)+wheel*Math.sin(priorYaw);
       const end=car.distance+axle*Math.cos(yaw)+wheel*Math.sin(yaw);

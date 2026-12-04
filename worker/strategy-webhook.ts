@@ -1,3 +1,4 @@
+import {readSmallBody} from './http';
 import {z} from 'zod';
 import type {ReplayStrategyNotice} from '../server/replay-benchmark';
 import {strategyFilter} from '../server/strategy-events';
@@ -8,7 +9,7 @@ const callbackURL=z.string().max(1024).refine(value=>{
  // Use the ChatGPT connector's callback service. It is the only outbound
  // destination for this public endpoint. Never follow callback redirects.
  return url?.origin==='https://connectors.api.openai.com'&&!url.username&&!url.password&&!url.hash&&
-  /^\/webhook\/mcp-events\/[a-zA-Z0-9_-]+\/?$/.test(url.pathname);
+  !url.search&&/^\/webhook\/mcp-events\/[a-zA-Z0-9_-]+\/?$/.test(url.pathname);
 });
 function signingBytes(secret:string){
  if(!/^whsec_[A-Za-z0-9+/]+={0,2}$/.test(secret))return null;
@@ -65,6 +66,7 @@ async function signedPost(fetcher:typeof fetch,subscription:SepStrategyWebhook,i
   const signature=new Uint8Array(await crypto.subtle.sign('HMAC',key,message));
   return 'v1,'+btoa(String.fromCharCode(...signature));
  }));
+ signal.throwIfAborted();
  return fetcher(subscription.url,{
   method:'POST',redirect:'manual',signal,body,headers:{
    'Content-Type':'application/json','webhook-id':id,'webhook-timestamp':timestamp,
@@ -73,20 +75,21 @@ async function signedPost(fetcher:typeof fetch,subscription:SepStrategyWebhook,i
  });
 }
 
-async function readSepChallenge(response:Response):Promise<{challenge?:unknown}|null>{
- const reader=response.body?.getReader();
- if(!reader)return null;
- const body=new Uint8Array(8192);
- let offset=0;
- try{
-  for(;;){
-   const {done,value}=await reader.read();
-   if(done)return JSON.parse(new TextDecoder().decode(body.subarray(0,offset)));
-   if(offset+value.byteLength>body.length){await reader.cancel();return null;}
-   body.set(value,offset);
-   offset+=value.byteLength;
-  }
- }finally{reader.releaseLock();}
+function retryDelay(ms:number,signal:AbortSignal){
+ if(signal.aborted||ms<=0)return Promise.resolve();
+ return new Promise<void>(resolve=>{
+  const done=()=>{
+   clearTimeout(timer);
+   signal.removeEventListener('abort',done);
+   resolve();
+  };
+  const timer=setTimeout(done,ms);
+  signal.addEventListener('abort',done,{once:true});
+ });
+}
+
+function requestSignal(expiresAt:number,parent:AbortSignal){
+ return AbortSignal.any([parent,AbortSignal.timeout(Math.max(1,Math.min(6000,expiresAt-Date.now())))]);
 }
 
 export async function verifyStrategyWebhook(fetcher:typeof fetch,subscription:StrategyWebhook,sep=false):Promise<CallbackFailure|null>{
@@ -94,8 +97,9 @@ export async function verifyStrategyWebhook(fetcher:typeof fetch,subscription:St
  try{
   const id=(sep?'msg_verification_':'msg_')+crypto.randomUUID();
   const response=await signedPost(fetcher,subscription,id,{type:'verification',challenge},signal,sep);
-  if(!response.ok){await response.body?.cancel();return sep?(response.status>=500?'http_5xx':'http_4xx'):'challenge_failed';}
-  const reply=sep?await readSepChallenge(response):await response.json() as {challenge?:unknown}|null;
+  if(!response.ok){void response.body?.cancel().catch(()=>{});return sep?(response.status>=500?'http_5xx':'http_4xx'):'challenge_failed';}
+  const raw=await readSmallBody(response,8192);
+  const reply=raw?JSON.parse(raw) as {challenge?:unknown}|null:null;
   const echo=reply?.challenge;
   if(typeof echo!=='string'||echo.length!==challenge.length)return 'challenge_failed';
   let difference=0;
@@ -108,17 +112,18 @@ export async function postStrategyEvent(fetcher:typeof fetch,subscription:Strate
  const value={
   eventId:event.event_id,name:STRATEGY_EVENT,timestamp:new Date().toISOString(),data:event,cursor:null,
  };
- for(let attempt=0;attempt<3&&!signal.aborted&&Date.now()<Math.min(event.expiresAt,subscription.expiresAt);attempt++){
+ const expiresAt=()=>Math.min(event.expiresAt,subscription.expiresAt);
+ for(let attempt=0;attempt<3&&!signal.aborted&&Date.now()<expiresAt();attempt++){
   let status:number|undefined;
   try{
-   const response=await signedPost(fetcher,subscription,event.event_id,value,AbortSignal.any([signal,AbortSignal.timeout(6000)]));
+   const response=await signedPost(fetcher,subscription,event.event_id,value,requestSignal(expiresAt(),signal));
    status=response.status;
-   await response.body?.cancel().catch(()=>{});
+   void response.body?.cancel().catch(()=>{});
    if(response.ok)return 'delivered';
   }catch{/* Retry transient connection failures while the event remains useful. */}
   if(status===410)return 'gone';
   if(status!==undefined&&status!==429&&status<500)break;
-  if(attempt<2&&!signal.aborted)await new Promise(resolve=>setTimeout(resolve,1000*2**attempt));
+  if(attempt<2)await retryDelay(Math.min(1000*2**attempt,expiresAt()-Date.now()),signal);
  }
  return 'failed';
 }
@@ -126,14 +131,15 @@ export async function postStrategyEvent(fetcher:typeof fetch,subscription:Strate
 export async function postSepStrategyEvent(fetcher:typeof fetch,subscription:SepStrategyWebhook,event:PublishedStrategyNotice,issuedAt:number,signal:AbortSignal){
  const id='msg_'+crypto.randomUUID();
  const value={eventId:event.event_id,name:STRATEGY_EVENT,timestamp:new Date(issuedAt).toISOString(),data:event,cursor:null};
- for(let attempt=0;attempt<3&&!signal.aborted&&Date.now()<Math.min(event.expiresAt,subscription.expiresAt);attempt++){
+ const expiresAt=()=>Math.min(event.expiresAt,subscription.expiresAt);
+ for(let attempt=0;attempt<3&&!signal.aborted&&Date.now()<expiresAt();attempt++){
   try{
-   const response=await signedPost(fetcher,subscription,id,value,AbortSignal.any([signal,AbortSignal.timeout(6000)]),true);
-   await response.body?.cancel().catch(()=>{});
+   const response=await signedPost(fetcher,subscription,id,value,requestSignal(expiresAt(),signal),true);
+   void response.body?.cancel().catch(()=>{});
    if(response.ok)return true;
-   if(response.status===410||response.status===413)return false;
+   if(response.status!==429&&response.status<500)return false;
   }catch{/* Retry bounded delivery failures while the strategy call is still relevant. */}
-  if(attempt<2&&!signal.aborted)await new Promise(resolve=>setTimeout(resolve,1000*2**attempt));
+  if(attempt<2)await retryDelay(Math.min(1000*2**attempt,expiresAt()-Date.now()),signal);
  }
  return false;
 }
@@ -142,6 +148,6 @@ export async function postSepTermination(fetcher:typeof fetch,subscription:SepSt
  try{
   const response=await signedPost(fetcher,subscription,'msg_terminated_'+crypto.randomUUID(),
    {type:'terminated',error:{code:-32024,message:'This race seat is no longer active.'}},AbortSignal.timeout(6000),true);
-  await response.body?.cancel();
+  void response.body?.cancel().catch(()=>{});
  }catch{/* The subscription has ended even when the callback is unavailable. */}
 }

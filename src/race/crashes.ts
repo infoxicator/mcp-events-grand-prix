@@ -76,6 +76,10 @@ export function hitBarrier(car:Car,track:Track,before:number):Impact|undefined{
 }
 
 export function applyImpact(car:Car,hit:Impact,time:number){
+ if(hit.source==='BARRIER'){
+  // Keep the wall solid during the damage notification cooldown.
+  car.speed=hit.headOn?car.speed*.06:Math.sqrt(Math.max(0,car.speed**2-Math.min(car.speed,hit.closing)**2))*.99;
+ }
  if(car.lastImpact?.source===hit.source&&time-car.lastImpact.time<.8)return false;
  // Cars of similar mass share the impulse. A fixed wall absorbs no motion.
  const impactSpeed=hit.closing*(hit.source==='BARRIER'?1:.5);
@@ -89,11 +93,8 @@ export function applyImpact(car:Car,hit:Impact,time:number){
   car.lateralVelocity-=hit.side*hit.lateralRate*.53;
   car.heading=-Math.asin(Math.max(-.56,Math.min(.56,car.lateralVelocity/Math.max(1,car.speed))));
  }
- if(hit.source==='BARRIER'){
-  // A scrape dissipates motion across the wall, with limited tangential scrub.
-  // The blunt splitter instead arrests most of the longitudinal velocity.
-  car.speed=hit.headOn?car.speed*.06:Math.sqrt(Math.max(0,car.speed**2-Math.min(car.speed,hit.closing)**2))*.99;
- }else if(hit.lateralRate===undefined){
+ if(hit.source==='BARRIER')return true;
+ if(hit.lateralRate===undefined){
   car.speed=Math.max(0,car.speed+longitudinalImpulse(hit));
  }else car.speed=Math.max(0,car.speed-.06*hit.closing);
  return true;
@@ -141,7 +142,8 @@ export function resolveTraffic(cars:ContactCar[],names:readonly string[],track:T
      leave=Math.min(leave,Math.max(t1,t2));
     }
     if(depth<0){if(!dt||entry>dt||leave<Math.max(0,entry))continue;nx=ex;nz=ez;}
-    const wa=a.pit==='stopped'?0:1,wb=b.pit==='stopped'&&wa?0:1,sum=wa+wb;
+    const wa=a.pit==='stopped'?0:1,wb=b.pit==='stopped'?0:1,sum=wa+wb;
+    if(!sum)continue;
     if(!dt&&depth>1e-7){
      const push=(depth+.00001)/sum;
      a.offset-=nx*push*wa;b.offset+=nx*push*wb;a.distance-=nz*push*wa;b.distance+=nz*push*wb;moved=true;
