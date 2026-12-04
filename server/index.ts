@@ -127,7 +127,7 @@ const gateway:RaceGateway={
   r.setStrategyDriverMode('a',driver);
   r.strategyDriverKeys={a:seatA.key};
   r.enableChatStrategy(WEBHOOK_STRATEGY_RESPONSE_MS,'a');
-  r.strategyWebhook='connected';
+  r.strategyWebhook='waiting';
   r.expiresAt=Date.now()+strategyTimeBudgetMs(laps);
   rooms.set(id,r);
   strategyRooms.set(id,{room:r,guestInviteKey,seats:{a:seatA}});
@@ -138,8 +138,8 @@ const gateway:RaceGateway={
   if(!entry||entry.room.expiresAt<=Date.now()||entry.room.live!=='running'||!sameCredential(invite.key,entry.guestInviteKey))return null;
   const r=entry.room;
   entry.seats.b??={key:newLiveKey(),subscriptionKey:newLiveKey()};
+  r.guestStrategyWebhook??='waiting';
   r.enableChatStrategy(WEBHOOK_STRATEGY_RESPONSE_MS,'b');
-  r.guestStrategyWebhook='connected';
   r.setStrategyDriverMode('b',driver);
   r.strategyDriverKeys={...r.strategyDriverKeys,b:entry.seats.b.key};
   r.broadcast();

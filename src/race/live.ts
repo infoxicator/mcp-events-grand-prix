@@ -25,11 +25,11 @@ export async function pairingChallenge(key: string) {
 }
 
 export interface LiveInvitation { room: string; key: string }
-export const liveInvitation = ({room,key}: LiveInvitation) => `jev-live:${room}:${key}`;
-export const strategySeatInvitation = ({room,key}: LiveInvitation) => `jev-strategy:${room}:${key}`;
+export const liveInvitation = ({room,key}: LiveInvitation) => `gp-live:${room}:${key}`;
+export const strategySeatInvitation = ({room,key}: LiveInvitation) => `gp-invite:${room}:${key}`;
 export function parseStrategySeatInvitation(value:string):LiveInvitation|null{
  const text=value.trim().replace(/^`([^`]+)`$/,'$1');
- if(!text.startsWith('jev-strategy:'))return null;
+ if(!text.startsWith('gp-invite:')&&!text.startsWith('jev-strategy:'))return null;
  const [,room,key,extra]=text.split(':');
  if(!isRoomId(room)||!isLiveKey(key)||extra!==undefined)throw new Error('Use a complete Mercedes strategy invitation.');
  return {room,key};
@@ -39,7 +39,7 @@ export const liveSpectatorURL = (origin: string, {room,key}: LiveInvitation) => 
 
 export function parseLiveInvitation(value: string, origin: string): LiveInvitation | null {
  const text = value.trim().replace(/^`([^`]+)`$/, '$1');
- if (text.startsWith('jev-live:')) {
+ if (text.startsWith('gp-live:')||text.startsWith('jev-live:')) {
   const [,room,key,extra] = text.split(':');
   if (!isRoomId(room) || !isLiveKey(key) || extra !== undefined) throw new Error('Use a complete live race invitation.');
   return {room,key};

@@ -28,7 +28,8 @@ export function asClientMessage(value:unknown):ClientMessage|null{
   case 'ping':
    return msg.sent===undefined||(typeof msg.sent==='number'&&Number.isFinite(msg.sent))?value as ClientMessage:null;
   case 'start':
-   return msg.startKey===undefined||(typeof msg.startKey==='string'&&msg.startKey.length<=128)?value as ClientMessage:null;
+   return (msg.startKey===undefined||(typeof msg.startKey==='string'&&msg.startKey.length<=128))
+    &&(msg.withoutEngineer===undefined||typeof msg.withoutEngineer==='boolean')?value as ClientMessage:null;
   case 'intent':
    return Number.isSafeInteger(msg.sequence)?value as ClientMessage:null;
   case 'event-log':

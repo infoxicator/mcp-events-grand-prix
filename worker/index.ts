@@ -1022,6 +1022,7 @@ export class GameRoom extends DurableObject<Env> {
     current.setStrategyDriverMode('b',nextDriver);
     current.strategyDriverKeys={...current.strategyDriverKeys,b:this.strategySeats.b!.key};
     await this.save();
+    current.broadcast();
     return json({...this.controls(),...this.strategySeatAccess('b'),circuit:current.race.circuit});
    }
    if(path==='/internal-strategy-event'&&req.method==='POST'){
@@ -1157,7 +1158,9 @@ export class GameRoom extends DurableObject<Env> {
    }
    if(room.live&&message.type==='start'){
     const host=this.strategySeats.a;
-    if(peer.joined&&host&&(strategyWebhook(host)?.expiresAt??0)>Date.now()&&sameCredential(message.startKey,host.key)&&Date.now()<this.liveDeadline&&room.start()){
+    const engineerReady=room.strategyWebhook==='connected'&&(strategyWebhook(host)?.expiresAt??0)>now;
+    const withoutEngineer=room.strategyPractice&&message.withoutEngineer===true;
+    if(peer.joined&&host&&sameCredential(message.startKey,host.key)&&now<this.liveDeadline&&(engineerReady||withoutEngineer)&&room.start()){
      const now=Date.now();
      this.lobbyDeadline=0;
      this.lastStrategyRadioAt=now;

@@ -5,6 +5,7 @@ import {isAiDriver,JEV_PROVIDER_COPY,submitDriverKey} from './driver-key';
 import {connectionNeedsAttention,webTopbar} from './web-topbar';
 import {bindJoinInvitation,joinInvitationDisclosure,renderInvitations} from './web-invitations';
 import './drive.css';
+import {bindEngineerHelp,engineerHelp,type EngineerRaceStart} from './engineer-invite';
 import {damageLevel} from './crashes';
 import {damageRepairSeconds, drsAllowed, DT} from './physics';
 import {formatLap, type GearboxMode, type TractionControl} from './drive-physics';
@@ -32,7 +33,6 @@ import {
  type HumanControlInput,
  type Race,
  type RaceState,
- type RoomLinks,
  type Team,
 } from './types';
 import type {RacingLineMode} from './racing-line';
@@ -67,15 +67,12 @@ const COMPOUND_SHORT: Record<Compound, string> = {
 
 const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
-export interface DriveMountOptions {
+export interface DriveMountOptions extends EngineerRaceStart {
  circuit?: CircuitId;
  audioOutput?: AudioContext|null;
  team?: Team;
  embedded?: boolean;
  launchPad?: boolean;
- canStart?: () => boolean;
- startReady?: (state: RaceState) => boolean;
- onStart?: () => void;
  autostart?: boolean;
  sendDriverQuestion?: SendDriverQuestion;
  openLink?: (url:string)=>void;
@@ -94,9 +91,6 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  const launchPad = webSetup && options.launchPad;
  const engineerControls = Boolean(params.has('engineer') || room.live) && !embedded;
  let selectedAiDriver: 'jev' | 'luna' | undefined;
- let watchSelected = false;
- let watchSharing = false;
- let sharedWatch: {circuit: CircuitId; laps: number; links: RoomLinks} | undefined;
  let sharingRace = false;
  let configuringDriver = false;
  let pendingAiStart: {engine: 'jev' | 'luna'; controlStyle: AiControlStyle; expires: number} | null = null;
@@ -409,7 +403,6 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
         <button type="button" data-dmode="autopilot">Autopilot</button>
         ${webSetup?`<button type="button" data-dmode="jev">Jev System 1</button>
         <button type="button" data-dmode="luna">Luna</button>`:''}
-        ${launchPad?'<button type="button" data-dmode="watch">Watch AI</button>':''}
        </div>
       </div>
 
@@ -521,8 +514,10 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
      </div>
     </div>
     ${embedded?'':'</div>'}
-    <div class="drive-cta-row">
+    ${embedded&&options.engineerPrompt?engineerHelp():''}
+    <div class="drive-cta-row${embedded?' engineer-start-actions':''}">
      <button type="button" class="drive-primary-btn" id="drive-start-btn" disabled>Connecting to room…</button>
+     ${embedded&&options.engineerPrompt?'<button type="button" id="drive-start-without-engineer" class="engineer-start-skip" hidden disabled>Start without engineer</button>':''}
     </div>
    </div>
   </div>
@@ -833,16 +828,14 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   if (mode){selectedAiDriver=undefined;setDriverMode(mode);}
  });
  bindSeg('lobby-driver-seg', (val) => {
-  if(watchSelected!==(val==='watch'))hideInvitations();
-  watchSelected=val==='watch';
   const driver=val as DriverControlMode;
   if(webSetup){
    const next=isAiDriver(driver)?driver:undefined;
    if(selectedAiDriver!==next)clearLobbyKey();
    selectedAiDriver=next;
-   syncLobbyDriver(watchSelected?'watch':driver);
+   syncLobbyDriver(driver);
    if(next)(next==='jev'?providerSelect:controlSelect)?.scrollIntoView({block:'nearest'});
-   if(next||watchSelected)return;
+   if(next)return;
   }
   setDriverMode(driver);
  });
@@ -886,7 +879,6 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  // Circuit switcher (owner)
  bindSeg('lobby-circuit-seg', (val) => {
   if(isCircuit(val)&&!promotingRoom){
-   if(val!==conn.state?.race.circuit)watchSettingsChanged();
    conn.send({type:'circuit',circuit:val});
   }
  });
@@ -904,6 +896,8 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
 
  // Start / Pause / Reset / Replay
  const startBtn=el('drive-start-btn') as HTMLButtonElement;
+ const skipEngineer=lobbyEl.querySelector<HTMLButtonElement>('#drive-start-without-engineer');
+ const updateEngineerHelp=bindEngineerHelp(lobbyEl);
  const keyInput=el('lobby-driver-key') as HTMLInputElement | undefined;
  const providerSelect=el('lobby-jev-provider') as HTMLSelectElement | undefined;
  const controlSelect=el('lobby-driving-mode') as HTMLSelectElement | undefined;
@@ -923,7 +917,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   showLobbyKey(false);
   setLobbyKeyError('');
  }
- function syncLobbyDriver(driver:DriverControlMode|'watch'){
+ function syncLobbyDriver(driver:DriverControlMode){
   el('lobby-driver-seg').querySelectorAll<HTMLButtonElement>('button').forEach(button=>setChoice(button,button.dataset.dmode===driver));
   if(!webSetup)return;
   for(const panel of lobbyEl.querySelectorAll<HTMLElement>('.drive-assists-panel,.drive-key-reference'))panel.hidden=driver!=='human';
@@ -944,17 +938,6 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   invitePanel.hidden=true;
   shareButton.setAttribute('aria-expanded','false');
  }
- function watchSettingsChanged(){
-  if(!watchSelected||!watchSharing||invitePanel.hidden)return;
-  hideInvitations();
-  reportAction('Race settings changed. Reopen Share race for updated links.');
- }
- async function watchRoom(circuit:CircuitId,laps:number){
-  if(sharedWatch?.circuit===circuit&&sharedWatch.laps===laps)return sharedWatch.links;
-  const links=await createWebRoom(origin,{watch:'',multiplayer:'',circuit,laps:String(laps)},lifetime.signal);
-  sharedWatch={circuit,laps,links};
-  return links;
- }
  if(webSetup&&keyInput&&providerSelect&&shareButton){
   const provider=providerSelect;
   const input=keyInput;
@@ -971,7 +954,6 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   bindSeg('lobby-laps-seg', val=>{
    const laps=Number(val);
    if(laps===3||laps===5||laps===10){
-    if(laps!==conn.state?.race.laps)watchSettingsChanged();
     conn.send({type:'laps',laps});
    }
   },false);
@@ -985,10 +967,9 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
    }
    shareButton.disabled=true;sharingRace=true;
    try{
-    const links=watchSelected?await watchRoom(race.circuit,race.laps):(await ensureOnlineRoom({multiplayer:true})).links;
+    const {links}=await ensureOnlineRoom({multiplayer:true});
     if(disposed||!links?.b)return;
-    if(watchSelected)watchSharing=true;
-    renderInvitations(invitePanel,links,origin,[seat==='a'?'b':'a'],watchSelected?'watch':'drive');
+    renderInvitations(invitePanel,links,origin,[seat==='a'?'b':'a'],'drive');
     invitePanel.hidden=false;
     shareButton.setAttribute('aria-expanded','true');
     shareButton.textContent='Share race';
@@ -1000,7 +981,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   };
  }
 
- const sendStart=()=>startCommand.run(options.onStart??(()=>conn.send({type:'start'})));
+ const sendStart=(withoutEngineer?:boolean)=>startCommand.run(()=>options.onStart?options.onStart(withoutEngineer):conn.send({type:'start'}));
  function startWhenAiReady(state:RaceState){
   if(!pendingAiStart||!conn.team||conn.status!=='CONNECTED'||state.race.phase!=='lobby'||
     !state.connected.a||!state.connected.b||state.driverMode?.[seat]!==pendingAiStart.engine||
@@ -1011,22 +992,6 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  startBtn.onclick = async () => {
   const state=conn.state;
   if(startBtn.disabled||disposed||promotingRoom||configuringDriver||sharingRace||state?.race.phase!=='lobby'||conn.status!=='CONNECTED')return;
-  if(watchSelected){
-   const {circuit,laps}=state.race;
-   const flags={watch:'',view:'pit-wall',circuit,laps:String(laps)};
-   configuringDriver=true;startBtn.disabled=true;
-   try{
-    const link=watchSharing?httpLink((await watchRoom(circuit,laps)).owner,origin):webURL(origin,{});
-    if(disposed)return;
-    if(!link)throw new Error('Invalid race room link.');
-    for(const [key,value] of Object.entries(flags))link.searchParams.set(key,value);
-    location.assign(link);
-   }catch{
-    configuringDriver=false;
-    reportAction('Could not open the broadcast. Try again.');
-   }
-   return;
-  }
   if (audioEnabled) audio.unlock();
   const driver=selectedAiDriver;
   if(driver&&keyInput&&providerSelect&&controlSelect){
@@ -1052,6 +1017,15 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
    return;
   }
   if(sendStart()){startBtn.disabled=true;startBtn.textContent='Starting race…';}
+ };
+ if(skipEngineer)skipEngineer.onclick=()=>{
+  if(skipEngineer.disabled||disposed||conn.state?.race.phase!=='lobby'||conn.status!=='CONNECTED')return;
+  if(audioEnabled)audio.unlock();
+  if(sendStart(true)){
+   startBtn.disabled=true;
+   skipEngineer.disabled=true;
+   skipEngineer.textContent='Starting race…';
+  }
  };
  function setMenu(open:boolean){
   if(open&&(!conn.state||['lobby','finished'].includes(conn.state.race.phase)))return;
@@ -1379,7 +1353,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   el('drive-mode-switcher').querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
    setChoice(b, b.dataset.dmode === dMode, 'active');
   });
-  syncLobbyDriver(watchSelected?'watch':selectedAiDriver??dMode);
+  syncLobbyDriver(selectedAiDriver??dMode);
 
   // Engineer mode switchers
   const engState = eMode === 'mock' ? 'mock' : engOnline ? 'connected' : 'waiting';
@@ -1462,20 +1436,25 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
     el('lobby-laps-seg').inert=busy||sharingRace;
     if(shareButton){
      el('drive-share-panel').hidden=!room.local&&!room.links?.owner;
-     setTextIfChanged(shareButton,(watchSelected?watchSharing:room.links?.b)?'Share race':'Add Multiplayer · Share race');
+     setTextIfChanged(shareButton,room.links?.b?'Share race':'Add Multiplayer · Share race');
      shareButton.inert=busy||promotingRoom!==null;
     }
    }
    const laps=`${r.laps} ${r.laps===1?'lap':'laps'}`;
-   startBtn.toggleAttribute('disabled',(!watchSelected&&(!seatsReady||!canStart||!startReady||!conn.team))||conn.status!=='CONNECTED'||busy||sharingRace||promotingRoom!==null||startCommand.pending);
-   setTextIfChanged(startBtn,watchSelected?(busy?'Opening broadcast…':`Watch race · ${laps}`):busy?'Configuring driver…':!seatsReady
+   const startDisabled=!seatsReady||!canStart||!conn.team||conn.status!=='CONNECTED'||busy||sharingRace||promotingRoom!==null||startCommand.pending;
+   const waitingForEngineer=embedded&&!startReady&&Boolean(options.engineerPrompt);
+   startBtn.disabled=startDisabled||!startReady;
+   setTextIfChanged(startBtn,busy?'Configuring driver…':!seatsReady
     ? shareButton&&!invitePanel.hidden?'Waiting for the invited driver…':'Connecting seats…'
-    : !canStart
-     ? 'Waiting for Team A to start…'
-     : !startReady
-      ? 'Waiting for ChatGPT to subscribe…'
-      : startCommand.pending?'Starting race…'
-       : startCommand.failed?'Retry start':`Start race · ${laps}`);
+    : !canStart?'Waiting for Team A to start…'
+     : startCommand.pending&&startReady?'Starting race…'
+      : embedded?'Start this race':startCommand.failed?'Retry start':`Start race · ${laps}`);
+   updateEngineerHelp?.(waitingForEngineer?options.engineerPrompt!:'');
+   if(skipEngineer){
+    skipEngineer.hidden=!waitingForEngineer||!canStart;
+    skipEngineer.disabled=startDisabled;
+    setTextIfChanged(skipEngineer,startCommand.pending?'Starting race…':'Start without engineer');
+   }
    if(embedded){
     el('lobby-pad-badge').hidden=!!room.local&&!latestGamepadName;
     setTextIfChanged(el('lobby-pad-badge'),latestGamepadName?`Gamepad: ${latestGamepadName}`:conn.status);

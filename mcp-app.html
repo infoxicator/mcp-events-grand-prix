@@ -18,19 +18,6 @@
    </button>
   </div>
  </header>
- <section id="mcp-multiplayer-bar" class="mcp-multiplayer-bar" aria-label="Team B multiplayer invitation" hidden>
-  <div class="mcp-multiplayer-meta">
-   <span class="mcp-mp-dot" aria-hidden="true"></span>
-   <div>
-    <strong id="mcp-multiplayer-title">Team B invitation</strong>
-    <p id="mcp-multiplayer-status" role="status">Share with Team B.</p>
-   </div>
-  </div>
-  <div class="mcp-field-actions">
-   <input id="mcp-guest-invite" readonly aria-label="Team B invitation">
-   <button id="mcp-guest-copy" type="button">Copy Team B invitation</button>
-  </div>
- </section>
  <dialog id="mcp-menu" class="mcp-menu" aria-labelledby="mcp-setup-title">
   <div class="mcp-menu-dialog">
    <div class="mcp-card-head">
@@ -39,7 +26,7 @@
      <p id="mcp-crew" class="mcp-crew" role="status" hidden></p>
     </div>
     <div class="mcp-head-right">
-     <span class="mcp-mode-pill" id="mcp-mode-pill">ChatGPT strategy</span>
+     <div id="mcp-engineer"></div>
      <button id="mcp-back-feed" type="button" class="mcp-icon-close" aria-label="Close race setup" hidden disabled>×</button>
     </div>
    </div>
@@ -95,6 +82,17 @@
       <input id="mcp-multiplayer" type="checkbox" disabled>
       <strong>Invite a rival (Team B)</strong>
      </label>
+     <section id="mcp-rival-invite" class="mcp-rival-invite" aria-label="Team B invitation" hidden>
+      <p id="mcp-multiplayer-status" role="status">Waiting for Team B</p>
+      <div class="mcp-field-actions">
+       <input id="mcp-guest-invite" readonly aria-label="Team B invitation">
+       <button id="mcp-guest-copy" type="button">Copy invite</button>
+      </div>
+      <div class="mcp-field-actions">
+       <input id="mcp-guest-prompt" readonly aria-label="Team B ChatGPT prompt">
+       <button id="mcp-guest-prompt-copy" type="button">Copy prompt</button>
+      </div>
+     </section>
      <p id="mcp-setup-note" class="mcp-setup-note" role="status" hidden></p>
     </form>
     <details id="mcp-join-panel" class="mcp-join-panel">
@@ -122,6 +120,7 @@
     <button id="mcp-menu-close" type="button" class="mcp-icon-close" aria-label="Close race menu">×</button>
    </div>
    <div class="mcp-menu-actions" aria-label="Race actions">
+    <button id="mcp-rival-menu" type="button" hidden>Invite a rival</button>
     <button id="mcp-web" type="button" disabled>Open spectator ↗</button>
     <button id="mcp-fullscreen" type="button" hidden>Expand</button>
     <button id="mcp-owner" type="button" class="mcp-danger" hidden>Stop race</button>

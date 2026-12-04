@@ -506,7 +506,9 @@ test('Worker strategy seats share one race with a browser spectator and Team B c
   expect(configured.ok()).toBe(true);
   const {_meta:{strategyKey,liveInvitation:live}}=await configured.json();
   stop={room:live.room,key:strategyKey};
-  const field=a.getByLabel('Team B invitation',{exact:true});
+  await a.getByRole('button',{name:'Race menu',exact:true}).click();
+  const menu=a.getByRole('dialog',{name:'Race setup'});
+  const field=menu.getByRole('textbox',{name:'Team B invitation',exact:true});
   await expect(field).toBeVisible();
   const invitation=await field.inputValue();
   const {room}=parseStrategySeatInvitation(invitation)!;
@@ -529,7 +531,9 @@ test('Worker strategy seats share one race with a browser spectator and Team B c
    expect(await response.json()).toHaveProperty('result.id');
   };
   await Promise.all([subscribe(aPage),subscribe(bPage)]);
-  await expect(a.locator('#mcp-multiplayer-status')).toHaveText('Strategist connected');
+  await expect(menu.locator('#mcp-multiplayer-status')).toHaveText('Team B joined');
+  await aPage.bringToFront();
+  await menu.getByRole('button',{name:'Close race setup'}).click();
 
   const link=new URL(liveSpectatorURL(origin,live));
   link.searchParams.set('view','telemetry');
@@ -579,7 +583,7 @@ test('owner-paired strategy waits for subscription and Start race before paid dr
    confirm:'start',challenge:challenge!,circuit:'monza',matchup:'jev-vs-jev',strategist:'chatgpt',
   }});
   expect(confirmed.ok()).toBe(true);
-  const invitation=(await confirmed.text()).match(/value="(jev-live:[a-f0-9:-]+)"/)?.[1];
+  const invitation=(await confirmed.text()).match(/value="(gp-live:[a-f0-9:-]+)"/)?.[1];
   const invite=parseLiveInvitation(invitation!,origin)!;
   const claimed=await request.post(pairPath+'/claim',{data:{room,key:paired.key}}).then(r=>r.json()) as {
    room:string;key:string;strategyKey:string;eventFilter:{room:string;subscription_key:string};
@@ -637,7 +641,7 @@ test('the simplified MCP race menu fits a narrow host and launches ChatGPT strat
  const menu=app.getByRole('dialog',{name:'Race setup'});
  const accept=menu.getByRole('button',{name:'Set up race',exact:true});
  await expect(accept).toBeEnabled();
- await expect(menu.locator('#mcp-mode-pill')).toHaveText('ChatGPT strategy');
+ await expect(menu.locator('#mcp-mode-pill')).toHaveText('Engineer not ready');
  await expect(menu.locator('#mcp-driver-jev-option')).toBeHidden();
  await expect(menu.getByText(/Mock mode|Mock race/i)).toHaveCount(0);
  expect(await menu.evaluate(element=>getComputedStyle(element).position==='fixed'&&
@@ -655,8 +659,7 @@ test('the simplified MCP race menu fits a narrow host and launches ChatGPT strat
  await menu.locator('#mcp-multiplayer').check();
  await accept.click();
  await expect(app.getByRole('button',{name:'Race menu',exact:true})).toHaveAttribute('aria-expanded','false');
- await expect(app.locator('#mcp-multiplayer-bar')).toBeVisible();
- await expect(app.locator('#mcp-guest-invite')).toHaveValue(/^jev-strategy:/);
+ await expect(app.locator('#mcp-multiplayer-bar')).toHaveCount(0);
  await expect(app.locator('#drive-root')).toHaveAttribute('data-embedded','true');
  await expect(app.locator('#drive-mode-switcher [data-dmode="jev"]')).toBeHidden();
  await expect(app.locator('#race-event-log')).toBeVisible();
@@ -666,6 +669,7 @@ test('the simplified MCP race menu fits a narrow host and launches ChatGPT strat
  const appTopClosed=await app.locator('#app').evaluate(el=>Math.round(el.getBoundingClientRect().top));
  await app.getByRole('button',{name:'Race menu',exact:true}).click();
  await expect(menu).toBeVisible();
+ await expect(menu.locator('#mcp-guest-invite')).toHaveValue(/^gp-invite:/);
  const appTopOpen=await app.locator('#app').evaluate(el=>Math.round(el.getBoundingClientRect().top));
  expect(appTopOpen).toBe(appTopClosed);
  // Switch back via Race menu to Monza, 5 laps, Autopilot, solo
@@ -674,10 +678,47 @@ test('the simplified MCP race menu fits a narrow host and launches ChatGPT strat
  await menu.locator('input[name="driver"][value="autopilot"]').check();
  await menu.locator('#mcp-multiplayer').uncheck();
  await accept.click();
- await expect(app.locator('#mcp-multiplayer-bar')).toBeHidden();
+ await expect(menu.locator('#mcp-rival-invite')).toBeHidden();
  await expect(app.locator('#mcp-status')).toContainText('ChatGPT strategy · Monza · 5 laps · Autopilot');
  await expect(app.locator('#race-phase')).toHaveText('LOBBY');
  await expect(app.getByRole('button',{name:'Start this race',exact:true})).toBeDisabled();
+});
+
+for(const driver of ['autopilot','human'] as const)test(`Worker MCP ${driver} starts with local strategy before ChatGPT subscribes`,async({page})=>{
+ await page.goto(host+`/?test-messages=1&driver=${driver}`);
+ const app=page.frameLocator('#app-frame').frameLocator('iframe');
+ const menu=app.getByRole('dialog',{name:'Race setup'});
+ const body=app.locator('body');
+ await expect(menu.locator('#mcp-mode-pill')).toHaveText('Engineer not ready');
+ await menu.getByRole('button',{name:'Set up race',exact:true}).click();
+ const lobby=app.locator(driver==='human'?'#drive-lobby':'#waiting');
+ await expect(lobby.getByRole('button',{name:'Start this race',exact:true})).toBeDisabled();
+ const room=await body.getAttribute('data-room');
+ await lobby.getByText('Connect ChatGPT',{exact:true}).click();
+ const prompt=lobby.getByRole('textbox',{name:'Engineer subscription prompt'});
+ await expect(prompt).toHaveValue(new RegExp(`grand_prix.strategy_required.*Team A.*${room}`));
+ await prompt.evaluate(()=>{
+  document.execCommand=command=>{
+   if(command!=='copy'||!(document.activeElement instanceof HTMLInputElement))return false;
+   document.body.dataset.copied=document.activeElement.value;
+   return true;
+  };
+ });
+ await lobby.getByRole('button',{name:'Copy prompt',exact:true}).click();
+ await expect(body).toHaveAttribute('data-copied',await prompt.inputValue());
+ await lobby.getByRole('button',{name:'Start without engineer',exact:true}).click();
+ await expect(body).toHaveAttribute('data-phase','racing',{timeout:15_000});
+ await expect.poll(()=>body.evaluate(()=> (window as Window&{__raceState?:RaceState}).__raceState)).toMatchObject({
+  room,strategyWebhook:'waiting',paidCalls:0,
+ });
+ await expect.poll(()=>body.evaluate(()=> (window as Window&{__raceState?:RaceState}).__raceState?.engineerCalls.a??0)).toBeGreaterThan(0);
+
+ if(driver==='autopilot'){
+  await app.getByRole('button',{name:'Race menu',exact:true}).click();
+  await app.getByRole('button',{name:'Invite a rival',exact:true}).click();
+  await menu.getByRole('checkbox',{name:'Invite a rival (Team B)'}).check();
+  await expect(menu.locator('#mcp-guest-invite')).toHaveValue(/^gp-invite:/);
+ }
 });
 
 test('setting up the race keeps an active ChatGPT subscription without resetting the room',async({page,request})=>{
@@ -702,7 +743,7 @@ test('setting up the race keeps an active ChatGPT subscription without resetting
   name:incoming,arguments:initialFilter,delivery:{mode:'webhook',url:callback,secret},
  });
  expect(subscribed.error).toBeUndefined();
- await expect(menu.locator('#mcp-crew')).toHaveText('ChatGPT strategy connected');
+ await expect(menu.locator('#mcp-mode-pill')).toHaveText('ChatGPT race engineer ready');
 
  // Change circuit, laps, and enable multiplayer, then click Accept: must keep the same room and subscription.
  await menu.locator('input[name="circuit"][value="las-vegas"]').check();
@@ -713,12 +754,12 @@ test('setting up the race keeps an active ChatGPT subscription without resetting
  await expect(app.locator('body')).toHaveAttribute('data-room',initialFilter.room);
  await expect(app.locator('body')).toHaveAttribute('data-circuit','las-vegas');
  await expect(app.locator('#mcp-status')).toContainText('ChatGPT strategy · Las Vegas · 10 laps · Autopilot');
- await expect(app.locator('#waiting p')).not.toContainText('Waiting for ChatGPT to subscribe');
+ await expect(app.locator('#waiting > [role=status]')).not.toContainText('Waiting for ChatGPT to subscribe');
  await expect(app.getByRole('button',{name:'Start this race',exact:true})).toBeEnabled();
 
  // Switch to Manual driving with multiplayer via Race menu: still the same room and subscription.
  await app.getByRole('button',{name:'Race menu',exact:true}).click();
- await expect(menu.locator('#mcp-crew')).toHaveText('ChatGPT strategy connected');
+ await expect(menu.locator('#mcp-mode-pill')).toHaveText('ChatGPT race engineer ready');
  await menu.locator('input[name="driver"][value="human"]').check();
  await menu.getByRole('button',{name:'Set up race',exact:true}).click();
  await expect(app.locator('body')).toHaveAttribute('data-room',initialFilter.room);
@@ -727,7 +768,7 @@ test('setting up the race keeps an active ChatGPT subscription without resetting
 
  // Switch back to Monza, 5 laps, Autopilot, solo and click Accept: keeps subscription, auto-starts, and delivers telemetry.
  await app.getByRole('button',{name:'Race menu',exact:true}).click();
- await expect(menu.locator('#mcp-crew')).toHaveText('ChatGPT strategy connected');
+ await expect(menu.locator('#mcp-mode-pill')).toHaveText('ChatGPT race engineer ready');
  await menu.locator('input[name="circuit"][value="monza"]').check();
  await menu.locator('input[name="laps"][value="5"]').check();
  await menu.locator('input[name="driver"][value="autopilot"]').check();
@@ -745,7 +786,7 @@ test('setting up the race keeps an active ChatGPT subscription without resetting
  const running=app.getByRole('dialog',{name:'Race menu'});
  await expect(running).toBeVisible();
  await expect(menu).toBeHidden();
- await expect(running.getByRole('button')).toHaveCount(4);
+ await expect(running.getByRole('button',{name:'Invite a rival'})).toBeVisible();
  const stopRace=running.getByRole('button',{name:'Stop race',exact:true});
  await expect(stopRace).toBeEnabled();
  await stopRace.click();
@@ -764,10 +805,25 @@ test('multiplayer Team B joins with their own ChatGPT strategist and solo browse
   await hostA.goto(host+'/?test-messages=1');
   const appA=hostA.frameLocator('#app-frame').frameLocator('iframe');
   await appA.locator('#mcp-multiplayer').check();
+  const panel=appA.locator('#mcp-menu #mcp-rival-invite');
+  await expect(panel).toBeVisible();
+  await expect(panel.locator('#mcp-multiplayer-status')).toHaveText('Waiting for Team B');
+  const teamBInvite=await panel.locator('#mcp-guest-invite').inputValue();
+  expect(teamBInvite).toMatch(/^gp-invite:/);
+  const prompt=panel.getByRole('textbox',{name:'Team B ChatGPT prompt'});
+  await expect(prompt).toHaveValue(`Join this MCP Grand Prix race as Team B with invite ${teamBInvite}`);
+  await prompt.evaluate(()=>{
+   document.execCommand=command=>{
+    if(command!=='copy'||!(document.activeElement instanceof HTMLInputElement))return false;
+    document.body.dataset.copied=document.activeElement.value;
+    return true;
+   };
+  });
+  await panel.getByRole('button',{name:'Copy prompt',exact:true}).click();
+  await expect(appA.locator('body')).toHaveAttribute('data-copied',await prompt.inputValue());
   await appA.getByRole('button',{name:'Set up race',exact:true}).click();
-  await expect(appA.locator('#mcp-multiplayer-bar')).toBeVisible();
-  const teamBInvite=await appA.locator('#mcp-guest-invite').inputValue();
-  expect(teamBInvite).toMatch(/^jev-strategy:/);
+  await appA.getByRole('button',{name:'Race menu',exact:true}).click();
+  await expect(panel.locator('#mcp-guest-invite')).toHaveValue(teamBInvite);
 
   const hostB=await context.newPage();
   await hostB.goto(host+'/?test-messages=1');
@@ -779,6 +835,7 @@ test('multiplayer Team B joins with their own ChatGPT strategist and solo browse
   await expect(hostB.locator('body')).toHaveAttribute('data-strategy-context',/event_filter/);
   const roomA=await appA.locator('body').getAttribute('data-room');
   await expect(appB.locator('body')).toHaveAttribute('data-room',roomA!);
+  await expect(panel.locator('#mcp-multiplayer-status')).toHaveText('Team B joined');
 
   const web=await context.newPage();
   await web.goto(baseURL+'/?solo&view=telemetry&circuit=las-vegas');
@@ -834,6 +891,7 @@ test('native MCP Events verifies the subscription, starts a race and delivers si
   expect((await rpc('events/subscribe',{...subscription,arguments:{room:invite.room,subscription_key:invite.key}})).error.code).toBe(-32024);
   expect((await rpc('events/subscribe',{...subscription,delivery:{...delivery,url:'https://other.example'+endpoint}})).error.code).toBe(-32602);
   probe.ws.send(JSON.stringify({type:'start',startKey:race._meta?.strategyKey}));
+  probe.ws.send(JSON.stringify({type:'start',startKey:invite.key,withoutEngineer:true}));
   expect((await rpc('events/subscribe',{...subscription,delivery:{...delivery,url:callback+'-reject'}})).error.code).toBe(-32015);
   expect(probe.state()?.race.phase).toBe('lobby');
   const subscribed=await rpc('events/subscribe',subscription);

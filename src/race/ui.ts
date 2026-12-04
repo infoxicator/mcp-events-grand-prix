@@ -7,6 +7,7 @@ import {broadcastView} from './broadcast-view';
 import {classification, opponents, paints, type GridEntry} from './grid';
 import '@fontsource/space-grotesk/400.css';import '@fontsource/space-grotesk/500.css';import '@fontsource/space-grotesk/600.css';import '@fontsource/space-grotesk/700.css';import '@fontsource/space-mono/400.css';
 import './style.css';
+import {bindEngineerHelp,engineerHelp,type EngineerRaceStart} from './engineer-invite';
 import {createScene,type CameraMode} from './scene';
 import {connect,createInterpolator,type Connection} from './network';
 import {blendRace} from './presentation-motion';
@@ -33,7 +34,7 @@ const rcIcons={
  moderate:rcSvg('<path d="M6.5 14.8h10.8a3.7 3.7 0 0 0 .5-7.35 5.2 5.2 0 0 0-10-1.45A3.8 3.8 0 0 0 6.5 14.8Z" fill="currentColor" fill-opacity=".16"/><path d="M9.5 17.8l-.8 3M14.8 17.8l-.8 3"/>'),
  heavy:rcSvg('<path d="M6.5 14.2h10.8a3.7 3.7 0 0 0 .5-7.35 5.2 5.2 0 0 0-10-1.45A3.8 3.8 0 0 0 6.5 14.2Z" fill="currentColor" fill-opacity=".2"/><path d="M8 17.2l-1 3.3M12.2 17.2l-1 3.3M16.4 17.2l-1 3.3"/>'),
 };
-export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:boolean;telemetry?:boolean;strategySeat?:Team;canStart?:()=>boolean;startReady?:(state:RaceState)=>boolean;onStart?:()=>void;openLink?:(url:string)=>void;sendDriverQuestion?:SendDriverQuestion;onCleanBroadcastChange?:(clean:boolean)=>void}={}){
+export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|null;controller?:boolean;telemetry?:boolean;strategySeat?:Team;openLink?:(url:string)=>void;sendDriverQuestion?:SendDriverQuestion;onCleanBroadcastChange?:(clean:boolean)=>void}={}){
  const nodes=new Map<string,HTMLElement>();
  const el=(id:string)=>{
   const cached=nodes.get(id);if(cached)return cached;
@@ -126,7 +127,13 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
   <span id="feed-map-status" role="status">Preparing 3D view…</span>
  </div>
  <aside id="connection-recovery" class="connection-recovery" role="status" hidden><span></span> <a href="/">${standalone?'Back to Race setup':'Back to pit wall'}</a> <button type="button">Retry</button></aside>
- <div id="waiting" class="waiting" ${room.live?'hidden':''}><h2>Race lobby</h2><p role="status">Connecting…</p><button id="start-race" hidden disabled>Start this race</button></div>
+ <div id="waiting" class="waiting" ${room.live?'hidden':''}><h2>Race lobby</h2><p role="status">Connecting…</p>
+  ${options.engineerPrompt?engineerHelp():''}
+  <div class="engineer-start-actions">
+   <button id="start-race" hidden disabled>Start this race</button>
+   ${options.engineerPrompt?'<button id="start-without-engineer" type="button" class="engineer-start-skip" hidden disabled>Start without engineer</button>':''}
+  </div>
+ </div>
  <div id="lights" class="lights" hidden><div>${'<i></i>'.repeat(5)}</div></div>
 
  <div class="studio-controls" role="group" aria-label="Showroom controls">
@@ -193,6 +200,8 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
  el('app').classList.toggle('team-view',!!team);document.body.dataset.view=team??'spectator';
  const tcam=mountTcamTelemetry(el('viewport'));
  const waiting=el('waiting'),startRace=el('start-race') as HTMLButtonElement;
+ const skipEngineer=document.querySelector<HTMLButtonElement>('#start-without-engineer');
+ const updateEngineerHelp=bindEngineerHelp(waiting);
  const recovery=el('connection-recovery');
  const recoveryLink=recovery.querySelector('a')!;
  recoveryLink.href=webURL(room.origin??location.origin,{}).href;
@@ -203,12 +212,16 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
  const waitingTitle=waiting.querySelector('h2')!,waitingMessage=waiting.querySelector('p')!;
  const base=room.origin??location.origin;
  const recoveryMessage=recovery.querySelector('span')!;
- startRace.onclick=()=>{
-  if(startRace.disabled||disposed||c.state?.race.phase!=='lobby'||c.status!=='CONNECTED')return;
-  if(startCommand.run(options.onStart??(()=>c.send({type:'start'})))){
-   startRace.disabled=true;startRace.textContent='Starting race…';
+ function sendStart(button:HTMLButtonElement,withoutEngineer?:boolean){
+  if(button.disabled||disposed||c.state?.race.phase!=='lobby'||c.status!=='CONNECTED')return;
+  if(startCommand.run(()=>options.onStart?options.onStart(withoutEngineer):c.send({type:'start'}))){
+   startRace.disabled=true;
+   if(skipEngineer)skipEngineer.disabled=true;
+   button.textContent='Starting race…';
   }
- };
+ }
+ startRace.onclick=()=>sendStart(startRace);
+ if(skipEngineer)skipEngineer.onclick=()=>sendStart(skipEngineer,true);
  if(room.live||options.openLink)el('new-race').hidden=true;
  let track=getTrack();let {LENGTH,pointAt,cornerName,SECTORS,tangentAt}=track;
  const telemetryStrip=document.querySelector<HTMLElement>('.telemetry-strip')!;
@@ -633,8 +646,16 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
   if(autoStartWatch&&!startCommand.pending&&!startCommand.failed)startCommand.run(()=>c.send({type:'start'}));
   startRace.hidden=!canShowStart||(autoStartWatch&&startCommand.pending);
   if(!inLobby)startCommand.reset();
-  startRace.disabled=!canShowStart||!seatsReady||!startReady||feedView==='loading'||c.status!=='CONNECTED'||startCommand.pending;
-  text('start-race',startCommand.pending?'Starting race…':'Start this race');
+  const startDisabled=!canShowStart||!seatsReady||c.status!=='CONNECTED'||startCommand.pending;
+  const waitingForEngineer=inLobby&&!startReady&&Boolean(options.engineerPrompt);
+  startRace.disabled=startDisabled||!startReady||feedView==='loading';
+  text('start-race',startCommand.pending&&startReady?'Starting race…':'Start this race');
+  updateEngineerHelp?.(waitingForEngineer?options.engineerPrompt!:'');
+  if(skipEngineer){
+   skipEngineer.hidden=!waitingForEngineer||!canStart;
+   skipEngineer.disabled=startDisabled;
+   setTextIfChanged(skipEngineer,startCommand.pending?'Starting race…':'Start without engineer');
+  }
   waiting.hidden=!recovery.hidden||replayActive||(autoStartWatch&&startCommand.pending)||((camera==='detail'||camera==='showroom')&&(!canShowStart||!seatsReady))||(!inLobby&&(!!s.live||seatsReady));
   waiting.classList.toggle('grid-ready',inLobby&&seatsReady);
   if((shot==='tcam-a'||shot==='tcam-b')&&r.phase==='racing'&&waiting.hidden&&feedView==='3d'){
@@ -648,9 +669,9 @@ export function mountRace(room:HostedRoom,options:{team?:Team|null;controller?:b
    let message=inLobby?(s.solo?'Waiting for Ferrari.':'Waiting for teams to join.'):(s.solo?'Ferrari is offline.':'A team is offline.');
    if(seatsReady){
     if(!canStart)message='Waiting for the host.';
+    else if(startCommand.pending)message='Waiting for the lights…';
     else if(!startReady)message='Waiting for ChatGPT to subscribe.';
     else if(feedView==='loading')message='Loading the 3D grid…';
-    else if(startCommand.pending)message='Waiting for the lights…';
     else if(startCommand.failed)message='Start failed. Try again.';
     else message=feedView==='map'?'Grid ready in map view.':'Grid ready.';
    }

@@ -182,7 +182,7 @@ export class RaceRoom {
   for(const team of TEAMS){const driver=this.customDrivers[team];if(driver)aiControlStyle[team]=driver.controlStyle;}
   const engineerConnected=this.engineerConnected();
   const stepLockWaiting=this.race.phase==='racing'&&!this.stepTicks&&TEAMS.some(team=>this.isStepLocked(team)&&!this.stepReady.has(team));
-  return {aiControlStyle,stepLockWaiting,type:'state',room:this.id,race:this.race,replayAvailable:this.history.length>0,connected:this.connected(),decisions:this.decisions,intents:this.intents,engineerCalls:this.engineerCalls,driverStats:this.driverStats,matchup:this.matchup,players:this.players,mode:this.mode,serverTime:Date.now(),physicsHz:120,snapshotHz:30,speed:this.speed,paidCalls:this.paidCalls,...(this.watchMode?{watch:true}:{}),...(this.solo?{solo:true}:{}),...(this.drive||this.driverMode.a!=='jev'||this.driverMode.b!=='jev'||this.engineerMode.a!=='mock'||this.engineerMode.b!=='mock'||engineerConnected.a||engineerConnected.b?{drive:this.drive,driverMode:{...this.driverMode},engineerMode:{...this.engineerMode},engineerConnected}:{}),live:this.live,strategyPractice:this.strategyPractice,strategyWebhook:this.strategyWebhook,chatStrategy:this.chatStrategy,latestChatRadio:this.latestChatRadio,driverConsultRadio:this.driverConsultRadio,guestChatStrategy:this.guestChatStrategy,guestStrategyWebhook:this.guestStrategyWebhook};}
+  return {aiControlStyle,stepLockWaiting,type:'state',room:this.id,race:this.race,replayAvailable:this.history.length>0,connected:this.connected(),decisions:this.decisions,intents:this.intents,engineerCalls:this.engineerCalls,driverStats:this.driverStats,matchup:this.matchup,players:this.players,mode:this.mode,serverTime:Date.now(),physicsHz:120,snapshotHz:30,speed:this.speed,paidCalls:this.paidCalls,...(this.watchMode?{watch:true}:{}),...(this.solo?{solo:true}:{}),...(this.drive||this.driverMode.a!=='jev'||this.driverMode.b!=='jev'||this.engineerMode.a!=='mock'||this.engineerMode.b!=='mock'||engineerConnected.a||engineerConnected.b?{drive:this.drive,driverMode:{...this.driverMode},engineerMode:{...this.engineerMode},engineerConnected}:{}),live:this.live,strategyPractice:this.strategyPractice,strategyWebhook:this.strategyWebhook,chatStrategy:this.chatStrategy,latestChatRadio:this.latestChatRadio,driverConsultRadio:this.driverConsultRadio,guestJoined:this.strategyPractice?Boolean(this.strategyDriverKeys?.b):undefined,guestChatStrategy:this.guestChatStrategy,guestStrategyWebhook:this.guestStrategyWebhook};}
  info(authorization?:string|null){return {room:this.id,expiresAt:this.expiresAt,canShareLinks:sameCredential(authorization,`Bearer ${this.tokens.owner}`)};}
  links():RoomLinks{const root=`${this.origin}/?room=${this.id}`;return {room:this.id,expiresAt:this.expiresAt,owner:`${root}#token=${this.tokens.owner}`,a:`${root}&team=a#token=${this.tokens.a}`,b:this.solo?'':`${root}&team=b#token=${this.tokens.b}`,spectator:`${root}&spectate`};}
  invitation(team:Team){return invitationCode(this.id,team,this.tokens[team]);}
@@ -334,7 +334,9 @@ export class RaceRoom {
    this.lastSector[team]=sector;
    this.gapHistory[team]=[...this.gapHistory[team].slice(-2),sectorGaps(this.race,team)];
   }
-  const strategyEvents=this.strategyFor(team);
+  const webhook=team==='a'?this.strategyWebhook:this.guestStrategyWebhook;
+  const localStrategy=this.strategyPractice&&webhook==='waiting';
+  const strategyEvents=localStrategy?undefined:this.strategyFor(team);
   const controlRevision=this.race.control?.revision??0,previous=this.engineerWindow[team];
   const prevParts=previous?.change.split('/')??[];
   const controlChange=this.race.control&&(previous?.controlRevision??0)!==controlRevision?this.race.control.change:null;
@@ -400,6 +402,12 @@ export class RaceRoom {
    const instruction=mockEngineer(this.race,team,true,this.gapHistory[team]);
    if(this.hasChatStrategy())this.applyInstruction(team,instruction,'mock');
    else this.radio(team,instruction,'mock');
+   return;
+  }
+  if(localStrategy){
+   this.engineerWindow[team]=window;
+   this.engineerCalls[team]++;
+   this.radio(team,mockEngineer(this.race,team,true,this.gapHistory[team]),'mock');
    return;
   }
   if(!strategyEvents){void this.think(team,window,reason);return;}
@@ -1011,7 +1019,7 @@ export class RaceRoom {
     return;
    }
    if(this.strategyPractice&&this.live==='running'){
-    if(msg.type==='start'&&msg.startKey&&sameCredential(msg.startKey,this.strategyDriverKeys?.a)&&this.strategyWebhook==='connected'){
+    if(msg.type==='start'&&msg.startKey&&sameCredential(msg.startKey,this.strategyDriverKeys?.a)&&(this.strategyWebhook==='connected'||msg.withoutEngineer===true)){
      this.start();
      return;
     }

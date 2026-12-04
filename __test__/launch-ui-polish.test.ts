@@ -4,7 +4,8 @@ import {copyField} from '../src/clipboard';
 import {blocksRaceHotkey,createDriveControls} from '../src/race/drive-controls';
 import {updateHudGauge,updateLitSegments} from '../src/race/tcam-telemetry';
 import {httpLink,pendingRaceCommand,roomURL} from '../src/race/web-links';
-import {parseInvitation,playerURL} from '../src/race/invitation';
+import {invitationCode,parseInvitation,playerURL} from '../src/race/invitation';
+import {liveInvitation,newLiveKey,parseLiveInvitation,parseStrategySeatInvitation,strategySeatInvitation} from '../src/race/live';
 import type {HostedRoom} from '../src/race/types';
 
 afterEach(()=>vi.unstubAllGlobals());
@@ -35,6 +36,26 @@ describe('race UI loading and recovery',()=>{
   const url=playerURL(origin,invitation);
   expect(parseInvitation(url,origin)).toEqual(invitation);
   expect(new URL(url).searchParams.get('view')).toBe('pit-wall');
+ });
+
+ it('generates Grand Prix invite codes and still parses legacy invitations',()=>{
+  const room=crypto.randomUUID(),credential=crypto.randomUUID(),key=newLiveKey();
+  const team=invitationCode(room,'b',credential);
+  const live=liveInvitation({room,key});
+  const rival=strategySeatInvitation({room,key});
+  expect(team).toBe(`gp:${room}:b:${credential}`);
+  expect(live).toBe(`gp-live:${room}:${key}`);
+  expect(rival).toBe(`gp-invite:${room}:${key}`);
+  for(const value of [team,`jev:${room}:b:${credential}`]){
+   expect(parseInvitation(value,origin)).toEqual({room,team:'b',credential});
+  }
+  for(const value of [live,`jev-live:${room}:${key}`]){
+   expect(parseLiveInvitation(value,origin)).toEqual({room,key});
+  }
+  for(const value of [rival,`jev-strategy:${room}:${key}`]){
+   expect(parseStrategySeatInvitation(value)).toEqual({room,key});
+  }
+  expect(()=>parseInvitation('race invite',origin)).toThrow('Use the complete race invitation or team link.');
  });
 
  it('sends a race command once until it is acknowledged or times out',()=>{

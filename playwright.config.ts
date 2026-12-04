@@ -20,7 +20,7 @@ export default defineConfig({
   viewport:{width:1440,height:980},trace:'retain-on-failure',screenshot:'only-on-failure',
  },
  webServer:[
-  {command:'npm start',url:'http://127.0.0.1:5387/health',reuseExistingServer:false,env:{PORT:'5387',JEV_MOCK:'1',ENGINEER_MOCK:'1',RACE_SPEED:'18'}},
+  {command:'npm start',url:'http://127.0.0.1:5387/health',reuseExistingServer:false,env:{PORT:'5387',NODE_OPTIONS:'--import=./e2e/fixtures/strategy-callback.mjs',JEV_MOCK:'1',ENGINEER_MOCK:'1',RACE_SPEED:'18'}},
   {command:'npm run mcp:host',url:'http://127.0.0.1:5388',reuseExistingServer:false,env:{PORT:'5387',MCP_HOST_PORT:'5388'}},
  ],
 });

@@ -48,7 +48,7 @@ for(const width of [1440,480,390,360]){
  });
 }
 
-test('home launches the selected local AI broadcast without the default lobby',async({page})=>{
+test('home keeps Watch in the topbar and opens an instant local AI broadcast',async({page})=>{
  const api:string[]=[];
  page.on('request',request=>{
   if(new URL(request.url()).pathname.startsWith('/api/'))api.push(request.url());
@@ -56,26 +56,14 @@ test('home launches the selected local AI broadcast without the default lobby',a
  await page.goto('/');
  await expect(page.getByRole('heading',{name:'Race setup'})).toBeVisible();
  await expect(page.locator('.drive-card:visible')).toHaveCount(1);
- await expect(page.getByRole('button',{name:'Start this race'})).toHaveCount(0);
+ await expect(page.locator('#lobby-driver-seg [data-dmode="watch"]')).toHaveCount(0);
+ await expect(page.getByRole('button',{name:'Watch AI',exact:true})).toHaveCount(0);
  await expect(page.getByRole('link',{name:'Race',exact:true})).toHaveAttribute('aria-current','page');
- const canvas=page.locator('#drive-viewport > canvas[aria-label]');
- await expect(canvas).toHaveAttribute('aria-label',/Monza/);
- const laps=page.getByRole('group',{name:'Number of laps'});
- for(const option of await laps.getByRole('button').all())expect(await option.getAttribute('disabled')).toBeNull();
- await laps.getByRole('button',{name:'5 laps'}).click();
- await page.getByRole('button',{name:'Silverstone Day'}).click();
- await expect(canvas).toHaveAttribute('aria-label',/Silverstone/);
- await page.getByText('Driving assists',{exact:true}).click();
- await expect(page.getByText(/Room:.*Connecting/)).toHaveCount(0);
- await page.getByRole('button',{name:'Watch AI',exact:true}).click();
- await expect(page.getByText('Driving assists',{exact:true})).toBeHidden();
- await expect(page.getByText('Keyboard controls',{exact:true})).toBeHidden();
- await page.getByRole('button',{name:'Watch race · 5 laps'}).click();
- await expect(page.getByRole('link',{name:'Watch',exact:true})).toHaveAttribute('aria-current','page');
+ const watch=page.getByRole('link',{name:'Watch',exact:true});
+ await expect(watch).toHaveAttribute('href','/?watch');
+ await watch.click();
+ await expect(page).toHaveURL(/\/\?watch$/);
  await expect(page.locator('body')).toHaveAttribute('data-phase',/lights|racing/);
- await expect(page.locator('body')).toHaveAttribute('data-circuit','silverstone');
- await expect(page.locator('#lap-counter')).toContainText('/ 5');
- expect(new URL(page.url()).searchParams.has('matchup')).toBe(false);
  await expect(page.locator('#waiting')).toBeHidden();
  expect(api).toEqual([]);
 });
@@ -179,7 +167,7 @@ for(const viewport of [{width:1280,height:900},{width:320,height:570}]){
  });
 }
 
-test('shared Watch AI keeps the setup CTA in view and sends both links to the same live room',async({page,context,request})=>{
+test('Race setup keeps the start button in view while driver settings scroll',async({page})=>{
  await page.setViewportSize({width:390,height:420});
  await page.goto('/');
  const start=page.locator('#drive-start-btn');
@@ -192,34 +180,6 @@ test('shared Watch AI keeps the setup CTA in view and sends both links to the sa
  const cta=await start.boundingBox();
  await fields.evaluate(el=>{el.scrollTop=el.scrollHeight;});
  expect(await start.boundingBox()).toEqual(cta);
- await page.getByRole('button',{name:'Watch AI'}).click();
- await page.getByRole('button',{name:'10 laps'}).click();
- await page.getByRole('button',{name:'Las Vegas Night'}).click();
- await page.getByRole('button',{name:'Add Multiplayer · Share race'}).click();
- const team=new URL(await page.getByRole('textbox',{name:'Team B invitation'}).inputValue());
- const spectator=new URL(await page.getByRole('textbox',{name:'Spectator link'}).inputValue());
- expect(spectator.searchParams.get('room')).toBe(team.searchParams.get('room'));
- expect(spectator.hash).toBe('');
- await expect(start).toBeInViewport();
- await expect(start).toHaveText('Watch race · 10 laps');
- await start.click();
- await page.waitForURL(url=>url.searchParams.has('watch'));
- expect(new URL(page.url()).searchParams.has('matchup')).toBe(false);
- const room=team.searchParams.get('room');
- await expect.poll(async()=>{
-  const state:RaceState=await request.get('/api/rooms/'+room+'/status').then(response=>response.json());
-  return {phase:state.race.phase,laps:state.race.laps,circuit:state.race.circuit};
- }).toEqual({phase:expect.stringMatching(/lights|racing/),laps:10,circuit:'las-vegas'});
- const guest=await context.newPage();
- try{
-  await guest.goto('/');
-  await guest.getByText('Join by invitation',{exact:true}).click();
-  await guest.getByRole('textbox',{name:'Race invitation'}).fill(team.href);
-  await guest.getByRole('button',{name:'Join race',exact:true}).click();
-  await expect(guest.locator('#viewport')).toBeVisible();
-  await expect(guest.locator('body')).toHaveAttribute('data-room',room!);
-  await expect(guest.locator('body')).toHaveAttribute('data-phase',/lights|racing/);
- }finally{await guest.close();}
 });
 
 for(const [driver,mode] of [['Manual','human'],['Autopilot','autopilot']])test(`home launches ${driver} in the cockpit with controls in the menu`,async({page})=>{

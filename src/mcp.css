@@ -33,50 +33,36 @@
 .mcp-header p{margin:0;font-size:12px;line-height:1.3;color:#b1bbca}
 .mcp-header-actions{display:flex;flex:none;align-items:center}
 
-/* Multiplayer Team B banner */
-.mcp-multiplayer-bar {
+.mcp-rival-invite {
  display:grid;
- grid-template-columns:auto minmax(0,1fr);
- align-items:center;
- gap:6px 12px;
- padding:6px 8px 6px 11px;
- width:min(calc(100% - 2 * clamp(14px,3.1vw,36px)),1144px);
- margin:0 auto 6px;
- box-sizing:border-box;
- border:1px solid #303847;
- border-radius:6px;
- background:#151a23;
+ gap:6px;
+ margin-top:-8px;
+ padding:8px;
+ border:1px solid #354152;
+ border-radius:8px;
+ background:#171e28;
 }
-.mcp-multiplayer-bar[hidden]{display:none}
-.mcp-multiplayer-meta {
+.mcp-rival-invite[hidden]{display:none}
+#mcp-multiplayer-status {
  display:flex;
  align-items:center;
- gap:8px;
- min-width:0;
+ gap:7px;
+ margin:0;
+ color:#e0e7f1;
+ font-size:11px;
+ font-weight:700;
 }
-.mcp-mp-dot {
+#mcp-multiplayer-status::before {
+ content:'';
  width:6px;
  height:6px;
- flex:none;
- border-radius:999px;
- background:#ffbe72;
+ border-radius:50%;
+ background:#ffc279;
 }
-.mcp-multiplayer-bar[data-joined] .mcp-mp-dot{background:#2be4cb}
-.mcp-multiplayer-meta strong {
- display:block;
- font-size:12px;
- font-weight:700;
- color:#e4faf5;
-}
-.mcp-multiplayer-meta p {
- margin:0;
- font-size:11px;
- line-height:1.4;
- color:#a5afbf;
-}
-.mcp-multiplayer-bar .mcp-field-actions{flex-wrap:nowrap}
-.mcp-multiplayer-bar .mcp-field-actions input{flex:1 1 0}
-.mcp-multiplayer-bar .mcp-field-actions :is(input,button){min-height:32px}
+.mcp-rival-invite[data-joined] #mcp-multiplayer-status::before{background:#50e0a7}
+.mcp-rival-invite .mcp-field-actions{flex-wrap:nowrap}
+.mcp-rival-invite .mcp-field-actions input{flex:1 1 0}
+.mcp-menu .mcp-rival-invite :is(input,button){min-height:30px;padding-block:4px}
 
 /* Modal overlay menu (does not push the race UI down) */
 .mcp-menu {
@@ -120,26 +106,13 @@
  gap:8px;
 }
 .mcp-menu-dialog h2{margin:0;font-size:18px;letter-spacing:-.025em;line-height:1.2}
-.mcp-mode-pill {
- display:inline-flex;
- align-items:center;
- gap:6px;
- padding:5px 10px;
- border:1px solid #424b59;
- border-radius:999px;
- background:#232a35;
- color:#ff3448;
- font-size:11px;
- font-weight:700;
- letter-spacing:.02em;
- white-space:nowrap;
-}
-.mcp-mode-pill::before {
- content:'';
- width:6px;
- height:6px;
- border-radius:999px;
- background:#ff3448;
+#mcp-engineer .engineer-invite-content {
+ position:absolute;
+ top:100%;
+ right:0;
+ z-index:2;
+ width:clamp(196px,52vw,242px);
+ box-shadow:0 9px 26px #0008;
 }
 .mcp-menu .mcp-icon-close {
  min-width:32px;
@@ -162,14 +135,14 @@
  line-height:1.45;
  color:#d1d9e4;
 }
-.mcp-crew[hidden]{display:none}
+.mcp-crew:empty,.mcp-crew[hidden]{display:none}
 .mcp-crew[data-compact]{position:absolute;width:1px;height:1px;margin:0;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 
 .mcp-shell :is(button,input,select,summary):focus-visible,.mcp-shell a:focus-visible {
  outline:2px solid #ff3448;
  outline-offset:3px;
 }
-.mcp-menu button,.mcp-header button,.mcp-multiplayer-bar button {
+.mcp-menu button,.mcp-header button {
  min-height:36px;
  padding:7px 13px;
  border:1px solid #3f4a4d;
@@ -180,7 +153,7 @@
  font-weight:600;
  cursor:pointer;
 }
-.mcp-menu button:hover:not(:disabled),.mcp-header button:hover,.mcp-multiplayer-bar button:hover{background:#2d373a}
+.mcp-menu button:hover:not(:disabled),.mcp-header button:hover{background:#2d373a}
 .mcp-header button{display:grid;place-items:center;width:34px;height:32px;padding:0}
 .mcp-menu button:disabled{opacity:.5;cursor:default}
 .mcp-menu .mcp-primary{border-color:#f83847;background:#ff3448;color:#fff}
@@ -386,8 +359,7 @@
 .mcp-join-panel .mcp-invite-form{margin-top:10px}
 
 .mcp-invite-form label{display:block;margin-bottom:5px;font-size:12px;font-weight:600;color:#d6ddd8}
-.mcp-menu input:not([type=radio]):not([type=checkbox]),
-.mcp-multiplayer-bar input {
+.mcp-menu input:not([type=radio]):not([type=checkbox]) {
  width:100%;
  min-width:0;
  min-height:36px;
@@ -399,7 +371,8 @@
  font:12px 'Space Grotesk',sans-serif;
  box-sizing:border-box;
 }
-.mcp-menu input[readonly],.mcp-multiplayer-bar input[readonly]{font-family:'Space Mono',monospace;font-size:10px;color:#cbd3d1}
+.mcp-menu input[readonly]{font-family:'Space Mono',monospace;font-size:10px;color:#cbd3d1}
+.mcp-menu #mcp-guest-prompt{font:12px 'Space Grotesk',sans-serif}
 .mcp-menu input::placeholder{color:#8fa0a0}
 .mcp-field-actions{display:flex;gap:6px;flex-wrap:wrap;align-items:stretch}
 .mcp-field-actions input{flex:1 1 160px}
@@ -432,10 +405,6 @@
 }
 [data-mcp-hidden=true] canvas{visibility:hidden}
 
-@media(max-width:620px){
- .mcp-multiplayer-bar{grid-template-columns:minmax(0,1fr)}
-}
-
 .mcp-setup-note {
  margin: 8px 0 0;
  font-size: 12px;
@@ -448,8 +417,6 @@
 .mcp-menu{background:linear-gradient(120deg,#070a10db,#10141bba);backdrop-filter:none;-webkit-backdrop-filter:none}
 .mcp-menu-dialog{border:1px solid #ffffff20;border-top:3px solid #ff2a3c;border-radius:6px;background:linear-gradient(135deg,#1d222c,#10141c 65%)}
 .mcp-menu-dialog h2{font:700 clamp(23px,3vw,33px)/1.12 Oxanium,sans-serif;letter-spacing:-.045em}
-.mcp-mode-pill{color:#e2e7ed;background:#222934;border-color:#3f4958}.mcp-mode-pill::before{background:#ff3448}
-.mcp-mode-pill[data-connected]::before{background:#2be4cb}
 .mcp-choice,.mcp-addon-toggle{border-radius:4px}
 .mcp-choice:has(:checked){box-shadow:inset 3px 0 #ff3448}
 .mcp-menu .mcp-primary{background:#cb1629;border-color:#ef3b49;color:white}

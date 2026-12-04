@@ -61,6 +61,7 @@ for(const driver of ['autopilot','human'])test(`MCP ${driver} releases the rende
  await app.locator('#mcp-accept:enabled').waitFor();
  await expect(app.locator('input[name=driver][value="'+driver+'"]')).toBeChecked();
  await app.locator('#mcp-accept').click();
+ await app.getByRole('button',{name:'Start without engineer',exact:true}).click();
  const canvas=app.locator('canvas[aria-label]');
  await expect(app.locator('body')).toHaveAttribute('data-phase','racing',{timeout:30_000});
  freezeSnapshots=true;
@@ -190,6 +191,7 @@ test('MCP Silverstone keeps one canvas through camera cuts, first service and ci
   await expect(canvas).toBeVisible({timeout:45_000});
  };
  await open();
+ await app.getByRole('button',{name:'Start without engineer',exact:true}).click();
  await expect(body).toHaveAttribute('data-phase','racing',{timeout:30_000});
  await expect.poll(()=>typeof fixture.send).toBe('function');
  const original=await canvas.evaluateHandle((element:HTMLCanvasElement)=>element.getContext('webgl2')!);
