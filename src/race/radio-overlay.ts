@@ -123,8 +123,8 @@ export function radioOverlay(card:HTMLElement,announcement:HTMLElement,speak:Spe
   let speaker='';
   if(order.consultation) speaker=order.consultation==='question'?'Driver':'ChatGPT strategist';
   else if(!order.strategist){
-   const sender=order.speaker==='ENGINEER'?'Strategy engineer':order.speaker;
-   const source=order.source==='live'?'Live pit wall':order.source==='fallback'?'Fallback':'Mocked';
+   const sender=order.speaker==='ENGINEER'?'Engineer':order.speaker;
+   const source=order.source==='live'?'Live':order.source==='fallback'?'Fallback':'Simulated';
    speaker=`${sender} · ${source}`;
   }
   card.style.setProperty('--radio-team-colour',PERSONAS[order.team].colour);

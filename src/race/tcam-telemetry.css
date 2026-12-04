@@ -15,6 +15,7 @@
 .halo-instruments .gears text{font-size:23px;fill:#a5b4bd}.halo-instruments .gears .engaged{font-size:34px;fill:#fff;font-weight:bold}
 .halo-instruments .rpm-track,.halo-instruments [data-meter]{stroke:#43515d;stroke-width:5}.halo-instruments [data-meter]{stroke:url(#tcam-revs)}
 .tcam-timing{position:absolute;left:16px;bottom:12px;width:clamp(140px,14cqw,204px);background:#0a0d12ed;border:1px solid #ffffff27;border-radius:4px;overflow:hidden;color:#f6f7f9;box-shadow:0 2px 8px #0005}
+.drive-mode .tcam-timing{display:none}
 .tcam-driver,.tcam-lap,.tcam-sectors{display:flex;align-items:center}.tcam-driver{gap:.5em;border-bottom:2px solid var(--constructor);font-size:clamp(11px,1.2cqw,18px)}
 .tcam-driver b{padding:.19em .5em;background:var(--constructor);color:#101217}.tcam-driver span{margin-left:auto;margin-right:.6em;font-size:.8em}
 .tcam-driver [data-compound=soft]{color:#ff5864}.tcam-driver [data-compound=medium]{color:#ffde70}.tcam-driver [data-compound=intermediate]{color:#72e990}.tcam-driver [data-compound=wet]{color:#72b9ff}

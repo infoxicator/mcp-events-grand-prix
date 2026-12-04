@@ -60,6 +60,13 @@ function computeForecast(control:RaceControl):WeatherForecast{
  return {nextRain:control.rain,arrivalLaps:control.rain==='dry'?[2,5]:[0,1],trend:'steady'};
 }
 
+export function startingRaceControl(rain:RainLevel):RaceControl{
+ const wetness=rainWetness[rain];
+ const control:RaceControl={revision:0,change:'',rain,wetness,sectorWetness:[wetness,wetness,wetness]};
+ control.forecast=computeForecast(control);
+ return control;
+}
+
 function deploy(control:RaceControl,leader:number,track:Track){
  const distance=leader+65;
  control.safetyCar={distance,speed:safetyPace,offset:Math.min(5,track.trackHalfWidth(distance)-1),releaseDistance:leader+track.LENGTH};
@@ -68,7 +75,7 @@ function deploy(control:RaceControl,leader:number,track:Track){
 
 export function applyHazard(race:Race,track:Track,hazard:Hazard){
  if(race.phase!=='racing')return false;
- const control=race.control??={revision:0,change:'',rain:'dry',wetness:0,sectorWetness:[0,0,0],forecast:{nextRain:'dry',arrivalLaps:[2,5],trend:'steady'}};
+ const control=race.control??=startingRaceControl('dry');
  switch(hazard.kind){
   case 'safety-car':{
    const leader=leaderDistance(race);
@@ -117,13 +124,13 @@ export function wetnessBand(wetness:number){
 
 export function stepRaceControl(race:Race,track:Track,dt:number){
  const control=race.control;
- if(!control)return;
+ if(!control||!Number.isFinite(dt)||dt<0)return;
  const target=rainWetness[control.rain];
  const sectors: [number,number,number]=control.sectorWetness??[control.wetness,control.wetness,control.wetness];
  const baseTau=target>control.wetness?16:32;
  for(let i=0;i<3;i++){
   const tau=baseTau/sectorRate[i];
-  sectors[i]+=(target-sectors[i])*Math.min(1,dt/tau);
+  sectors[i]+=(target-sectors[i])*-Math.expm1(-dt/tau);
   if(Math.abs(target-sectors[i])<.001)sectors[i]=target;
  }
  control.sectorWetness=sectors;
@@ -197,9 +204,12 @@ export function wetGripTable(wetness:number):Record<Compound,number>{
 export function weatherTyre(control:RaceControl|undefined,current:Compound){
  if(!control)return current;
  const wetness=control.wetness;
- // Sample the conditions the driver is likely to see around pit entry.
- const expected=wetness+(rainWetness[control.rain]-wetness)*.88;
- const target=expected>=.81?'wet':expected>=.34?'intermediate':'medium';
+ // Rain can build before the stop. On a drying track wait for the standing
+ // water to clear, with a lower crossover for tyres already fitted.
+ const expected=wetness+Math.max(0,rainWetness[control.rain]-wetness)*.88;
+ const wetThreshold=current==='wet'?.75:.81;
+ const intermediateThreshold=current==='wet'||current==='intermediate'?.28:.34;
+ const target=expected>=wetThreshold?'wet':expected>=intermediateThreshold?'intermediate':'medium';
  return target==='medium'&&current!=='wet'&&current!=='intermediate'?current:target;
 }
 

@@ -65,6 +65,7 @@ export function createRedArrows(scene:T.Scene){
     #include <colorspace_fragment>
    }`}));
  const flight=new T.Group();flight.name='Red Arrows • Diamond Nine';flight.add(smoke,jets);scene.add(flight);
+ flight.visible=false;
  jets.frustumCulled=smoke.frustumCulled=false;
  const pose=new T.Object3D();
  // The team banks together over Becketts. Sample the bank at emission time
@@ -73,7 +74,7 @@ export function createRedArrows(scene:T.Scene){
 
  let start=-Infinity,lastPhase='',lastFinish=false,flightSeconds=0;
  return {get flightSeconds(){return flightSeconds;},update(r:RenderRace,now:number,finished:boolean,reduced:boolean){
-  if(now-start>39||finished&&!lastFinish||r.phase==='racing'&&lastPhase!=='racing')start=now;
+  if(now<start||now-start>39||finished&&!lastFinish||r.phase==='racing'&&lastPhase!=='racing')start=now;
   lastFinish=finished;lastPhase=r.phase;
   const time=flightSeconds=now-start;
   flight.visible=!reduced&&time<20;

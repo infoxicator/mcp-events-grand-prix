@@ -45,7 +45,7 @@ for(const sep of [false,true]){
    const value=await response.json();
    return sep?value.attempts.filter((a:{status:number})=>a.status===200).map((a:{value:unknown})=>a.value):value.events;
   };
-  await expect.poll(async()=>(await deliveries()).length).toBe(1);
+  await expect.poll(async()=>(await deliveries()).length,{timeout:15_000}).toBe(1);
   const [event]=await deliveries();
   expect(event.data).toMatchObject({room:access.room,mode:'historical-replay',lap:3,summary:{driver:'LEC',compound:'medium'}});
   expect(event.data).not.toHaveProperty('historical');

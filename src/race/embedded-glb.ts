@@ -10,9 +10,10 @@ export async function assetBytes(url:string,signal?:AbortSignal):Promise<ArrayBu
 // Normal web servers may serve a precompressed asset with Content-Encoding.
 export async function gzipBytes(url:string,signal?:AbortSignal){
  const bytes=await assetBytes(url,signal);
- const signature=new Uint8Array(bytes,0,2);
+ signal?.throwIfAborted();
+ const signature=new Uint8Array(bytes,0,Math.min(2,bytes.byteLength));
  if(signature[0]!==0x1f||signature[1]!==0x8b)return bytes;
- return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'))).arrayBuffer();
+ return new Response(new Blob([bytes]).stream().pipeThrough(new DecompressionStream('gzip'),{signal})).arrayBuffer();
 }
 function base64(bytes:Uint8Array){const parts:string[]=[];for(let i=0;i<bytes.length;i+=32768)parts.push(String.fromCharCode(...bytes.subarray(i,i+32768)));return btoa(parts.join(''));}
 async function decodeBufferImage(bufferView:ArrayBuffer,mime:string,fallbackLoader:TextureLoader):Promise<Texture>{
@@ -32,10 +33,11 @@ async function decodeBufferImage(bufferView:ArrayBuffer,mime:string,fallbackLoad
 export async function embeddedGLB(url:string,gzip=false,signal?:AbortSignal){
  const bytes=await (gzip?gzipBytes(url,signal):assetBytes(url,signal));
  signal?.throwIfAborted();
- if(import.meta.env.MCP_APP!=='true')return new GLTFLoader().parseAsync(bytes,'');
  const decoded=new MeshResources();
+ const embedded=import.meta.env.MCP_APP==='true';
  let failed=false;
- const loader=new GLTFLoader().register(parser=>{
+ const loader=new GLTFLoader();
+ if(embedded)loader.register(parser=>{
   const fallbackLoader=new TextureLoader(parser.options.manager);
   const p=parser as unknown as {
    json:{images?:Array<{bufferView?:number;mimeType?:string;uri?:string;extras?:Record<string,unknown>}>};
@@ -65,10 +67,12 @@ export async function embeddedGLB(url:string,gzip=false,signal?:AbortSignal){
  });
  try{
   const gltf=await loader.parseAsync(bytes,'');
+  if(!embedded&&!signal?.aborted)return gltf;
   // Texture clones can share one bitmap. Keep every source used by any scene.
   const retained=new MeshResources();
   for(const scene of gltf.scenes)retained.collect(scene);
   decoded.dispose(retained);
+  if(signal?.aborted){retained.dispose();signal.throwIfAborted();}
   return gltf;
  }catch(error){failed=true;decoded.dispose();throw error;}
 }

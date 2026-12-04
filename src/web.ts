@@ -1,93 +1,94 @@
+import '@fontsource/space-grotesk/400.css';
+import './web.css';
 import {prepareRoom} from './race/network';
+import {isMatchup} from './race/matchup';
 import {isCircuit} from './race/track';
-import type {HostedRoom,RoomLinks} from './race/types';
+import type {HostedRoom} from './race/types';
+import {createWebRoom,httpLink,webURL} from './race/web-links';
 
-async function start(){
- const params=new URLSearchParams(location.search);
- if(params.has('replay')){
-  const {mountReplay}=await import('./race/replay-view');
-  const dispose=mountReplay(params);
-  window.addEventListener('pagehide',dispose,{once:true});
-  return;
- }
- if(params.has('drive')){
-  const online=params.has('room')||params.has('live')||params.has('multiplayer')||params.has('online')||params.get('engineer')==='joined';
-  let room:HostedRoom;
-  if(!online){
-   const rawCircuit=params.get('circuit')??'monza';
-   const circuit=isCircuit(rawCircuit)?rawCircuit:'monza';
-   const lapsParam=Number(params.get('laps'));
-   const laps=Number.isFinite(lapsParam)&&lapsParam>=1&&lapsParam<=20?Math.round(lapsParam):3;
-   room={room:crypto.randomUUID(),token:'',links:null,local:{circuit,laps,speed:1,solo:true,drive:true,watch:false}};
-  }else{
-   if(!params.has('room')&&!params.has('live')){
-    const circuit=params.get('circuit')??'monza';
-    const createParams=new URLSearchParams({drive:'',circuit});
-    const laps=params.get('laps');if(laps)createParams.set('laps',laps);
-    if(params.has('multiplayer'))createParams.set('multiplayer','');
-    const response=await fetch('/api/rooms?'+createParams.toString(),{method:'POST'});
-    if(!response.ok)throw Error('Could not open drive race ('+response.status+').');
-    const links:RoomLinks=await response.json(),url=new URL(links.owner);
-    url.searchParams.set('drive','');
-    url.searchParams.set('team',params.get('team')==='b'?'b':'a');
-    for(const key of ['driver','engineer','autostart']){
-     const val=params.get(key);if(params.has(key))url.searchParams.set(key,val??'');
-    }
-    history.replaceState(null,'',url.pathname+url.search+url.hash);
-   }
-   room=await prepareRoom();
-  }
-  const {mountDrive}=await import('./race/drive-view');
-  const driveView=mountDrive(room);
-  window.addEventListener('pagehide',driveView.dispose,{once:true});
-  window.addEventListener('beforeunload',driveView.dispose,{once:true});
-  return;
- }
- if(params.has('strategy')){const {mountStrategy}=await import('./race/strategy-view');mountStrategy();return;}
- if(params.has('track')){await import('./race/flythrough');return;}
- if(params.has('solo')&&!params.has('room')&&!params.has('live')){
-  if(params.has('local')){
-   const rawCircuit=params.get('circuit')??'monza';
-   const circuit=isCircuit(rawCircuit)?rawCircuit:'monza';
-   const room:HostedRoom={room:crypto.randomUUID(),token:'',links:null,local:{circuit,laps:3,speed:4,solo:true,drive:false,watch:false}};
-   const {mountRace}=await import('./race/ui');
-   const view=mountRace(room);
-   window.addEventListener('pagehide',view.dispose,{once:true});
-   window.addEventListener('beforeunload',view.dispose,{once:true});
-   return;
-  }
-  const circuit=params.get('circuit')??'monza';
-  const response=await fetch('/api/rooms?solo&circuit='+encodeURIComponent(circuit),{method:'POST'});
-  if(!response.ok)throw Error('Could not open solo race ('+response.status+').');
-  const links:RoomLinks=await response.json(),url=new URL(links.owner);
-  url.searchParams.set('team','a');
-  if(params.get('view')==='telemetry')url.searchParams.set('view','telemetry');
-  history.replaceState(null,'',url.pathname+url.search+url.hash);
- }
- if(params.has('watch')&&!params.has('solo')&&!params.has('room')&&!params.has('live')){
-  const rawCircuit=params.get('circuit')??'monza';
-  const circuit=isCircuit(rawCircuit)?rawCircuit:'monza';
-  if(!params.has('online')){
-   const room:HostedRoom={room:crypto.randomUUID(),token:'',links:null,local:{circuit,laps:3,speed:1,solo:false,drive:false,watch:true}};
-   const {mountRace}=await import('./race/ui');
-   const view=mountRace(room);
-   window.addEventListener('pagehide',view.dispose,{once:true});
-   window.addEventListener('beforeunload',view.dispose,{once:true});
-   return;
-  }
-  const response=await fetch('/api/rooms?watch&circuit='+encodeURIComponent(circuit),{method:'POST'});
-  if(!response.ok)throw Error('Could not open this mock race ('+response.status+').');
-  const links:RoomLinks=await response.json(),url=new URL(links.owner);
-  url.searchParams.set('watch','');
-  history.replaceState(null,'',url.pathname+url.search+url.hash);
- }
- const room=await prepareRoom();
- const {mountRace}=await import('./race/ui');
- const view=mountRace(room);
- window.addEventListener('pagehide',view.dispose,{once:true});
- window.addEventListener('beforeunload',view.dispose,{once:true});
+function parseRoute(params:URLSearchParams){
+ const explicit=(['replay','drive','strategy','track','solo','watch'] as const).find(flag=>params.has(flag));
+ const legacy=['room','live','events','spectate','team','broadcast','intro'].some(flag=>params.has(flag));
+ const view=explicit??(legacy?'race':'home');
+ const requested=params.get('circuit');
+ const circuit=isCircuit(requested)?requested:'monza';
+ const laps=Number(params.get('laps'));
+ return {view,circuit,laps:Number.isFinite(laps)&&laps>=1&&laps<=20?Math.round(laps):3,
+  existing:params.has('room')||params.has('live'),
+  online:params.has('online')||params.has('multiplayer')||params.get('engineer')==='joined'};
 }
-start().catch(()=>{
- const app=document.getElementById('app')!;app.textContent='The race could not be opened. ';
- const link=document.createElement('a');link.href='/';link.textContent='Return to the race';app.append(link);
+
+async function acquireRoom(route:ReturnType<typeof parseRoute>,params:URLSearchParams,signal:AbortSignal):Promise<HostedRoom>{
+ const {view,circuit,laps,existing,online}=route;
+ const requestedMatchup=params.get('matchup');
+ if(existing||view==='race')return prepareRoom();
+ const drive=view==='drive'||view==='home';
+ const local=view==='home'||(drive?!online:view==='solo'?params.has('local'):!online);
+ if(local)return {room:crypto.randomUUID(),token:'',links:null,local:{
+  circuit,laps,speed:view==='solo'?4:1,solo:view!=='watch',drive,watch:view==='watch',...(isMatchup(requestedMatchup)?{matchup:requestedMatchup}:{}),
+ }};
+ const flags:Record<string,string>={[view]:'',circuit,laps:String(laps)};
+ if(isMatchup(requestedMatchup))flags.matchup=requestedMatchup;
+ if(params.has('multiplayer'))flags.multiplayer='';
+ const links=await createWebRoom(location.origin,flags,signal);
+ signal.throwIfAborted();
+ const url=httpLink(links.owner,location.origin);
+ if(!url)throw new Error('Invalid race room link.');
+ if(view==='drive'||view==='watch')url.searchParams.set(view,'');
+ if(view!=='watch')url.searchParams.set('team',view==='drive'&&params.get('team')==='b'?'b':'a');
+ for(const key of ['driver','engineer','autostart','camera','view','broadcast','intro']){
+  if(params.has(key))url.searchParams.set(key,params.get(key)??'');
+ }
+ history.replaceState(null,'',url.pathname+url.search+url.hash);
+ return prepareRoom();
+}
+
+async function mount(signal:AbortSignal){
+ const params=new URLSearchParams(location.search),route=parseRoute(params);
+ switch(route.view){
+  case 'replay':{
+   const {mountReplay}=await import('./race/replay-view');
+   signal.throwIfAborted();return mountReplay(params);
+  }
+  case 'strategy':{
+   const {mountStrategy}=await import('./race/strategy-view');
+   signal.throwIfAborted();return mountStrategy();
+  }
+  case 'track':{
+   const {mountTrackTour}=await import('./race/flythrough');
+   signal.throwIfAborted();return mountTrackTour(document.getElementById('app')!,route.circuit);
+  }
+  case 'home':
+  case 'drive':{
+   const {mountDrive}=await import('./race/drive-view');
+   const room=await acquireRoom(route,params,signal);
+   signal.throwIfAborted();return mountDrive(room,{launchPad:route.view==='home'}).dispose;
+  }
+  default:{
+   const {mountRace}=await import('./race/ui');
+   const room=await acquireRoom(route,params,signal);
+   signal.throwIfAborted();return mountRace(room).dispose;
+  }
+ }
+}
+
+let disposeView:(()=>void)|undefined;
+const lifetime=new AbortController(),{signal}=lifetime;
+window.addEventListener('pagehide',()=>{
+ lifetime.abort();
+ disposeView?.();
+ disposeView=undefined;
+},{once:true});
+window.addEventListener('pageshow',event=>{
+ // A restored document still contains the disposed view and its closed connection.
+ if(event.persisted)location.reload();
+});
+mount(signal).then(dispose=>{
+ if(signal.aborted)dispose();
+ else disposeView=dispose;
+}).catch(()=>{
+ if(signal.aborted)return;
+ const app=document.getElementById('app')!;
+ app.innerHTML='<main class="web-recovery"><h1>Race unavailable</h1><p>This race may have expired or the link may be incomplete.</p><a>Back to Race setup</a></main>';
+ app.querySelector('a')!.href=webURL(location.origin,{}).href;
 });

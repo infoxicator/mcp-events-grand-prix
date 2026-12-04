@@ -40,7 +40,12 @@ const LENGTH=cumulative.at(-1)!;
 // (approximately 310m before that vertex); layout/length are never scaled.
 const START_OFFSET=id==='monza'?LENGTH-310:id==='silverstone'?3365:0;
 const project=(lon:number,lat:number)=>({x:(lon-origin[0])*111320*Math.cos(origin[1]*Math.PI/180),z:-(lat-origin[1])*111320});
-const wrap=(d:number)=>((d%LENGTH)+LENGTH)%LENGTH;
+function wrap(d:number){
+ const remainder=d%LENGTH;
+ const station=(remainder+LENGTH)%LENGTH;
+ // A station just before the line must retain its side of the timing line.
+ return station===0&&remainder<0?LENGTH-LENGTH*Number.EPSILON:station;
+}
 // C1 Hermite interpolation removes the polygonal yaw snaps in the source geometry.
 // Stations remain the unscaled surveyed polyline distances; interpolation stays local.
 const count=centreline.length-1;
@@ -59,7 +64,7 @@ const smoothCount=Math.ceil(LENGTH/2),smoothStep=LENGTH/smoothCount;
 const rawPath=Array.from({length:smoothCount},(_,i)=>sourceSample(i*smoothStep));
 const smoothing=Array.from({length:21},(_,i)=>Math.exp(-.5*((i-10)*smoothStep/8)**2));
 const smoothPath=rawPath.map((_,i)=>{let x=0,z=0,total=0;for(let j=-10;j<=10;j++){const w=smoothing[j+10],p=rawPath[(i+j+smoothCount)%smoothCount];x+=p.x*w;z+=p.z*w;total+=w;}return {x:x/total,z:z/total};});
-function sample(distance:number,out={x:0,z:0,tx:0,tz:0}){const u=wrap(distance)/smoothStep,i=Math.floor(u),t=u-i;
+function sample(distance:number,out={x:0,z:0,tx:0,tz:0}){const u=wrap(distance)/smoothStep,i=Math.min(smoothCount-1,Math.floor(u)),t=u-i;
  const a=smoothPath[(i-1+smoothCount)%smoothCount],b=smoothPath[i],c=smoothPath[(i+1)%smoothCount],d=smoothPath[(i+2)%smoothCount];
  const interp=(a:number,b:number,c:number,d:number)=>.5*((2*b)+(-a+c)*t+(2*a-5*b+4*c-d)*t*t+(-a+3*b-3*c+d)*t*t*t);
  const derivative=(a:number,b:number,c:number,d:number)=>.5*((-a+c)+2*(2*a-5*b+4*c-d)*t+3*(-a+3*b-3*c+d)*t*t);
@@ -117,7 +122,7 @@ function solveRacingLine(){
  return lineOffsets;
 }
 const lineOffsets=typeof __MCP_RACING_LINES__==='undefined'?solveRacingLine():__MCP_RACING_LINES__[id];
-function racingLineOffset(d:number){const u=wrap(d)/lineStep,i=Math.floor(u),t=u-i;return lineOffsets[i]*(1-t)+lineOffsets[(i+1)%lineCount]*t;}
+function racingLineOffset(d:number){const u=wrap(d)/lineStep,i=Math.min(lineCount-1,Math.floor(u)),t=u-i;return lineOffsets[i]*(1-t)+lineOffsets[(i+1)%lineCount]*t;}
 function racingCurvature(d:number){const a=pointAt(d-6,racingLineOffset(d-6)),b=pointAt(d,racingLineOffset(d)),c=pointAt(d+6,racingLineOffset(d+6));const ab=Math.hypot(b.x-a.x,b.z-a.z),bc=Math.hypot(c.x-b.x,c.z-b.z),ac=Math.hypot(c.x-a.x,c.z-a.z);return 2*((b.x-a.x)*(c.z-a.z)-(b.z-a.z)*(c.x-a.x))/Math.max(.01,ab*bc*ac);}
 // Corner/sector positions digitized against the 2025 FIA Monza map.
 // FIA offsets: S1 233m before T4; S2 215m before T8; DRS1 -95/+170m at T7;

@@ -1,0 +1,74 @@
+.engineer-invite {
+ position:relative;
+ color:#dbe3ee;
+ font:600 11px/1.4 'Space Grotesk',sans-serif;
+}
+.engineer-invite[hidden],.engineer-start-actions > [hidden]{display:none}
+.engineer-invite summary {
+ display:inline-flex;
+ align-items:center;
+ gap:7px;
+ min-height:26px;
+ padding:0 9px;
+ border:1px solid #465061;
+ border-radius:999px;
+ background:#212732;
+ cursor:pointer;
+ list-style:none;
+}
+.engineer-invite summary::-webkit-details-marker{display:none}
+.engineer-invite summary::before {
+ content:'';
+ width:6px;
+ height:6px;
+ flex:none;
+ border-radius:50%;
+ background:#ffc279;
+}
+.engineer-invite summary::after {
+ content:'';
+ width:5px;
+ height:5px;
+ border-right:1px solid #a9b5c7;
+ border-bottom:1px solid #a9b5c7;
+ transform:translateY(-1px) rotate(45deg);
+}
+.engineer-invite[open] summary::after{transform:translateY(2px) rotate(225deg)}
+.engineer-invite[data-ready] summary{cursor:default}
+.engineer-invite[data-ready] summary::before{background:#50e0a7}
+.engineer-invite[data-ready] summary::after{display:none}
+.engineer-invite-content {
+ padding:8px;
+ margin-top:6px;
+ border:1px solid #3d4859;
+ border-radius:8px;
+ background:#171d27;
+}
+.engineer-invite .engineer-invite-content p{margin:0 0 6px;color:#c5cfdb;font-size:11px}
+.engineer-invite-actions{display:flex;align-items:stretch;gap:5px}
+.engineer-invite .engineer-invite-actions input {
+ flex:1 1 0;
+ width:0;
+ min-width:0;
+ min-height:28px;
+ padding:4px 6px;
+ border:1px solid #3c4656;
+ border-radius:5px;
+ background:#0f131a;
+ color:#dbe3ee;
+ font:500 11px/1.3 'Space Grotesk',sans-serif;
+}
+.engineer-invite .engineer-invite-actions button,.engineer-start-actions .engineer-start-skip {
+ min-height:28px;
+ padding:4px 9px;
+ border:1px solid #4a5566;
+ border-radius:6px;
+ background:#222a36;
+ color:#e9edf6;
+ font:700 11px/1.2 'Space Grotesk',sans-serif;
+ cursor:pointer;
+}
+.engineer-invite .engineer-invite-actions button:hover,.engineer-start-actions .engineer-start-skip:enabled:hover{background:#303b4d}
+.engineer-start-actions .engineer-start-skip:disabled{opacity:.55;cursor:default}
+.engineer-start-actions{display:flex;flex-wrap:wrap;justify-content:center;gap:6px}
+.engineer-start-actions .engineer-start-skip{min-height:36px;font-size:13px}

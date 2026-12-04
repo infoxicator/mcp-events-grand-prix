@@ -110,6 +110,7 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
   }
   build=team=>{
    const group=new T.Group(),kit=new Map<string,T.InstancedMesh>();
+   group.visible=false;root.add(group);
    // Three also traverses invisible groups when updating world matrices.
    // A pooled rig only needs its bones and equipment placed during service.
    const updatePose=group.updateMatrixWorld;
@@ -185,6 +186,12 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
     if(o.name==='SoleContact'){
      batch.castShadow=false;batch.receiveShadow=false;material.transparent=true;
      material.depthWrite=false;material.polygonOffset=true;material.polygonOffsetFactor=-2;
+     material.onBeforeCompile=shader=>{
+      shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
+       outgoingLight=vec3(.002,.003,.004);
+       diffuseColor.a=min(.84,1.38*diffuseColor.a);
+       #include <opaque_fragment>`);
+     };
     }
     kit.set(o.name,batch);group.add(batch);
    });
@@ -197,7 +204,7 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
     distantCrews.set(group,distant);group.add(distant.mesh);
    }
    const lines=pitHoses();group.add(lines.mesh);hoses.set(group,lines);
-   group.visible=false;root.add(group);kits.set(group,kit);return group;
+   kits.set(group,kit);return group;
   }
   freeGroups.push(build('Ferrari'),build('Mercedes'));
   ready=true;
@@ -303,8 +310,10 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
    const reach=Math.sqrt(Math.max(0,(.858*size)**2-(foot.y-hip.y)**2));
    const planar=Math.hypot(dx,dz);
    if(planar>reach){foot.x=hip.x+dx*reach/planar;foot.z=hip.z+dz*reach/planar;}
+   const recess=Math.abs(foot.x)>1.89||Math.abs(foot.z)>3.5?-.019:0;foot.y+=recess;
    const knee=kneeling&&trail?scratch(side*.22,-1,.25):scratch(side*.21,.04,1);
    chain(actor,side,hip,foot,knee.applyQuaternion(dir),'Leg',.43*size,.43*size);
+   if(kneeling&&trail&&solvedJoint.y<.21)put(kit,'SoleContact',scratch(solvedJoint.x,.007+recess,solvedJoint.z),dir,scratch(.74,1,.66));
    if(kneeling||role==='carrier')put(kit,'KneePad',solvedJoint,dir,actor.scale);
    const toe=kneeling&&trail?.64*progress:0;
    const boot=rotation().copy(dir).multiply(rotation().setFromAxisAngle(scratch(1,0,0),toe));
@@ -312,8 +321,10 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
    const toePivot=scratch(0,-.005,.193);
    const sole=scratch().copy(foot).add(scratch(0,-.055,0)).add(scratch().copy(toePivot).applyQuaternion(dir)).sub(toePivot.applyQuaternion(boot));
    put(kit,'Boot',sole,boot,unit,roleGear[role].boot);
-   const contact=Math.max(.2,1-(foot.y-.060)*7);
-   put(kit,'SoleContact',scratch(foot.x,.008,foot.z),dir,scratch(contact,1,contact));
+   const contact=Math.max(.12,1-(foot.y-recess-.060)*9);
+   const patch=scratch(0,0,.135*Math.sin(toe)).applyQuaternion(dir).add(foot);
+   patch.y=.006+recess;
+   put(kit,'SoleContact',patch,dir,scratch(.90*contact,1,contact*(1-.76*Math.sin(toe))));
    const wrist=chain(actor,side,mount(hips,torso,side*.166*size,.425*size,0).add(chestOffset),hands[i],scratch(side*.80,-.85,-.23).applyQuaternion(dir),'Arm',.31*size,.27*size);
    const grip=handRotations?.[i]??rotation().setFromUnitVectors(up,solvedLower).multiply(dir);
    put(kit,side<0?'GloveLeft':'Glove',wrist,grip,actor.scale,roleGear[role].glove);
@@ -333,6 +344,7 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
    .sub(scratch(0,.018*size,.050*size).applyQuaternion(glove));
  }
  function update(team:Constructor,car:(PitTelemetry&{steering?:number})|undefined,time:number,camera:T.Vector3,driver?:string,actorPixels=Infinity,frustum?:T.Frustum,poseTime?:number){
+  if(disposed||!ready)return;
   vectorIndex=0;rotationIndex=0;
   if(import.meta.env.MCP_APP==='true')displays.get(team)?.setCameraRange(camera);
   if(!car&&!groups.has(team))return;
@@ -342,6 +354,7 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
   if(!group){
    group=freeGroups.pop()??build?.(team);if(!group)return;
    groups.set(team,group);
+   hoses.get(group)?.reset();
    const helmet=kits.get(group)!.get('Helmet')!.material as T.MeshPhysicalMaterial;
    helmet.color.set(constructors[team][0]);helmet.userData.stripe.value.set(constructors[team][1]);
    for(const actor of crews.get(group)!)actor.mesh.material=fabrics.get(team)!;
@@ -386,17 +399,18 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
   const seconds=stopped?serviceClock(car):entry?-1:3;
   const progress=entry?ramp(gap,-135,-54):exit?1-ramp(gap,4,36):1;
   const {point,forward,grade}=bay,lateral=parked?.offset??BOX_OFFSET;
-  group.position.set(point.x-forward.z*lateral,bay.height+.031,point.z+forward.x*lateral);
-  group.rotation.y=Math.atan2(forward.x,forward.z)+(parked?.yaw??0);
+  group.position.set(point.x-forward.z*lateral,bay.height+.050,point.z+forward.x*lateral);
+  group.rotation.set(grade,Math.atan2(forward.x,forward.z)+(parked?.yaw??0),0,'YXZ');
   for(const b of kit.values())b.count=0;
   poseFrame.entry=entry;poseFrame.exit=exit;poseFrame.gap=gap;poseFrame.progress=progress;poseFrame.time=time;
+  put(kit,'SoleContact',scratch(0,.007,-.35),identity,scratch(6.6,1,10.6));
   let personIndex=0;
   jackLift(car,lift);
   const hero=driver!==undefined&&playerDrivers.has(driver);
   const bodyPitch=(lift.rear-lift.front)/3.6;
   const bodyHeight=(lift.front+lift.rear)*.5+lift.dropBounce-.005;
-  const body=rotation().setFromAxisAngle(scratch(1,0,0),grade+bodyPitch);
-  const wheelBase=hero?rotation().setFromAxisAngle(scratch(1,0,0),grade):body;
+  const body=rotation().setFromAxisAngle(scratch(1,0,0),bodyPitch);
+  const wheelBase=hero?identity:body;
   group.updateWorldMatrix(true,false);
   actorFrustum=frustum;actorMatrix=group.matrixWorld;
   const lines=hoses.get(group)!;
@@ -504,6 +518,7 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
    const handleFace=rotation().copy(face).multiply(rotation().setFromAxisAngle(up,front?sweep.handleYaw:0));
    const jack=rotation().copy(handleFace).multiply(rotation().setFromAxisAngle(scratch(1,0,0),-angle));
    const axle=scratch(0,jackPivotY,-.13).applyQuaternion(face).add(origin);
+   put(kit,'SoleContact',scratch(origin.x,.006,origin.z),face,scratch(1.76,1,1.95));
    put(kit,front?'JackFoot':'RearJackFoot',origin,face);
    // The arm and pad share a pivot. Follow the wing or rear impact casing
    // through pitch and lift, then lower the pad as the jack clears the car.
@@ -547,6 +562,7 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
    }else{
     const origin=scratch(home.x-.75,0,z),face=rotation().setFromAxisAngle(up,-Math.PI/2);
     const axle=scratch(0,jackPivotY,-.13).applyQuaternion(face).add(origin);
+    put(kit,'SoleContact',scratch(origin.x,.006,origin.z),face,scratch(1.76,1,1.95));
     put(kit,'JackFoot',origin,face);put(kit,'JackHandle',axle,face,unit,valveTint.setRGB(0,1,1));
     put(kit,'JackLiftArm',axle,face);put(kit,'JackCradle',scratch(0,jackArmRise,jackReach).applyQuaternion(face).add(axle),face);
     person(people[personIndex++],kit,hip,-Math.PI/2,.19,handsAt(scratch(-.17,.8,-.67).applyQuaternion(face).add(axle),scratch(.17,.8,-.67).applyQuaternion(face).add(axle)),'steady',26,0,0,home);
@@ -564,9 +580,10 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
  }
  return {update,loaded,warmNextFabric(renderer:T.WebGLRenderer){
   const texture=fabricUploads.pop();if(texture)renderer.initTexture(texture);
+  return fabricUploads.length>0;
  },setMirrorHidden(hidden:boolean){root.visible=!hidden;},get distantSuit(){return distantCrews.values().next().value?.mesh;},get ready(){return ready},get error(){return error},dispose(){
   if(disposed)return;
-  disposed=true;loadingAssets.abort();build=undefined;batchedActors=undefined;freeGroups.length=0;fabricUploads.length=0;fabrics.clear();
+  disposed=true;ready=false;loadingAssets.abort();build=undefined;batchedActors=undefined;freeGroups.length=0;fabricUploads.length=0;fabrics.clear();
   for(const display of displays.values())display.dispose();
   root.removeFromParent();resources.collect(root).dispose();root.clear();
   groups.clear();kits.clear();crews.clear();distantCrews.clear();gearLods.clear();hoses.clear();displays.clear();

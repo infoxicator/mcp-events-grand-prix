@@ -1,7 +1,19 @@
-import {setAttributeIfChanged} from './hud-dom';
+import {setAttributeIfChanged,setTextIfChanged} from './hud-dom';
 import type {Car, Team} from './types';
 import type {GridEntry} from './grid';
 import './tcam-telemetry.css';
+
+export function updateHudGauge(node:HTMLElement,axis:'X'|'Y',fraction:number){
+ const level=Math.round(Math.max(0,Math.min(1,fraction))*100)/100;
+ const transform=`scale${axis}(${level})`;
+ if(node.style.transform!==transform)node.style.transform=transform;
+}
+
+export function updateLitSegments(segments:ArrayLike<Element>,previous:number,next:number){
+ next=Math.max(0,Math.min(segments.length,next));
+ for(let i=Math.min(previous,next);i<Math.max(previous,next);i++)segments[i].classList.toggle('lit',i<next);
+ return next;
+}
 
 // Coordinates are in vertical-FOV camera space (10 units = 1 cqh around viewport centre)
 // fitted directly to the projected 3D halo silhouette from onboardLens(true).
@@ -50,10 +62,9 @@ export function mountTcamTelemetry(viewport:HTMLElement){
  const best=root.querySelector<HTMLElement>('.tcam-best')!;
  const flow=root.querySelector('.flow-badge')!;
  const revs=root.querySelector('[data-meter="rpm"]')!;
- function set(name:string,value:string|number){const node=values.get(name)!;if(node.textContent!==String(value))node.textContent=String(value);}
- function pedals(bank:NodeListOf<Element>,amount:number){
-  const lit=Math.round(amount*bank.length);bank.forEach((bar,i)=>bar.classList.toggle('lit',i<lit));
- }
+ const rpmNumber=new Intl.NumberFormat('en-US');
+ let gear=0,brakeLevel=0,throttleLevel=0;
+ function set(name:string,value:string|number){setTextIfChanged(values.get(name)!,String(value));}
  function update(seat:Team,car:Car,entry:GridEntry,place:number,corner:string,lap:number,lapTime:string,bestTime:string){
   if(root.hidden)root.hidden=false;setAttributeIfChanged(root,'data-seat',seat);
   set('kph',Math.round(car.speed*3.6));set('mph',Math.round(car.speed*2.2369363));
@@ -61,15 +72,21 @@ export function mountTcamTelemetry(viewport:HTMLElement){
   const power=car.ersPowerKw??0;
   setAttributeIfChanged(flow,'visibility',power?'visible':'hidden');
   flow.classList.toggle('deploy',power>0);set('flow',power>0?'BOOST':'RECHARGE');
-  set('rpm',`${Math.round(car.rpm).toLocaleString('en-US')} RPM`);
-  setAttributeIfChanged(revs,'stroke-dasharray',`${Math.min(1,Math.max(0,car.rpm/13000))} 1`);
-  gears.forEach((digit,i)=>digit.classList.toggle('engaged',i+1===car.gear));
-  pedals(brakes,car.brake);pedals(throttle,car.throttle);
+  set('rpm',`${rpmNumber.format(Math.round(car.rpm))} RPM`);
+  setAttributeIfChanged(revs,'stroke-dasharray',`${Math.round(Math.min(1,Math.max(0,car.rpm/13000))*100)/100} 1`);
+  if(gear!==car.gear){
+   gears[gear-1]?.classList.remove('engaged');
+   gears[car.gear-1]?.classList.add('engaged');
+   gear=car.gear;
+  }
+  brakeLevel=updateLitSegments(brakes,brakeLevel,Math.round(car.brake*brakes.length));
+  throttleLevel=updateLitSegments(throttle,throttleLevel,Math.round(car.throttle*throttle.length));
   set('driver',`${entry.number}  ${entry.code}`);set('corner',corner.split(' / ')[0]);
   set('position','P'+place);set('surname',entry.name.split(' ').at(-1)!.toUpperCase());
   set('tyre',car.compound[0].toUpperCase());setAttributeIfChanged(values.get('tyre')!,'data-compound',car.compound);
   set('lap',car.finishTime!==null?'FINAL LAP':`LAP ${lap}`);set('time',lapTime);
-  best.hidden=!car.bestLap;if(car.bestLap)set('best',bestTime);
+  if(best.hidden===Boolean(car.bestLap))best.hidden=!car.bestLap;
+  if(car.bestLap)set('best',bestTime);
   sectors.forEach((sector,i)=>{setAttributeIfChanged(sector,'data-state',car.finishTime!==null||i<car.sector?car.splitColours[i]:i===car.sector?'active':'pending');});
  }
  return {update,hide(){if(!root.hidden)root.hidden=true;},dispose(){root.remove();}};

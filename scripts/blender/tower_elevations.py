@@ -23,7 +23,7 @@ for style, bays, floors in [('Curtain', 14, 28), ('Stone', 18, 29), ('Ribbon', 1
             x, end = suite*w//bays, min(bays,suite+count)*w//bays
             core = (style=='Curtain' and suite in (4,9)) or (style=='Stone' and suite in (5,12))
             lit = not core and rng.random() < (.55 if style=='Stone' else .42)
-            shade = rng.choice(('#95816e','#ac9678','#737d84','#776a5d','#696c73')) if lit else rng.choice(('#19222b','#222933','#30323b'))
+            shade = rng.choice(('#cdac86','#e5cbaa','#adbcc0','#a4907e','#929eaa')) if lit else rng.choice(('#18252f','#26323d','#343945'))
             jamb = 5 if style=='Stone' else 2
             sill = 7 if style=='Ribbon' else 5
             draw.rectangle((x+jamb,y+4,end-jamb-1,y+height-sill),fill=shade)
@@ -35,6 +35,14 @@ for style, bays, floors in [('Curtain', 14, 28), ('Stone', 18, 29), ('Ribbon', 1
                 for yy in range(top,bottom+1):
                     t=(yy-top)/max(1,bottom-top)
                     draw.line((left,yy,right,yy), fill=tuple(int(c*(.99-.40*t)) for c in room))
+                # A lit side wall and dark return give each suite a different depth.
+                reveal=max(2,(end-x)//9)
+                draw.polygon([(right-reveal,top+2),(right,top),(right,bottom),(right-reveal,bottom-2)],
+                             fill=tuple(int(c*.65) for c in room))
+                if (row+suite)%4==0:
+                    lamp=left+(right-left)*2//3
+                    draw.ellipse((lamp-2,bottom-6,lamp+2,bottom-3),fill='#e8cc9e')
+                    draw.line((lamp,bottom-2,lamp,bottom),fill='#625a50')
                 curtain=rng.randint(3,max(4,(end-x)//3))
                 for k in range(curtain):
                     draw.line((left+k,top,left+k,bottom), fill=tuple(int(c*(.48+.055*(k%4))) for c in room))

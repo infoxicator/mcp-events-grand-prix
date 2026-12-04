@@ -3,7 +3,7 @@ import {embeddedGLB} from './embedded-glb';
 import url from './assets/constructor-trim.glb.gz?url';
 
 let library:Promise<T.Group>|undefined;
-export function constructorKit(){return library??=embeddedGLB(url,true).then(file=>file.scene);}
+export function constructorKit(){return library??=embeddedGLB(url,true).then(file=>file.scene,err=>{library=undefined;throw err;});}
 export function profile(team:string){
  if(['Mercedes','Aston Martin','Williams','Alpine'].includes(team))return 'Blade';
  if(['Ferrari','Haas','Audi','Cadillac'].includes(team))return 'Rolled';

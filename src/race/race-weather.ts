@@ -337,9 +337,14 @@ function tyreSpray(scene:T.Scene,track:Track,heightAt:(station:number)=>number,n
  let immersion=0;
  function clear(){immersion=0;sheets.begin(0,0);glows.begin(0);while(live.length)free.push(live.pop()!);sources.clear();geometry.instanceCount=0;mesh.visible=false;}
  function update(race:RenderRace,camera:T.Vector3,water:number,seconds:number){
-  const time=race.time,dt=time-(lastTime??time);
+  const time=race.time;
+  const delta=time-(lastTime??time);
+  const dt=delta>0&&delta<=2?delta:0;
   lastTime=time;
-  if(dt<0||dt>2||race.phase!=='racing'||water<=0){clear();if(race.phase!=='racing'||water<=0)return;}
+  if(!Number.isFinite(delta)||delta<0||delta>2||race.phase!=='racing'||water<=0){
+   clear();
+   if(race.phase!=='racing'||water<=0)return;
+  }
   // Keep airborne water behind its emitter even if a car brakes or changes lanes.
   for(let i=live.length-1;i>=0;i--){
    if(time-live[i].born<live[i].life)continue;
@@ -368,7 +373,7 @@ function tyreSpray(scene:T.Scene,track:Track,heightAt:(station:number)=>number,n
    const drive=clamp((car.speed-2)/68,0,1.35);
    const turn=Math.atan2(Math.sin(yaw-prev.yaw),Math.cos(yaw-prev.yaw));
    const teleport=Math.hypot(p.x-prev.x,p.z-prev.z)>Math.max(8,dt*125);
-   for(let i=0;i<(stations===wheelStations?5:4)&&!teleport;i++){
+   for(let i=0;i<(stations===wheelStations?5:4)&&!teleport&&dt>0;i++){
     const central=i===4,w=central?diffuser:stations[i],rear=w.z<0;
     const rate=(central?70:rear?48:40)*Math.sqrt(water)*drive;
     const amount=rate*dt+prev.remainder[i],count=Math.floor(amount);
@@ -428,11 +433,13 @@ export function createRaceWeather(scene:T.Scene,track:Track,heightAt:(d:number)=
  const drops=rainfall(scene,rainBudget,track.night);
  const spray=tyreSpray(scene,track,heightAt,track.night,embedded?3600:6200,lights);
  const previous=new T.Vector3(),velocity=new T.Vector3();
- let lastWall=-1,previousShot='',rainTime=0;
+ let lastWall=-1,previousShot='',rainTime=0,lastRaceTime=-Infinity;
  return {update(race:RenderRace,camera:T.PerspectiveCamera,mode:string,seconds:number,reducedMotion:boolean,pixelsHigh:number){
   const rain=precipitation[race.control?.rain??'dry'],water=race.control?.wetness??0;
   const dt=seconds-lastWall;
-  const onboard=mode.startsWith('cockpit')||mode.startsWith('tcam'),cut=mode!==previousShot;
+  const onboard=mode.startsWith('cockpit')||mode.startsWith('tcam');
+  const timeJump=!Number.isFinite(dt)||dt<0||dt>1||race.time<lastRaceTime;
+  const cut=mode!==previousShot||timeJump;
   const car=race.cars[mode.endsWith('-b')?'b':'a'];
   if(onboard){
    const dir=track.tangentAt(car.distance);
@@ -442,7 +449,7 @@ export function createRaceWeather(scene:T.Scene,track:Track,heightAt:(d:number)=
    // A fixed trackside mount jumps at the end of its shot.
    if(velocity.lengthSq()>140*140)velocity.set(0,0,0);
   }else velocity.set(0,0,0);
-  previous.copy(camera.position);lastWall=seconds;previousShot=mode;
+  previous.copy(camera.position);lastWall=seconds;previousShot=mode;lastRaceTime=race.time;
   if(dt>0&&dt<1)rainTime+=dt;
   drops.uniforms.pixelsHigh.value=pixelsHigh;drops.uniforms.clock.value=rainTime;drops.uniforms.strength.value=rain;
   drops.uniforms.travel.value.copy(velocity);
@@ -452,7 +459,7 @@ export function createRaceWeather(scene:T.Scene,track:Track,heightAt:(d:number)=
    drops.uniforms.lamps.value[i].set(lamp.position.x,lamp.position.y,lamp.position.z,lamp.intensity/1050);
   });
   if(mode==='showroom')spray.clear();else spray.update(race,camera.position,water,seconds);
-  beads.update(onboard,cut,rain*.72+spray.immersion*.8,car.speed,clamp(dt,0,.2),camera.aspect,reducedMotion?rain:null);
+  beads.update(onboard,cut,rain*.72+spray.immersion*.8,car.speed,timeJump?0:clamp(dt,0,.2),camera.aspect,reducedMotion?rain:null);
   return rain;
  },renderLens:beads.render,get beads(){return beads.count;},get drops(){return drops.geometry.instanceCount;},get spray(){return spray.count;},dispose(){beads.dispose();drops.dispose();spray.dispose();}};
 }

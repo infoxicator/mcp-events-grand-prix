@@ -38,7 +38,7 @@ try{
   }
   console.log('\nThree independent Chromium windows are connected: FERRARI | SPECTATOR | MERCEDES.\nClick Start race when ready. Use Title sequence for the intro. Ctrl+C closes everything.\n');
   if(smoke){
-    await pages[1].getByRole('button',{name:'Start race',exact:true}).click();
+    await pages[1].getByRole('button',{name:'Start this race',exact:true}).click();
     await pages[1].waitForFunction(()=>document.body.dataset.phase==='racing');
     await pages[1].waitForFunction(()=>window.__raceState?.intents.a>0&&window.__raceState?.intents.b>0);
     const health=await fetch(`${origin}/health`).then(r=>r.json());

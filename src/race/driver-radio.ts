@@ -1,6 +1,7 @@
 import type {Connection} from './network';
 import {DRIVER_RADIO_TEXT_LIMIT} from './strategy-events';
 import type {DriverConsultRadio, DriverQuestionAccepted, Team} from './types';
+import {setAttributeIfChanged,setTextIfChanged} from './hud-dom';
 
 type ChatQuestion = Pick<DriverQuestionAccepted, 'room' | 'team' | 'event_id' | 'text'>;
 export type SendDriverQuestion = (question: ChatQuestion) => Promise<void>;
@@ -17,15 +18,14 @@ interface ChatSubmission {
 }
 
 export function mountDriverRadio(panel: HTMLElement, seat: Team, connection: () => Connection,
- {collapsible = false, sendDriverQuestion}: {collapsible?: boolean; sendDriverQuestion?: SendDriverQuestion | null} = {}) {
+ {collapsible = false, sendDriverQuestion}: {collapsible?: boolean; sendDriverQuestion?: SendDriverQuestion} = {}) {
  panel.innerHTML = `
   ${collapsible
-   ? '<button type="button" class="radio-talk" aria-controls="driver-radio-form" aria-expanded="false"><i aria-hidden="true"></i>Team radio</button>'
+   ? '<button type="button" class="radio-talk" aria-label="Team radio" aria-controls="driver-radio-form" aria-expanded="false"><i aria-hidden="true"></i>Radio</button>'
    : '<h2 id="drive-team-radio-title">Team radio</h2><div class="drive-team-radio-log" role="log" aria-labelledby="drive-team-radio-title"></div>'}
   <form id="driver-radio-form" hidden>
-   <label for="drive-radio-question">Ask the strategist</label>
    <div class="drive-team-radio-row">
-    <input id="drive-radio-question" type="text" maxlength="${DRIVER_RADIO_TEXT_LIMIT}" autocomplete="off" placeholder="How are my tyres?" required>
+    <input id="drive-radio-question" type="text" maxlength="${DRIVER_RADIO_TEXT_LIMIT}" autocomplete="off" aria-label="Ask the strategist" placeholder="Question…" required>
     <button type="submit" disabled>Send</button>
    </div>
    <p class="drive-team-radio-status" role="status" hidden></p>
@@ -85,9 +85,9 @@ export function mountDriverRadio(panel: HTMLElement, seat: Team, connection: () 
    clearChat();
    notice = 'This radio question expired. Press Send to ask again.';
   }
-  panel.hidden = !authorized || (!racing && (!log || !messages.length));
-  if (!racing) toggle?.setAttribute('aria-expanded','false');
-  form.hidden = !racing || toggle?.getAttribute('aria-expanded') === 'false';
+  panel.toggleAttribute('hidden',!authorized||(!racing&&(!log||!messages.length)));
+  if(!racing&&toggle)setAttributeIfChanged(toggle,'aria-expanded','false');
+  form.toggleAttribute('hidden',!racing||toggle?.getAttribute('aria-expanded')==='false');
   if (panel.hidden) return;
   if (log && (messages.length !== rows.size || (messages.length && !rows.has(messages[messages.length - 1].id)))) updateLog(messages);
 
@@ -102,17 +102,16 @@ export function mountDriverRadio(panel: HTMLElement, seat: Team, connection: () 
    }
   }
 
-  input.disabled = conn.status !== 'CONNECTED' || sendDriverQuestion === null;
-  input.readOnly = Boolean(chat);
+  input.toggleAttribute('disabled',conn.status!=='CONNECTED');
+  input.toggleAttribute('readonly',Boolean(chat));
   const value = input.value.trim();
   const transmitting = Boolean(sent) || chat?.timer !== undefined;
-  submit.disabled = input.disabled || !value || value.length > DRIVER_RADIO_TEXT_LIMIT || transmitting || Boolean(chat?.sending);
+  submit.toggleAttribute('disabled',input.disabled||!value||value.length>DRIVER_RADIO_TEXT_LIMIT||transmitting||Boolean(chat?.sending));
   let feedback = notice;
-  if (sendDriverQuestion === null) feedback = 'This host doesn’t support sending team radio questions to chat.';
-  else if (chat?.sending) feedback = 'Sending to chat…';
+  if (chat?.sending) feedback = 'Sending to chat…';
   else if (transmitting) feedback = 'Transmitting…';
-  if (feedback !== status.textContent) status.textContent = feedback;
-  status.hidden = !feedback;
+  setTextIfChanged(status,feedback);
+  status.toggleAttribute('hidden',!feedback);
  }
 
  function complete(text: string) {
@@ -195,6 +194,7 @@ export function mountDriverRadio(panel: HTMLElement, seat: Team, connection: () 
   if (!form.hidden) input.focus();
  };
  panel.onkeydown = event => {
+  if (event.key === 'Escape' && toggle && form.hidden) return;
   event.stopPropagation();
   if (event.key === 'Escape' && !event.isComposing) {
    event.preventDefault();

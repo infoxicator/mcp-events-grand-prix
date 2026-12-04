@@ -1,10 +1,11 @@
+import {webTopbar} from './web-topbar';
 import '@fontsource/space-grotesk/400.css';
 import '@fontsource/space-grotesk/600.css';
 import '@fontsource/space-grotesk/700.css';
 import '@fontsource/space-mono/400.css';
 import {createReplayMap,type ReplayMap} from './replay-map';
 import {isArchiveReplay,replayCatalog,replayAt,replayDriverAt,replayFlag,replayRaceName,replayStandings,replayWeather,type ReplayPositions,type ReplayRace,type ReplayTiming} from './replay';
-import {copyInvitation} from '../clipboard';
+import {copyField} from '../clipboard';
 import {archiveMotion,bundledMotion,type ReplayMotion} from './replay-motion';
 import type {ReplayBenchmarkState} from '../../server/replay-benchmark';
 import './replay.css';
@@ -32,18 +33,21 @@ export function mountReplay(params:URLSearchParams){
  const app=document.getElementById('app')!;
  app.className='history-app';
  const benchmark=params.get('benchmark');
+ const showBenchmark=params.has('benchmark');
  const key=new URLSearchParams(location.hash.slice(1)).get('key');
  const auth={Authorization:'Bearer '+(key??'')};
  const path=(action:string)=>'/api/replay-benchmarks/'+encodeURIComponent(benchmark??'')+'/'+action;
  let view=params.get('view')==='3d'?'3d':params.get('view')==='telemetry'||benchmark?'telemetry':'3d';
  document.title='Historical race replay · MCP Grand Prix';
  app.innerHTML=`
-  <header class="history-header"><a class="history-home" href="/"><i aria-hidden="true"></i>MCP <b>Grand Prix</b></a>
-   <nav aria-label="Race modes"><a href="/?watch">Broadcast</a><a href="/?strategy">Strategy replays</a><a href="/?replay" aria-current="page">Historical races</a></nav>
-  </header>
+  ${webTopbar('replay')}
   <main class="history-main">
-   <div class="history-heading"><div><p id="replay-circuit">FORMULA ONE</p><h1 id="replay-title">Historical race replay</h1></div>
-    <label for="replay-race">Race<select id="replay-race" aria-label="Race" disabled></select></label>
+   <div class="history-heading">
+    <div class="history-heading-meta">
+     <p id="replay-circuit" hidden></p>
+     <label class="history-race-picker" for="replay-race"><span aria-hidden="true">Change race</span><select id="replay-race" aria-label="Race" disabled></select></label>
+    </div>
+    <h1 id="replay-title">Historical race replay</h1>
    </div>
    <p id="replay-message" role="status">Loading race catalogue…</p>
    <div id="replay-content" hidden>
@@ -55,18 +59,23 @@ export function mountReplay(params:URLSearchParams){
       <div class="history-canvas"><div id="replay-canvas"></div><p id="replay-map-status" role="status" hidden></p></div>
       <div class="history-controls" id="replay-controls">
        <div class="history-progress"><time id="replay-elapsed"></time><input id="replay-seek" type="range" min="0" step="1" aria-label="Race time"><time id="replay-duration"></time></div>
-       <div class="history-buttons"><button type="button" id="replay-reset" aria-label="Restart playback">↺</button><button type="button" id="replay-back" aria-label="Back 30 seconds">−30s</button>
-        <button type="button" id="replay-play" class="history-primary">Play</button><button type="button" id="replay-forward" aria-label="Forward 30 seconds">+30s</button>
-        <label for="replay-speed">Speed <select id="replay-speed" aria-label="Playback speed"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="16">16×</option><option value="32">32×</option><option value="64">64×</option></select></label>
-        <label for="replay-lap-select">Go to <select id="replay-lap-select" aria-label="Go to lap"></select></label>
+       <div class="history-buttons">
+        <div class="history-transport" role="group" aria-label="Playback">
+         <button type="button" id="replay-reset" aria-label="Restart playback" title="Restart">↺</button><button type="button" id="replay-back" aria-label="Back 30 seconds">−30s</button>
+         <button type="button" id="replay-play" class="history-primary">Play</button><button type="button" id="replay-forward" aria-label="Forward 30 seconds">+30s</button>
+        </div>
+        <div class="history-playback-options">
+         <select id="replay-speed" aria-label="Playback speed" title="Playback speed"><option value="1">1×</option><option value="2">2×</option><option value="4">4×</option><option value="8">8×</option><option value="16">16×</option><option value="32">32×</option><option value="64">64×</option></select>
+         <select id="replay-lap-select" aria-label="Lap" title="Jump to lap"></select>
+        </div>
        </div>
       </div>
      </section>
      <section class="history-panel history-timing"><h2>Timing tower</h2><div class="history-scroll">
       <table><thead><tr><th scope="col">Pos</th><th scope="col">Driver</th><th scope="col">Interval</th><th scope="col">Tyre</th></tr></thead><tbody id="replay-standings"></tbody></table>
      </div></section>
-     <section class="history-panel history-driver">
-      <div class="history-driver-title"><div><p>DRIVER TELEMETRY</p><h2 id="replay-driver-name"></h2></div><label for="replay-driver">Driver <select id="replay-driver" aria-label="Driver telemetry"></select></label></div>
+     <section class="history-panel history-driver" aria-labelledby="replay-driver-heading">
+      <header class="history-driver-title"><h2 id="replay-driver-heading">Driver telemetry</h2><select id="replay-driver" aria-labelledby="replay-driver-heading"></select></header>
       <dl class="history-readings">
        <div><dt>Speed</dt><dd id="replay-driver-speed"></dd></div><div><dt>Gear</dt><dd id="replay-gear"></dd></div>
        <div><dt>Throttle</dt><dd id="replay-throttle"></dd></div><div><dt>Brake</dt><dd id="replay-brake"></dd></div>
@@ -76,16 +85,16 @@ export function mountReplay(params:URLSearchParams){
      </section>
      <section class="history-panel history-control"><h2>Race control</h2><ul id="replay-reports"></ul></section>
     </div>
-    <section class="history-panel history-benchmark" aria-label="Model benchmark">
-     <div class="history-benchmark-header"><div><h2>Model strategy benchmark</h2><p id="replay-benchmark-description">Compare pit timing, tyre choice and response time with a recorded race.</p></div>
+    <section class="history-panel history-benchmark" aria-label="Model benchmark"${showBenchmark?'':' hidden'}>
+     <div class="history-benchmark-header"><div><h2>Model strategy benchmark</h2><p id="replay-benchmark-description">Compare pit calls with the recorded race.</p></div>
       <button type="button" id="replay-next" class="history-primary" hidden>Start benchmark</button>
      </div>
-     <details id="replay-setup"><summary>Connect a model</summary><p>In a chat with this MCP server connected, run the prompt below. Open the benchmark link after the model subscribes.</p>
+     <details id="replay-setup"><summary>Connect a model</summary><p>Paste into a chat with MCP Grand Prix connected, then open the returned link.</p>
       <div class="history-prompt"><input id="replay-prompt" type="text" aria-label="Model benchmark prompt" readonly><button type="button" id="replay-copy">Copy prompt</button></div>
      </details>
      <div id="replay-benchmark-run" hidden>
       <p id="replay-benchmark-status" role="status"></p>
-      <div id="replay-benchmark-results" hidden><p id="replay-score"></p>
+      <div id="replay-benchmark-results" hidden><dl class="history-score" id="replay-score"><div><dt>Replies</dt><dd id="replay-score-answered"></dd></div><div><dt>Pit timing matches</dt><dd id="replay-score-matched"></dd></div><div><dt>Recorded stops called</dt><dd id="replay-score-stops"></dd></div></dl>
        <div class="history-result-scroll"><table><thead><tr><th>Lap</th><th>Model call</th><th>Recorded call</th><th>Pit timing</th><th>Compound</th><th>Response</th></tr></thead><tbody id="replay-results"></tbody></table></div>
        <button type="button" id="replay-export">Download results</button>
       </div>
@@ -94,6 +103,11 @@ export function mountReplay(params:URLSearchParams){
     <footer>Historical data from <a href="https://f1archive.org/" target="_blank" rel="noreferrer">F1Archive</a> and <a href="https://openf1.org/" target="_blank" rel="noreferrer">OpenF1</a></footer>
    </div>
   </main>`;
+ if(benchmark){
+  const grid=app.querySelector('.history-grid')!;
+  grid.before(app.querySelector('.history-benchmark')!);
+  app.querySelector<HTMLElement>('label[for="replay-race"]')!.hidden=true;
+ }
  const element=<T extends HTMLElement=HTMLElement>(id:string)=>document.getElementById('replay-'+id)! as T;
  const label=(id:string,value:string)=>{const node=element(id);if(node.textContent!==value)node.textContent=value;};
  const raceSelect=element<HTMLSelectElement>('race'),driverSelect=element<HTMLSelectElement>('driver'),lapSelect=element<HTMLSelectElement>('lap-select');
@@ -103,7 +117,11 @@ export function mountReplay(params:URLSearchParams){
  const rows=new Map<number,{row:HTMLTableRowElement;position:HTMLTableCellElement;driver:HTMLButtonElement;interval:HTMLTableCellElement;tyre:HTMLTableCellElement}>();
  let timing:ReplayTiming|undefined,positions:ReplayMotion|undefined,map:ReplayMap|undefined;
  let time=0,selected=0,playing=false,frame=0,lastFrame=0,lastTable=0,loadVersion=0,mapVersion=0;
- let loadAbort:AbortController|undefined,bench:ReplayBenchmarkState|undefined,benchBusy=false,benchError='',benchTimer:number|undefined;
+ let loadAbort:AbortController|undefined,bench:ReplayBenchmarkState|undefined,benchBusy=false,benchError='',advanceError='',benchTimer:number|undefined;
+ const lifetime=new AbortController(),{signal}=lifetime;
+ let benchPoll:AbortController|undefined;
+ const downloads=new Map<string,number>();
+ const prompt=element<HTMLInputElement>('prompt'),copy=element<HTMLButtonElement>('copy');
  let resultCount=-1,disposed=false,benchRevision=0;
  const resize=new ResizeObserver(()=>map?.draw(time,selected));
  resize.observe(element('canvas'));
@@ -121,6 +139,7 @@ export function mountReplay(params:URLSearchParams){
   map?.dispose();map=undefined;
   button2d.disabled=button3d.disabled=!positions.track.length;
   element('canvas').replaceChildren();
+  element('canvas').removeAttribute('aria-busy');
   if(!positions.track.length)return;
   button2d.setAttribute('aria-pressed',String(view==='telemetry'));
   button3d.setAttribute('aria-pressed',String(view==='3d'));
@@ -133,11 +152,15 @@ export function mountReplay(params:URLSearchParams){
    map.draw(time,selected);
    return;
   }
+  element('canvas').setAttribute('aria-busy','true');
+  element('map-status').hidden=false;
+  label('map-status','Preparing 3D track…');
   const race=timing,data=positions;
   void import('./replay-three').then(({createReplayScene})=>{
    if(revision!==mapVersion||disposed)return;
    map=createReplayScene(canvas,race,data);
-   map.draw(time,selected);
+   element('canvas').removeAttribute('aria-busy');
+   draw();
   }).catch(()=>{
    if(revision!==mapVersion||disposed)return;
    view='telemetry';updateURL();mountCanvas();
@@ -182,13 +205,14 @@ export function mountReplay(params:URLSearchParams){
  function draw(updateTable=false){
   if(!timing||!positions)return;
   positions.prepare(time,selected);
-  const status=positions.loading(time);
+  const status=positions.loading(time)||(element('canvas').hasAttribute('aria-busy')?'Preparing 3D track…':'');
   label('map-status',status);element('map-status').hidden=!status;
   map?.draw(time,selected);
   label('elapsed',formatTime(time));
   if(!benchmark)slider.value=String(Math.round(time));
   if(!updateTable)return;
   lastTable=performance.now();
+  if(!benchmark)slider.setAttribute('aria-valuetext',formatTime(time)+' of '+formatTime(timing.duration));
   const ordered=replayStandings(timing,time);
   const lap=Math.max(1,...ordered.map(driver=>driver.lap));
   label('lap','Lap '+lap+' / '+timing.laps);
@@ -198,8 +222,13 @@ export function mountReplay(params:URLSearchParams){
   label('weather',weather?(weather.rain?'Rain':'No rain')+(weather.trackC===null?'':' · '+weather.trackC.toFixed(0)+'°C track'):'Weather unavailable');
   for(const [index,driver] of ordered.entries()){
    const row=rows.get(driver.number)!;
-   if(standings.rows[index]!==row.row)standings.insertBefore(row.row,standings.rows[index]??null);
-   row.driver.setAttribute('aria-pressed',String(selected===driver.number));
+   if(standings.rows[index]!==row.row){
+    const focused=document.activeElement===row.driver;
+    standings.insertBefore(row.row,standings.rows[index]??null);
+    if(focused)row.driver.focus({preventScroll:true});
+   }
+   const pressed=String(selected===driver.number);
+   if(row.driver.getAttribute('aria-pressed')!==pressed)row.driver.setAttribute('aria-pressed',pressed);
    row.row.classList.toggle('selected',selected===driver.number);
    put(row.position,driver.position===null?'—':String(driver.position));
    put(row.interval,driver.status==='out'?'OUT':driver.inPit?'PIT':gap(driver.interval));
@@ -209,7 +238,6 @@ export function mountReplay(params:URLSearchParams){
   }
   const driver=ordered.find(d=>d.number===selected)!;
   const input=driver.status==='running'?positions.telemetry(selected,time):null;
-  label('driver-name',driver.name+' · '+driver.team);
   label('driver-speed',input?input.speed+' km/h':'—');
   label('gear',input?(input.gear===0?'N':String(input.gear)):'—');
   label('throttle',input?input.throttle+'%':'—');
@@ -228,11 +256,13 @@ export function mountReplay(params:URLSearchParams){
     const entry=document.createElement('li');entry.textContent='No race control messages yet.';report.append(entry);
    }
   }
-  element<HTMLInputElement>('prompt').value=`Open a historical race strategy benchmark with open_grand_prix_replay for race ${timing.id}, driver ${selected}. Subscribe to grand_prix.strategy_required using the returned event_filter and give me the viewer link.`;
+  const nextPrompt=`Open a historical race strategy benchmark with open_grand_prix_replay for race ${timing.id}, driver ${selected}. Subscribe to grand_prix.strategy_required using the returned event_filter and give me the viewer link.`;
+  if(prompt.value!==nextPrompt){prompt.value=nextPrompt;copy.textContent='Copy prompt';}
  }
  async function load(id:string){
   const version=++loadVersion;
-  loadAbort?.abort();positions?.dispose();
+  loadAbort?.abort();positions?.dispose();positions=undefined;
+  mapVersion++;map?.dispose();map=undefined;
   const abort=loadAbort=new AbortController();
   play(false);
   element('content').hidden=true;
@@ -244,14 +274,15 @@ export function mountReplay(params:URLSearchParams){
     archived?undefined:json<ReplayPositions>('/replays/'+encodeURIComponent(id)+'-positions.json',{signal:abort.signal}),
    ]);
    const data=bundled?bundledMotion(bundled):await archiveMotion(race,abort.signal,()=>draw(true));
-   if(version!==loadVersion||disposed)return;
+   if(version!==loadVersion||disposed){data.dispose();return;}
    timing=race;positions=data;time=bench?.time??0;
    selected=bench?.driver??race.drivers.find(driver=>driver.finish===1)?.number??race.drivers[0].number;
    raceSelect.value=id;
    label('title',replayRaceName(race));
    label('circuit',race.circuit.toUpperCase()+'  /  '+race.date);
+   element('circuit').hidden=false;
    label('duration',formatTime(race.duration));
-   driverSelect.replaceChildren(...race.drivers.map(driver=>option(driver.code+' · '+driver.name,String(driver.number))));
+   driverSelect.replaceChildren(...race.drivers.map(driver=>option(driver.name+' · '+driver.team,String(driver.number))));
    driverSelect.value=String(selected);
    lapSelect.replaceChildren(...Array.from({length:race.laps},(_,i)=>option('Lap '+(i+1),String(i+1))));
    slider.max=String(race.duration);
@@ -261,7 +292,7 @@ export function mountReplay(params:URLSearchParams){
    updateURL();mountCanvas();draw(true);
    if(bench){
     const modelDriver=race.drivers.find(driver=>driver.number===bench!.driver)!;
-    label('benchmark-description','Pit strategy for '+modelDriver.name+'. Compare pit timing, tyre choice and response time with the historical record.');
+    label('benchmark-description','Pit calls for '+modelDriver.name+' vs. the recorded race.');
     renderBenchmark(bench);
    }
   }catch(error){
@@ -270,24 +301,27 @@ export function mountReplay(params:URLSearchParams){
   }
  }
  function renderBenchmark(state:ReplayBenchmarkState){
+  if(state.window||state.done||state.results.length!==bench?.results.length)advanceError='';
   bench=state;time=state.time;
   const results=state.results;
   next.disabled=benchBusy||!state.connected||Boolean(state.window)||state.done;
   next.hidden=state.done;
-  next.textContent=results.length?'Next decision':'Start benchmark';
-  let status=state.connected?'Model connected. Advance when ready.':'Waiting for the model to subscribe.';
+  label('next',benchBusy?'Advancing…':results.length?'Next decision':'Start benchmark');
+  let status=state.connected?'Model connected.':'Waiting for the model to subscribe.';
   if(state.window){
    const remaining=Math.max(0,Math.ceil((state.window.expiresAt-Date.now())/1000));
-   const delivery=state.window.delivery==='failed'?'Delivery failed':state.window.delivery==='sending'?'Sending event':'Awaiting model radio';
+   const delivery=state.window.delivery==='failed'?'Delivery failed. Advance after this decision expires.':state.window.delivery==='sending'?'Sending event':'Awaiting model radio';
    status=`Decision ${results.length+1} of ${state.total} · Lap ${state.window.lap} · ${state.window.reasons.join(' / ')} · ${delivery} · ${remaining}s remaining`;
   }else if(state.done)status='Benchmark complete.';
   else if(results.length&&state.connected)status=`${results.length} of ${state.total} decisions recorded.`;
-  label('benchmark-status',benchError||status);
+  label('benchmark-status',benchError||advanceError||status);
   if(resultCount!==results.length){
    resultCount=results.length;
    const answered=results.filter(result=>result.responseMs!==null),matched=answered.filter(result=>result.timingMatch);
    const stops=results.filter(result=>result.historical.action==='box'),called=stops.filter(result=>result.timingMatch);
-   label('score',`${answered.length} of ${results.length} answered · ${matched.length} of ${answered.length} matched recorded pit timing · ${called.length} of ${stops.length} recorded stops called`);
+   label('score-answered',`${answered.length} / ${results.length}`);
+   label('score-matched',`${matched.length} / ${answered.length}`);
+   label('score-stops',`${called.length} / ${stops.length}`);
    const body=element<HTMLTableSectionElement>('results');
    body.replaceChildren();
    for(const result of [...results].reverse()){
@@ -304,57 +338,66 @@ export function mountReplay(params:URLSearchParams){
   draw(true);
  }
  async function refreshBenchmark(){
-  if(benchBusy||disposed)return;
+  if(benchBusy||benchPoll||disposed)return;
+  const poll=benchPoll=new AbortController();
   const revision=++benchRevision;
   try{
-   const state=await json<ReplayBenchmarkState>(path('status'),{headers:auth});
+   const state=await json<ReplayBenchmarkState>(path('status'),{headers:auth,signal:poll.signal});
    if(!disposed&&revision===benchRevision){benchError='';renderBenchmark(state);}
   }catch(error){
    if(disposed||revision!==benchRevision)return;
    benchError=(error as Error).message;
    label('benchmark-status',benchError);next.disabled=true;
+  }finally{
+   if(benchPoll===poll)benchPoll=undefined;
   }
  }
 
- raceSelect.addEventListener('change',()=>{if(raceSelect.value)void load(raceSelect.value);});
- driverSelect.addEventListener('change',()=>select(Number(driverSelect.value)));
- button2d.addEventListener('click',()=>{if(view==='telemetry')return;view='telemetry';message('');updateURL();mountCanvas();});
- button3d.addEventListener('click',()=>{if(view==='3d')return;view='3d';message('');updateURL();mountCanvas();});
- slider.addEventListener('input',()=>setTime(Number(slider.value)));
- element('reset').addEventListener('click',()=>{play(false);setTime(0);});
- element('back').addEventListener('click',()=>setTime(time-30_000));
- element('forward').addEventListener('click',()=>setTime(time+30_000));
+ raceSelect.addEventListener('change',()=>{if(raceSelect.value)void load(raceSelect.value);},{signal});
+ driverSelect.addEventListener('change',()=>select(Number(driverSelect.value)),{signal});
+ button2d.addEventListener('click',()=>{if(view==='telemetry')return;view='telemetry';message('');updateURL();mountCanvas();draw();},{signal});
+ button3d.addEventListener('click',()=>{if(view==='3d')return;view='3d';message('');updateURL();mountCanvas();},{signal});
+ slider.addEventListener('input',()=>setTime(Number(slider.value)),{signal});
+ element('reset').addEventListener('click',()=>{play(false);setTime(0);},{signal});
+ element('back').addEventListener('click',()=>setTime(time-30_000),{signal});
+ element('forward').addEventListener('click',()=>setTime(time+30_000),{signal});
  element('play').addEventListener('click',()=>{
   if(benchmark||!timing)return;
   if(time>=timing.duration)setTime(0);
   play(!playing);
- });
+ },{signal});
  lapSelect.addEventListener('change',()=>{
   if(!timing)return;
   const lap=Number(lapSelect.value);
   const starts=timing.drivers.flatMap(driver=>driver.laps.filter(row=>row[1]===lap).map(row=>row[0]));
   if(starts.length)setTime(Math.min(...starts));
- });
+ },{signal});
  next.addEventListener('click',async()=>{
-  if(benchBusy)return;
-  benchRevision++;benchBusy=true;next.disabled=true;benchError='';
-  try{bench=await json<ReplayBenchmarkState>(path('next'),{method:'POST',headers:auth});}
-  catch(error){benchError=(error as Error).message;}
-  finally{benchBusy=false;if(bench)renderBenchmark(bench);}
- });
+  if(disposed||benchBusy||next.disabled||!bench?.connected||bench.window||bench.done)return;
+  benchRevision++;benchBusy=true;next.disabled=true;benchError='';advanceError='';
+  benchPoll?.abort();benchPoll=undefined;
+  next.textContent='Advancing…';
+  try{
+   const state=await json<ReplayBenchmarkState>(path('next'),{method:'POST',headers:auth,signal});
+   if(!disposed){benchBusy=false;renderBenchmark(state);}
+  }catch(error){
+   if(disposed)return;
+   benchBusy=false;
+   advanceError=(error as Error).message;
+   label('benchmark-status',advanceError);
+   void refreshBenchmark();
+  }
+ },{signal});
  element('export').addEventListener('click',()=>{
   if(!bench||!timing)return;
   const URLObject=URL.createObjectURL(new Blob([JSON.stringify({raceName:replayRaceName(timing),...bench},null,2)],{type:'application/json'}));
   const link=document.createElement('a');link.href=URLObject;link.download='grand-prix-'+timing.id+'-benchmark.json';link.click();
-  window.setTimeout(()=>URL.revokeObjectURL(URLObject),1000);
- });
- element('copy').addEventListener('click',async()=>{
-  try{label('copy',await copyInvitation(element<HTMLInputElement>('prompt'))?'Copied':'Select and copy the prompt');}
-  catch{label('copy','Select and copy the prompt');}
- });
+  downloads.set(URLObject,window.setTimeout(()=>{URL.revokeObjectURL(URLObject);downloads.delete(URLObject);},1000));
+ },{signal});
+ copy.addEventListener('click',()=>void copyField(copy,prompt,'Copied','Prompt selected · press Ctrl+C or Command+C',()=>!disposed),{signal});
  async function start(){
   try{
-   const [bundled,archive]=await Promise.all([json<ReplayRace[]>('/replays/index.json'),json<ReplayRace[]>('/replays/archive.json').catch(()=>[])]);
+   const [bundled,archive]=await Promise.all([json<ReplayRace[]>('/replays/index.json',{signal}),json<ReplayRace[]>('/replays/archive.json',{signal}).catch(()=>[])]);
    const catalog=replayCatalog(bundled,archive);
    if(disposed)return;
    if(!catalog.length)throw new Error('There are no historical races in the catalogue.');
@@ -365,7 +408,7 @@ export function mountReplay(params:URLSearchParams){
    }
    raceSelect.replaceChildren(...seasons.values());
    if(benchmark){
-    bench=await json<ReplayBenchmarkState>(path('status'),{headers:auth});
+    bench=await json<ReplayBenchmarkState>(path('status'),{headers:auth,signal});
     if(disposed)return;
     element('controls').hidden=true;element('setup').hidden=true;element('benchmark-run').hidden=false;
     await load(bench.race);
@@ -386,7 +429,9 @@ export function mountReplay(params:URLSearchParams){
  }
  void start();
  return ()=>{
-  disposed=true;mapVersion++;loadAbort?.abort();play(false);map?.dispose();positions?.dispose();resize.disconnect();
+  disposed=true;lifetime.abort();benchPoll?.abort();mapVersion++;loadAbort?.abort();play(false);map?.dispose();positions?.dispose();resize.disconnect();
   if(benchTimer)clearInterval(benchTimer);
+  for(const [url,timer] of downloads){clearTimeout(timer);URL.revokeObjectURL(url);}
+  downloads.clear();app.replaceChildren();
  };
 }

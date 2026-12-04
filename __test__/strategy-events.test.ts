@@ -155,7 +155,7 @@ test('limits driver consults to racing seats and expires unanswered questions',a
  expect(room.askDriverQuestion('a','Are we done?')).toHaveProperty('error');
 });
 
-test('offers one automatic contextual question from lap two and lets the driver replace it',()=>{
+test.each(['human','autopilot','jev','luna'] as const)('starts lap two without an automatic question in %s mode',driver=>{
  const room=liveRace(),track=getTrack(room.race.circuit);
  const notices:{event_id:string;driverQuestion?:{text:string;source:string}}[]=[];
  room.strategyEvents!.subscribe(notice=>notices.push(notice));
@@ -164,20 +164,16 @@ test('offers one automatic contextual question from lap two and lets the driver 
  const car=room.race.cars.a;
  car.lap=1;
  car.distance=track.LENGTH+10;
- room.driverMode.a='human';
- room.advance(1);
- expect(notices.filter(notice=>notice.driverQuestion)).toHaveLength(0);
- room.driverMode.a='autopilot';
+ room.driverMode.a=driver;
  room.advance(24);
- const questions=notices.filter(notice=>notice.driverQuestion);
- expect(questions).toHaveLength(1);
- expect(questions[0].driverQuestion).toMatchObject({source:'automatic',text:expect.stringContaining(car.compound)});
- const manual=room.askDriverQuestion('a','Is it time to box?');
- expect(manual).toHaveProperty('event_id');
- expect(room.submitStrategyEvent({room:room.id,event_id:questions[0].event_id,action:'hold',radio:'Save the tyres.'})).toHaveProperty('error');
+ expect(car.lap).toBe(1);
+ expect(notices.filter(notice=>notice.driverQuestion)).toEqual([]);
+ expect(room.state().driverConsultRadio).toBeUndefined();
+ const text='Is it time to box?';
+ const manual=room.askDriverQuestion('a',text);
  expect(room.submitStrategyEvent({room:room.id,event_id:manual.event_id!,action:'hold',radio:'Tyres look good.'})).toMatchObject({team:'a'});
  room.advance(24);
- expect(notices.filter(notice=>notice.driverQuestion?.source==='automatic')).toHaveLength(1);
+ expect(notices.filter(notice=>notice.driverQuestion).map(notice=>notice.driverQuestion)).toEqual([{source:'driver',text}]);
 });
 
 test('offers an immutable telemetry snapshot and applies the approved action once through radio',()=>{

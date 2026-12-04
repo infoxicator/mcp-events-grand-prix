@@ -1,3 +1,4 @@
+import {exposedRim} from './wheel-exposure';
 import {kerbHeight} from './suspension';
 import {MeshResources} from './mesh-resources';
 import {finishRotor} from './brake-rotor';
@@ -100,6 +101,11 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
  const rotorHeat=new T.InstancedBufferAttribute(new Float32Array(opponents.length),1);
  const lastDistance=new Float64Array(opponents.length).fill(NaN),lastSpeed=new Float32Array(opponents.length),heat=new Float32Array(opponents.length);
  const far=level(),close=level(),wasClose=new Uint8Array(opponents.length);
+ const rims=exposedRim('field');
+ rims.geometry.setAttribute('wheelMotion',close.wheels);rims.geometry.setAttribute('fieldControl',close.controls);
+ const exposure=new T.InstancedMesh(rims.geometry,rims.material,opponents.length);
+ exposure.name='Moving field wheel exposure';exposure.instanceMatrix=close.matrices;
+ exposure.frustumCulled=false;exposure.count=0;root.add(exposure);
  let disposed=false,ready=false,error:string|null=null;
  const compoundColor=new T.Color();
  const carPoint={x:0,z:0},carTangent={x:0,z:0};
@@ -123,17 +129,25 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
   }
   const scene=low.value.scene,nearScene=high.value.scene,kit=library.value;
   {
-   const art=document.createElement('canvas');art.width=256;art.height=144;
-   const ctx=art.getContext('2d')!;ctx.fillStyle='#dfded1';ctx.fillRect(0,0,256,144);
-   const silverstoneBoard=track.id==='silverstone';
-   ctx.fillStyle='#192126';ctx.textAlign='center';
-   ctx.font=silverstoneBoard?'bold 50px Arial':'bold 30px Arial';ctx.fillText('LEGACY',128,silverstoneBoard?53:42,232);
-   ctx.font='bold 86px Arial';ctx.fillText('DRS',128,silverstoneBoard?129:123);
-   const map=new T.CanvasTexture(art);map.flipY=false;map.colorSpace=T.SRGBColorSpace;map.anisotropy=4;
+   const art=document.createElement('canvas');art.width=512;art.height=300;
+   const ctx=art.getContext('2d')!;
+   const grain=ctx.createImageData(art.width,art.height);
+   let seed=427;
+   for(let y=0;y<art.height;y++)for(let x=0;x<art.width;x++){
+    seed=(Math.imul(seed,1664525)+1013904223)>>>0;
+    const edge=Math.min(x,art.width-1-x,y,art.height-1-y);
+    const shade=211+(seed/4294967296-.5)*8-9*Math.exp(-edge/8)-3*y/art.height;
+    const i=4*(y*art.width+x);
+    grain.data[i]=shade+4;grain.data[i+1]=shade+3;grain.data[i+2]=shade-3;grain.data[i+3]=255;
+   }
+   ctx.putImageData(grain,0,0);
+   ctx.strokeStyle='#737875';ctx.lineWidth=2;ctx.strokeRect(10,10,492,280);
+   ctx.fillStyle='#192126';ctx.textAlign='center';ctx.font='bold 54px Arial';ctx.fillText('LEGACY',256,86);
+   ctx.font='bold 176px Arial';ctx.fillText('DRS',256,251);
+   const map=new T.CanvasTexture(art);map.flipY=false;map.colorSpace=T.SRGBColorSpace;map.anisotropy=8;
    const geometry=(kit.getObjectByName('RulesBoard') as T.Mesh).geometry.clone();
-   const material=new T.MeshStandardMaterial({map,vertexColors:true,roughness:.94,side:T.FrontSide});
-   if(import.meta.env.MCP_APP!=='true'&&silverstoneBoard){
-    map.anisotropy=8;
+   const material=new T.MeshStandardMaterial({map,vertexColors:true,roughness:.77,metalness:.18,side:T.FrontSide});
+   if(import.meta.env.MCP_APP!=='true'&&track.id==='silverstone'){
     // Keep the small strokes together in the reduced-resolution standalone view.
     material.onBeforeCompile=shader=>{
      shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',
@@ -180,7 +194,7 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
    const trim=obj.name==='Trim',paint=obj.name==='Paint';
    const shadow=obj.name==='UndertrayShadow';
    const enamel=obj.name==='HelmetTint'||obj.name==='Visor';
-   const material=enamel?new T.MeshPhysicalMaterial({clearcoat:1,clearcoatRoughness:.12}):near&&paint?new T.MeshPhysicalMaterial({clearcoat:.38,clearcoatRoughness:.24,specularIntensity:.60}):
+   const material=enamel?new T.MeshPhysicalMaterial({clearcoat:1,clearcoatRoughness:.12}):near&&paint?new T.MeshPhysicalMaterial({clearcoat:.28,clearcoatRoughness:.30,specularIntensity:.44}):
     new T.MeshStandardMaterial({vertexColors:trim||obj.name==='WheelMetal'||shadow,metalness:trim?.10:.17,roughness:trim?.79:.46});
    if(obj.name==='HelmetTint'){
     material.roughness=.27;material.metalness=.29;
@@ -204,12 +218,12 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
     if(paint){material.metalness=.48;material.roughness=.37;}
     if(obj.name==='Carbon'){material.color.set('#363d43');material.roughness=.50;material.metalness=.12;}
     if(obj.name==='BrakeRotor'){
-     material.color.set('#544e48');material.metalness=.35;material.roughness=.62;
+     material.color.set('#69635b');material.metalness=.56;material.roughness=.46;
      obj.geometry.setAttribute('rotorHeat',rotorHeat);
      finishRotor(material);
     }
     if(obj.name==='WheelMetal'){
-     material.roughness=.33;material.metalness=.64;
+     material.roughness=.31;material.metalness=.76;
      obj.geometry.setAttribute('wheelMotion',tier.wheels);
      spinRims(material);
     }
@@ -229,7 +243,7 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
         vec2 radial=vec2((tyrePoint.z-(tyrePoint.z>0.?1.55:-2.05))*-sign(tyrePoint.x),tyrePoint.y-.36)/.729;
         float a=spin.x*-sign(tyrePoint.x),cs=cos(a),sn=sin(a);
         vec2 uv=mat2(cs,sn,-sn,cs)*radial;
-        float arc=min(.43,spin.y/100.);
+        float arc=min(1.36,spin.y/57.)*smoothstep(12.,20.,spin.y);
         float ink=0.,stripe=0.;
         for(int tap=-2;tap<=2;tap++){
          float t=float(tap)*arc*.25;
@@ -248,7 +262,7 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
         diffuseColor.rgb*=1.-channel*(distance(compound,vec3(.02,.18,.7))<.65?.54:.30);
        }
        float film=surfaceWater*(.26+.69*smoothstep(.343,.358,radius));
-       roughnessFactor=mix(roughnessFactor,.24,film);
+       roughnessFactor=mix(mix(.82,.55,smoothstep(.332,.359,radius)),.24,film);
        diffuseColor.rgb*=1.-.30*film;
       `);
      };
@@ -271,6 +285,10 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
       float occlusion=clamp(.74+.50*surfacePoint.y-.06*step(.55,abs(surfacePoint.x)),.66,1.);
       diffuseColor.rgb*=occlusion;
       ${obj.name==='Carbon'?'float fibre=dot(surfacePoint,vec3(284.,329.,248.)); diffuseColor.rgb*=1.+.045*cos(fibre)*(1.-smoothstep(.6,2.5,fwidth(fibre)));':''}
+      ${paint?`float joint=abs(surfacePoint.z+.74+.08*surfacePoint.y);
+       float panel=(1.-smoothstep(.0012,.0028+min(.007,fwidth(joint)),joint))*smoothstep(.42,.64,abs(surfacePoint.x));
+       diffuseColor.rgb*=1.-.32*panel;
+       roughnessFactor+=.014*sin(surfacePoint.z*302.)*(1.-smoothstep(.001,.007,fwidth(surfacePoint.z)));`:''}
       ${trim?'if(surfacePoint.y>.81 && abs(surfacePoint.x)<.38 && surfacePoint.z>-.45 && surfacePoint.z<.58)diffuseColor.rgb+=.075*teamHue;':''}`);
     };material.customProgramCacheKey=()=>key+'-field-surface-'+obj.name;
    }
@@ -324,14 +342,14 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
   for(const tier of [far,close]){tier.count=0;tier.dirty=false;tier.shadowCount=0;}
   // Pack shadow casters first so the depth pass only draws that prefix.
   // Store spatial tests once for both material LODs and constructor modules.
+  const casterRadiusSq=drawShadows&&!mirror?((balanced?1:1.42)*shadowExtent+6)**2:0;
   let casters=0,others=order.length;
   for(let i=0;i<field.length;i++){
    const c=field[i];if(c.finishTime!==null)continue;
    const p=track.pointAt(c.distance,c.offset,carPoint),centre=centres[i];
    centre.set(p.x,heightAt(c.distance)+.55,p.z);bounds.center.copy(centre);
-   const focusSq=centre.distanceToSquared(focus);
    visibleInCamera[i]=Number(frustum.intersectsSphere(bounds));
-   if(drawShadows&&!mirror&&focusSq<((balanced?1:1.42)*shadowExtent+6)**2)order[casters++]=i;
+   if(casterRadiusSq&&centre.distanceToSquared(focus)<casterRadiusSq)order[casters++]=i;
    else if(visibleInCamera[i])order[--others]=i;
   }
   for(let k=0;k<order.length;k++){
@@ -395,6 +413,7 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
    if(tier.entries[slot]!==i){tier.entries[slot]=i;tier.rows.setX(slot,rows[i]);
     tier.forms.setX(slot,strengths[i]);tier.dirty=true;}
   }
+  exposure.count=close.count;exposure.visible=close.count>0;
   tails.visible=tails.count>0;if(tails.count)tails.instanceMatrix.needsUpdate=true;
   if(close.count){removedWheels.needsUpdate=true;close.wheels.needsUpdate=true;close.controls.needsUpdate=true;rotorHeat.needsUpdate=true;}
   for(const m of modules.values()){m.visible=m.count>0;if(!m.count)continue;for(const name of ['wheelMotion','removedWheels','fieldFlapAngle']){const a=m.geometry.getAttribute(name);if(a)a.needsUpdate=true;}m.instanceMatrix.needsUpdate=true;}

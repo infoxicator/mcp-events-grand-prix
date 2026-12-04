@@ -12,8 +12,8 @@ export type {RadioSpeech} from './audio/radio';
 /** One audible feed per origin. Unlock and ownership both require a user gesture. */
 export function raceAudio(button: HTMLButtonElement, level: HTMLInputElement, connection: Connection) {
  let context: AudioContext | undefined, opening: AudioContext | undefined, mixer: RaceMixer | undefined;
- let release: (() => void) | undefined, active = false, pending = false, disposed = false;
- const closing = new WeakSet<AudioContext>();
+ let release: (() => void) | undefined, cancelResume: (() => void) | undefined;
+ let active = false, pending = false, disposed = false;
  let music = readAudioPreference('jev-music') !== '0';
  let volume = Number(readAudioPreference('jev-volume') ?? .42);
  volume = Number.isFinite(volume) ? clamp(volume) : .42;
@@ -26,15 +26,9 @@ export function raceAudio(button: HTMLButtonElement, level: HTMLInputElement, co
   button.setAttribute('aria-pressed', String(active));
  }
 
- async function close(device: AudioContext) {
-  if (closing.has(device)) return;
-  closing.add(device);
-  if (device.state !== 'closed') await device.close().catch(() => {});
- }
-
  function stop() {
-  if (opening) { void close(opening); opening = undefined; }
-  if (active) connection.releaseAudio();
+  opening = undefined;
+  cancelResume?.();
   active = false;
   release?.();
   release = undefined;
@@ -47,48 +41,51 @@ export function raceAudio(button: HTMLButtonElement, level: HTMLInputElement, co
 
  button.onclick = async () => {
   if (active) { saveAudioPreference('jev-muted', '1'); stop(); return; }
-  if (pending) return;
+  if (pending || disposed || hidden()) return;
   const Device = audioDevice();
   if (!navigator.locks || !Device) { button.textContent = 'Audio unavailable'; return; }
   let device: AudioContext;
   try { device = new Device(); } catch { button.textContent = 'Audio unavailable'; return; }
   opening = device;
   pending = true;
-  window.speechSynthesis?.getVoices();
-  // Resume on the trusted click, then wait for both ownership grants before creating the audible mix.
-  const resumed = device.resume().catch(() => {});
+  let started = false;
+  const unavailable = () => { if (!disposed) button.textContent = 'Audio unavailable'; };
+  const abandoned = () => disposed || opening !== device || hidden();
   try {
+   window.speechSynthesis?.getVoices();
+   // Resume on the trusted click, with a deadline before claiming either lock.
+   let timer: ReturnType<typeof setTimeout> | undefined;
+   const resumed = await new Promise<boolean>(resolve => {
+    cancelResume = () => resolve(false);
+    timer = setTimeout(cancelResume, 1500);
+    void device.resume().then(() => resolve(device.state === 'running'), cancelResume);
+   }).finally(() => { clearTimeout(timer); cancelResume = undefined; });
+   if (abandoned()) return;
+   if (!resumed) { unavailable(); return; }
    await navigator.locks.request('jev-broadcast-audio', {ifAvailable: true}, async lock => {
-    if (!lock || disposed || opening !== device) {
-     await close(device);
-     if (!disposed && !lock) button.textContent = 'Sound in another tab';
-     return;
-    }
-    if (!await connection.claimAudio()) {
-     await close(device);
-     if (!disposed && opening === device) button.textContent = 'Sound in another window';
-     return;
-    }
-    await resumed;
-    if (disposed || opening !== device) { connection.releaseAudio(); await close(device); return; }
+    if (abandoned()) return;
+    if (!lock) { button.textContent = 'Sound in another tab'; return; }
+    const claimed = await connection.claimAudio();
     try {
-     mixer = createRaceMixer(device, hidden() ? 0 : volume * .83, music, false);
-    } catch {
-     connection.releaseAudio();
-     button.textContent = 'Audio unavailable';
-     return;
+     if (abandoned()) return;
+     if (!claimed) { button.textContent = 'Sound in another window'; return; }
+     mixer = createRaceMixer(device, volume * .83, music, false);
+     opening = undefined;
+     context = device;
+     started = true;
+     active = true;
+     saveAudioPreference('jev-muted', '0');
+     label();
+     await new Promise<void>(resolve => { release = resolve; });
+    } finally {
+     if (claimed) connection.releaseAudio();
     }
-    opening = undefined;
-    context = device;
-    active = true;
-    saveAudioPreference('jev-muted', '0');
-    label();
-    await new Promise<void>(resolve => { release = resolve; });
    });
   } catch {
-   if (!disposed) button.textContent = 'Audio unavailable';
+   unavailable();
   } finally {
-   if (opening === device) { opening = undefined; void close(device); }
+   if (opening === device) opening = undefined;
+   if (!started && device.state !== 'closed') await device.close().catch(() => {});
    pending = false;
   }
  };
@@ -102,9 +99,11 @@ export function raceAudio(button: HTMLButtonElement, level: HTMLInputElement, co
 
  function visibility() {
   const visible = !hidden();
+  if (!visible && pending && !active) { stop(); return; }
   mixer?.setVolume(visible ? volume * .83 : 0);
   mixer?.setVisible(visible);
   if (!visible) voice.stop();
+  else if (context && context.state !== 'running' && context.state !== 'closed') void context.resume().catch(() => {});
  }
 
  connection.onAudioLost = stop;
@@ -121,11 +120,12 @@ export function raceAudio(button: HTMLButtonElement, level: HTMLInputElement, co
   },
   setMusic(on: boolean) { music = on; mixer?.setMusic(on); },
   dispose() {
+   if (disposed) return;
    disposed = true;
    document.removeEventListener('visibilitychange', visibility);
    document.removeEventListener('mcp-visibility', visibility);
    button.onclick = level.oninput = null;
-   connection.onAudioLost = undefined;
+   if (connection.onAudioLost === stop) connection.onAudioLost = undefined;
    stop();
   },
  };

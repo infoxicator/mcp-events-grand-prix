@@ -91,6 +91,7 @@ for(const circuit of ['monza','las-vegas'] as const){
   // From a fixed external camera the only moving water is falling rain.
   // Compare the actual image against the same shot with motion reduced.
   await page.keyboard.press('b');
+  await page.getByText('More cameras',{exact:true}).click();
   await page.locator('button[data-camera="trackside"]').click();
   await page.keyboard.press('b');
   race.field=[];Object.assign(race.control,{rain:'heavy',wetness:0});race.time+=1;send();

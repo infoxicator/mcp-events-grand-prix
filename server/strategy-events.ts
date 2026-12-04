@@ -47,7 +47,7 @@ const replayNotice=eventNoticeBase.extend({
 
 export const strategyEventDefinition={
  name:STRATEGY_EVENT,
- description:'Your strategy seat needs a radio response. Open a seat with open_grand_prix_strategy or open_grand_prix_replay and use its event_filter. Respond using submit_grand_prix_radio or read full telemetry with get_grand_prix_strategy_event. If driverQuestion is present, use its event_id with action=hold and a short spoken reply in radio.',
+ description:'Your strategy seat needs a radio response. Open a seat with open_grand_prix or open_grand_prix_replay and use its event_filter. Respond using submit_grand_prix_radio or read full telemetry with get_grand_prix_strategy_event. If driverQuestion is present, use its event_id with action=hold and a short spoken reply in radio.',
  delivery:['webhook'],
  inputSchema:z.toJSONSchema(strategyFilter),
  payloadSchema:z.toJSONSchema(z.union([eventNoticeBase.extend({
@@ -140,7 +140,7 @@ export class StrategyEvents {
    const oldest=this.recent.keys().next().value;
    if(oldest!==undefined)this.recent.delete(oldest);
   }
-  for(const listener of this.listeners)listener(this.notice(event),event.issuedAt);
+  this.publish(event);
   return event;
  }
 
@@ -167,7 +167,7 @@ export class StrategyEvents {
   const consultation=this.getDriverConsultation();
   if(!consultation?.publish)return;
   const {event}=consultation;
-  for(const listener of this.listeners)listener(this.notice(event),event.issuedAt);
+  this.publish(event);
  }
 
  getDriverConsultation(now=Date.now()){
@@ -227,10 +227,19 @@ export class StrategyEvents {
 
  subscribe(listener:(event:StrategyEventNotice&{event_id:string},issuedAt:number)=>void){
   this.listeners.add(listener);
-  if(this.pending&&this.pending.event.expiresAt>Date.now())listener(this.notice(this.pending.event),this.pending.event.issuedAt);
+  if(this.pending&&this.pending.event.expiresAt>Date.now())this.notify(listener,this.pending.event);
   const question=this.getDriverConsultation();
-  if(question?.publish)listener(this.notice(question.event),question.event.issuedAt);
+  if(question?.publish)this.notify(listener,question.event);
   return ()=>{this.listeners.delete(listener);};
+ }
+
+ private publish(event:StrategyEvent){
+  for(const listener of this.listeners)this.notify(listener,event);
+ }
+
+ private notify(listener:(event:StrategyEventNotice&{event_id:string},issuedAt:number)=>void,event:StrategyEvent){
+  try{listener(this.notice(event),event.issuedAt);}
+  catch{/* A failed delivery listener must not interrupt race physics. */}
  }
 
  private notice({room,team,lap,reasons,expiresAt,event_id,summary,driverQuestion}:StrategyEvent){

@@ -10,6 +10,17 @@ for(const id of ['monza','las-vegas','silverstone'] as const)describe(id+' Blend
   expect(bytes.readUInt32LE(8)).toBe(bytes.length);expect(g.extensionsRequired??[]).not.toContain('KHR_draco_mesh_compression');expect(g.extensionsUsed).toContain('EXT_mesh_gpu_instancing');
   const poses=g.meshes.filter((m:any,i:number)=>m.name.startsWith('Grandstand pose')&&g.nodes.some((n:any)=>n.mesh===i&&n.extensions?.EXT_mesh_gpu_instancing));
   expect(poses).toHaveLength(12);
+  if(id!=='las-vegas'){
+   const bays=g.nodes.filter((n:any)=>n.mesh!==undefined&&g.meshes[n.mesh].name.startsWith('Grandstand bay'));
+   expect(bays.length).toBeGreaterThan(3);
+   let bayCount=0;
+   for(const bay of bays){
+    const material=g.materials[g.meshes[bay.mesh].primitives[0].material].name;
+    expect(g.nodes.some((n:any)=>n.name==='LOD_'+material)).toBe(true);
+    bayCount+=g.accessors[bay.extensions.EXT_mesh_gpu_instancing.attributes.TRANSLATION].count;
+   }
+   expect(bayCount).toBeGreaterThan(100);
+  }
   const stands=g.nodes.filter((n:any)=>n.mesh!==undefined&&g.meshes[n.mesh].name.startsWith('Pit wall engineer'));
   expect(stands).toHaveLength(4);
   for(const stand of stands){

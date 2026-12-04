@@ -315,8 +315,10 @@ for j in range(2):
  for i in range(N):f.append((j*N+i,j*N+(i+1)%N,(j+1)*N+(i+1)%N,(j+1)*N+i))
 mesh('White cockpit deck',v,f,white)
 def mouth_sweep(x):
- # The carbon letterbox wraps back at the outer shoulder of each radiator.
- return -.101*min(1.,abs((abs(x)-.55)/.25))**2
+ # The outboard shoulder sweeps back around the flank. The cockpit-side
+ # shoulder extends almost to the front of the radiator box.
+ offset=(abs(x)-.55)/.25
+ return (-.101 if offset>0 else .014)*min(1.,abs(offset))**2
 for s in [-1,1]:
 
  loft('Inner carbon cockpit wall',[[-.8,s*.22,.03,.36,.65],[-.4,s*.285,.025,.36,.65],[.13,s*.285,.025,.35,.61]],carbon)
@@ -351,34 +353,52 @@ for s in [-1,1]:
  sidepods[s]=mesh('Downwash sidepod',vv,ff,paint)
  # Wide, shallow aperture with rolled lip.
  # A true letterbox tunnel, sharply rolled upper lip and recessed throat.
- pts=[]
- for j in range(48):
-  a=j*math.tau/48;c,t=math.cos(a),math.sin(a)
-  pts.append((math.copysign(abs(c)**.52,c)*.248,math.copysign(abs(t)**.62,t)*.064))
- vv=[]
- for depth,scale in [(0,1.08),(.008,1),(-.13,.80)]:
-  for x,y in pts:
+ # Equal-angle samples crowd the flats of a superellipse and leave a single
+ # long chord across either end. Redistribute samples along its perimeter.
+ contour=[]
+ for j in range(513):
+  angle=j*math.tau/512
+  c,t=math.cos(angle),math.sin(angle)
+  contour.append(Vector((math.copysign(abs(c)**.52,c)*.248, math.copysign(abs(t)**.62,t)*.064)))
+ lengths=[0.]
+ for a,b in zip(contour,contour[1:]):lengths.append(lengths[-1]+(b-a).length)
+ inlet_profile=[];cursor=0
+ for j in range(96):
+  target=lengths[-1]*j/96
+  while lengths[cursor+1]<target:cursor+=1
+  inlet_profile.append(contour[cursor].lerp(contour[cursor+1],(target-lengths[cursor])/(lengths[cursor+1]-lengths[cursor])))
+ vv=[];ff=[]
+ # An overlapping flange seats below the fairing. The turned front edge and
+ # the inside return share vertices, so the highlight continues into the duct.
+ for depth,scale in [(-.074,1.29),(.015,1.145),(.025,1.076),(.026,1.032),(.018,1.006),(.002,.976),(-.045,.92),(-.175,.78)]:
+  for x,y in inlet_profile:
    lip_y=.549+y*scale
    lip_z=.498+depth+.42*y+mouth_sweep(s*.55+x*scale)
-   # The lower return rolls down and forwards from the throat at the outer lip.
    roll=max(0.,min(1.,(.549-lip_y)/.064))**1.4*max(0.,min(1.,(lip_z-.36)/.13))
-   vv.append((s*.55+x*scale,lip_y-0.02465*roll,lip_z+0.03625*roll))
- ff=[]
- for k in range(2):
-  for j in range(48):ff.append((k*48+j,k*48+(j+1)%48,(k+1)*48+(j+1)%48,(k+1)*48+j))
- mesh('Continuous rolled inlet lip',vv,ff,carbon)
+   vv.append((s*.55+x*scale,lip_y-.02465*roll,lip_z+.03625*roll))
+ n=len(inlet_profile)
+ for k in range(len(vv)//n-1):
+  for j in range(n):ff.append((k*n+j,k*n+(j+1)%n,(k+1)*n+(j+1)%n,(k+1)*n+j))
+ # Preserve the manufacture/material batches. Multi-material objects are
+ # reserved for the painted body shell in the production exporter.
+ mesh('Continuous rolled inlet lip',vv[:7*n],ff[:6*n],carbon)
+ mesh('Intake duct lining',vv[6*n:],[(j,(j+1)%n,(j+1)%n+n,j+n) for j in range(n)],
+      mat('Intake satin lining','242729',.52,.23))
  # White shoulder fairing blends the cockpit edge into the red downwash body.
- loft('Cockpit shoulder',[[-1.55,s*.25,.07,.39,.51],[-1.15,s*.29,.22,.399,.635],[-.84,s*.34,.25,.421,.712],[-.45,s*.385,.237,.436,.697],[.02,s*.405,.211,.474,.685],[.28,s*.41,.17,.552,.675],[.50,s*.353,.073,.533,.616]],white,power=.9)
- box('Deep intake throat',(s*.55,.548,.345),(.45,.103,.005),black,r=.012)
- # The radiator sits deep behind the opening. Each fin has a return edge
- # that catches a narrow highlight against the black plenum.
- finverts=[];finfaces=[]
- for column in range(-14,15):
-  x=s*.55+column*.0125
-  for y in [.511,.536,.561,.586]:
-   start=len(finverts);finverts.extend([(x-.003,y-.010,.358),(x+.001,y+.009,.364),(x+.003,y+.010,.359),(x-.001,y-.009,.353)])
-   finfaces.append(tuple(range(start,start+4)))
- mesh('Radiator matrix behind inlet',finverts,finfaces,brake)
+ loft('Cockpit shoulder',[[-1.55,s*.25,.07,.39,.51],[-1.15,s*.29,.22,.399,.635],[-.84,s*.34,.25,.421,.712],[-.45,s*.385,.237,.436,.697],[.02,s*.405,.211,.474,.685],[.28,s*.41,.17,.545,.670],[.40,s*.387,.123,.541,.647],[.492,s*.353,.073,.532,.620]],white,power=.9)
+ # Close the plenum on the *swept* inner profile. A flat fin pack cut
+ # through the outboard wall where the letterbox turns rearwards.
+ back=vv[-n:]
+ mesh('Deep intake throat',back,[tuple(range(n))],black)
+ fins=[];finfaces=[]
+ for row in range(-3,4):
+  for col in range(25):
+   x=(col-12)*.013;y=row*.009
+   z=.339+.42*y+mouth_sweep(s*.55+x)
+   fins.extend([(s*.55+x,.549+y,z),(s*.55+x,.549+y+.0016,z+.0008)])
+   if col:
+    n=len(fins);finfaces.append((n-4,n-3,n-1,n-2))
+ mesh('Radiator matrix behind inlet',fins,finfaces,mat('Graphite radiator fins','484744',.58,.53))
  # Rolled tunnel already supplies the lip; no overlapping trim curve.
 
  # Twin aerofoil stays and a carbon perimeter for the recessed glass cassette.
@@ -1110,8 +1130,8 @@ for x in [-.086,-.039]:
  rib=curve('Seat pan relief',[(x,.325,-.006),(x+.004,.327,.025),(x+.003,.335,.056),(x+.009,.341,.084)],.0010,pan_mat)
  rib.data.resolution_u=3;rib.data.bevel_resolution=1
 for side in [-1,1]:
- loft('Energy absorbing headrest',[[-.775,side*.146,.028,.597,.675],[-.67,side*.190,.057,.60,.697],
-      [-.48,side*.227,.044,.589,.693],[-.31,side*.245,.032,.602,.673],[-.215,side*.252,.017,.610,.649]],seatmat,n=18,power=.67)
+ loft('Energy absorbing headrest',[[-.775,side*.146,.028,.597,.675],[-.67,side*.190,.062,.60,.711],
+      [-.48,side*.222,.050,.589,.706],[-.31,side*.245,.032,.602,.673],[-.215,side*.252,.017,.610,.649]],seatmat,n=18,power=.67)
 # Wheel accurate butterfly silhouette, front face towards driver (-Z).
 outline=[(-.180,.057,0),(-.162,.086,0),(-.114,.081,0),(-.088,.100,0),(.088,.100,0),
  (.114,.081,0),(.162,.086,0),(.180,.057,0),(.146,.022,0),(.146,-.047,0),
@@ -1259,7 +1279,7 @@ for side in [-1,1]:
      k=(i-1)*4+j;ff.append((k,k+1,k+5,k+4))
   mesh(label,vv,ff,m,occupant)
  web('Lap harness webbing',[[side*.191,.406,-.34],[side*.153,.435,-.29],[side*.080,.437,-.26],[side*.036,.421,-.25]],.042,black)
- web('Shoulder restraint',[[side*.118,.591,-.49],[side*.125,.520,-.40],[side*.091,.456,-.32],[side*.035,.427,-.25]],.045,black)
+ web('Shoulder restraint',[[side*.118,.591,-.49],[side*.125,.520,-.40],[side*.091,.456,-.32],[side*.035,.427,-.25]],.045,suede)
  for off in [-.016,.016]:
   web('Woven harness edge',[[side*.118+off,.593,-.49],[side*.125+off,.523,-.40],[side*.091+off,.459,-.32],[side*.035+off,.430,-.25]],.0018,stitch)
  for z in [-.18,-.09,.00]:
@@ -1289,7 +1309,8 @@ def suspension_blade(pickup,joint,front,name="Carbon wishbone",scale=1):
  ff.extend([tuple(reversed(range(samples))),tuple(range(5*samples,6*samples))])
  return mesh(name,vv,ff,carbon)
 # Tyres with radial sidewall typography, dish covers and tiny fasteners.
-gunmetal=mat('Centrelock gunmetal','34383c',.26,.68)
+gunmetal=mat('Centrelock gunmetal','72777b',.28,.82)
+caliper=mat('Caliper alloy','ac875a',.39,.70)
 for front in [True,False]:
  for s in [-1,1]:
   z=1.55 if front else -2.05;w=.305 if front else .405;x=s*(.8475 if front else .7675)
@@ -1337,10 +1358,10 @@ for front in [True,False]:
         (xx+side*.003,.239),(xx-side*.006,.224),(xx-side*.020,.209)],dish)
    lathe('Centre boss',[(xx-side*.025,.075),(xx-side*.011,.064),
         (xx-side*.006,.039),(xx-side*.015,.032)],dish)
-   lathe('Anodized bead seat',[(xx,.244),(xx+side*.0025,.243),(xx+side*.002,.241)],gunmetal)
+   lathe('Anodized bead seat',[(xx,.244),(xx+side*.003,.243),(xx+side*.003,.239),(xx,.237)],gunmetal)
    for vane in range(14):
     verts=[];faces=[]
-    for station,(radius,sweep,depth,width) in enumerate([(.063,0,.019,.18),(.105,.04,.027,.18),(.169,.13,.024,.16),(.218,.21,.010,.13),(.229,.22,.007,.12)]):
+    for station,(radius,sweep,depth,width) in enumerate([(.063,0,.019,.18),(.105,.04,.027,.18),(.169,.13,.024,.12),(.218,.21,.010,.097),(.229,.22,.007,.10)]):
      for t,relief in [(-1,0),(-.66,.005),(.68,.001),(1,-.008)]:
       angle=vane*math.tau/14+s*(sweep+t*width)
       verts.append((xx+side*(relief-depth),radius*math.cos(angle),radius*math.sin(angle)))
@@ -1358,9 +1379,9 @@ for front in [True,False]:
    rod('Axle inspection cap',(xx+side*.018,0,0),(xx+side*.020,0,0),.012,yellow,pivot,16)
    lathe('Ventilated carbon brake rotor',[(xx-side*.07,.075),(xx-side*.07,.205),(xx-side*.083,.205),(xx-side*.083,.075)],brake)
    for half in [-1,1]:
-    box('Brake caliper jaw',(xx-side*(.089+.018*half),-.169,-.051),(.023,.061,.142),metal,knuckle,r=.007)
+    box('Brake caliper jaw',(xx-side*(.072+.019*half),-.123,-.115),(.022,.082,.135),caliper,knuckle,r=.007)
    for rib in range(3):
-    box('Caliper bridge',(xx-side*.089,-.198,-.095+rib*.043),(.058,.015,.016),gunmetal,knuckle,r=.002)
+    box('Caliper bridge',(xx-side*.073,-.164,-.165+rib*.044),(.060,.017,.021),caliper,knuckle,r=.002)
    for j in range(12):
     a=j*math.tau/12;rod('Rotor cooling vein',(xx-side*.087,.09*math.cos(a),.09*math.sin(a)),(xx-side*.087,.20*math.cos(a+.05),.20*math.sin(a+.05)),.003,brake,pivot,5)
    for j in range(8):
@@ -1439,9 +1460,30 @@ for poly in skin.data.polygons:
  elif (-.19<co.z<.535 and abs(co.x)>.50 and co.y<.425+.10*(abs(co.x)-.7)+.42*(co.z-.10)) or (co.z<.28 and co.y<.257 and abs(co.x)>.30) or (-.95<co.z<.50 and abs(co.x)<.36 and co.y<.562):poly.material_index=2
  else:poly.material_index=0
 for side in [-1,1]:
- outline=[(side*.55+math.copysign(abs(math.cos(j*math.tau/48))**.52,math.cos(j*math.tau/48))*.245,.549+math.copysign(abs(math.sin(j*math.tau/48))**.62,math.sin(j*math.tau/48))*.062) for j in range(48)]
- cutter=mesh('Matching sidepod aperture',[(x,y,z) for z in [.26,.63] for x,y in outline],[tuple(range(48)),tuple(range(48,96))]+[(i,(i+1)%48,(i+1)%48+48,i+48) for i in range(48)],black,parent=None)
+ # Machine a swept socket immediately behind the rolled return. The inner
+ # side of the mouth bends back around the nose. A forward planar end would
+ # cut a visible rectangular notch in the neighbouring nose skin.
+ boundary=[]
+ for front in (False,True):
+  for cx,cy in inlet_profile:
+   u=cx/.248;v=cy/.064
+   x=side*.55+cx*1.065
+   z=(.605 if front else .226)+mouth_sweep(x)+.42*cy
+   roll=max(0.,-v)**1.4*max(0.,min(1.,(z-.36)/.13))
+   boundary.append((x,.549+cy*1.065-.02465*roll,z+.03625*roll))
+ segments=len(inlet_profile)
+ walls=[(i,(i+1)%segments,(i+1)%segments+segments,i+segments) for i in range(segments)]
+ # Each cap is strip-tessellated along the sweep. No triangle bridges
+ # the concave arc from one end of the letterbox to the other.
+ for offset in (0,segments):
+  for j in range(segments//2):
+   strip=[offset+k for k in (j,j+1,(segments-1-j)%segments,(segments-j)%segments)]
+   walls.append(tuple(dict.fromkeys(strip)))
+ cutter=mesh('Matching sidepod aperture',boundary,walls,black,parent=None)
  bm=bmesh.new();bm.from_mesh(cutter.data);bmesh.ops.recalc_face_normals(bm,faces=list(bm.faces));bm.to_mesh(cutter.data);bm.free()
+ cutter.data.materials.clear()
+ for finish in skin.data.materials:cutter.data.materials.append(finish)
+ for poly in cutter.data.polygons:poly.material_index=2
  bpy.context.view_layer.objects.active=skin;mod=skin.modifiers.new('Open intake throat','BOOLEAN');mod.operation='DIFFERENCE';mod.solver='EXACT';mod.object=cutter;bpy.ops.object.modifier_apply(modifier=mod.name);bpy.data.objects.remove(cutter,do_unlink=True)
 
 # Cut the exact tapered mouth profile through the united skin, not a rounded rectangle.
@@ -1469,6 +1511,19 @@ bpy.context.view_layer.objects.active=skin;mod=skin.modifiers.new('Even open coc
 for poly in skin.data.polygons:poly.use_smooth=True
 # Tiny real aperture edge radii, retaining the single connected body and paint regions.
 mod=skin.modifiers.new('Manufactured aperture edge radius','BEVEL');mod.width=.0018;mod.segments=2;mod.limit_method='ANGLE';mod.angle_limit=.65;bpy.ops.object.modifier_apply(modifier=mod.name)
+# Tangent Boolean intersections at the rolled aperture can leave isolated
+# sub-millimetre chips. Discard only those disconnected manufacturing slivers.
+bm=bmesh.new();bm.from_mesh(skin.data)
+pending=set(bm.verts)
+while pending:
+ seed=pending.pop();component=[seed]
+ for vert in component:
+  for edge in vert.link_edges:
+   other=edge.other_vert(vert)
+   if other in pending:pending.remove(other);component.append(other)
+ if len(component)<32 and max((v.co-seed.co).length for v in component)<.001:
+  bmesh.ops.delete(bm,geom=component,context='VERTS')
+bm.to_mesh(skin.data);bm.free()
 # Carbon cut faces lie behind the continuous rolled inner liner, not a centroid-painted trim.
 for poly in skin.data.polygons:
  co=sum((skin.data.vertices[i].co for i in poly.vertices),Vector())/len(poly.vertices)
@@ -1866,7 +1921,7 @@ inspection_roles={
  'engine-rail':('Power unit upper tube','Power unit tube stay'),
  'engine':('Power unit ',),
  'outlet-detail':('Cooling outlet floor','Folded outlet edge'),
- 'pod-inlet':('Continuous rolled inlet lip','Deep intake throat','Radiator matrix behind inlet'),
+ 'pod-inlet':('Continuous rolled inlet lip','Intake duct lining','Deep intake throat','Radiator matrix behind inlet'),
  'impact':('Rear carbon impact casing','Rear casing fastener'),
  'suspension':('Carbon wishbone','Upright','Pickup clevis','Pickup bolt','Suspension pushrod',
                'Steering trackrod','Brake duct scoop','Brake duct opening'),

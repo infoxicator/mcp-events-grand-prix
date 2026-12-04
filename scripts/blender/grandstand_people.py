@@ -1,46 +1,119 @@
 """Shared crowd silhouettes, in local metres above the seat surface."""
 import bpy,math
 from mathutils import Vector
+from mathutils.bvhtree import BVHTree
+from mathutils.kdtree import KDTree
 
-def spectator_mesh(material,pose,distant=False,engineer_colour=None):
-    verts=[];faces=[];colors=[];tags=[];art=[]
+# Vertex normals from the full-size casting keep the same highlight on a
+# forehead, shirt or limb as intermediate profile rings disappear.
+_pose_normals={}
+
+def spectator_mesh(material,pose,distant=False,engineer_colour=None,low_poly=False,supporter_regions=False):
+    verts=[];faces=[];colors=[];tags=[];art=[];finish_uv=[];cap_faces=set()
+    middle=distant and not low_poly
+    # Middle distance keeps the authored outlines and removes hidden caps and small fittings.
+    distant=low_poly
     up=pose in (6,7,10)
-    hips=Vector((0,.65 if up else .16,0))
+    hips=Vector((0,.96 if up else .16,0))
     lean=[.02,.14,.03,-.055,.12,.07,.02,.03,-.055,.08,.015,.05][pose]
     twist=[-.08,.02,.1,-.40,.14,.09,-.22,.12,.43,.0,.21,-.22][pose]
-    def vert(p,tone,group,head=False,uv=(.95,.018)):
-        x,y,z=p;verts.append((x,-z,y));colors.append((*tone,1));tags.append((group/5,1-float(head)));art.append((.33,1-.61*256/544) if group==1 and not head else uv);return len(verts)-1
-    def link(rings):
+    def vert(p,tone,group,head=False,uv=(.95,.018),surface=None):
+        x,y,z=p
+        ao=1.
+        if engineer_colour is None:
+            relative=y-hips.y
+            if group==0:ao=.67+.29*min(1,max(0,relative/.36))
+            elif group in (1,6):ao=.86+.13*min(1,max(0,(relative-.43)/.16)) if head else .88
+            elif group==2:ao=.73+.22*min(1,max(0,(relative-.52)/.13))
+            else:ao=.64+.25*min(1,max(0,(y+.18)/.55))
+            if group==4:
+                # The inside knee and the cloth below the thigh receive less skylight.
+                ao*=.84+.16*min(1,abs(x)/.15)
+            if head and group==1 and surface is not None and pose in (0,4,7,9):
+                front=max(0,min(1,surface.z/.085))
+                ao*=1-.17*front*math.exp(-((surface.y-.563)/.035)**2)
+            ao*=.97+.03*max(-1,min(1,z/.12))
+        # Local projection into four quarter tiles: face, fabric, hair and trousers.
+        if group in (1,6):
+            tile=0; u=.5+x/.20 if head else .78;v=(y-hips.y-.435)/.208 if head else .36
+        elif group==2:
+            tile=2;u=.5+x/.20;v=(y-hips.y-.45)/.22
+        elif group==4:
+            tile=3;u=.5+x/.38;v=(y+.27)/(.27+hips.y+.1)
+        else:
+            tile=1;u=.5+x/.4;v=(y-hips.y)/.43
+        if head and surface is not None:
+            u=.5+surface.x/.20;v=(surface.y-(.45 if group==2 else .435))/.212
+        u=max(.02,min(.98,u));v=max(.02,min(.98,v))
+        finish_uv.append(((tile%2+u)*.5,(1-tile//2+v)*.5))
+        verts.append((x,-z,y));colors.append((*[v*ao for v in tone],1));tags.append((group/5,1-float(head)));art.append((.33,1-.61*256/544) if group in (1,6) and not head else uv);return len(verts)-1
+    def link(rings,bottom=True,top=True):
         for a,b in zip(rings,rings[1:]):
             for k in range(len(a)):faces.append((a[k],a[(k+1)%len(a)],b[(k+1)%len(a)],b[k]))
-        faces.append(tuple(reversed(rings[0])));faces.append(tuple(rings[-1]))
-    sides=5 if distant else 6
-    def tube(a,b,ra,rb,group,col):
+        if bottom and not (middle or distant):
+            cap_faces.add(len(faces));faces.append(tuple(reversed(rings[0])))
+        if top:
+            cap_faces.add(len(faces));faces.append(tuple(rings[-1]))
+    sides=8 if supporter_regions else 6
+    def tube(a,b,ra,rb,group,col,bottom=True,top=True):
         a,b=Vector(a),Vector(b);axis=(b-a).normalized();u=axis.cross(Vector((0,0,1)))
         if u.length<.01:u=axis.cross(Vector((1,0,0)))
         u.normalize();v=axis.cross(u)
-        n=4
+        n=4 if distant else 6 if engineer_colour is None else 4
         profile=[(0,ra),(1,rb)]
-        link([[vert(a+(b-a)*t+(u*math.cos(k*math.tau/n)+v*math.sin(k*math.tau/n))*r,col,group) for k in range(n)] for t,r in profile])
-    def shape(rows,group,col,upper=False,head=False):
+        link([[vert(a+(b-a)*t+(u*math.cos(k*math.tau/n)+v*math.sin(k*math.tau/n))*r,col,group) for k in range(n)] for t,r in profile],bottom,top and (not distant or group==1))
+    def shape(rows,group,col,upper=False,head=False,bottom=True,top=True,badge=None):
         rings=[]
+        if distant and len(rows)>2:
+            # Keep the brow and shoulder break. Dropping these maxima changes
+            # projected area even when the head is only four pixels tall.
+            keep={0,len(rows)//2,len(rows)-1,max(range(len(rows)),key=lambda i:rows[i][3])}
+            if head and group==1 and len(rows)>5:keep.update((2,5))
+            rows=[rows[i] for i in sorted(keep)]
         for x,y,z,rx,rz in rows:
             ring=[]
-            for k in range(sides):
-                a=-k*math.tau/sides
+            segments=12 if head and supporter_regions and (not low_poly or group==1) else 8 if head else sides
+            for k in range(segments):
+                a=-k*math.tau/segments
                 p=Vector((x+rx*math.cos(a),y,z+rz*math.sin(a)))
                 uv=(.95,.018)
+                if supporter_regions and head and group==2:
+                    # Higher at the temple and forehead, lower at the nape. Part,
+                    # crown and fringe have different profiles on the twelve cuts.
+                    front=math.sin(a);part=math.cos(a+.46*pose)
+                    hairline=.026*front-.017+.013*part
+                    if pose in (3,10):hairline+=.028*max(0,front)+.012*abs(math.cos(a))
+                    if pose in (2,8,11):hairline-=.035*(1-front)*.5
+                    p.y+=hairline*(1-max(0,min(1,(y-.578)/.071)))
+                    p.z-=.006*max(0,front)
+                    p.x+=.006*part
                 if head and group==1:
+                    if supporter_regions and math.sin(a)>.05:
+                        forward=math.sin(a); centre=math.exp(-(p.x/.029)**2)
+                        p.z+=forward*(.029*centre*math.exp(-((y-.526)/.027)**2)
+                            +.012*math.exp(-((y-.558)/.010)**2)
+                            +.009*(1-centre)*math.exp(-((y-.519)/.017)**2))
+                        p.x*=.93+.07*min(1,abs(y-.474)/.047)
                     uv=((.5+.32*p.x/.09)*.5,1-min(.96,max(.08,.965-(p.y-.453)*5.75))*256/544)
                     if math.sin(a)<-.3:uv=(.39,1-.16*256/544)
+                if badge and math.sin(a)>.5:
+                    is_cap=badge=='cap'
+                    t=max(0,min(1,.5+p.x/(2*rx)))
+                    h=max(0,min(1,(p.y-(.583 if is_cap else .11))/(.066 if is_cap else .29)))
+                    uv=(((28 if is_cap else 0)+2+23*t)/512,(2+27*h)/544)
+                surface=p.copy() if head and supporter_regions else None
+                if surface is not None:
+                    p.x*=.86;p.y=.455+1.12*(p.y-.455)
                 if upper:p=torso(p)
-                ring.append(vert(p,col,group,head,uv))
+                ring.append(vert(p,col,group,head,uv,surface))
             rings.append(ring)
-        link(rings)
+        link(rings,bottom,top)
     def torso(p):
-        x,y,z=p;z+=lean*min(1,max(0,y/.46));a=twist*min(1,max(0,y/.42))
+        x,y,z=p
+        if engineer_colour is None:x*=.89+.022*(pose%10)
+        z+=lean*min(1,max(0,y/.46));a=twist*min(1,max(0,y/.42))
         return hips+Vector((x*math.cos(a)+z*math.sin(a),y,z*math.cos(a)-x*math.sin(a)))
-    shirt=(.77,.75,.72);skin=(.98,.96,.95);denim=(.29,.31,.35);hair=(.18,.12,.080)
+    shirt=(.77,.75,.72);skin=(.98,.96,.95);denim=(.21,.23,.25);hair=(.18,.12,.080)
     if engineer_colour is not None:
         shirt=engineer_colour;skin=(.62,.37,.24);denim=(.045,.05,.06)
         headset=(.024,.029,.037)
@@ -49,73 +122,174 @@ def spectator_mesh(material,pose,distant=False,engineer_colour=None):
         for sign in (-1,1):
             tube(torso((sign*.082,.55,.008)),torso((sign*.109,.55,.008)),.046,.041,3,headset)
         tube(torso((.107,.54,.015)),torso((.056,.49,.117)),.007,.007,3,headset)
-    if distant:
-        # Torso, head and limbs keep their wardrobe UVs at a few pixels high.
-        shape([(0,0,0,.15,.10),(0,.34,0,.205,.12),(0,.42,0,.08,.07)],0,shirt,True)
-        shape([(0,.425,0,.066,.07),(0,.55,0,.095,.10),(0,.64,0,.062,.07)],1,skin,True,True)
-        for side in (-1,1):
-            knee=(side*.11,.24,.03 if up else .27)
-            tube(hips+Vector((side*.09,0,0)),knee,.09,.07,4,denim)
-            tube(knee,(side*.13,-.22,.12 if up else .27),.07,.05,4,denim)
-            tube(torso((side*.16,.34,0)),torso((side*.20,.10,.12)),.072,.05,0,shirt)
+    def arm_pose(side):
+        e=(side*.21,.17,.075);hand=(side*.148,.065,.245)
+        if pose==1:e=(side*.19,.12,.22);hand=(side*.07,.075,.27)
+        if pose==2:e=(side*.197,.16+.035*side,.12);hand=(.07+side*.040,.289+.015*side,.222+.034*side)
+        if pose==9:e=(side*.209,.20+.031*side,.095);hand=(.077+side*.029,.412+.047*side,.220+.028*side)
+        if pose==3:e=(side*.18,.18,.08);hand=(-side*.07,.21,.14)
+        if pose==4 and side==1:e=(.21,.39,.08);hand=(.025,.588,.155)
+        if pose==5:e=(side*.155,.24,.09);hand=(side*.045,.26,.29)
+        if pose==6:e=(side*.215,.18,.060);hand=(side*.128,.102,.127) if side==1 else (.008,.305,.155)
+        if pose==7:e=(side*.31,.47,.025);hand=(side*.29,.70,.11)
+        if pose==8 and side==-1:e=(-.23,.22,0);hand=(-.36,.30,.03)
+        if pose==10:e=(side*.22,.24,.035);hand=(side*.16,.04,.045)
+        if pose==11 and side==1:e=(.24,.25,.065);hand=(.32,.34,.21)
+        return e,hand
+    jacket=supporter_regions and pose in (1,6,11)
+    hem=.165 if jacket else .147
+    shape([(0,-.013,.003,hem,.110),(0,.039,.005,hem+.013,.117),(0,.132,.003,.164,.119),
+           (0,.285,.010,.190,.126),(0,.348,.001,.192,.111),(0,.388,0,.144,.085),
+           (0,.417,.007,.072,.057)],0,shirt,True,badge='chest' if supporter_regions else None)
+    shape([(0,.395,.009,.054,.054),(0,.443,.011,.058,.060),(0,.482,.024,.073,.082),(0,.528,.024,.087,.094),(0,.55,.025,.091,.094),(0,.603,.008,.088,.089),(0,.638,0,.061,.065)],1,skin,True,True)
+    capped=pose in (0,4,7,9) and supporter_regions
+    if supporter_regions and not capped:
+        # Cropped/receding cuts hug the scalp. Longer cuts broaden at the
+        # sides and taper to a nape instead of a horizontal band.
+        short=pose in (3,10)
+        shape([(0,.582,.008,.089,.092),(-.003,.608,.005,.092,.096),
+               (-.004,.637,.001,.070 if short else .081,.072 if short else .083),
+               (.001,.648 if short else .664,-.008,.038,.045)],2,hair,True,True)
+        if not distant and pose in (2,8,11):
+            for sign in (-1,1):
+                shape([(sign*.068,.479,-.036,.025,.048),(sign*.079,.525,-.029,.026,.067),
+                       (sign*.080,.588,-.019,.025,.072)],2,hair,True,True)
     else:
-        shape([(0,0,0,.15,.105),(0,.13,0,.171,.12),(0,.31,.01,.197,.121),(0,.378,0,.175,.103),(0,.423,.005,.072,.068)],0,shirt,True)
-        shape([(0,.40,.01,.063,.062),(0,.482,.024,.073,.082),(0,.55,.025,.091,.094),(0,.603,.008,.088,.089),(0,.638,0,.061,.065)],1,skin,True,True)
-        shape([(0,.513,.112,.018,.014),(0,.54,.111,.014,.016)],1,skin,True,True)
-        shape([(0,.58,-.002,.09,.091),(0,.628,-.005,.081,.083),(0,.652,-.005,.045,.047)],2,hair,True,True)
-        if pose in (0,4,7,9):
-            shape([(0,.587,.057,.089,.113),(0,.598,.060,.088,.117)],4,(.43,.44,.47),True,True)
-        elif pose in (2,5,8):
-            shape([(0,.460,-.087,.043,.042),(0,.514,-.090,.067,.064),(0,.594,-.062,.074,.068)],2,hair,True,True)
-        # Outer layers change the silhouette as well as the colour.
-        if pose in (1,6,11):
-            shape([(0,.298,-.077,.108,.062),(0,.354,-.085,.143,.087),(0,.414,-.061,.10,.061)],4,(.33,.32,.32),True)
-            for sign in (-1,1):
-                tube(torso((sign*.045,.394,.083)),torso((sign*.052,.289,.119)),.004,.003,4,(.68,.65,.59))
-        if pose in (0,4,7):
-            shape([(0,.235,.001,.188,.129),(0,.268,.003,.19,.128)],4,(.55,.54,.49),True)
-        if pose in (3,10):
-            for sign in (-1,1):
-                shape([(sign*.102,.517,.001,.02,.032),(sign*.10,.563,.003,.022,.043),(sign*.093,.585,.006,.018,.029)],4,(.06,.066,.072),True,True)
-        if pose in (1,8):
-            for sign in (-1,1):
-                shape([(sign*.039,.533,.098,.022,.009),(sign*.039,.551,.103,.031,.010),(sign*.039,.561,.098,.025,.008)],4,(.052,.068,.075),True,True)
-        if pose in (2,5,8,10):
-            shape([(0,.029,0,.16,.115),(0,.057,0,.164,.117)],4,(.65,.65,.60),True)
-        if pose in (0,3,4,9):
-            shape([(0,.397,.004,.098,.078),(0,.423,.008,.071,.067)],4,(.28,.26,.23),True)
-        for side in (-1,1):
-            knee=(side*.112,.22 if not up else .25,.26 if not up else .03)
-            foot=(side*(.085 if pose==8 else .138),-.23,.17 if up else .24)
+        shape([(0,.579,.009,.096,.102),(0,.620,.006,.092,.100),(0,.646,.002,.071,.074),
+               (0,.659,-.004,.039,.043)],5 if capped else 2,shirt if capped else hair,True,True,badge='cap' if capped else None)
+    if pose in (0,4,7,9):
+        shape([(0,.582,.066,.094,.113),(0,.592,.067,.093,.117)],5 if capped else 4,(.64,.63,.61) if capped else (.43,.44,.47),True,True)
+    elif pose in (2,5,8):
+        shape([(0,.460,-.087,.043,.042),(0,.514,-.090,.067,.064),(0,.594,-.062,.074,.068)],2,hair,True,True)
+    # Outer layers change the silhouette as well as the colour.
+    if pose in (1,6,11) and not distant:
+        shape([(0,.298,-.077,.108,.062),(0,.354,-.085,.143,.087),(0,.414,-.061,.10,.061)],0 if supporter_regions else 4,(.53,.52,.50) if supporter_regions else (.33,.32,.32),True)
+        for sign in (-1,1):
+            tube(torso((sign*.045,.394,.083)),torso((sign*.052,.289,.119)),.004,.003,4,(.68,.65,.59))
+    if not distant and pose in (3,10):
+        for sign in (-1,1):
+            shape([(sign*.102,.517,.001,.02,.032),(sign*.10,.563,.003,.022,.043),(sign*.093,.585,.006,.018,.029)],4,(.06,.066,.072),True,True)
+    if supporter_regions and not distant:
+        for sign in (-1,1):
+            shape([(sign*.086,.504,.011,.008,.013),(sign*.091,.522,.009,.014,.020),
+                   (sign*.09,.542,.008,.010,.016)],1,(.78,.65,.60),True,True)
+        if pose in (5,8,11):
+            # Scarf ends lie diagonally over the chest. The collar overlaps
+            # their upper ends and shades the base of the neck.
+            shape([(.056,.18,.125,.032,.011),(.066,.30,.128,.037,.014),
+                   (.033,.406,.077,.033,.016)],5,(.63,.65,.62),True)
+            shape([(0,.392,.011,.105,.080),(0,.424,.013,.082,.070)],5,shirt,True)
+    if not distant and pose in (2,5,8,10):
+        shape([(0,.029,0,.16,.115),(0,.057,0,.164,.117)],4,(.65,.65,.60),True)
+    if not distant and pose in (0,3,4,9):
+        shape([(0,.397,.004,.098,.078),(0,.423,.008,.071,.067)],4,(.34,.32,.29),True)
+    # The jacket hem overlaps the waistband. Seated trousers bear on the
+    # chair at zero, while standing figures use the shoe sole as their pivot.
+    shape([(0,hips.y-(.14 if up else .16),-.006,.134,.10),
+           (0,hips.y-.052,0,.171,.118),(0,hips.y+.034,0,.145,.102)],4,denim,top=False)
+    for side in (-1,1):
+        if up:
+            x=side*(.139 if pose!=10 else .157)
+            z=.048 if side==1 else -.046
+            # A single continuous trouser surface runs through the knee.
+            shape([(x,.074,z,.068,.071),(x,.23,z+.009,.077,.082),
+                   (side*.116,.45,z+.052,.087,.089),
+                   (side*.111,.53,z+.044,.098,.101),
+                   (side*.084,.81,.005,.108,.115),
+                   (side*.078,.93,0,.104,.108)],4,denim,bottom=False,top=False)
+            y=.04
+        else:
+            knee=(side*.112,.18,.26)
+            foot=(side*(.085 if pose==8 else .138),-.23,.24)
             if pose==3 and side==1:knee=(-.06,.30,.32);foot=(-.20,-.11,.26)
-            if pose==7 and side==-1:foot=(-.19,-.23,-.14)
-            tube(hips+Vector((side*.094,0,0)),knee,.089,.074,4,denim);tube(knee,foot,.072,.052,4,denim)
+            tube(hips+Vector((side*.094,-.070,-.025)),knee,.119,.089,4,denim,bottom=False)
+            # The calf tapers from a compressed kneecap to a turned trouser cuff.
+            kx,ky,kz=knee
+            fx,fy,fz=foot
+            shape([(fx,fy,fz,.056,.060),(fx,fy+.043,fz+.004,.061,.063),
+                   ((kx+fx)/2,(ky+fy)/2,(kz+fz)/2-.012,.067,.076),
+                   (kx,ky-.030,kz+.004,.079,.084),(kx,ky+.025,kz-.008,.073,.075)],4,denim,top=False)
             x,y,z=foot
-            shape([(x,y-.04,z+.043,.062,.102),(x,y+.009,z+.047,.068,.111),(x,y+.057,z,.051,.063)],4,(.34,.32,.29))
-            e=(side*.21,.17,.075);hand=(side*.148,.065,.245)
-            if pose==1:e=(side*.19,.12,.22);hand=(side*.07,.075,.27)
-            if pose in (2,9):e=(side*.25,.22,.11);hand=(side*.044,.37 if pose==2 else .53,.23)
-            if pose==3:e=(side*.18,.18,.08);hand=(-side*.07,.21,.14)
-            if pose==4 and side==1:e=(.21,.39,.08);hand=(.025,.588,.155)
-            if pose==5:e=(side*.155,.24,.09);hand=(side*.045,.26,.29)
-            if pose==6 and side==1:e=(.29,.53,.05);hand=(.37,.78,.12)
-            if pose==7:e=(side*.31,.47,.025);hand=(side*.29,.70,.11)
-            if pose==8 and side==-1:e=(-.23,.22,0);hand=(-.36,.30,.03)
-            if pose==10:e=(side*.22,.24,.035);hand=(side*.16,.04,.045)
-            if pose==11 and side==1:e=(.24,.25,.065);hand=(.32,.34,.21)
-            a,b,c=torso((side*.157,.35,0)),torso(e),torso(hand)
-            tube(a,a.lerp(b,.67),.071,.055,0,shirt);tube(a.lerp(b,.62),b,.047,.043,1,skin);tube(b,c,.043,.032,1,skin)
-            handEnd=c+(c-b).normalized()*.067;tube(c,handEnd,.035,.027,1,skin)
-        if pose in (5,9):
-            shape([(0,.265 if pose==5 else .535,.29,.038,.014),(0,.375 if pose==5 else .63,.285,.038,.014)],3,(.09,.097,.10),True)
+        shape([(x,y-.040,z+.041,.055,.103),(x,y-.017,z+.051,.070,.119),(x,y+.026,z+.040,.066,.105),(x,y+.066,z-.003,.052,.059)],4,(.34,.32,.29))
+        e,hand=arm_pose(side)
+        a,b,c=torso((side*.157,.35,0)),torso(e),torso(hand)
+        # A continuous sleeve head covers the deltoid while the lower cuff
+        # follows the upper arm. A naked open tube leaves a notch at the shoulder.
+        shoulder=torso((side*.137,.366,-.004))
+        if distant:tube(shoulder,a.lerp(b,.67),.078,.058,0,shirt)
+        else:
+            tube(shoulder,a.lerp(b,.30),.059,.078,0,shirt)
+            tube(a.lerp(b,.25),a.lerp(b,.67),.077,.058,0,shirt,bottom=False)
+        sleeves=supporter_regions and pose in (1,6,11)
+        # The jacket shader can extend the sleeve to the wrist on this same pose.
+        arm=0 if sleeves else 6 if supporter_regions else 1
+        tube(a.lerp(b,.62),b,.051,.044,arm,shirt if sleeves else skin,bottom=False)
+        tube(b-(c-b).normalized()*.026,c,.045,.032,arm,shirt if sleeves else skin,top=False)
+        wrist=(c-b).normalized()
+        knuckle=c+wrist*.047
+        tube(c,knuckle,.031,.038,1,skin,bottom=False)
+        tube(knuckle,c+wrist*.079,.038,.017,1,skin,bottom=False)
+        if not distant and not middle:
+            thumb=c+wrist*.024+Vector((-side*.026,.002,.008))
+            tube(thumb,thumb+wrist*.033,.013,.010,1,skin)
+    if pose==5:
+        shape([(0,.265 if pose==5 else .535,.29,.038,.014),(0,.375 if pose==5 else .63,.285,.038,.014)],3,(.09,.097,.10),True)
     mesh=bpy.data.meshes.new('Pit wall engineer' if engineer_colour is not None else 'Grandstand pose %02d'%pose);mesh.from_pydata(verts,[],faces);mesh.materials.append(material);mesh.update()
     color=mesh.color_attributes.new(name='Wardrobe',type='BYTE_COLOR',domain='POINT')
     for i,c in enumerate(colors):color.data[i].color=c
     uv=mesh.uv_layers.new(name='Wardrobe groups')
     for poly in mesh.polygons:
-        poly.use_smooth=True
+        poly.use_smooth=not supporter_regions or poly.index not in cap_faces
         for li in poly.loop_indices:uv.data[li].uv=tags[mesh.loops[li].vertex_index]
     layer=mesh.uv_layers.new(name='Artwork')
-    for loop in mesh.loops:layer.data[loop.index].uv=art[loop.vertex_index]
+    for poly in mesh.polygons:
+        # Keep the print on the front panel. Side and rear faces use plain cloth.
+        panel=[art[i] for i in poly.vertices]
+        badge=[u<56/512 and v<32/544 for u,v in panel]
+        for li,uv in zip(poly.loop_indices,panel):
+            layer.data[li].uv=(.95,.018) if any(badge) and not all(badge) else uv
+    if supporter_regions:
+        finish=mesh.uv_layers.new(name='Surface relief')
+        for loop in mesh.loops:finish.data[loop.index].uv=finish_uv[loop.vertex_index]
+        if not middle and not low_poly:
+            # Bake the reach of ambient light at the collar, armpit, grip,
+            # knees and cap brim using this pose's actual occluding surfaces.
+            bvh=BVHTree.FromPolygons(verts,faces)
+            shade=[]
+            for vertex in mesh.vertices:
+                n=vertex.normal.normalized();u=n.orthogonal().normalized();v=n.cross(u)
+                start=vertex.co+n*.0018;occ=0
+                for ray in range(12):
+                    h=(ray+.5)/12;angle=ray*2.399963
+                    direction=n*math.sqrt(h)+(u*math.cos(angle)+v*math.sin(angle))*math.sqrt(1-h)
+                    _,_,_,distance=bvh.ray_cast(start,direction,.21)
+                    if distance is not None:occ+=1-distance/.21
+                shade.append(1-.35*occ/12)
+            for i,c in enumerate(colors):
+                color.data[i].color=(*[k*shade[i] for k in c[:3]],1)
+            samples={}
+            for poly in mesh.polygons:
+                if not poly.use_smooth:continue
+                for li in poly.loop_indices:
+                    vertex=mesh.loops[li].vertex_index
+                    samples.setdefault(tags[vertex],{})[vertex]=mesh.corner_normals[li].vector.copy()
+            caches={}
+            for region,entries in samples.items():
+                tree=KDTree(len(entries))
+                for index in entries:tree.insert(verts[index],index)
+                tree.balance();caches[region]=(tree,entries,shade)
+            _pose_normals[pose]=caches
+        elif pose in _pose_normals:
+            normals=[normal.vector.copy() for normal in mesh.corner_normals]
+            for poly in mesh.polygons:
+                if not poly.use_smooth:continue
+                for li in poly.loop_indices:
+                    vertex=mesh.loops[li].vertex_index
+                    tree,entries,shade=_pose_normals[pose][tags[vertex]]
+                    _,nearest,distance=tree.find(verts[vertex])
+                    candidate=entries[nearest]
+                    if distance<.043 and candidate.dot(normals[li])>.60:normals[li]=candidate
+                    color.data[vertex].color=(*[k*shade[nearest] for k in colors[vertex][:3]],1)
+            mesh.normals_split_custom_set(normals)
     mesh.uv_layers.active_index=0
     return mesh

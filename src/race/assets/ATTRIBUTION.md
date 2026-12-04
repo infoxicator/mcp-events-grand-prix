@@ -8,6 +8,8 @@ These files are bundled locally. No third-party asset request is made during a r
 | asphalt-normal.jpg | [Asphalt 02, 1K OpenGL normal](https://polyhaven.com/a/asphalt_02) | Rob Tuytel | CC0 1.0 |
 | grass-color.jpg | [Aerial Grass Rock, 1K diffuse](https://polyhaven.com/a/aerial_grass_rock) | Rob Tuytel | CC0 1.0 |
 | daylight.hdr | [Kloofendal 48d Partly Cloudy (Pure Sky), 1K HDR](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) | Greg Zaal; sky edits by Jarod Guest | CC0 1.0 |
+| circuits/british-summer.webp and circuits/british-sky-*.webp | [Kloofendal 48d](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) and [Kloofendal 38d](https://polyhaven.com/a/kloofendal_38d_partly_cloudy_puresky), solar-aligned 4K composite | Greg Zaal, sky edits by Jarod Guest | CC0 1.0 |
+| circuits/woodland-litter.jpg | [Forest Floor](https://polyhaven.com/a/forest_floor), 2.1 m diffuse scan | eye-candy.xyz | CC0 1.0 |
 
 [Poly Haven licence](https://polyhaven.com/license) · [CC0 legal code](https://creativecommons.org/publicdomain/zero/1.0/legalcode)
 

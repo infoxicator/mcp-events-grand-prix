@@ -52,7 +52,7 @@ export function boostZone(track: Track, priority: EnergyPriority) {
 
 export function remainingOrderJoules(car: Car, order: EnergyOrder) {
  return car.lap<order.expiresLap
-  ? Math.max(0,order.budgetKJ*1000-((car.ersDeployed??0)-order.startJoules)) : 0;
+  ? Math.max(0,order.budgetKJ*1000-Math.max(0,(car.ersDeployed??0)-order.startJoules)) : 0;
 }
 
 export function boostJoulesLeft(car: Car, track: Track) {

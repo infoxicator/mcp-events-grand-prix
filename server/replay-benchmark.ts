@@ -1,3 +1,5 @@
+import {sameCredential} from './room-protocol';
+import {RaceServiceError} from './service-error';
 import {z} from 'zod';
 import {isLiveKey,newLiveKey} from '../src/race/live';
 import {STRATEGY_EVENT,WEBHOOK_STRATEGY_RESPONSE_MS} from '../src/race/strategy-events';
@@ -82,12 +84,15 @@ export class ReplayBenchmark {
  private readonly decisions:ReplayDecision[];
  private queue=Promise.resolve<unknown>(undefined);
  private deliveryAbort?:AbortController;
+ private queued=0;
+
+ dispose(){this.deliveryAbort?.abort();}
 
  static create(room:string,input:StartReplayInput,race:ReplayTiming,sep:boolean,transport:Transport){
   const driver=input.driver===undefined
    ?race.drivers.find(driver=>driver.finish===1)??race.drivers[0]
    :race.drivers.find(driver=>driver.number===input.driver);
-  if(!driver||replayDecisions(race,driver).length===0)throw new Error('Choose a driver with recorded strategy checkpoints in this race.');
+  if(!driver||replayDecisions(race,driver).length===0)throw new RaceServiceError('Choose a driver with recorded strategy checkpoints in this race.');
   return new ReplayBenchmark({
    room,race:race.id,driver:driver.number,sep,key:newLiveKey(),subscriptionKey:newLiveKey(),expiresAt:Date.now()+REPLAY_TTL_MS,results:[],
   },race,transport);
@@ -192,7 +197,7 @@ export class ReplayBenchmark {
   if(!parsed.success)return error(-32602,'Invalid replay event subscription.');
   const input=parsed.data;
   if(input.arguments.room!==this.state.room||
-     ('team' in input.arguments?input.arguments.team!=='a':input.arguments.subscription_key!==this.state.subscriptionKey))return error(-32024,'Invalid replay seat.');
+     ('team' in input.arguments?input.arguments.team!=='a':!sameCredential(input.arguments.subscription_key,this.state.subscriptionKey)))return error(-32024,'Invalid replay seat.');
   const url=new URL(input.delivery.url).href;
   const {webhook}=this.state;
   const active=webhook&&webhook.expiresAt>Date.now()?webhook:undefined;
@@ -210,7 +215,7 @@ export class ReplayBenchmark {
   const id=active?.id??(sep?await subscriptionId(['configured-client',url,STRATEGY_EVENT,{room:this.state.room,team:'a'}])
    :await webhookId(this.state.room,url,'a'));
   const subscription={id,url,secret,expiresAt:this.state.expiresAt};
-  const refreshing=active?.secret===secret;
+  const refreshing=sameCredential(secret,active?.secret);
   if(!refreshing){
    const verified=sep?await this.transport.verifySep!(req,subscription)
     :{failure:await verifyStrategyWebhook(this.transport.outbound,subscription)};
@@ -230,7 +235,13 @@ export class ReplayBenchmark {
  }
 
  handle(req:Request){
-  return this.serialize(()=>this.respond(req));
+  const path=new URL(req.url).pathname;
+  if(path==='/internal-replay-status'||path==='/internal-replay-next'){
+   if(!sameCredential(req.headers.get('Authorization'),`Bearer ${this.state.key}`))return Promise.resolve(json({error:'Replay controller required.'},403));
+  }
+  if(this.queued>=32)return Promise.resolve(json({error:'Replay is busy. Try again shortly.'},429));
+  this.queued++;
+  return this.serialize(()=>this.respond(req)).finally(()=>{this.queued--;});
  }
 
  private serialize<T>(run:()=>Promise<T>){
@@ -245,7 +256,6 @@ export class ReplayBenchmark {
   const path=new URL(req.url).pathname;
   await this.advanceDeadline(now);
   if(path==='/internal-replay-status'||path==='/internal-replay-next'){
-   if(req.headers.get('Authorization')!==`Bearer ${this.state.key}`)return json({error:'Replay controller required.'},403);
    if(path.endsWith('next')){
     if(this.state.window||this.state.results.length===this.decisions.length)return json(this.status(now));
     const subscription=this.state.webhook;
