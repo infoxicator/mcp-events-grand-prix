@@ -16,7 +16,7 @@ import {invitationCode} from '../src/race/invitation';
 import {applyHazard,compounds,parseHazard,wetnessBand} from '../src/race/race-control';
 import {driverActions,type RaceLogData,type RaceLogEntry,type RaceLogKind,type RaceLogUpdate} from '../src/race/event-log';
 import {RAW_BRAKE,RAW_STEER,RAW_THROTTLE,type AiControl,type AiControlStyle} from '../src/race/ai-controls';
-import {DRIVER_RADIO_TEXT_LIMIT,WEBHOOK_STRATEGY_RESPONSE_MS,type DriverQuestion,type StrategyEventNotice} from '../src/race/strategy-events';
+import {DRIVER_RADIO_TEXT_LIMIT,WEBHOOK_STRATEGY_RESPONSE_MS,type StrategyEventNotice} from '../src/race/strategy-events';
 export interface Peer{send:(m:ServerMessage,raw?:string)=>void;team:Team|null;role?:PeerRole;owner:boolean;joined:boolean;eventLog?:boolean;lastSeen:number;lastDecision:number;sequence:number;accepted:number;busy:boolean;request?:AbortController;disconnect?:()=>void;}
 const LOG_LIMIT:Record<RaceLogKind,number>={strategy:60,driver:120,radio:60};
 const RIVAL_PIT_COOLDOWN_S=20;
@@ -66,7 +66,6 @@ export class RaceRoom {
  private lastStrategyOfferAt:Partial<Record<Team,number>>={};
  private pendingBox:Partial<Record<Team,{lap:number;instruction:Instruction;source:'mock'|'live'|'fallback';responseMs:number;strategist?:'chatgpt'}>>={};
  private awaitingChatReply=new Set<Team>();
- private driverQuestionOffered=new Set<Team>();
  private radioRevision={a:0,b:0};private manualUntil={a:0,b:0};private engineering:Partial<Record<Team,AbortController>>={};private generation=0;private sequence=0;private jevDriver;private lunaDriver:ReturnType<typeof createLunaDriver>|null=null;private customDrivers:Partial<Record<Team,{engine:'jev'|'luna';controlStyle:AiControlStyle;decide:ReturnType<typeof createRaceDriver>}>>={};private engineer;mode:'mock'|'mixed'|'live';players:Record<Team,DriverInfo>;
  driverMode:Record<Team,DriverControlMode>={a:'jev',b:'jev'};
  engineerMode:Record<Team,EngineerControlMode>={a:'mock',b:'mock'};
@@ -174,7 +173,7 @@ export class RaceRoom {
    this.recomputeMode();
   }
  }
- private reset(){this.cancelPendingWork();this.clearCustomDrivers();this.race=createRace(this.race.laps,this.race.circuit);this.decisions={a:null,b:null};this.intents={a:0,b:0};this.engineerCalls={a:0,b:0};this.engineerWindow={};this.lastRivalPitEventAt={};this.lastStrategyOfferAt={};this.gapHistory={a:[],b:[]};this.observedFieldStops={a:new Map(),b:new Map()};this.lastSector={};this.pendingBox={};this.radioRevision={a:0,b:0};this.awaitingChatReply.clear();this.latestChatRadio=undefined;this.driverQuestionOffered.clear();this.driverConsultRadio=undefined;this.strategyEvents?.clearDriverQuestion();this.guestStrategyEvents?.clearDriverQuestion();this.history=[];this.replay=[];this.bestReplayScore=0;this.manualUntil={a:0,b:0};this.humanInputs={};this.captureUntil=0;this.clearEventLog();this.broadcast();}
+ private reset(){this.cancelPendingWork();this.clearCustomDrivers();this.race=createRace(this.race.laps,this.race.circuit);this.decisions={a:null,b:null};this.intents={a:0,b:0};this.engineerCalls={a:0,b:0};this.engineerWindow={};this.lastRivalPitEventAt={};this.lastStrategyOfferAt={};this.gapHistory={a:[],b:[]};this.observedFieldStops={a:new Map(),b:new Map()};this.lastSector={};this.pendingBox={};this.radioRevision={a:0,b:0};this.awaitingChatReply.clear();this.latestChatRadio=undefined;this.driverConsultRadio=undefined;this.strategyEvents?.clearDriverQuestion();this.guestStrategyEvents?.clearDriverQuestion();this.history=[];this.replay=[];this.bestReplayScore=0;this.manualUntil={a:0,b:0};this.humanInputs={};this.captureUntil=0;this.clearEventLog();this.broadcast();}
 
  connected(){if(this.live||this.watchMode)return {a:true,b:true};let a=false,b=this.solo;for(const p of this.peers){if(p.role==='engineer')continue;if(p.team==='a')a=true;else if(p.team==='b')b=true;if(a&&b)break;}return {a,b};}
  engineerConnected(){let a=false,b=false;for(const p of this.peers){if(p.role!=='engineer')continue;if(p.team==='a')a=true;else if(p.team==='b')b=true;}return {a,b};}
@@ -503,7 +502,11 @@ export class RaceRoom {
   this.broadcast();
  }
 
- private offerDriverQuestion(team:Team,text:string,source:DriverQuestion['source'],{delivery,requestId}:DriverQuestionDelivery={}):DriverQuestionOffer{
+ askDriverQuestion(team:Team,input:string,{delivery,requestId}:DriverQuestionDelivery={}):DriverQuestionOffer{
+  const text=typeof input==='string'?input.trim():'';
+  if(text.length===0||text.length>DRIVER_RADIO_TEXT_LIMIT){
+   return {error:`Enter a question between 1 and ${DRIVER_RADIO_TEXT_LIMIT} characters.`} as const;
+  }
   const events=this.strategyFor(team);
   if(!this.isConsultRaceActive()||this.race.cars[team].finishTime!==null||!events){
    return {error:'Driver questions require an active race strategy seat.'} as const;
@@ -518,25 +521,16 @@ export class RaceRoom {
    if(pending?.event.event_id!==accepted.event_id)return {error:'This driver question has expired or has already been answered.'};
    return {team,event_id:accepted.event_id,line:text,expiresAt:pending.event.expiresAt};
   }
-  if(pending&&!(source==='driver'&&pending.event.driverQuestion.source==='automatic')){
+  if(pending){
    return {error:'The driver already has a question awaiting a reply.'} as const;
   }
   const observation=observeStrategy(this.race,team,[...this.gapHistory[team]]);
   // The public radio transcript has a separate ID from the strategy event.
   const consultationId=crypto.randomUUID();
-  const question=events.offerDriverQuestion(this.id,{text,source},consultationId,observation,{publish:delivery!=='chat',requestId});
-  this.driverQuestionOffered.add(team);
+  const question=events.offerDriverQuestion(this.id,{text,source:'driver'},consultationId,observation,{publish:delivery!=='chat',requestId});
   this.consultRadio(team,consultationId,'question',text);
   events.publishDriverQuestion();
   return {team,event_id:question.event_id,line:text,expiresAt:question.expiresAt} as const;
- }
-
- askDriverQuestion(team:Team,text:string,delivery?:DriverQuestionDelivery):DriverQuestionOffer{
-  const line=typeof text==='string'?text.trim():'';
-  if(line.length===0||line.length>DRIVER_RADIO_TEXT_LIMIT){
-   return {error:`Enter a question between 1 and ${DRIVER_RADIO_TEXT_LIMIT} characters.`} as const;
-  }
-  return this.offerDriverQuestion(team,line,'driver',delivery);
  }
 
  private currentDriverConsultation(eventId:string,team?:Team){
@@ -567,19 +561,6 @@ export class RaceRoom {
   this.strategyFor(event.team)!.consumeDriverQuestion(event.event_id);
   this.consultRadio(event.team,consultationId,'answer',line,Math.max(0,Date.now()-event.issuedAt));
   return {team:event.team,line} as const;
- }
-
- private updateDriverQuestion(team:Team){
-  const car=this.race.cars[team];
-  if(!this.strategyFor(team)||this.driverQuestionOffered.has(team)||this.driverMode[team]==='human'||car.lap<1
-   ||car.pit!=='none'||car.finishTime!==null)return;
-  const control=this.race.control;
-  const question=control?.safetyCar
-   ? 'How much pace should I leave in reserve while we follow the safety car?'
-   : (control?.wetness??0)>=.25
-     ? 'The track is getting wet. What should I watch for before we switch tyres?'
-     : `How are the ${car.compound} tyres holding up? Should I manage them or keep this pace?`;
-  this.offerDriverQuestion(team,question,'automatic');
  }
 
  readStrategyEvent(eventId:string){
@@ -981,10 +962,7 @@ export class RaceRoom {
     }
     this.expireStrategyEvent(this.strategyEvents);
     this.expireStrategyEvent(this.guestStrategyEvents);
-    for(const team of TEAMS){
-     this.updateStrategy(team);
-     this.updateDriverQuestion(team);
-    }
+    for(const team of TEAMS)this.updateStrategy(team);
    }
    if(this.race.phase==='racing'&&this.race.tick%8===0){this.history.push(this.replayFrame());if(this.history.length>120)this.history.shift();}
    if(this.race.phase==='racing'&&this.race.cars.a.finishTime===null&&this.race.cars.b.finishTime===null&&oldLeader!==this.race.leader&&this.race.cars.a.pit==='none'&&this.race.cars.b.pit==='none'){const score=100-Math.abs(this.race.cars.a.distance-this.race.cars.b.distance);if(score>this.bestReplayScore){this.bestReplayScore=score;this.replay=this.history.slice();this.captureUntil=this.race.time+3;}}

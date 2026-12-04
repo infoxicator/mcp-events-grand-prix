@@ -18,12 +18,11 @@ interface ChatSubmission {
 }
 
 export function mountDriverRadio(panel: HTMLElement, seat: Team, connection: () => Connection,
- {collapsible = false, sendDriverQuestion}: {collapsible?: boolean; sendDriverQuestion?: SendDriverQuestion | null} = {}) {
+ {collapsible = false, sendDriverQuestion}: {collapsible?: boolean; sendDriverQuestion?: SendDriverQuestion} = {}) {
  panel.innerHTML = `
   ${collapsible
-   ? (sendDriverQuestion===null?'': '<button type="button" class="radio-talk" aria-label="Team radio" aria-controls="driver-radio-form" aria-expanded="false"><i aria-hidden="true"></i>Radio</button>')
+   ? '<button type="button" class="radio-talk" aria-label="Team radio" aria-controls="driver-radio-form" aria-expanded="false"><i aria-hidden="true"></i>Radio</button>'
    : '<h2 id="drive-team-radio-title">Team radio</h2><div class="drive-team-radio-log" role="log" aria-labelledby="drive-team-radio-title"></div>'}
-  ${sendDriverQuestion===null?'<p class="drive-team-radio-status" role="status">This host doesn’t support sending team radio questions to chat.</p>':''}
   <form id="driver-radio-form" hidden>
    <div class="drive-team-radio-row">
     <input id="drive-radio-question" type="text" maxlength="${DRIVER_RADIO_TEXT_LIMIT}" autocomplete="off" aria-label="Ask the strategist" placeholder="Question…" required>
@@ -88,7 +87,7 @@ export function mountDriverRadio(panel: HTMLElement, seat: Team, connection: () 
   }
   panel.toggleAttribute('hidden',!authorized||(!racing&&(!log||!messages.length)));
   if(!racing&&toggle)setAttributeIfChanged(toggle,'aria-expanded','false');
-  form.toggleAttribute('hidden',sendDriverQuestion===null||!racing||toggle?.getAttribute('aria-expanded')==='false');
+  form.toggleAttribute('hidden',!racing||toggle?.getAttribute('aria-expanded')==='false');
   if (panel.hidden) return;
   if (log && (messages.length !== rows.size || (messages.length && !rows.has(messages[messages.length - 1].id)))) updateLog(messages);
 
@@ -103,7 +102,7 @@ export function mountDriverRadio(panel: HTMLElement, seat: Team, connection: () 
    }
   }
 
-  input.toggleAttribute('disabled',conn.status!=='CONNECTED'||sendDriverQuestion===null);
+  input.toggleAttribute('disabled',conn.status!=='CONNECTED');
   input.toggleAttribute('readonly',Boolean(chat));
   const value = input.value.trim();
   const transmitting = Boolean(sent) || chat?.timer !== undefined;
@@ -195,6 +194,7 @@ export function mountDriverRadio(panel: HTMLElement, seat: Team, connection: () 
   if (!form.hidden) input.focus();
  };
  panel.onkeydown = event => {
+  if (event.key === 'Escape' && toggle && form.hidden) return;
   event.stopPropagation();
   if (event.key === 'Escape' && !event.isComposing) {
    event.preventDefault();

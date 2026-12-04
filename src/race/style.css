@@ -26,12 +26,11 @@
 .clean-feed {overflow:hidden;background:#101417}
 .clean-feed #viewport {position:fixed!important;inset:0!important;z-index:1000;width:100vw!important;height:100dvh!important;max-height:none!important;aspect-ratio:auto!important;border:0;border-radius:0}
 .clean-feed #viewport .minimap,.clean-feed #viewport>.corner-chip,.clean-feed #viewport>.battle,.clean-feed #viewport>.broadcast-bug,.clean-feed #viewport>.feed-diagnostics,.clean-feed #viewport>.vignette {display:none!important}
-.clean-feed #viewport .timing-tower {left:max(2.5vw,env(safe-area-inset-left));top:max(3.2vh,env(safe-area-inset-top));width:136px;max-width:23vw;border-radius:3px;box-shadow:none}
 .clean-feed .timing-row {height:24px;gap:5px;background:#10171cd9}
 .clean-feed .timing-row .position {font-size:12px;width:14px}
 .clean-feed .timing-row>b {font-size:11px}.clean-feed .timing-row small,.clean-feed .timing-row .tyre-icon {display:none}
 .clean-feed #timing-rows.expanded {max-height:64vh;overflow:auto}
-.clean-feed .tower-footer {font-size:9px}.clean-feed .tower-header {padding:5px}
+.clean-feed .tower-footer {font-size:9px}
 .clean-feed #event-flash {top:3.2vh;left:50%;bottom:auto;max-width:44vw;padding:5px 12px;font-size:11px;pointer-events:none}
 .clean-feed .broadcast-menu {display:block;position:absolute;right:max(2.5vw,env(safe-area-inset-right));bottom:max(3vh,env(safe-area-inset-bottom));z-index:30;color:white;font:12px 'Space Grotesk',sans-serif}
 .broadcast-menu summary{width:max-content;margin-left:auto;cursor:pointer;list-style:none}
@@ -420,14 +419,12 @@
  display:flex;align-items:center;justify-content:space-between;gap:6px 12px;
  min-height:44px;padding:6px 10px;border:1px solid var(--hair);border-bottom:0;border-radius:6px 6px 0 0;background:#141820;
 }
-.feed-top>span{display:flex;align-items:center;gap:7px;color:white;font:700 9px/1.2 var(--numeric);letter-spacing:.07em;white-space:nowrap}
-.feed-top #view-label{color:var(--silver);border-inline-start:1px solid var(--hair);padding-inline-start:8px}
 .feed-actions,.feed-primary{display:flex;align-items:center;gap:4px;min-width:0}
 .feed-actions{flex-wrap:wrap;justify-content:flex-end}
 .feed-actions{gap:5px}
 .feed-actions>div:not(:has(> :not([hidden]))){display:none}
 .feed-actions>div:not([hidden]):has(> :not([hidden]))~div:not([hidden]){border-inline-start:1px solid var(--hair);padding-inline-start:5px}
-:is(.feed-actions,.studio-controls,.waiting,.broadcast-menu,.engineer-console,.race-event-log,#replay-tools,.track-tour) :focus-visible{
+:is(.feed-actions,.studio-controls,.waiting,.broadcast-menu,.engineer-console,.race-event-log,.camera-dock,.track-tour) :focus-visible{
  outline:2px solid #f6f8fb;outline-offset:2px;
 }
 .feed-actions :is(a,button,select),.studio-controls button,.waiting :is(a,button),
@@ -450,16 +447,18 @@
  background-position:right 8px center;background-repeat:no-repeat;cursor:pointer;
 }
 :is(#owner-setup select,.broadcast-options button,#start-race,#replay-button):disabled{opacity:.55;cursor:default}
-#replay-tools{display:flex;align-items:center;justify-content:flex-end;gap:7px;padding:5px 0 0}
-#replay-button:disabled{min-height:24px;background:transparent;color:#aab8c5;opacity:.65}
-#replay-status{font-size:11px;color:#ffbdc7}
+.camera-replay{position:relative;flex:none;border-inline-start:1px solid var(--hair);padding-inline-start:8px}
+.camera-replay:has(>button[hidden]){display:none}
+#replay-button{border-radius:6px}
+#replay-button:disabled{background:transparent;color:#aab8c5}
+#replay-status{position:absolute;bottom:calc(100% + 6px);right:0;padding:5px 8px;border-radius:4px;background:#202631;font-size:11px;color:#ffbdc7;white-space:nowrap}
 .tower-stack{
  position:absolute;top:14px;left:16px;z-index:6;display:flex;flex-direction:column;gap:8px;
  width:clamp(242px,20%,276px);max-height:calc(100% - 76px);pointer-events:none;
 }
 .tower-stack>*{pointer-events:auto}
 .timing-tower{
- position:static;top:auto;left:auto;width:100%;display:flex;flex-direction:column;min-height:0;
+ position:static;top:auto;left:auto;width:100%;min-width:0;display:flex;flex-direction:column;min-height:0;
  border-radius:6px;overflow:hidden;filter:none;
  background:rgba(10,13,20,.93);border:1px solid rgba(255,255,255,.12);
  box-shadow:0 10px 26px rgba(0,0,0,.52);
@@ -469,8 +468,10 @@
  background:linear-gradient(180deg,#181d27,#10141c);
  border-bottom:1px solid rgba(255,255,255,.1);
  padding:7px 9px;font:700 13px/1 var(--numeric);letter-spacing:.04em;flex:none;
+ flex-wrap:wrap;gap:4px 8px;
 }
-.tower-header small{color:var(--silver);font-weight:600}
+.tower-header :is(#grid-toggle,#lap-counter){flex:none;white-space:nowrap}
+#lap-counter{margin-inline-start:auto}
 .tower-header #grid-toggle{
  font:600 10.5px/1 'Space Grotesk',sans-serif;letter-spacing:.03em;
  padding:4px 8px;border-radius:4px;background:rgba(255,255,255,.07);
@@ -562,8 +563,13 @@
  font:700 10px/1.3 var(--numeric);letter-spacing:.06em;text-transform:uppercase;
  box-shadow:0 8px 20px rgba(0,0,0,.45);
 }
-.clean-feed .tower-stack{left:max(2.5vw,env(safe-area-inset-left));top:max(3.2vh,env(safe-area-inset-top));width:176px;max-width:28vw}
-.clean-feed .timing-tower{width:100%}
+.clean-feed .tower-stack{
+ left:max(2.5vw,env(safe-area-inset-left));top:max(3.2vh,env(safe-area-inset-top));
+ width:min(176px,calc(100% - max(2.5vw,env(safe-area-inset-left)) - 8px));
+}
+.clean-feed .timing-tower{border-radius:3px;box-shadow:none}
+.clean-feed .tower-header{padding:5px 6px;font-size:11px}
+.clean-feed .tower-header #grid-toggle{padding-inline:5px;font-size:10px;letter-spacing:0}
 .clean-feed .timing-row{min-height:26px;padding:0 6px;gap:5px}
 .clean-feed .timing-row .position{width:18px;height:18px;font-size:10.5px}
 .clean-feed .driver-name{font-size:11px}
@@ -593,8 +599,8 @@
 .camera-dock .feed-diagnostics{inset:0 12px;align-items:center;pointer-events:none;font:600 9px var(--numeric);color:#aeb9c7}
 .camera-dock .feed-diagnostics>span:first-child{max-width:126px}
 .camera-dock .feed-diagnostics>span:last-child{max-width:130px;text-align:right}
-.viewport:is([data-camera="showroom"],[data-feed-view="loading"],[data-feed-view="map"])>.camera-dock,
-.clean-feed .camera-dock,.telemetry-only .camera-dock{display:none}
+.viewport:is([data-camera="showroom"],[data-feed-view="loading"])>.camera-dock,.clean-feed .camera-dock{display:none}
+.viewport:is([data-feed-view=map],.telemetry-only)>.camera-dock>:is(.camera-controls,.feed-diagnostics){display:none}
 .telemetry-strip{padding:12px 0;background:linear-gradient(180deg,#1b202a,#10141a);border-color:var(--hair);grid-template-columns:1.25fr 1fr 1fr 1.14fr 1.1fr}
 .telemetry-strip>div{padding:0 clamp(10px,1.4vw,22px);border-color:var(--hair)}
 .telemetry-strip>div>span{color:var(--silver);font:650 10px var(--numeric);align-items:center;letter-spacing:.08em}
@@ -680,6 +686,8 @@ body[data-circuit="silverstone"] .italy{background:linear-gradient(90deg,transpa
 body[data-circuit="silverstone"] .title-card{background:linear-gradient(126deg,#0b4034,#102943 68%,#101b2a);border-color:#aa915b}
 
 @container (max-width: 460px) {
+ .tower-header { padding-inline: 6px; font-size: 11px }
+ .tower-header #grid-toggle { padding-inline: 5px; font-size: 10px; letter-spacing: 0 }
  .embedded-feed > .feed-side {
   --radio-nameplate: 29px;
   inset: auto 8px 8px auto;
@@ -696,7 +704,7 @@ body[data-circuit="silverstone"] .title-card{background:linear-gradient(126deg,#
   grid-template-columns: min(176px, calc(100% - 86px)) 1fr 68px;
  }
  body:not(.clean-feed) .embedded-feed > .feed-side:has(> .radio-overlay:not([hidden])) .minimap { grid-column: 3 }
- .embedded-feed > .tower-stack { width: min(56%, 218px) }
+ .embedded-feed .tower-stack { width: min(56%, 218px) }
  .embedded-feed > .broadcast-bug { display: none }
  .embedded-feed > :is(.battle, .race-conditions) {
   left: auto;
@@ -751,11 +759,6 @@ body[data-circuit="silverstone"] .title-card{background:linear-gradient(126deg,#
   font-size: 7px;
  }
  .clean-feed #viewport.embedded-feed > .feed-side { bottom: 56px }
- .clean-feed #viewport.embedded-feed > .tower-stack {
-  width: min(40%, 160px);
-  max-width: none;
- }
- .clean-feed #viewport.embedded-feed .timing-tower { max-width: none }
  .clean-feed .embedded-feed > .autopilot-radio {
   left: 8px;
   align-items: start;
@@ -790,13 +793,14 @@ body[data-circuit="silverstone"] .title-card{background:linear-gradient(126deg,#
 .viewport{--rail-height:65px}
 .viewport:is([data-camera=showroom],[data-feed-view=loading],[data-feed-view=map]),.clean-feed .viewport,.telemetry-only .viewport{--rail-height:0px}
 .showroom-view .topbar,.showroom-view .race-heading,.showroom-view .feed-top,.showroom-view .telemetry-strip,
-.showroom-view .bottom-line,.showroom-view .race-event-log,.showroom-view .driver-warning,.showroom-view .race-control-buttons,
+.showroom-view .race-event-log,.showroom-view .driver-warning,.showroom-view .race-control-buttons,
 .showroom-view .engineer-console,.showroom-view .autopilot-radio,.showroom-view #waiting,.showroom-view .hud-grid,
 .showroom-view .hud-grid *,.showroom-view #provisional{display:none!important}
 .viewport:is([data-feed-view=map],[data-feed-view=loading]) .minimap{display:none}
 .race-feed>.autopilot-radio{position:static;transform:none;width:auto;margin:0;padding:8px 12px;background:#131821;align-items:stretch}
 .race-feed>.autopilot-radio :is(.radio-talk,form){max-width:420px}
 .race-feed>.autopilot-radio .radio-talk{align-self:start}
+.clean-feed .viewport>.autopilot-radio{left:12px;bottom:calc(max(3vh,env(safe-area-inset-bottom)) + 34px);align-items:start;transform:none}
 #result-rows{flex:1;min-height:0;overflow:auto;scrollbar-gutter:stable;padding-right:4px}
 #result-count{margin-block:8px;color:#c5cfdb}
 .results{overflow:hidden}
@@ -821,7 +825,6 @@ body[data-circuit="silverstone"] .title-card{background:linear-gradient(126deg,#
  .clean-feed .viewport[data-camera=showroom]>.studio-controls{bottom:calc(max(3vh,env(safe-area-inset-bottom)) + 36px)}
 }
 @media(max-width:600px){
- .feed-top #view-label{display:none}
  .eng-form input[type="text"]{font-size:16px}
 }
 @media(max-width:580px){
@@ -834,7 +837,7 @@ body[data-circuit="silverstone"] .title-card{background:linear-gradient(126deg,#
  .hud-side .battle>strong{font-size:14px}
  .hud-side .race-conditions{font-size:9px}
  .tower-stack #timing-rows.expanded{max-height:160px;overflow:auto}
- .clean-feed #viewport .hud-grid .tower-stack{max-width:150px}
+ .clean-feed #viewport .hud-grid .tower-stack{max-width:176px}
  .clean-feed #event-flash{position:static;transform:none;max-width:100%}
  .viewport>.feed-side{right:8px;bottom:8px;width:min(46%,180px)}
  .corner-chip{max-width:46%;left:8px;bottom:8px}
@@ -906,7 +909,6 @@ body[data-phase=lobby] .viewport:has(>.waiting:not([hidden]))> :is(.hud-grid,.co
  white-space: nowrap;
  text-overflow: ellipsis;
 }
-.broadcast-identity .track-meta > b { display: none; }
 .broadcast-identity .track-meta > :is(span,small) {
  color: var(--silver);
  font: 600 10px/1.2 var(--numeric);
@@ -916,19 +918,33 @@ body[data-phase=lobby] .viewport:has(>.waiting:not([hidden]))> :is(.hud-grid,.co
 .standalone-broadcast .viewport:not([data-feed-view=map],[data-feed-view=loading],[data-camera=showroom],.telemetry-only) { --rail-height: 46px; }
 .standalone-broadcast .telemetry-strip[hidden] { display: none; }
 .standalone-broadcast .camera-dock {
+ display: flex;
  justify-content: center;
  padding-inline: 4px;
 }
+.standalone-broadcast .viewport:is([data-camera=showroom],[data-feed-view=loading])>.camera-dock,
+.clean-feed .standalone-broadcast .camera-dock { display: none; }
 .standalone-broadcast :is(.camera-dock,.broadcast-menu) .camera-controls {
  justify-content: center;
  align-items: center;
  flex-wrap: nowrap;
  width: max-content;
- margin-inline: auto;
  background: #181d26;
  border: 1px solid var(--hair);
  border-radius: 999px;
 }
+.embedded-broadcast .camera-dock .camera-controls {
+ flex-wrap: nowrap;
+ overflow-x: auto;
+ min-width: 0;
+ justify-content: flex-start;
+}
+.embedded-broadcast .camera-dock .camera-group { flex: none; flex-wrap: nowrap; }
+body:not(.clean-feed) .viewport:is([data-feed-view=map],.telemetry-only):not([data-camera=showroom],[data-feed-view=loading]) {
+ --rail-height: 38px;
+}
+.viewport:is([data-feed-view=map],.telemetry-only)>.camera-dock { justify-content: flex-end; }
+.viewport:is([data-feed-view=map],.telemetry-only) .camera-replay { border: 0; }
 .standalone-broadcast .camera-group { flex-wrap: nowrap; }
 .standalone-broadcast .camera-group button {
  min-height: 28px;
@@ -987,12 +1003,22 @@ body[data-phase=lobby] .viewport:has(>.waiting:not([hidden]))> :is(.hud-grid,.co
 .race-provider-status { color: var(--silver); font-size: 11px; }
 @media (max-width: 780px) {
  .broadcast-identity .track-meta { display: none; }
+ body:not(.clean-feed) .embedded-broadcast .viewport:not([data-feed-view=map],[data-feed-view=loading],[data-camera=showroom],.telemetry-only) { --rail-height: 65px; }
+ .embedded-broadcast .camera-dock { grid-template-columns: minmax(0,1fr) auto; }
+ .embedded-broadcast .camera-dock .camera-controls { justify-self: start; }
+ .embedded-broadcast .camera-dock .feed-diagnostics { grid-column: 1/-1; }
+ .embedded-broadcast .viewport:is([data-feed-view=map],.telemetry-only)>.camera-dock { display: flex; }
  .standalone-broadcast .feed-actions { gap: 3px; }
  .standalone-broadcast .feed-actions :is(button,summary) { padding-inline: 6px; }
 }
 @media (max-width: 500px) {
- .standalone-broadcast .feed-actions #clean-broadcast { font-size: 0; }
- .standalone-broadcast .feed-actions #clean-broadcast::after { content: '⛶'; font-size: 15px; }
+ .feed-actions #clean-broadcast { font-size: 0; }
+ .feed-actions #clean-broadcast::after { content: '⛶'; font-size: 15px; }
  .standalone-broadcast :is(.camera-group button,.camera-more > summary) { font-size: 10px; padding-inline: 5px; }
+ body:not(.clean-feed) .standalone-broadcast .viewport:not([data-feed-view=map],[data-feed-view=loading],[data-camera=showroom],.telemetry-only) { --rail-height: 72px; }
+ .standalone-broadcast .camera-dock .camera-group { flex-wrap: wrap; }
+ .camera-dock { gap: 4px; }
+ .camera-replay { padding-inline-start: 4px; }
+ #replay-button { font-size: 10px; padding-inline: 5px; }
  .standalone-broadcast .broadcast-menu .camera-controls { max-width: 100%; flex-wrap: wrap; }
 }

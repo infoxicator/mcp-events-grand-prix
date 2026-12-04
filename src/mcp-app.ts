@@ -16,7 +16,8 @@ import {isLiveKey,isRoomId,raceSessionLabel,liveSpectatorURL,ownerRaceURL,
  CHAT_STRATEGY_LAPS,type LiveInvitation,type LivePhase} from './race/live';
 import './mcp.css';
 
-type MountedView={connection:Connection;suspend3D:()=>void;dispose:()=>void};
+type MountedView={connection:Connection;suspend3D:()=>void;dispose:()=>void;exitCleanBroadcast?:()=>void};
+type DisplayMode='inline'|'fullscreen';
 type Result=Parameters<NonNullable<App['ontoolresult']>>[0];
 const driverLabel=(driver:string|undefined)=>driver==='human'?'Manual':driver==='jev'?'Jev System 1':driver==='luna'?'Luna':'Autopilot';
 
@@ -49,7 +50,8 @@ const setupCard=menu.querySelector<HTMLElement>('.mcp-menu-dialog')!;
 const runningCard=runningMenu.querySelector<HTMLElement>('.mcp-menu-dialog')!;
 
 let disposed=false;
-let view:MountedView|null=null,mode:'inline'|'fullscreen'='inline';
+let view:MountedView|null=null,mode:DisplayMode='inline';
+let broadcastDisplayQueue=Promise.resolve(),pendingBroadcastDisplayChanges=0;
 let live:LiveInvitation|null=null,knownLive:LivePhase='running',origin='';
 let strategyPractice=false,practiceKey:string|undefined,strategySeat:Team|undefined;
 let strategyDriver:StrategyDriver='autopilot',multiplayerActive=false,pendingAutoStart=false;
@@ -218,6 +220,7 @@ let suspendTimer:ReturnType<typeof setTimeout>|undefined;
 function clearSuspend(){if(suspendTimer!==undefined){clearTimeout(suspendTimer);suspendTimer=undefined;}}
 function clearRaceView(){
  clearSuspend();
+ if(!disposed&&document.body.classList.contains('clean-feed'))syncBroadcastDisplay(false);
  view?.dispose();
  view=null;
  startCommand.reset();
@@ -324,11 +327,31 @@ function context(c:McpUiHostContext){
  }
  if(c.availableDisplayModes)expand.hidden=!c.availableDisplayModes.includes('fullscreen');
  if(c.displayMode==='inline'||c.displayMode==='fullscreen'){
-  mode=c.displayMode;
-  document.documentElement.dataset.mcpDisplayMode=mode;
+  setDisplayMode(c.displayMode);
  }
- expand.textContent=mode==='fullscreen'?'Exit fullscreen':'Expand';
  refreshSetup();
+}
+
+function setDisplayMode(next:DisplayMode){
+ if(mode==='fullscreen'&&next==='inline'&&!pendingBroadcastDisplayChanges)view?.exitCleanBroadcast?.();
+ mode=next;
+ document.documentElement.dataset.mcpDisplayMode=mode;
+ expand.textContent=mode==='fullscreen'?'Exit fullscreen':'Expand';
+}
+
+async function requestDisplayMode(next:DisplayMode){
+ const {mode:actual}=await app.requestDisplayMode({mode:next});
+ if(!disposed&&(actual==='inline'||actual==='fullscreen'))setDisplayMode(actual);
+}
+
+function syncBroadcastDisplay(clean:boolean){
+ if(!app.getHostContext()?.availableDisplayModes?.includes('fullscreen'))return;
+ const next=clean?'fullscreen':'inline';
+ pendingBroadcastDisplayChanges++;
+ broadcastDisplayQueue=broadcastDisplayQueue.then(async()=>{
+  if(!disposed&&mode!==next)await requestDisplayMode(next);
+ }).catch(()=>{/* Keep the clean feed usable inside the host's current display mode. */})
+  .finally(()=>{pendingBroadcastDisplayChanges--;});
 }
 
 function raceOrigin(value:string){
@@ -389,7 +412,7 @@ async function showLive(revision:number,invite:LiveInvitation,phase:LivePhase='r
  crew.hidden=!strategySeat;
 
  if(!reuseView){
-  const chatRadio=app.getHostCapabilities()?.message?.text?sendDriverQuestion:null;
+  const chatRadio=app.getHostCapabilities()?.message?.text?sendDriverQuestion:undefined;
   const canStart=()=>Boolean(strategyKey&&strategySeat==='a');
   const startReady=(state:{strategyWebhook?:string})=>state.strategyWebhook==='connected';
   const onStart=()=>{
@@ -408,7 +431,7 @@ async function showLive(revision:number,invite:LiveInvitation,phase:LivePhase='r
   }else{
    const radioSeat=nextKey?strategySeat:undefined;
    const broadcastRoom={room:invite.room,token:radioSeat&&nextKey?nextKey:invite.key,links:null,origin,live:true};
-   view=mountRace(broadcastRoom,{team:null,controller:false,openLink,telemetry,strategySeat:radioSeat,sendDriverQuestion:chatRadio,canStart,startReady,onStart});
+   view=mountRace(broadcastRoom,{team:null,controller:false,openLink,telemetry,strategySeat:radioSeat,sendDriverQuestion:chatRadio,onCleanBroadcastChange:syncBroadcastDisplay,canStart,startReady,onStart});
   }
  }
  setMenuOpen(!collapseMenu);
@@ -578,7 +601,7 @@ expand.onclick=async()=>{
  expandBusy=true;refreshSetup();
  const error=element('mcp-action-error');
  error.hidden=true;
- try{await app.requestDisplayMode({mode:mode==='inline'?'fullscreen':'inline'});}
+ try{await requestDisplayMode(mode==='inline'?'fullscreen':'inline');}
  catch{if(!disposed){error.textContent='The host could not change the app size.';error.hidden=false;}}
  finally{expandBusy=false;if(!disposed)refreshSetup();}
 };

@@ -3,12 +3,14 @@ import {raceAudio} from './race-audio';
 import {webURL} from './web-links';
 import {blocksRaceHotkey} from './drive-controls';
 
-export function broadcastView(viewport:HTMLElement,initial:boolean,watchURL:string,connection:Connection,openLink?:(url:string)=>void){
+export function broadcastView(viewport:HTMLElement,initial:boolean,watchURL:string,connection:Connection,openLink?:(url:string)=>void,onCleanChange?:(clean:boolean)=>void){
  const toolbar=viewport.querySelector<HTMLElement>('.camera-controls')!,anchor=document.createComment('camera controls');
  toolbar.before(anchor);
+ const radio=document.querySelector<HTMLElement>('#autopilot-radio'),radioAnchor=document.createComment('driver radio');
+ radio?.before(radioAnchor);
  const enter=document.createElement('button');enter.id='clean-broadcast';enter.textContent='Clean broadcast';
  const feedActions=document.querySelector('.feed-primary')!;
- enter.hidden=!!openLink;
+ enter.setAttribute('aria-label','Clean broadcast');enter.setAttribute('aria-pressed','false');
  feedActions.prepend(enter);
  const menu=document.createElement('details');menu.className='broadcast-menu';
  menu.innerHTML=`<summary>Broadcast controls</summary><section><div class="broadcast-options"><button class="feed-replay" disabled>Instant replay</button><button class="audio-toggle">Enable sound</button><label>Volume <input aria-label="Sound level" type="range" min="0" max="1" step=".05"></label></div><div class="broadcast-links"><a class="private-watch">Watch a new race</a><a class="drive-entry" href="${openLink?'/?drive':'/'}">${openLink?'Drive':'Race setup'}</a></div></section>`;
@@ -17,6 +19,7 @@ export function broadcastView(viewport:HTMLElement,initial:boolean,watchURL:stri
  const privateWatch=menu.querySelector<HTMLAnchorElement>('.private-watch')!;
  const audioButton=menu.querySelector<HTMLButtonElement>('.audio-toggle')!;
  const audio=raceAudio(audioButton,menu.querySelector('input')!,connection);
+ if(!openLink)enter.after(audioButton);
  const watch=document.createElement('a');
  watch.className='watch-entry';
  watch.hidden=!!openLink;
@@ -32,28 +35,33 @@ export function broadcastView(viewport:HTMLElement,initial:boolean,watchURL:stri
  const inactive:HTMLElement[]=[];
  let clean=false;
  function set(next:boolean,focus=true){
-  if(openLink)return;
+  if(clean===next)return;
   clean=next;exit.hidden=!next;enter.setAttribute('aria-pressed',String(next));document.body.classList.toggle('clean-feed',next);menu.open=false;
   if(next){panel.prepend(toolbar);menu.querySelector('.broadcast-options')!.prepend(audioButton);
+   if(radio)viewport.append(radio);
    for(let node:HTMLElement|null=viewport;node&&node!==document.body;node=node.parentElement){
     for(const sibling of node.parentElement!.children)if(sibling!==node&&sibling instanceof HTMLElement&&!sibling.inert){
      sibling.inert=true;inactive.push(sibling);
     }
    }
-  }else{anchor.after(toolbar);enter.after(audioButton);for(const e of inactive)e.inert=false;inactive.length=0;}
+  }else{anchor.after(toolbar);if(!openLink)enter.after(audioButton);if(radio)radioAnchor.after(radio);for(const e of inactive)e.inert=false;inactive.length=0;}
   if(focus)(next?exit:enter).focus();
  }
- enter.onclick=()=>set(true);exit.onclick=()=>set(false);
+ function toggleClean(next:boolean){
+  set(next);
+  onCleanChange?.(next);
+ }
+ enter.onclick=()=>toggleClean(true);exit.onclick=()=>toggleClean(false);
  menu.querySelector<HTMLButtonElement>('.feed-replay')!.onclick=()=>{menu.open=false;document.querySelector<HTMLButtonElement>('#replay-button')!.click();};
  toolbar.addEventListener('click',event=>{
   if(clean&&(openLink||(event.target as Element).closest('button[data-camera]'))){menu.open=false;summary.focus();}
  },{signal});
  function key(e:KeyboardEvent){
-  if(openLink||e.repeat||blocksRaceHotkey(e))return;
-  if(e.key==='Escape'&&clean){if(menu.open){menu.open=false;summary.focus();}else set(false);e.preventDefault();}
-  if(e.key.toLowerCase()==='b'){set(!clean);e.preventDefault();}
+  if(e.repeat||blocksRaceHotkey(e))return;
+  if(e.key==='Escape'&&clean){if(menu.open){menu.open=false;summary.focus();}else toggleClean(false);e.preventDefault();}
+  if(!openLink&&e.key.toLowerCase()==='b'){toggleClean(!clean);e.preventDefault();}
   if(clean&&e.key.toLowerCase()==='c'){menu.open=!menu.open;summary.focus();e.preventDefault();}
  }
  window.addEventListener('keydown',key,{signal});set(initial,false);
- return {get clean(){return clean;},audio,setWatchURL,dispose(){set(false,false);audio.dispose();ac.abort();enter.remove();audioButton.remove();menu.remove();exit.remove();watch.remove();anchor.remove();}};
+ return {get clean(){return clean;},audio,setWatchURL,exitCleanBroadcast:()=>set(false),dispose(){set(false,false);audio.dispose();ac.abort();enter.remove();audioButton.remove();menu.remove();exit.remove();watch.remove();anchor.remove();radioAnchor.remove();}};
 }

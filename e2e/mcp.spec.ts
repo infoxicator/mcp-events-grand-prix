@@ -90,6 +90,15 @@ for(const driver of ['autopilot','human']){
    const reported=await heights();
    expect(reported.length).toBeGreaterThanOrEqual(4);
    expect(Math.min(...reported),`Received heights: ${reported.join(', ')}`).toBeGreaterThanOrEqual(400);
+   if(driver==='human'){
+    await expect(race).toHaveAttribute('data-embedded','true');
+    const menuButton=race.locator('#drive-menu-btn');
+    await menuButton.click();
+    const cockpitMenu=app.getByRole('dialog',{name:'Cockpit menu'});
+    await expect(cockpitMenu).toBeVisible();
+    await cockpitMenu.getByRole('button',{name:'Close menu'}).click();
+    await expect(cockpitMenu).toBeHidden();
+   }
   }finally{releaseResult();}
  });
 }
@@ -169,16 +178,111 @@ test('MCP manual cockpit sends the typed driver question to chat',async({page,ba
  await expect(field).toHaveValue('');
 });
 
-test('MCP team radio explains when the host cannot send chat messages',async({page,baseURL})=>{
+for(const driver of ['autopilot','human'] as const)test(`MCP ${driver} uses the race connection when the host lacks chat messaging`,async({page,baseURL})=>{
  const host=new URL(baseURL!);
  host.port=String(Number(host.port)+1);
+ host.searchParams.set('driver',driver);
+ const sent:unknown[]=[];
+ page.on('websocket',socket=>socket.on('framesent',({payload})=>{
+  const message=JSON.parse(String(payload));
+  if(message.type==='strategy-question')sent.push(message);
+ }));
  await page.route('**/mcp/assets/monza-mcp.glb-*.gz',route=>route.abort());
  await page.goto(host.href);
  const app=page.frameLocator('#app-frame').frameLocator('iframe');
  await app.getByRole('button',{name:'Set up race',exact:true}).click();
- const radio=app.getByRole('region',{name:'Driver radio'});
- await expect(radio.getByRole('status')).toContainText('support sending team radio questions to chat',{timeout:30_000});
- await expect(radio.getByRole('textbox')).toBeHidden();
+ await expect(app.locator('body')).toHaveAttribute('data-phase','racing',{timeout:30_000});
+ const radio=app.locator(driver==='human'?'#drive-team-radio':'#autopilot-radio');
+ const talk=radio.getByRole('button',{name:'Team radio',exact:true});
+ if(driver==='autopilot'){
+  await app.getByRole('button',{name:'Clean broadcast'}).click();
+  await talk.click();
+ }
+ const question='How much energy can I deploy?';
+ const field=radio.getByRole('textbox',{name:'Ask the strategist'});
+ await expect(field).toBeEnabled();
+ await field.fill(question);
+ await field.press('Enter');
+ await expect.poll(()=>sent).toEqual([{type:'strategy-question',text:question}]);
+ if(driver==='human')await expect(radio.getByRole('log')).toContainText(question);
+ else{
+  await expect(talk).toHaveAttribute('aria-expanded','false');
+  await talk.press('Escape');
+  await expect(app.locator('html')).toHaveAttribute('data-mcp-display-mode','inline');
+ }
+ await expect(page.locator('body')).not.toHaveAttribute('data-strategy-message-count',/\d/);
+});
+
+test('MCP aligns the compact broadcast and camera controls with the app header',async({page})=>{
+ await page.setViewportSize({width:1720,height:1020});
+ await page.goto('http://127.0.0.1:5388/?circuit=las-vegas&multiplayer=1');
+ const app=page.frameLocator('#app-frame').frameLocator('iframe');
+ await app.getByRole('button',{name:'Set up race',exact:true}).click();
+ const feed=app.locator('.feed-top');
+ const menu=app.getByRole('button',{name:'Race menu',exact:true});
+ await expect(menu).toHaveAttribute('aria-label','Race menu');
+ await expect(menu.locator('svg')).toBeVisible();
+ await expect(feed.getByRole('heading',{name:/LAS VEGAS GRAND PRIX/})).toBeVisible();
+ await expect(feed.locator('#circuit-details')).toHaveText('6.201 KM • 17 CORNERS • 5 LAPS');
+ await expect(feed.getByRole('button',{name:'Clean broadcast'})).toBeVisible();
+ await expect(app.locator('.race-heading,#title-button,#title-card,#replay-tools')).toHaveCount(0);
+ const [bar,mark,brand,status,burger]=await Promise.all([
+  feed.boundingBox(),app.locator('.brand-mark').boundingBox(),app.locator('.mcp-brand strong').boundingBox(),
+  app.locator('#mcp-status').boundingBox(),menu.boundingBox(),
+ ]);
+ expect(bar!.height).toBeLessThanOrEqual(44);
+ expect(mark!.x).toBeCloseTo(bar!.x,0);
+ expect(burger!.x+burger!.width).toBeCloseTo(bar!.x+bar!.width,0);
+ for(const box of [brand!,status!,burger!])expect(box.y+box.height/2).toBeCloseTo(mark!.y+mark!.height/2,0);
+ const dock=app.locator('.camera-dock');
+ await expect(dock.getByRole('group',{name:'Track cameras'})).toBeVisible({timeout:25_000});
+ await expect(dock.getByRole('button',{name:'Instant replay'})).toBeVisible();
+ await expect(app.locator('#replay-status')).toBeHidden();
+});
+
+for(const fullscreen of [true,false])test(`MCP clean broadcast exits with the button and Escape ${fullscreen?'with':'without'} host fullscreen`,async({page})=>{
+ if(!fullscreen)await page.addInitScript(()=>{
+  if(window===window.top){
+   addEventListener('message',event=>{
+    const frame=document.querySelector<HTMLIFrameElement>('#app-frame');
+    if(!frame||event.source!==frame.contentWindow||event.data?.method!=='ui/notifications/size-changed')return;
+    frame.style.flex='none';
+    frame.style.height=`${event.data.params.height}px`;
+    frame.dataset.sizeNotifications=String(Number(frame.dataset.sizeNotifications??0)+1);
+   });
+   return;
+  }
+  if(location.pathname!=='/mcp-sandbox.html')return;
+  addEventListener('message',event=>{
+   const context=event.data?.result?.hostContext;
+   if(context)context.availableDisplayModes=['inline'];
+  },{capture:true});
+ });
+ await page.route('**/mcp/assets/monza-mcp.glb-*.gz',route=>route.abort());
+ await page.goto('http://127.0.0.1:5388/?multiplayer=1');
+ const app=page.frameLocator('#app-frame').frameLocator('iframe');
+ await app.getByRole('button',{name:'Set up race',exact:true}).click();
+ const enter=app.locator('.feed-top').getByRole('button',{name:'Clean broadcast'});
+ const exit=app.getByRole('button',{name:'Exit fullscreen',exact:true});
+ const body=app.locator('body'),root=app.locator('html');
+ const frame=page.locator('#app-frame');
+ const notifications=async()=>Number(await frame.getAttribute('data-size-notifications'));
+ await expect(app.locator('#viewport')).toHaveAttribute('data-feed-view','map');
+ for(const escape of [false,true]){
+  const before=await notifications();
+  await enter.click();
+  await expect(body).toHaveClass(/\bclean-feed\b/);
+  await expect(root).toHaveAttribute('data-mcp-display-mode',fullscreen?'fullscreen':'inline');
+  await expect(exit).toBeFocused();
+  if(!fullscreen){
+   await expect.poll(notifications).toBeGreaterThan(before);
+   expect((await frame.boundingBox())!.height).toBeGreaterThanOrEqual(560);
+  }
+  if(escape)await exit.press('Escape');else await exit.click();
+  await expect(body).not.toHaveClass(/\bclean-feed\b/);
+  await expect(root).toHaveAttribute('data-mcp-display-mode','inline');
+  await expect(enter).toBeFocused();
+ }
 });
 
 test('MCP shows a live map and waits at the grid until a delayed 3D frame is visible',async({page})=>{
@@ -225,6 +329,7 @@ test('MCP shows a live map and waits at the grid until a delayed 3D frame is vis
 });
 
 test('MCP can start from a live map when the circuit model is unavailable',async({page})=>{
+ await page.setViewportSize({width:420,height:900});
  await page.route('**/mcp/assets/monza-mcp.glb-*.gz',route=>route.abort());
  await page.goto('http://127.0.0.1:5388/?multiplayer=1');
  const app=page.frameLocator('#app-frame').frameLocator('iframe');
@@ -237,6 +342,12 @@ test('MCP can start from a live map when the circuit model is unavailable',async
  await start.click();
  await expect(app.locator('body')).toHaveAttribute('data-phase','racing',{timeout:15_000});
  await expect(app.getByRole('img',{name:'Live circuit map'})).toBeVisible();
+ const header=app.locator('.embedded-feed .tower-header');
+ const toggle=header.locator('#grid-toggle'),lap=header.locator('#lap-counter');
+ await expect(toggle).toBeVisible();
+ await expect(lap).toBeVisible();
+ const toggleBox=(await toggle.boundingBox())!,lapBox=(await lap.boundingBox())!;
+ expect(toggleBox.x+toggleBox.width).toBeLessThan(lapBox.x);
 });
 
 test('MCP upgrades the live map to 3D when a slow circuit download finishes',async({page})=>{
@@ -269,7 +380,7 @@ test('MCP lists the current resource and resolves older widget URIs',async({requ
   const {tools}=await client.listTools();
   const open=tools.find(tool=>tool.name==='open_grand_prix')!;
   const uri=getToolUiResourceUri(open)!;
-  expect(uri).toBe('ui://jev-grand-prix/pit-wall-v44.html');
+  expect(uri).toBe('ui://jev-grand-prix/pit-wall-v45.html');
   expect(open._meta?.['openai/outputTemplate']).toBe(uri);
   const {contents:[content]}=await client.readResource({uri});
   expect(content.mimeType).toBe(RESOURCE_MIME_TYPE);
@@ -281,7 +392,7 @@ test('MCP lists the current resource and resolves older widget URIs',async({requ
   const module=await request.get(script!,{headers:{Origin:'http://127.0.0.1:5389'}});
   expect(module.headers()['access-control-allow-origin']).toBe('*');
   expect(module.headers()['content-type']).toContain('javascript');
-  for(const alias of ['pit-wall.html','pit-wall-v2.html','pit-wall-v40.html','pit-wall-v41.html','pit-wall-v42.html','pit-wall-v43.html']){
+  for(const alias of ['pit-wall.html','pit-wall-v2.html','pit-wall-v40.html','pit-wall-v41.html','pit-wall-v42.html','pit-wall-v43.html','pit-wall-v44.html']){
    const cached=await client.readResource({uri:'ui://jev-grand-prix/'+alias});
    expect(cached.contents[0]).toMatchObject({text:html});
   }
@@ -384,8 +495,8 @@ test('MCP pit wall keeps its dark palette on a light host',async({page})=>{
  await expect(app.locator('#app')).toHaveCSS('background-color','rgb(10, 13, 18)');
  await expect(app.locator('#app')).toHaveCSS('color-scheme','dark');
  await expect(app.locator('.mcp-brand strong')).toHaveCSS('color','rgb(245, 247, 250)');
- await expect(app.locator('.race-heading > h1')).toHaveCSS('color','rgb(246, 248, 251)');
- await expect(app.locator('#circuit-name')).toHaveCSS('color','rgb(255, 255, 255)');
+ await expect(app.locator('.broadcast-identity > h1')).toHaveCSS('color','rgb(246, 248, 251)');
+ await expect(app.locator('#circuit-details')).toHaveCSS('color','rgb(169, 179, 194)');
 });
 
 test('MCP setup supports Jev System 1 and Luna with an in-memory API key',async({page,baseURL})=>{

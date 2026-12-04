@@ -1,4 +1,6 @@
 [data-mcp-app=true] .mcp-shell {
+ --mcp-race-width:2000px;
+ --mcp-race-gutter:clamp(14px,3.1vw,36px);
  display:flow-root;
  min-width:0;
  background:#0a0d12;
@@ -6,9 +8,10 @@
  color-scheme:dark;
 }
 .mcp-header {
- width:min(100%,1216px);
+ width:100%;
+ max-width:var(--mcp-race-width);
  margin-inline:auto;
- padding:6px clamp(14px,3.1vw,36px);
+ padding:6px var(--mcp-race-gutter);
  box-sizing:border-box;
  display:flex;
  justify-content:space-between;
@@ -178,7 +181,7 @@
  cursor:pointer;
 }
 .mcp-menu button:hover:not(:disabled),.mcp-header button:hover,.mcp-multiplayer-bar button:hover{background:#2d373a}
-.mcp-header button{min-height:32px;padding:5px 10px;white-space:nowrap}
+.mcp-header button{display:grid;place-items:center;width:34px;height:32px;padding:0}
 .mcp-menu button:disabled{opacity:.5;cursor:default}
 .mcp-menu .mcp-primary{border-color:#f83847;background:#ff3448;color:#fff}
 .mcp-menu .mcp-primary:hover:not(:disabled){background:#ed1c30}
@@ -416,8 +419,17 @@
 
 [data-mcp-app=true] #app{display:flow-root;background:#0a0d12;color:#f5f7fa;color-scheme:dark}
 [data-mcp-app=true] .topbar,[data-mcp-app=true] .feed-actions .matchup-label{display:none}
-[data-mcp-app=true] #app main:has(>.race-feed){padding-top:3px}
-[data-mcp-app=true] #app .race-heading{margin-bottom:8px}
+[data-mcp-app=true] #app .embedded-broadcast{
+ --mcp-picture-height:clamp(300px,48vw,560px);
+ max-width:var(--mcp-race-width);
+ padding:3px var(--mcp-race-gutter) 0;
+}
+/* The fixed clean feed needs a layout height for inline host resizing. */
+[data-mcp-app=true]:not([data-mcp-display-mode=fullscreen]) .clean-feed #app .embedded-broadcast .race-feed::before{
+ content:'';
+ display:block;
+ height:var(--mcp-picture-height);
+}
 [data-mcp-hidden=true] canvas{visibility:hidden}
 
 @media(max-width:620px){
@@ -473,9 +485,10 @@
 #mcp-link-error{margin-inline:16px}
 .mcp-join-driver{font-size:12px;margin:4px 0 8px}
 .mcp-join-driver button{margin-left:4px;padding:3px 6px}
-[data-mcp-app=true] #app .feed-top{min-height:30px;padding:2px 8px}
-[data-mcp-app=true] #app .viewport{--picture-height:clamp(300px,48vw,560px)}
-[data-mcp-app=true][data-mcp-display-mode=fullscreen] #app .viewport{--picture-height:clamp(260px,46dvh,570px)}
+[data-mcp-app=true] #app .feed-top{min-height:36px;padding:3px 8px;flex-wrap:nowrap}
+[data-mcp-app=true] #app .feed-actions{display:flex;flex:none}
+[data-mcp-app=true] #app .embedded-broadcast .viewport{--picture-height:var(--mcp-picture-height)}
+[data-mcp-app=true][data-mcp-display-mode=fullscreen] #app .embedded-broadcast{--mcp-picture-height:clamp(260px,46dvh,570px)}
 [data-mcp-app=true] #app>.drive-mode {
  position:relative;
  inset:auto;
@@ -508,11 +521,10 @@
  border-radius:0;
 }
 @media(max-width:580px){
- [data-mcp-app=true] #app .viewport{--picture-height:clamp(240px,60vw,360px)}
- [data-mcp-app=true][data-mcp-display-mode=fullscreen] #app .viewport{--picture-height:clamp(240px,40dvh,360px)}
+ [data-mcp-app=true] #app .embedded-broadcast{--mcp-picture-height:clamp(240px,60vw,360px)}
+ [data-mcp-app=true][data-mcp-display-mode=fullscreen] #app .embedded-broadcast{--mcp-picture-height:clamp(240px,40dvh,360px)}
  body:is([data-phase=lights],[data-phase=racing]) .mcp-shell:has(>#app[data-strategy-practice]) .mcp-header-title{flex-wrap:nowrap}
- body:is([data-phase=lights],[data-phase=racing]) .mcp-shell:has(>#app[data-strategy-practice]) .mcp-brand strong,
- body:is([data-phase=lights],[data-phase=racing]) #app[data-strategy-practice] .race-heading{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
+ body:is([data-phase=lights],[data-phase=racing]) .mcp-shell:has(>#app[data-strategy-practice]) .mcp-brand strong{position:absolute;width:1px;height:1px;overflow:hidden;clip-path:inset(50%);white-space:nowrap}
 }
 @media(max-width:440px){
  .mcp-choice{min-height:34px;padding:6px 7px 6px 29px}

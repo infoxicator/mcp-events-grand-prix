@@ -77,7 +77,7 @@ export interface DriveMountOptions {
  startReady?: (state: RaceState) => boolean;
  onStart?: () => void;
  autostart?: boolean;
- sendDriverQuestion?: SendDriverQuestion | null;
+ sendDriverQuestion?: SendDriverQuestion;
  openLink?: (url:string)=>void;
  spectatorURL?:string;
 }
@@ -391,9 +391,9 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
       <div class="drive-group">
        <div class="drive-group-label">Circuit</div>
        <div class="drive-seg" id="lobby-circuit-seg" role="group" aria-label="Circuit">
-        <button type="button" data-circuit="monza" class="selected">Monza <small>· Day</small></button>
-        <button type="button" data-circuit="silverstone">Silverstone <small>· Day</small></button>
-        <button type="button" data-circuit="las-vegas">Las Vegas <small>· Night</small></button>
+        <button type="button" data-circuit="monza" class="selected">Monza <small>Day</small></button>
+        <button type="button" data-circuit="silverstone">Silverstone <small>Day</small></button>
+        <button type="button" data-circuit="las-vegas">Las Vegas <small>Night</small></button>
        </div>
       </div>
       ${webSetup?`<div class="drive-group">
@@ -452,65 +452,74 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
       </fieldset>`:''}
      </div>
 
-     <details class="drive-assists-panel">
-      <summary>Driving assists</summary>
-      <div class="drive-assist-row">
-       <span>Gearbox</span>
-       <div class="drive-seg" id="opt-gearbox">
-        <button type="button" data-val="auto" class="selected">Auto</button>
-        <button type="button" data-val="manual">Manual</button>
+     <div class="drive-setup-sections">
+      <details class="drive-assists-panel">
+       <summary>Driving assists</summary>
+       <div class="drive-assist-list">
+        <div class="drive-assist-row">
+         <span id="opt-gearbox-label">Gearbox</span>
+         <div class="drive-seg" id="opt-gearbox" role="group" aria-labelledby="opt-gearbox-label">
+          <button type="button" data-val="auto" class="selected">Auto</button>
+          <button type="button" data-val="manual">Manual</button>
+         </div>
+        </div>
+        <div class="drive-assist-row">
+         <span id="opt-tc-label">Traction Control</span>
+         <div class="drive-seg" id="opt-tc" role="group" aria-labelledby="opt-tc-label">
+          <button type="button" data-val="full">Full</button>
+          <button type="button" data-val="medium" class="selected">Medium</button>
+          <button type="button" data-val="off">Off</button>
+         </div>
+        </div>
+        <div class="drive-assist-row">
+         <span id="opt-abs-label">Anti-Lock Brakes</span>
+         <div class="drive-seg" id="opt-abs" role="group" aria-labelledby="opt-abs-label">
+          <button type="button" data-val="on" class="selected">On</button>
+          <button type="button" data-val="off">Off</button>
+         </div>
+        </div>
+        <div class="drive-assist-row">
+         <span id="opt-line-label">Dynamic Racing Line</span>
+         <div class="drive-seg" id="opt-line" role="group" aria-labelledby="opt-line-label">
+          <button type="button" data-val="full" class="selected">Full</button>
+          <button type="button" data-val="corners">Corners</button>
+          <button type="button" data-val="off">Off</button>
+         </div>
+        </div>
+        <div class="drive-assist-row">
+         <span id="opt-pit-label">Pit Assist</span>
+         <div class="drive-seg" id="opt-pit" role="group" aria-labelledby="opt-pit-label">
+          <button type="button" data-val="on" class="selected">On</button>
+          <button type="button" data-val="off">Off</button>
+         </div>
+        </div>
+        ${embedded?'<div class="drive-pad-badge" id="lobby-pad-badge" hidden></div>':''}
        </div>
-      </div>
-      <div class="drive-assist-row">
-       <span>Traction Control</span>
-       <div class="drive-seg" id="opt-tc">
-        <button type="button" data-val="full">Full</button>
-        <button type="button" data-val="medium" class="selected">Medium</button>
-        <button type="button" data-val="off">Off</button>
+      </details>
+
+      <details class="drive-key-reference">
+       <summary>Keyboard controls</summary>
+       <div class="drive-controls-strip">
+        <span class="drive-shortcut"><span class="drive-keycaps"><kbd>W</kbd>/<kbd>↑</kbd></span> Gas</span>
+        <span class="drive-shortcut"><span class="drive-keycaps"><kbd>S</kbd>/<kbd>↓</kbd></span> Brake</span>
+        <span class="drive-shortcut"><span class="drive-keycaps"><kbd>A</kbd><kbd>D</kbd></span> Steer</span>
+        <span class="drive-shortcut"><span class="drive-keycaps"><kbd>Space</kbd>/<kbd>F</kbd></span> DRS</span>
+        <span class="drive-shortcut"><span class="drive-keycaps"><kbd>Shift</kbd></span> ERS Boost</span>
+        <span class="drive-shortcut"><span class="drive-keycaps"><kbd>G</kbd></span> Switch Driver</span>
+        <span class="drive-shortcut"><span class="drive-keycaps"><kbd>C</kbd></span> Camera</span>
+        <span class="drive-shortcut"><span class="drive-keycaps"><kbd>B</kbd></span> Rear View</span>
+        <span class="drive-shortcut"><span class="drive-keycaps"><kbd>P</kbd></span> Box</span>
+        <span class="drive-shortcut"><span class="drive-keycaps"><kbd>Esc</kbd></span> Menu</span>
        </div>
+      </details>
+
+      ${webSetup?`<div id="drive-share-panel" hidden>
+       <button type="button" id="drive-share-action" aria-controls="drive-share-links" aria-expanded="false">Add Multiplayer · Share race</button>
+       <div id="drive-share-links" hidden></div>
       </div>
-      <div class="drive-assist-row">
-       <span>Anti-Lock Brakes</span>
-       <div class="drive-seg" id="opt-abs">
-        <button type="button" data-val="on" class="selected">On</button>
-        <button type="button" data-val="off">Off</button>
-       </div>
-      </div>
-      <div class="drive-assist-row">
-       <span>Dynamic Racing Line</span>
-       <div class="drive-seg" id="opt-line">
-        <button type="button" data-val="full" class="selected">Full</button>
-        <button type="button" data-val="corners">Corners</button>
-        <button type="button" data-val="off">Off</button>
-       </div>
-      </div>
-      <div class="drive-assist-row">
-       <span>Pit Assist</span>
-       <div class="drive-seg" id="opt-pit">
-        <button type="button" data-val="on" class="selected">On</button>
-        <button type="button" data-val="off">Off</button>
-       </div>
-      </div>
-      ${embedded?'<div class="drive-pad-badge" id="lobby-pad-badge" hidden></div>':''}
-     </details>
+      ${joinInvitationDisclosure}`:''}
+     </div>
     </div>
-
-    <details class="drive-key-reference"><summary>Keyboard controls</summary><div class="drive-controls-strip">
-     <span><kbd>W</kbd>/<kbd>↑</kbd> Gas</span>
-     <span><kbd>S</kbd>/<kbd>↓</kbd> Brake</span>
-     <span><kbd>A</kbd><kbd>D</kbd> Steer</span>
-     <span><kbd>G</kbd> Switch Driver</span>
-     <span><kbd>Space</kbd> / <kbd>F</kbd> DRS</span>
-     <span><kbd>Shift</kbd> ERS Boost</span>
-     <span><kbd>C</kbd> Camera</span>
-     <span><kbd>B</kbd> Rear View</span>
-     <span><kbd>P</kbd> Box</span>
-     <span><kbd>ESC</kbd> Menu</span>
-    </div></details>
-
-    ${webSetup?`<button type="button" class="drive-share-action" id="drive-share-action" aria-controls="drive-share-links" aria-expanded="false" hidden>Add Multiplayer · Share race</button>
-    <div id="drive-share-links" class="web-setup-disclosure" hidden></div>
-    ${joinInvitationDisclosure}`:''}
     ${embedded?'':'</div>'}
     <div class="drive-cta-row">
      <button type="button" class="drive-primary-btn" id="drive-start-btn" disabled>Connecting to room…</button>
@@ -942,10 +951,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  }
  async function watchRoom(circuit:CircuitId,laps:number){
   if(sharedWatch?.circuit===circuit&&sharedWatch.laps===laps)return sharedWatch.links;
-  const flags:Record<string,string>={watch:'',multiplayer:'',circuit,laps:String(laps)};
-  const matchup=conn.state?.matchup;
-  if(matchup)flags.matchup=matchup;
-  const links=await createWebRoom(origin,flags,lifetime.signal);
+  const links=await createWebRoom(origin,{watch:'',multiplayer:'',circuit,laps:String(laps)},lifetime.signal);
   sharedWatch={circuit,laps,links};
   return links;
  }
@@ -1007,7 +1013,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   if(startBtn.disabled||disposed||promotingRoom||configuringDriver||sharingRace||state?.race.phase!=='lobby'||conn.status!=='CONNECTED')return;
   if(watchSelected){
    const {circuit,laps}=state.race;
-   const flags={watch:'',view:'pit-wall',circuit,laps:String(laps),matchup:state.matchup};
+   const flags={watch:'',view:'pit-wall',circuit,laps:String(laps)};
    configuringDriver=true;startBtn.disabled=true;
    try{
     const link=watchSharing?httpLink((await watchRoom(circuit,laps)).owner,origin):webURL(origin,{});
@@ -1455,10 +1461,10 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
     el('lobby-circuit-seg').inert=busy||sharingRace;
     el('lobby-laps-seg').inert=busy||sharingRace;
     if(shareButton){
-    shareButton.hidden=!room.local&&!room.links?.owner;
-    setTextIfChanged(shareButton,(watchSelected?watchSharing:room.links?.b)?'Share race':'Add Multiplayer · Share race');
-    shareButton.inert=busy||promotingRoom!==null;
-   }
+     el('drive-share-panel').hidden=!room.local&&!room.links?.owner;
+     setTextIfChanged(shareButton,(watchSelected?watchSharing:room.links?.b)?'Share race':'Add Multiplayer · Share race');
+     shareButton.inert=busy||promotingRoom!==null;
+    }
    }
    const laps=`${r.laps} ${r.laps===1?'lap':'laps'}`;
    startBtn.toggleAttribute('disabled',(!watchSelected&&(!seatsReady||!canStart||!startReady||!conn.team))||conn.status!=='CONNECTED'||busy||sharingRace||promotingRoom!==null||startCommand.pending);

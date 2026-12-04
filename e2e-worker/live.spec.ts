@@ -55,6 +55,9 @@ test('SEP-3415 reuses server authentication across races and signs and retries w
    'get_grand_prix_strategy_event','list_grand_prix_replays','open_grand_prix',
    'open_grand_prix_replay','submit_grand_prix_radio',
   ]);
+  const {inputSchema}=listing.result.tools.find((tool:{name:string})=>tool.name==='open_grand_prix');
+  expect(inputSchema.additionalProperties).toBe(false);
+  expect(Object.keys(inputSchema.properties).sort()).toEqual(['circuit','driver','invite','laps','multiplayer']);
  }
  const listed=await rpc('events/list');
  expect(listed.result).toMatchObject({resultType:'complete',events:[{name:incoming,delivery:['webhook'],inputSchema:{required:['room','team']}}]});
@@ -239,6 +242,50 @@ for(const sep of [false,true])test(`driver radio questions receive a spoken repl
   if(stop)await stopStrategy(request,stop);
   await client.close();
  }
+});
+
+for(const driver of ['autopilot','human'] as const)test(`MCP ${driver} sends typed radio to the Work webhook without chat messaging`,async({page,request,baseURL})=>{
+ const endpoint='/webhook/mcp-events/'+crypto.randomUUID();
+ const callback='https://connectors.api.openai.com'+endpoint;
+ const question='How much tyre life do I have left?';
+ let seat:{room:string;key:string;filter:object}|undefined;
+ await page.route(baseURL+'/mcp',async route=>{
+  const rpc=route.request().method()==='POST'&&route.request().postDataJSON();
+  if(rpc?.method!=='tools/call'||rpc.params?.name!=='open_grand_prix'){await route.continue();return;}
+  const response=await route.fetch(),body=await response.text();
+  const {result}=JSON.parse(body.split('\n').find(line=>line.startsWith('data: '))?.slice(6)??body);
+  if(result?._meta?.strategyKey)seat={room:result._meta.liveInvitation.room,key:result._meta.strategyKey,filter:result.structuredContent.event_filter};
+  await route.fulfill({response,body});
+ });
+ await page.route('**/mcp/assets/monza-mcp.glb-*.gz',route=>route.abort());
+ try{
+  await page.goto(host+'/?driver='+driver);
+  const app=page.frameLocator('#app-frame').frameLocator('iframe');
+  const setup=app.getByRole('button',{name:'Set up race',exact:true});
+  await expect(setup).toBeEnabled();
+  expect(seat).toBeDefined();
+  const subscribe=await request.post('/mcp',{
+   headers:{Accept:'application/json, text/event-stream'},
+   data:{jsonrpc:'2.0',id:'radio',method:'events/subscribe',params:{
+    name:'grand_prix.strategy_required',arguments:seat!.filter,
+    delivery:{mode:'webhook',url:callback,secret:'whsec_'+Buffer.alloc(32,7).toString('base64')},
+   }},
+  });
+  expect(await subscribe.json()).toHaveProperty('result.id');
+  await setup.click();
+  await expect(app.locator('body')).toHaveAttribute('data-phase','racing',{timeout:25_000});
+  const panel=app.locator(driver==='human'?'#drive-team-radio':'#autopilot-radio');
+  if(driver==='autopilot')await panel.getByRole('button',{name:'Team radio',exact:true}).click();
+  const input=panel.getByRole('textbox',{name:'Ask the strategist'});
+  await input.fill(question);
+  await input.press('Enter');
+  await expect.poll(async()=>{
+   const {events}=await request.get(fixture+endpoint).then(r=>r.json()) as {
+    events:{data:{room:string;team:string;driverQuestion?:{text:string;source:string}}}[];
+   };
+   return events.filter(event=>event.data.driverQuestion).map(event=>event.data);
+  }).toEqual([expect.objectContaining({room:seat!.room,team:'a',driverQuestion:{text:question,source:'driver'}})]);
+ }finally{if(seat)await stopStrategy(request,seat);}
 });
 
 function watch(origin:string,room:string,token:string){

@@ -12,7 +12,7 @@ test('Las Vegas night scene renders Sphere, Strip, cockpit and skid sparks witho
   await page.goto('/?spectate');await expect(page.locator('body')).toHaveAttribute('data-circuit','las-vegas');if(name==='sphere'||name==='strip')await page.getByText('More cameras',{exact:true}).click();await page.getByRole('button',{name:camera,exact:true}).click();await page.waitForFunction(()=>!!(window as any).__renderStats?.modelsReady);await page.waitForTimeout(600);await page.screenshot({path:`artifacts/vegas-${name}.png`});
   if(name==='sparks')await expect.poll(()=>page.evaluate(()=>(window as unknown as {__renderStats:{sparks:number}}).__renderStats.sparks)).toBeGreaterThan(0);
  }
- await expect(page.locator('#circuit-name')).toHaveText('LAS VEGAS');expect(errors).toEqual([]);expect(assets).toEqual([]);expect(fixture.paidCalls).toBe(0);
+ await expect(page.locator('#grand-prix-name')).toHaveText('LAS VEGAS GRAND PRIX');expect(errors).toEqual([]);expect(assets).toEqual([]);expect(fixture.paidCalls).toBe(0);
 });
 
 test('owner switches day and night scenes without losing the shared room or retaining extra canvases',async({page,request,browser})=>{
