@@ -20,6 +20,53 @@ test('default private watch runs 100% locally at 1x with zero server rooms or We
  expect(wsOpens).toBe(0);
 });
 
+test('the standalone spectator owner can apply Race Control in a non-drive room',async({page,request,baseURL})=>{
+ const response=await request.post('/api/rooms?watch',{headers:{Origin:baseURL!}});
+ expect(response.ok()).toBe(true);
+ const {owner}=await response.json();
+ const url=new URL(owner);
+ url.searchParams.set('spectate','');
+ url.searchParams.set('view','telemetry');
+ await page.goto(url.href);
+ const raceControl=page.locator('.feed-actions #race-control-menu');
+ const summary=raceControl.locator('summary');
+ await expect(page.locator('body')).toHaveAttribute('data-phase','lobby');
+ await expect(summary).toBeHidden();
+ await page.getByRole('button',{name:'Start this race',exact:true}).click();
+ await expect(page.locator('body')).toHaveAttribute('data-phase','racing',{timeout:15_000});
+ await summary.click();
+ await raceControl.getByRole('button',{name:'Yellow flags',exact:true}).click();
+ await expect(page.locator('#viewport')).toHaveAttribute('data-flag','yellow');
+ await raceControl.getByRole('button',{name:'Heavy rain',exact:true}).click();
+ await raceControl.getByRole('button',{name:'Deploy now',exact:true}).click();
+ await expect(page.locator('#viewport')).toHaveAttribute('data-flag','safety-car');
+ await expect(page.locator('#race-conditions')).toContainText('Heavy rain');
+});
+
+test('local Watch can apply Race Control inside Clean Broadcast and keep using it after exit',async({page})=>{
+ await page.setViewportSize({width:390,height:700});
+ await page.goto('/?watch&view=telemetry');
+ await expect(page.locator('body')).toHaveClass(/clean-feed/);
+ const broadcast=page.locator('.broadcast-menu');
+ await broadcast.locator(':scope > summary').click();
+ const raceControl=broadcast.locator('#race-control-menu');
+ await expect(page.locator('body')).toHaveAttribute('data-phase','racing',{timeout:15_000});
+ await raceControl.locator('summary').click();
+ await raceControl.getByRole('button',{name:'Heavy rain',exact:true}).click();
+ await raceControl.getByRole('button',{name:'Deploy now',exact:true}).click();
+ await expect(page.locator('#viewport')).toHaveAttribute('data-flag','safety-car');
+ await expect(page.locator('#race-conditions')).toContainText('Heavy rain');
+
+ await page.getByRole('button',{name:'Exit fullscreen',exact:true}).click();
+ await expect(broadcast.locator('#race-control-menu')).toHaveCount(0);
+ const pitWallControl=page.locator('.feed-actions #race-control-menu');
+ await pitWallControl.locator('summary').click();
+ await expect(pitWallControl.getByRole('button',{name:'Heavy rain',exact:true})).toHaveAttribute('aria-pressed','true');
+ await expect(pitWallControl.getByRole('button',{name:'Deploy now',exact:true})).toBeDisabled();
+ await pitWallControl.getByRole('button',{name:'Light rain',exact:true}).click();
+ await expect(page.locator('#race-conditions')).toContainText('Light rain');
+});
+
 test('online watch uses a single WebSocket, preserves the watch circuit and room on reload, and shares broadcast audio',async({page,browser})=>{
  let wsOpens=0;
  page.on('websocket',()=>{wsOpens++;});

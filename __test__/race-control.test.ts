@@ -122,6 +122,31 @@ test('a field car can make a weather stop outside its regular pit window',()=>{
  expect(race.field[0].distance).toBeGreaterThan(track.LENGTH+track.PIT_ENTRY);
 });
 
+test.each([false,true])('non-drive Race Control grants access to the owner and engineers (watch mode: %s)',async watchMode=>{
+ const room=new RaceRoom(crypto.randomUUID(),'http://localhost:5277',{JEV_MOCK:'1'},1,'jev-vs-jev',{},track.id,false,5,false,watchMode);
+ const owner=room.add(()=>{}),guest=room.add(()=>{}),engineer=room.add(()=>{});
+ await room.message(owner,{type:'join',team:null,token:room.tokens.owner});
+ await room.message(guest,{type:'join',team:null,token:''});
+ await room.message(engineer,{type:'join',team:'a',token:room.tokens.a,role:'engineer'});
+ const rain={type:'race-control',hazard:{kind:'rain',level:'heavy'}};
+ const safetyCar={type:'race-control',hazard:{kind:'safety-car',when:'now'}};
+ await room.message(owner,rain);
+ expect(room.race.control).toBeUndefined();
+
+ room.race=onTrack();
+ await room.message(guest,rain);
+ await room.message(guest,safetyCar);
+ expect(room.race.control).toBeUndefined();
+ await room.message(owner,rain);
+ await room.message(engineer,safetyCar);
+ expect(room.race.control?.rain).toBe('heavy');
+ expect(room.race.control?.safetyCar).toBeDefined();
+
+ room.race.phase='finished';
+ await room.message(engineer,{type:'race-control',hazard:{kind:'yellow',active:true}});
+ expect(room.race.control?.yellowUntil).toBeUndefined();
+});
+
 test('a live spectator creates a fresh strategy event for each incident and wet radio fits tyres',async()=>{
  const room=new RaceRoom(crypto.randomUUID(),'http://localhost:5277',{JEV_MOCK:'1'},1,'jev-vs-jev',{},track.id,true,5);
  room.live='running';room.viewerKey='viewer';room.race=onTrack();

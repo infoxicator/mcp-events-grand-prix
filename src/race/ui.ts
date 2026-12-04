@@ -70,7 +70,7 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
    <div class="camera-group" role="group" aria-label="Circuit cameras">${featuredCameras}</div>
   </div></details>
  </div>`;
- const raceControl=standalone&&!room.live?`<details id="race-control-menu" class="race-control-menu" hidden><summary>Race control</summary>
+ const raceControl=standalone?`<details id="race-control-menu" class="race-control-menu" hidden><summary>Race control</summary>
  <fieldset class="race-control-buttons" id="race-control-buttons" hidden disabled>
   <legend>Race control</legend>
   <div class="rc-shell">
@@ -234,8 +234,12 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
  const returnButton=raceControlButtons?.querySelector<HTMLButtonElement>('#return-safety-car');
  const rcStatusEl=raceControlButtons?.querySelector<HTMLElement>('#rc-status');
  const rcStatusText=rcStatusEl?.querySelector<HTMLElement>('span');
- const canControlRace=()=>Boolean(c.state?.drive&&(c.canReset||(isEngineer&&c.team===team&&c.role==='engineer')));
- const sendHazard=(hazard:Hazard)=>{if(canControlRace())c.send({type:'race-control',hazard});};
+ const canControlRace=()=>{
+  const state=c.state;
+  return !replayActive&&state?.race.phase==='racing'&&
+   (state.live==='running'||c.canReset||(isEngineer&&c.team===team&&c.role==='engineer'));
+ };
+ const sendHazard=(hazard:Hazard)=>{if(c.status==='CONNECTED'&&canControlRace())c.send({type:'race-control',hazard});};
  if(deployButton)deployButton.onclick=()=>sendHazard({kind:'safety-car',when:'now'});
  if(queueButton)queueButton.onclick=()=>sendHazard({kind:'safety-car',when:'next-lap'});
  if(returnButton)returnButton.onclick=()=>sendHazard({kind:'safety-car-in'});
@@ -540,7 +544,7 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
   if(raceControlButtons){
    const live=s.race.control;
    const hasNextLap=nextSafetyCarLap(s.race,track)<=s.race.laps;
-   const raceControlAvailable=canControlRace()&&s.race.phase==='racing'&&!replayActive;
+   const raceControlAvailable=canControlRace();
    raceControlMenu!.hidden=!raceControlAvailable;
    if(!raceControlAvailable)raceControlMenu!.open=false;
    raceControlButtons.hidden=!raceControlAvailable;

@@ -69,6 +69,31 @@ describe('local browser physics & single-WS watch optimizations', () => {
   expect(fetchSpy).not.toHaveBeenCalled();
  });
 
+ it('applies Race Control hazards in a local watch once racing', async () => {
+  const conn = connect(null, {
+   room: crypto.randomUUID(),
+   token: '',
+   links: null,
+   local: {circuit: 'monza', laps: 3, speed: 1, solo: false, drive: false, watch: true},
+  });
+  try {
+   await Promise.resolve();
+   const rain = {type: 'race-control', hazard: {kind: 'rain', level: 'heavy'}} as const;
+   expect(conn.state?.race.phase).toBe('lobby');
+   conn.send(rain);
+   expect(conn.state?.race.control).toBeUndefined();
+   conn.send({type: 'start'});
+   vi.advanceTimersByTime(6_000);
+   expect(conn.state?.race.phase).toBe('racing');
+   conn.send(rain);
+   conn.send({type: 'race-control', hazard: {kind: 'safety-car', when: 'now'}});
+   expect(conn.state?.race.control?.rain).toBe('heavy');
+   expect(conn.state?.race.control?.safetyCar).toBeDefined();
+  } finally {
+   conn.close();
+  }
+ });
+
  it('scales ChatGPT strategy defaults to 5 laps / 25 min and supports up to 20 laps', () => {
   expect(CHAT_STRATEGY_LAPS).toBe(5);
   expect(CHAT_STRATEGY_MAX_LAPS).toBe(20);

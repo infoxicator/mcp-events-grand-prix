@@ -309,6 +309,64 @@ for(const fullscreen of [true,false])test(`MCP clean broadcast exits with the bu
  }
 });
 
+test('MCP Pit Wall Race menu keeps sound and music controls across Clean Broadcast',async({page})=>{
+ await page.route('**/mcp/assets/monza-mcp.glb-*.gz',route=>route.abort());
+ await page.goto('http://127.0.0.1:5388/?multiplayer=1');
+ const app=page.frameLocator('#app-frame').frameLocator('iframe');
+ const body=app.locator('body');
+ const savedMusic=()=>body.evaluate(()=>localStorage.getItem('jev-music'));
+ await app.getByRole('button',{name:'Set up race',exact:true}).click();
+ await app.getByRole('button',{name:'Start without engineer',exact:true}).click();
+ await expect(body).toHaveAttribute('data-phase','racing',{timeout:15_000});
+
+ const menuButton=app.getByRole('button',{name:'Race menu',exact:true});
+ const menu=app.locator('#mcp-running-menu');
+ const music=menu.getByRole('button',{name:'Music',exact:true});
+ const sound=menu.locator('.audio-toggle');
+ await menuButton.click();
+ await expect(music).toBeVisible();
+ await expect(music).toHaveAttribute('aria-pressed','true');
+ await expect(sound).toHaveText('Enable sound');
+ await sound.click();
+ await expect(sound).toHaveText('Mute sound');
+ await music.click();
+ await expect(music).toHaveAttribute('aria-pressed','false');
+ expect(await savedMusic()).toBe('0');
+ await menu.getByRole('button',{name:'Close race menu'}).click();
+
+ await app.getByRole('button',{name:'Clean broadcast',exact:true}).click();
+ const broadcast=app.locator('.broadcast-menu');
+ await broadcast.getByText('Broadcast controls',{exact:true}).click();
+ const broadcastMusic=broadcast.getByRole('button',{name:'Music',exact:true});
+ await expect(menu.locator('.music-toggle,.audio-toggle')).toHaveCount(0);
+ await expect(broadcast.locator('.audio-toggle')).toHaveText('Mute sound');
+ await expect(broadcastMusic).toHaveAttribute('aria-pressed','false');
+ await broadcastMusic.click();
+ await expect(broadcastMusic).toHaveAttribute('aria-pressed','true');
+ expect(await savedMusic()).toBe('1');
+ await app.getByRole('button',{name:'Exit fullscreen',exact:true}).click();
+ await expect(app.locator('html')).toHaveAttribute('data-mcp-display-mode','inline');
+
+ await menuButton.click();
+ await expect(music).toHaveAttribute('aria-pressed','true');
+ await expect(sound).toHaveText('Mute sound');
+ await expect(app.locator('.music-toggle')).toHaveCount(1);
+ await expect(app.locator('.audio-toggle')).toHaveCount(1);
+ await music.click();
+ expect(await savedMusic()).toBe('0');
+ await menu.getByRole('button',{name:'Stop race',exact:true}).click();
+ await expect(app.locator('#mcp-status')).toContainText('stopped');
+ await menu.getByRole('button',{name:'Close race menu'}).click();
+
+ await menuButton.click();
+ const setup=app.getByRole('dialog',{name:'Race setup'});
+ await setup.getByRole('radio',{name:'Manual',exact:true}).check();
+ await setup.getByRole('button',{name:'Set up race',exact:true}).click();
+ await expect(app.locator('#drive-music-btn')).toHaveAttribute('aria-pressed','false');
+ await expect(app.locator('#drive-audio-btn')).toHaveCount(1);
+ await expect(menu.locator('.music-toggle,.audio-toggle')).toHaveCount(0);
+});
+
 test('MCP shows a live map and waits at the grid until a delayed 3D frame is visible',async({page})=>{
  let releaseCircuit!:()=>void,releasePit!:()=>void;
  const circuit=new Promise<void>(resolve=>{releaseCircuit=resolve;});
@@ -519,6 +577,13 @@ for(const circuit of ['monza','las-vegas'])test(`two MCP strategy seats and a br
   }
   await expect(spectator.getByRole('button',{name:'Start this race',exact:true})).toBeHidden();
   await expect.poll(()=>state(b)).toMatchObject({paidCalls:0,driverMode:{a:'autopilot',b:'autopilot'}});
+  const raceControl=spectator.locator('#race-control-menu');
+  await raceControl.locator('summary').click();
+  await raceControl.getByRole('button',{name:'Heavy rain',exact:true}).click();
+  await raceControl.getByRole('button',{name:'Deploy now',exact:true}).click();
+  await expect(spectator.locator('#viewport')).toHaveAttribute('data-flag','safety-car');
+  await expect(spectator.locator('#race-conditions')).toContainText('Heavy rain');
+  await expect.poll(()=>state(b)).toMatchObject({race:{control:{rain:'heavy',safetyCar:{distance:expect.any(Number)}}}});
 
   await hostB.bringToFront();
   await b.getByRole('button',{name:'Race menu',exact:true}).click();

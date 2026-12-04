@@ -446,6 +446,9 @@
 #mcp-running-menu .mcp-card-head{align-items:center;margin-bottom:8px}
 #mcp-running-menu .mcp-menu-actions{margin-top:0;padding-top:8px;gap:6px}
 #mcp-running-menu .mcp-menu-actions button{padding-inline:9px}
+#mcp-running-menu .music-toggle[aria-pressed=true]{border-color:#5e9b88;background:#25473d}
+#mcp-running-menu .music-toggle[aria-pressed=true]:hover{background:#315b4e}
+#mcp-running-menu .music-toggle[aria-pressed=false]{color:#aeb9c6;opacity:1}
 #mcp-running-menu #mcp-web:enabled{border-color:#516470;background:#263743}
 #mcp-running-menu #mcp-web:hover:enabled{background:#354a58}
 .mcp-field-error{color:#ffc7ba;font-size:12px;margin:6px 0}

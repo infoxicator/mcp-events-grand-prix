@@ -1001,6 +1001,17 @@ body:not(.clean-feed) .viewport:is([data-feed-view=map],.telemetry-only):not([da
 .standalone-broadcast #race-control-buttons legend { position: absolute; clip-path: inset(50%); }
 .standalone-broadcast #race-control-buttons .rc-groups { grid-template-columns: 1fr; }
 .standalone-broadcast #race-control-buttons .rc-group-buttons { display: flex; flex-wrap: wrap; }
+.standalone-broadcast .broadcast-menu section:has(.race-control-menu[open]) {
+ max-height: calc(100dvh - max(3vh, env(safe-area-inset-bottom)) - 44px);
+ overflow: auto;
+}
+.standalone-broadcast .broadcast-menu .race-control-menu { margin: 9px 0; }
+.standalone-broadcast .broadcast-menu #race-control-buttons {
+ position: static;
+ width: 100%;
+ max-height: none;
+ margin-top: 6px;
+}
 .race-provider-status { color: var(--silver); font-size: 11px; }
 @media (max-width: 780px) {
  .broadcast-identity .track-meta { display: none; }

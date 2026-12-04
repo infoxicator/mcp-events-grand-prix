@@ -383,7 +383,6 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
    if (msg.type === 'matchup' && !cfg.solo && isMatchup(msg.matchup)) { matchup = msg.matchup; players = makePlayers(matchup); reset(); return; }
    if (msg.type === 'replay') { c.onReplay(structuredClone(replay.length ? replay : history)); return; }
    if (msg.type === 'race-control') {
-    if(!cfg.drive)return;
     const hazard = parseHazard(msg.hazard);
     if (hazard && applyHazard(race, getTrack(race.circuit), hazard)) {
      for (const t of TEAMS) updateStrategy(t);
