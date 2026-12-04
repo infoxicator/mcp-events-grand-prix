@@ -796,7 +796,9 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   updateQuality(now);
   if(embedded){
    const waitForLighting=!reflectionReady&&now<reflectionDeadline;
-   if(waitForLighting||(!field.ready&&!field.error)||(!crew.ready&&!crew.error)||!circuit.ready||!cars.a.ready||!cars.b.ready){
+   // The field and pit equipment load in parallel and can join after the
+   // opening frame. A slow optional asset must not hold the grid on the map.
+   if(waitForLighting||!circuit.ready||!cars.a.ready||!cars.b.ready){
     // The grid and both cars use this sheet. Transfer it while the selected
     // venue is loading, before the first race frame needs the sampler.
     if(parallelCompile&&reflectionReady&&!queuedEarly&&(cars.a.ready||field.ready||crew.ready)){
