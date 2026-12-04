@@ -688,6 +688,7 @@ export function stepDriveSession(session: DriveSession, inputs: PlayerInputs) {
   session.alert = null;
   tel.alert = null;
  }
+ c.wheelspin = 0;
  tel.drsJustAvailable = false;
  tel.lightsOutJustFired = false;
 
@@ -999,7 +1000,7 @@ export function stepDriveSession(session: DriveSession, inputs: PlayerInputs) {
       effectiveDrive *= 1 - wheelspin * 0.28;
      }
     }
-    tel.wheelspin = wheelspin;
+    c.wheelspin = tel.wheelspin = wheelspin;
 
     // Brake capacity, Brake Bias, and ABS / Front Lockup
     const biasOffset = (session.mfd.brakeBias - 56) / 6; // -1 (rearward) .. +1 (frontward)

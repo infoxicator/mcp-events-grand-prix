@@ -785,8 +785,6 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
    if(idx>=replay.length)endReplay();
    else race=blendRace(replay[idx],replay[Math.min(idx+1,replay.length-1)],position-idx);
   }
-  const focus:Team=camera.endsWith('-b')?'b':camera.endsWith('-a')?'a':race.cars.b.pit==='stopped'?'b':race.cars.a.pit==='stopped'?'a':race.leader;
-  presentation.audio.update(race,focus,c.status==='CONNECTED'&&state.connected.a&&state.connected.b&&now-c.received<500);
   if(scene)try{
    scene.render(race,now);
   }catch(error){
@@ -808,6 +806,13 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
    if(next!==feedView||pending!==preparing3D)showFeed(next,pending);
   }
   const shot=scene?.ready?scene.activeCamera:undefined;
+  const audioCamera=shot??camera;
+  const focus:Team=audioCamera.endsWith('-b')?'b':audioCamera.endsWith('-a')?'a':race.cars.b.pit==='stopped'?'b':race.cars.a.pit==='stopped'?'a':race.leader;
+  presentation.audio.update(race,focus,{
+   camera:audioCamera,replay:replayActive,connected:c.status==='CONNECTED'&&(
+    replayActive||race.phase!=='racing'||(state.connected.a&&state.connected.b&&now-c.received<500)),
+   listener:shot?scene?.audioPose:undefined,elevation:shot?scene?.audioElevation:undefined,
+  });
   if(shot!==lastShot||now-lastUi>100){lastShot=shot;lastUi=now;ui(state,race,now,shot);}
   scheduleFrame();
  }

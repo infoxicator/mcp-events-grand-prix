@@ -348,7 +348,7 @@ async function handleHttp(req:import('node:http').IncomingMessage,res:import('no
   res.setHeader('Cross-Origin-Resource-Policy','cross-origin');
  }
  if(vite&&!mcpAsset){vite.middlewares(req,res,()=>{res.writeHead(404);res.end();});return;}
- try{const file=resolve('dist','.'+decodeURIComponent(path)),root=resolve('dist');if(file!==root&&!file.startsWith(root+'/'))throw new Error();const p=extname(file)?file:resolve(root,'index.html');res.setHeader('Content-Type',({'.html':'text/html','.js':'text/javascript','.css':'text/css','.woff2':'font/woff2','.png':'image/png','.webp':'image/webp','.woff':'font/woff','.wasm':'application/wasm','.json':'application/json'} as Record<string,string>)[extname(p)]??'application/octet-stream');res.end(await readFile(p));}catch{res.writeHead(404);res.end('Not found');}
+ try{const file=resolve('dist','.'+decodeURIComponent(path)),root=resolve('dist');if(file!==root&&!file.startsWith(root+'/'))throw new Error();const p=extname(file)?file:resolve(root,'index.html');res.setHeader('Content-Type',({'.html':'text/html','.js':'text/javascript','.css':'text/css','.woff2':'font/woff2','.png':'image/png','.webp':'image/webp','.woff':'font/woff','.wasm':'application/wasm','.json':'application/json','.mp3':'audio/mpeg'} as Record<string,string>)[extname(p)]??'application/octet-stream');res.end(await readFile(p));}catch{res.writeHead(404);res.end('Not found');}
 }
 const server=createServer({requestTimeout:15_000,headersTimeout:10_000},(req,res)=>{
  void handleHttp(req,res).catch(()=>{

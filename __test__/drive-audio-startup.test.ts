@@ -1,7 +1,9 @@
 import {expect,it,vi} from 'vitest';
 import {createDriveAudio} from '../src/race/drive-audio';
+import {createRace} from '../src/race/physics';
+import {getTrack} from '../src/race/track';
 
-it('leaves the audio device unopened on mount and visibility changes until a sound is requested',()=>{
+it('starts muted and only opens the device for playback after sound is enabled',()=>{
  const open=vi.fn();
  class Device{
   constructor(){open();throw Error('No playback device in this test');}
@@ -9,16 +11,32 @@ it('leaves the audio device unopened on mount and visibility changes until a sou
  vi.stubGlobal('window',{AudioContext:Device});
  try{
   const audio=createDriveAudio();
-  audio.setEnabled(true);audio.setEnabled(false);audio.playStartBeep(false);
-  audio.setEnabled(true);expect(open).not.toHaveBeenCalled();
-  audio.playStartBeep(false);expect(open).toHaveBeenCalled();
+  expect(audio.isEnabled()).toBe(false);
+  audio.unlock();
+  audio.setVisible(false);
+  audio.setVisible(true);
+  const race=createRace();
+  const track=getTrack('monza');
+  const frame={camera:'cockpit',visible:true,connected:true,replay:false};
+  race.phase='lights';
+  audio.update(race,'a',track,frame);
+  audio.playStartBeep(false);
+  race.phase='racing';
+  audio.update(race,'a',track,frame);
+  audio.playStartBeep(true);
+  audio.playImpact(.8);
+  expect(open).not.toHaveBeenCalled();
+
+  audio.setEnabled(true);
+  expect(audio.isEnabled()).toBe(true);
+  expect(open).not.toHaveBeenCalled();
+  audio.playStartBeep(false);
+  expect(open).toHaveBeenCalledOnce();
+
+  audio.setEnabled(false);
+  audio.unlock();
+  audio.playStartBeep(true);
+  expect(open).toHaveBeenCalledOnce();
   audio.dispose();
  }finally{vi.unstubAllGlobals();}
-});
-
-it('releases a prepared device when the view is disposed before playback',()=>{
- const close=vi.fn(async()=>{});
- const audio=createDriveAudio({close} as unknown as AudioContext);
- audio.dispose();audio.dispose();
- expect(close).toHaveBeenCalledOnce();
 });

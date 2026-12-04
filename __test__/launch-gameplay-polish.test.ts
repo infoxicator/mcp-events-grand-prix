@@ -3,7 +3,7 @@ import {PerspectiveCamera, Scene} from 'three';
 import {RAW_STEER} from '../src/race/ai-controls';
 import {autopilotIntent, mockDriver, mockEngineer} from '../src/race/brains';
 import {applyImpact, resolveTraffic} from '../src/race/crashes';
-import {createDriveAudio, type DriveAudioSample} from '../src/race/drive-audio';
+import {createDriveAudio} from '../src/race/drive-audio';
 import {
  createDriveSession, defaultDriveConfig, formatLap, setNextCompound, stepDriveSession,
  toggleBoxRequest, triggerFlashback, type PlayerInputs,
@@ -322,6 +322,12 @@ class AudioNodeStub {
  gain=new AudioParamStub();
  Q=new AudioParamStub();
  pan=new AudioParamStub();
+ playbackRate=new AudioParamStub();
+ threshold=new AudioParamStub();
+ knee=new AudioParamStub();
+ ratio=new AudioParamStub();
+ attack=new AudioParamStub();
+ release=new AudioParamStub();
  onended:(()=>void)|null=null;
  connect=(next:AudioNodeStub)=>next;
  disconnect=vi.fn();
@@ -335,16 +341,18 @@ class AudioStub {
  destination=new AudioNodeStub();
  nodes:AudioNodeStub[]=[];
  createGain=()=>this.node();
- createOscillator=()=>this.node();
  createBiquadFilter=()=>this.node();
  createStereoPanner=()=>this.node();
  createBufferSource=()=>this.node();
- createBuffer=()=>({getChannelData:()=>new Float32Array(20)});
+ createDynamicsCompressor=()=>this.node();
+ createWaveShaper=()=>this.node();
+ createConvolver=()=>this.node();
+ createBuffer=(_channels:number,length:number)=>({getChannelData:()=>new Float32Array(length)});
+ decodeAudioData=vi.fn(async()=>({duration:1}));
  node(){const node=new AudioNodeStub();this.nodes.push(node);return node;}
  resume=vi.fn(async()=>{this.state='running';});
  close=vi.fn(async()=>{this.state='closed';});
 }
-const sample:DriveAudioSample={rpm:NaN,speed:55,throttle:Infinity,brake:0,gear:3,wheelspin:0,lockup:0,offTrack:false,onKerb:false,ersDeploying:false,onRevLimiter:false,active:true};
 function broadcastAudio(device:AudioStub){
  const claimAudio=vi.fn(async()=>true),releaseAudio=vi.fn();
  const connection={claimAudio,releaseAudio} as unknown as Connection;
@@ -367,27 +375,45 @@ describe('WebAudio ownership and cleanup',()=>{
  it('allows another gesture after a drive audio graph fails to initialize',()=>{
   const bad=new AudioStub(),working=new AudioStub();
   bad.createGain=()=>{throw new Error('device lost');};
-  vi.stubGlobal('window',{AudioContext:class {constructor(){return working;}}});
-  const audio=createDriveAudio(bad as unknown as AudioContext);
+  const open=vi.fn().mockReturnValueOnce(bad).mockReturnValueOnce(working);
+  vi.stubGlobal('window',{AudioContext:class {constructor(){return open();}}});
+  const audio=createDriveAudio();
+  audio.setEnabled(true);
   audio.unlock();
   expect(bad.close).toHaveBeenCalledOnce();
   audio.unlock();
   expect(working.resume).toHaveBeenCalledOnce();
   audio.dispose();
  });
- it('stops and disconnects every drive sound, and cannot reopen after disposal',()=>{
+ it('stops and disconnects active drive sources, and cannot reopen after disposal',async()=>{
+  vi.useFakeTimers();
   const device=new AudioStub();
-  const audio=createDriveAudio(device as unknown as AudioContext);
-  audio.unlock();audio.update(sample);audio.playFlashback();
-  const flash=device.nodes.find(node=>node.onended)!;
-  expect(device.nodes.at(-1)?.gain.linearRampToValueAtTime).toHaveBeenCalledWith(.16,1.008);
+  const open=vi.fn(()=>device);
+  vi.stubGlobal('window',{AudioContext:class {constructor(){return open();}}});
+  vi.stubGlobal('fetch',vi.fn(async()=>new Response(new Uint8Array([0]))));
+  const audio=createDriveAudio();
+  const race=createRace();
+  race.phase='racing';
+  Object.assign(race.cars.a,{rpm:NaN,throttle:Infinity,speed:55,gear:3});
+  const frame={camera:'cockpit',visible:true,connected:true,replay:false};
+  audio.setEnabled(true);
+  audio.unlock();
+  audio.update(race,'a',track,frame);
+  await vi.advanceTimersByTimeAsync(0);
+  audio.playFlashback();
+  const sources=device.nodes.filter(node=>node.start.mock.calls.length);
+  expect(sources.length).toBeGreaterThanOrEqual(2);
   audio.setEnabled(false);
-  expect(flash.stop).toHaveBeenLastCalledWith(1.04);
-  audio.dispose();audio.unlock();audio.update(sample);audio.playStartBeep(false);
+  for(const source of sources){
+   expect(source.stop).toHaveBeenCalled();
+   source.onended?.();
+   expect(source.disconnect).toHaveBeenCalledOnce();
+  }
+  audio.dispose();audio.unlock();audio.update(race,'a',track,frame);audio.playStartBeep(false);
+  await vi.advanceTimersByTimeAsync(120);
+  expect(open).toHaveBeenCalledOnce();
   expect(device.resume).toHaveBeenCalledOnce();
   expect(device.close).toHaveBeenCalledOnce();
-  expect(device.nodes.filter(node=>node.start.mock.calls.length)).toHaveLength(8);
-  expect(device.nodes.every(node=>node.disconnect.mock.calls.length===1)).toBe(true);
  });
  it('times out a suspended broadcast context before claiming ownership',async()=>{
   vi.useFakeTimers();

@@ -11,6 +11,7 @@ import {damageRepairSeconds, drsAllowed, DT} from './physics';
 import {formatLap, type GearboxMode, type TractionControl} from './drive-physics';
 import {blocksRaceHotkey,createDriveControls} from './drive-controls';
 import {createDriveAudio} from './drive-audio';
+import {bindMusicToggle} from './audio/preferences';
 import {createScene, type CameraMode} from './scene';
 import {mountTcamTelemetry,updateHudGauge} from './tcam-telemetry';
 import {copyInvitation} from '../clipboard';
@@ -69,7 +70,6 @@ const clamp = (v: number, a: number, b: number) => Math.max(a, Math.min(b, v));
 
 export interface DriveMountOptions extends EngineerRaceStart {
  circuit?: CircuitId;
- audioOutput?: AudioContext|null;
  team?: Team;
  embedded?: boolean;
  launchPad?: boolean;
@@ -189,7 +189,6 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
      ${embedded?pitWallButton:''}
      <button type="button" class="drive-chip-btn" id="drive-cam-btn" title="Cycle camera (C)">${embedded?'':'Cam '}<b id="drive-cam-label">T-CAM</b> <kbd>C</kbd></button>
      ${embedded?lineButton:''}
-     <button type="button" class="drive-chip-btn" id="drive-audio-btn" title="Toggle engine sound" aria-label="Sound" aria-pressed="true">Sound <b id="drive-audio-label">on</b></button>
      ${embedded?followUpButtons:''}
      <button type="button" class="drive-chip-btn" id="drive-menu-btn" title="Cockpit menu (Esc)" aria-controls="drive-pause" aria-expanded="false">Menu <kbd>Esc</kbd></button>
     </div>
@@ -518,6 +517,8 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
     <div class="drive-cta-row${embedded?' engineer-start-actions':''}">
      <button type="button" class="drive-primary-btn" id="drive-start-btn" disabled>Connecting to room…</button>
      ${embedded&&options.engineerPrompt?'<button type="button" id="drive-start-without-engineer" class="engineer-start-skip" hidden disabled>Start without engineer</button>':''}
+     <button type="button" class="drive-chip-btn" id="drive-audio-btn" title="Toggle sound (V)" aria-pressed="false">Sound <b id="drive-audio-label">off</b></button>
+     <button type="button" class="drive-chip-btn" id="drive-music-btn">Music</button>
     </div>
    </div>
   </div>
@@ -594,7 +595,12 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  const elements=new Map(Array.from(app.querySelectorAll<HTMLElement>('[id]'),node=>[node.id,node]));
  const el=(id:string)=>elements.get(id)!;
  const eventLog = embedded || room.live ? mountEventLog(el('race-event-log'), conn) : null;
- const radio = radioOverlay(el('drive-radio-banner'), el('radio-announcement'));
+ const audio = createDriveAudio();
+ const radio = radioOverlay(el('drive-radio-banner'), el('radio-announcement'), audio.speakRadio);
+ const audioButton = el('drive-audio-btn');
+ const musicButton = el('drive-music-btn') as HTMLButtonElement;
+ const unbindMusic = bindMusicToggle(musicButton, audio.setMusic);
+ const lobbyActions = audioButton.parentElement!;
  const driverRadio = room.live ? mountDriverRadio(el('drive-team-radio'), seat, () => conn, {sendDriverQuestion: options.sendDriverQuestion}) : null;
  const viewport = el('drive-viewport');
  const hudEl = el('drive-hud');
@@ -642,8 +648,6 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   onRacingLineToggle: () => cycleRacingLine(),
   onAudioToggle: () => toggleAudio(),
  });
- const audio = createDriveAudio(options.audioOutput);
- let audioEnabled = true;
 
  let sceneFailed=false;
  const hidden=()=>embedded&&(document.hidden||document.documentElement.dataset.mcpHidden==='true');
@@ -992,7 +996,6 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  startBtn.onclick = async () => {
   const state=conn.state;
   if(startBtn.disabled||disposed||promotingRoom||configuringDriver||sharingRace||state?.race.phase!=='lobby'||conn.status!=='CONNECTED')return;
-  if (audioEnabled) audio.unlock();
   const driver=selectedAiDriver;
   if(driver&&keyInput&&providerSelect&&controlSelect){
    const apiKey=keyInput.value.trim();
@@ -1020,7 +1023,6 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  };
  if(skipEngineer)skipEngineer.onclick=()=>{
   if(skipEngineer.disabled||disposed||conn.state?.race.phase!=='lobby'||conn.status!=='CONNECTED')return;
-  if(audioEnabled)audio.unlock();
   if(sendStart(true)){
    startBtn.disabled=true;
    skipEngineer.disabled=true;
@@ -1076,13 +1078,13 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  el('drive-cam-btn').onclick = () => cycleCamera();
  el('drive-line-btn').onclick = () => cycleRacingLine();
  function toggleAudio() {
-  audioEnabled = !audioEnabled;
-  if (audioEnabled) audio.unlock();
-  audio.setEnabled(audioEnabled);
-  el('drive-audio-label').textContent = audioEnabled ? 'on' : 'off';
-  el('drive-audio-btn').setAttribute('aria-pressed', String(audioEnabled));
+  const enabled = !audio.isEnabled();
+  audio.setEnabled(enabled);
+  if (enabled) audio.unlock();
+  audioButton.setAttribute('aria-pressed', String(enabled));
+  el('drive-audio-label').textContent = enabled ? 'on' : 'off';
  }
- el('drive-audio-btn').onclick = () => toggleAudio();
+ audioButton.onclick = toggleAudio;
 
  function cycleCamera() {
   cameraKind = CAMERA_CYCLE[(CAMERA_CYCLE.indexOf(cameraKind) + 1) % CAMERA_CYCLE.length];
@@ -1410,6 +1412,10 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   resultsOpen.hidden=!isFinished||!resultsDismissed;
   if(isFinished&&!resultsDismissed&&!document.querySelector('dialog[open]'))resultsEl.showModal();
   hudEl.toggleAttribute('hidden',inLobby);
+  const audioActions = resultsEl.open ? el('res-replay-btn').parentElement! :
+   pauseEl.open ? el('pause-reset-btn').parentElement! :
+   inLobby ? lobbyActions : el('drive-menu-btn').parentElement!;
+  if (audioButton.parentElement !== audioActions) audioActions.append(audioButton, musicButton);
   driverRadio?.sync(replayActive);
 
   syncControlButtons(s);
@@ -1469,13 +1475,11 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   lightsEl.toggleAttribute('hidden',r.phase!=='lights');
   if (r.phase === 'lights') {
    const lit = clamp(Math.ceil(5 - r.countdown), 0, 5);
-   if (lit > prevLightsLit && audioEnabled) audio.playStartBeep(false);
    if(lit!==prevLightsLit)for(let i=0;i<lightPods.length;i++)lightPods[i].classList.toggle('lit',i<lit);
    prevLightsLit = lit;
    setTextIfChanged(el('drive-launch-label'),dMode==='human'?'Accelerate when the lights go out':'Start lights');
   } else {
    if (prevPhase === 'lights' && r.phase === 'racing') {
-    if (audioEnabled) audio.playStartBeep(true);
     showAlert('Lights out', 'green', 2400);
    }
    prevLightsLit = 0;
@@ -1704,7 +1708,6 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
    const car = s?.race.cars[seat];
    if (car && drsAllowed(car, track)) {
     manualDrs = !manualDrs;
-    if (audioEnabled) audio.playDrsBeep();
    }
   }
   if (inp.brake > 0.05) manualDrs = false;
@@ -1768,36 +1771,14 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
     console.warn('Could not draw the cockpit view',error);
    }
 
-   // Update V6 Hybrid Audio & Gamepad Rumble
-   const car = renderedRace.cars[seat];
-   if (audioEnabled && renderedRace.phase === 'racing' && !menuOpen) {
-    const offTrack = Math.abs(car.offset) > track.trackHalfWidth(car.distance) + 0.5;
-    audio.update({
-     rpm: car.rpm,
-     throttle: car.throttle,
-     brake: car.brake,
-     speed: car.speed,
-     gear: car.gear,
-     wheelspin: 0,
-     lockup: car.lockup ?? 0,
-     offTrack,
-     onKerb: offTrack,
-     ersDeploying: (car.ersPowerKw ?? 0) > 5,
-     onRevLimiter: car.rpm >= 12750,
-     active: true,
-    });
-    if (currentDriverMode(s) === 'human') {
-     controls.rumble(
-      offTrack || car.lockup ? 0.5 : 0,
-      car.lockup ? 0.7 : offTrack ? 0.35 : 0,
-      80,
-     );
-    }
-   } else {
-    audio.update({
-     rpm: 4000, throttle: 0, brake: 0, speed: 0, gear: 1,
-     wheelspin: 0, lockup: 0, offTrack: false, onKerb: false, ersDeploying: false, onRevLimiter: false, active: false,
-    });
+   audio.update(renderedRace, seat, track, {
+    camera: cameraKind, visible: !document.hidden, connected: conn.status === 'CONNECTED',
+    replay: replayActive, paused: menuOpen,
+   });
+   if (renderedRace.phase === 'racing' && !menuOpen && currentDriverMode(s) === 'human') {
+    const car = renderedRace.cars[seat];
+    const offTrack = car.pit === 'none' && Math.abs(car.offset) > track.trackHalfWidth(car.distance) + .5;
+    controls.rumble(offTrack || car.lockup ? .5 : 0, car.lockup ? .7 : offTrack ? .35 : 0, 80);
    }
 
    if (now - lastHudAt >= 50) {
@@ -1809,18 +1790,16 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
 
  function onVisibility(){
   if(disposed)return;
+  audio.setVisible(!document.hidden && !hidden());
   if(hidden()){
    cancelAnimationFrame(frameId);frameId=0;
-   if(audioEnabled)audio.setEnabled(false);
   }else if(!frameId){
-   lastFrameAt=performance.now();if(audioEnabled)audio.setEnabled(true);
+   lastFrameAt=performance.now();
    frameId=requestAnimationFrame(tick);
   }
  }
- if(embedded){
-  document.addEventListener('visibilitychange',onVisibility);
-  document.addEventListener('mcp-visibility',onVisibility);
- }
+ document.addEventListener('visibilitychange',onVisibility);
+ if(embedded)document.addEventListener('mcp-visibility',onVisibility);
  onVisibility();
 
  return {
@@ -1830,6 +1809,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
    cancelAnimationFrame(frameId);frameId=0;
    scene?.dispose();scene=undefined;
    presentedScene=undefined;sceneFailed=false;
+   audio.setVisible(false);
   },
   dispose: () => {
    if(disposed)return;
@@ -1841,6 +1821,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
    window.removeEventListener('keydown', onKeyDown);
    eventLog?.dispose();
    clearTimeout(feedbackTimer);controls.dispose();
+   unbindMusic();
    audio.dispose();
    tcam.dispose();radio.dispose();driverRadio?.dispose();replayFrames.length=0;
    Reflect.deleteProperty(window,'__raceState');Reflect.deleteProperty(window,'__driveDebug');

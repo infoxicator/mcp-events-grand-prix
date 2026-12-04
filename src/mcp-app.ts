@@ -63,18 +63,11 @@ let strategyDriver:StrategyDriver='autopilot',pendingAutoStart=false;
 let expectedLobby:{circuit:CircuitId;laps:number;driver:StrategyDriver;controlStyle?:AiControlStyle}|null=null;
 let lastAiDriver:'jev'|'luna'|null=null;
 let telemetry=false,setupBusy=false,stopBusy=false,joinBusy=false,menuAutoCollapsed=false;
-let mountSequence=0,driveOutput:AudioContext|null=null;
+let mountSequence=0;
 let setupComplete=false,resultRevision=0,linkBusy=false,expandBusy=false;
 let stopSizeNotifications:(()=>void)|undefined;
 const lifetime=new AbortController(),startCommand=pendingRaceCommand();
 const currentResult=(revision:number)=>!disposed&&revision===resultRevision;
-function prepareDriveOutput(){
- if(driveOutput||telemetry||document.hidden)return;
- try{driveOutput=new AudioContext();}catch{/* Playback can retry on the next user gesture. */}
-}
-function releaseDriveOutput(){
- if(driveOutput){void driveOutput.close().catch(()=>{});driveOutput=null;}
-}
 document.documentElement.dataset.mcpApp='true';
 
 const selectedCircuit=()=>setup.querySelector<HTMLInputElement>('[name="circuit"]:checked')?.value as CircuitId??'monza';
@@ -432,12 +425,8 @@ async function showLive(revision:number,invite:LiveInvitation,phase:LivePhase='r
   };
 
   if(driverView&&strategySeat&&strategyKey){
-   prepareDriveOutput();
-   const output=driveOutput;driveOutput=null;
-   try{
-    const driverRoom={room:invite.room,token:strategyKey,links:null,origin,live:true};
-    view=driverView.mountDrive(driverRoom,{team:strategySeat,circuit:settings?.circuit,audioOutput:output,embedded:true,openLink,spectatorURL:liveSpectatorURL(origin,invite),sendDriverQuestion:chatRadio,canStart,startReady,onStart,engineerPrompt:subscribePrompt});
-   }catch(error){void output?.close().catch(()=>{});throw error;}
+   const driverRoom={room:invite.room,token:strategyKey,links:null,origin,live:true};
+   view=driverView.mountDrive(driverRoom,{team:strategySeat,circuit:settings?.circuit,embedded:true,openLink,spectatorURL:liveSpectatorURL(origin,invite),sendDriverQuestion:chatRadio,canStart,startReady,onStart,engineerPrompt:subscribePrompt});
   }else{
    const radioSeat=nextKey?strategySeat:undefined;
    const broadcastRoom={room:invite.room,token:radioSeat&&nextKey?nextKey:invite.key,links:null,origin,live:true};
@@ -460,9 +449,7 @@ async function shareEventFilter(filter:NonNullable<ReturnType<typeof normalizeSt
 }
 
 async function openFromWidget(revision:number,args:Record<string,unknown>,options:{collapseMenu?:boolean;autoStart?:boolean}={}){
- const request=app.callServerTool({name:'open_grand_prix',arguments:args});
- if(args.driver==='human')prepareDriveOutput();
- const result=await request;
+ const result=await app.callServerTool({name:'open_grand_prix',arguments:args});
  await applyResult(revision,result,options);
  if(currentResult(revision))void shareResultFilter(result);
 }
@@ -580,7 +567,7 @@ function teardown(){
  lifetime.abort();
  clearSuspend();
  clearRaceView();
- releaseDriveOutput();cancelPreparedCircuit();observer.disconnect();
+ cancelPreparedCircuit();observer.disconnect();
  menuResize.disconnect();
  stopSizeNotifications?.();
  clearInterval(statusTimer);clearTimeout(setupNoteTimer);
@@ -681,13 +668,11 @@ setup.onsubmit=async event=>{
   const immediateAutoStart=!multiplayer&&!needsKey;
   let configured=false;
   if(canConfigureLobby&&live&&practiceKey){
-   const request=fetch(`${origin}/api/rooms/${live.room}/strategy-configure`,{
+   const response=await fetch(`${origin}/api/rooms/${live.room}/strategy-configure`,{
     method:'POST',
     headers:{'Content-Type':'application/json'},
     body:JSON.stringify({key:practiceKey,circuit,laps,driver,multiplayer}),
    });
-   if(driver==='human'&&strategyDriver!=='human')prepareDriveOutput();
-   const response=await request;
    if(!currentResult(revision))return;
    if(response.ok){
     const result=await response.json() as Result;
@@ -721,7 +706,7 @@ setup.onsubmit=async event=>{
   if(needsKey){setMenuOpen(true);setKeyError(e instanceof Error?e.message:'Could not configure the driver key.');}
   else error.textContent=e instanceof Error?e.message:'Could not set up race.';
  }
- finally{releaseDriveOutput();setupBusy=false;if(!disposed)refreshSetup();}
+ finally{setupBusy=false;if(!disposed)refreshSetup();}
 };
 async function stopActiveRace(){
  if(ownerControl.disabled||ownerControl.hidden||disposed)return;
@@ -797,7 +782,7 @@ joinForm.onsubmit=async event=>{
   if(needsKey&&live&&strategySeat==='b'){setMenuOpen(true);setKeyError(e instanceof Error?e.message:'Could not configure the driver key.');}
   else error.textContent=e instanceof Error?e.message:'Unable to join race';
  }
- finally{releaseDriveOutput();joinBusy=false;if(!disposed)refreshSetup();}
+ finally{joinBusy=false;if(!disposed)refreshSetup();}
 };
 
 setMenuOpen(true);
