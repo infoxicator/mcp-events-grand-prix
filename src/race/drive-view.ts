@@ -68,7 +68,6 @@ function escapeHtml(text: string): string {
 
 export interface DriveMountOptions {
  circuit?: CircuitId;
- audioOutput?: AudioContext|null;
  team?: Team;
  embedded?: boolean;
  canStart?: () => boolean;
@@ -170,7 +169,6 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
      </button>
      <button type="button" class="drive-chip-btn" id="drive-cam-btn" title="Cycle camera (C)">CAM: <b id="drive-cam-label">T-CAM</b> <kbd>C</kbd></button>
      <button type="button" class="drive-chip-btn" id="drive-line-btn" title="Dynamic Racing Line (L)">LINE: <b id="drive-line-label">FULL</b> <kbd>L</kbd></button>
-     <button type="button" class="drive-chip-btn" id="drive-audio-btn" title="Toggle V6 Hybrid Audio" aria-pressed="true">SOUND: <b id="drive-audio-label">ON</b></button>
      <button type="button" class="drive-chip-btn" id="drive-menu-btn" title="Menu / Lobby (ESC)">MENU <kbd>ESC</kbd></button>
     </div>
    </div>
@@ -455,6 +453,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
 
     <div class="drive-cta-row">
      <button type="button" class="drive-primary-btn" id="drive-start-btn" disabled>Connecting to room…</button>
+     <button type="button" class="drive-chip-btn" id="drive-audio-btn" title="Toggle sound (V)" aria-pressed="false">SOUND: <b id="drive-audio-label">OFF</b></button>
      <a class="drive-secondary-btn" id="lobby-pitwall-link" href="${pitWallUrl()}" target="_blank">Classic Pit Wall ↗</a>
     </div>
    </div>
@@ -535,17 +534,15 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   app.querySelectorAll<HTMLElement>('[data-dmode="jev"]').forEach((node) => { node.hidden = true; });
  }
  const eventLog = embedded ? mountEventLog(el('race-event-log'), conn) : null;
- const audio = createDriveAudio(options.audioOutput);
+ const audio = createDriveAudio();
  const radio = radioOverlay(el('drive-radio-banner'), el('radio-announcement'), audio.speakRadio);
+ const audioButton = el('drive-audio-btn');
  const musicButton = document.createElement('button');
  musicButton.type = 'button';
  musicButton.id = 'drive-music-btn';
  musicButton.className = 'drive-chip-btn';
  el('lobby-pitwall-link').before(musicButton);
  const unbindMusic = bindMusicToggle(musicButton, audio.setMusic);
- const unlockAudio = (event: Event) => { if (event.isTrusted) audio.unlock(); };
- app.addEventListener('pointerdown', unlockAudio, true);
- musicButton.addEventListener('click', unlockAudio);
  const driverRadio = room.live ? mountDriverRadio(el('drive-team-radio'), seat, () => conn, {sendDriverQuestion: options.sendDriverQuestion}) : null;
  const viewport = el('drive-viewport');
  const hudEl = el('drive-hud');
@@ -797,10 +794,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   if (options.onStart) options.onStart();
   else conn.send({type: 'start'});
  };
- el('drive-start-btn').onclick = () => {
-  audio.unlock();
-  sendStart();
- };
+ el('drive-start-btn').onclick = sendStart;
  el('drive-menu-btn').onclick = () => { menuOpen = !menuOpen; pauseEl.hidden = !menuOpen; };
  el('pause-close-btn').onclick = () => { menuOpen = false; pauseEl.hidden = true; };
  el('pause-resume-btn').onclick = () => { menuOpen = false; pauseEl.hidden = true; };
@@ -823,10 +817,10 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   const enabled = !audio.isEnabled();
   audio.setEnabled(enabled);
   if (enabled) audio.unlock();
-  el('drive-audio-btn').setAttribute('aria-pressed', String(enabled));
+  audioButton.setAttribute('aria-pressed', String(enabled));
   el('drive-audio-label').textContent = enabled ? 'ON' : 'OFF';
  }
- el('drive-audio-btn').onclick = () => toggleAudio();
+ audioButton.onclick = toggleAudio;
 
  function cycleCamera() {
   cameraKind = CAMERA_CYCLE[(CAMERA_CYCLE.indexOf(cameraKind) + 1) % CAMERA_CYCLE.length];
@@ -895,7 +889,6 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
 
  // Extra hotkeys (G: cycle driver mode, L: racing line, P: pit box)
  const onKeyDown = (e: KeyboardEvent) => {
-  if (!e.repeat) unlockAudio(e);
   if (e.target instanceof HTMLInputElement || e.target instanceof HTMLTextAreaElement || e.target instanceof HTMLSelectElement) return;
   if (e.repeat) return;
   if (e.code === 'KeyG') {
@@ -1117,8 +1110,8 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   lobbyEl.hidden = !inLobby;
   resultsEl.hidden = !isFinished;
   hudEl.hidden = inLobby;
-  const musicAnchor = el(inLobby ? 'lobby-pitwall-link' : !pauseEl.hidden ? 'pause-close-btn' : isFinished ? 'res-replay-btn' : 'drive-menu-btn');
-  if (musicButton.nextElementSibling !== musicAnchor) musicAnchor.before(musicButton);
+  const audioAnchor = el(isFinished ? 'res-replay-btn' : !pauseEl.hidden ? 'pause-close-btn' : inLobby ? 'lobby-pitwall-link' : 'drive-menu-btn');
+  if (musicButton.nextElementSibling !== audioAnchor) audioAnchor.before(audioButton, musicButton);
   driverRadio?.sync(replayActive);
 
   syncControlButtons(s);
@@ -1447,7 +1440,6 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  document.addEventListener('visibilitychange',onVisibility);
  if(embedded)document.addEventListener('mcp-visibility',onVisibility);
  onVisibility();
- if (options.audioOutput) audio.unlock();
 
  return {
   get connection() { return conn; },
@@ -1466,8 +1458,6 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
    window.removeEventListener('keydown', onKeyDown);
    eventLog?.dispose();
    clearTimeout(copyTimer);controls.dispose();
-   app.removeEventListener('pointerdown', unlockAudio, true);
-   musicButton.removeEventListener('click', unlockAudio);
    unbindMusic();
    audio.dispose();
    tcam.dispose();radio.dispose();driverRadio?.dispose();replayFrames.length=0;

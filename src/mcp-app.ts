@@ -53,14 +53,7 @@ let strategyDriver:StrategyDriver='autopilot',multiplayerActive=false,pendingAut
 let expectedLobby:{circuit:CircuitId;laps:number;driver:StrategyDriver;controlStyle?:AiControlStyle}|null=null;
 let lastAiDriver:'jev'|'luna'|null=null;
 let telemetry=false,setupBusy=false,stopBusy=false,joinBusy=false,hasActiveRace=false,menuAutoCollapsed=false;
-let mountSequence=0,driveOutput:AudioContext|null=null;
-function prepareDriveOutput(){
- if(driveOutput||telemetry||document.hidden||!navigator.userActivation?.isActive)return;
- try{driveOutput=new AudioContext();}catch{/* Playback can retry on the next user gesture. */}
-}
-function releaseDriveOutput(){
- if(driveOutput){void driveOutput.close().catch(()=>{});driveOutput=null;}
-}
+let mountSequence=0;
 document.documentElement.dataset.mcpApp='true';
 
 const selectedCircuit=()=>setup.querySelector<HTMLInputElement>('[name="circuit"]:checked')?.value as CircuitId??'monza';
@@ -415,14 +408,10 @@ async function showLive(invite:LiveInvitation,phase:LivePhase='running',strategy
   const onStart=()=>view?.connection.send({type:'start',startKey:strategyKey});
 
   if(nextDriveView&&strategySeat&&strategyKey){
-   const driverView=import('./race/drive-view');
-   const output=driveOutput;driveOutput=null;
-   try{
-    const {mountDrive}=await driverView;
-    if(disposed||seq!==mountSequence){void output?.close().catch(()=>{});return;}
-    const driverRoom:HostedRoom={room:invite.room,token:strategyKey,links:null,origin,live:true};
-    view=mountDrive(driverRoom,{team:strategySeat,circuit:settings?.circuit,audioOutput:output,embedded:true,sendDriverQuestion:chatRadio,canStart,startReady,onStart,autostart:pendingAutoStart});
-   }catch(error){void output?.close().catch(()=>{});throw error;}
+   const {mountDrive}=await import('./race/drive-view');
+   if(disposed||seq!==mountSequence)return;
+   const driverRoom:HostedRoom={room:invite.room,token:strategyKey,links:null,origin,live:true};
+   view=mountDrive(driverRoom,{team:strategySeat,circuit:settings?.circuit,embedded:true,sendDriverQuestion:chatRadio,canStart,startReady,onStart,autostart:pendingAutoStart});
   }else{
    if(disposed||seq!==mountSequence)return;
    const radioSeat=nextKey?strategySeat:undefined;
@@ -450,9 +439,7 @@ async function shareEventFilter(filter:NonNullable<ReturnType<typeof parseEventF
 }
 
 async function openFromWidget(name:string,args:Record<string,unknown>,options:{collapseMenu?:boolean;autoStart?:boolean}={}){
- const request=app.callServerTool({name,arguments:args});
- if(args.driver==='human'&&name==='open_grand_prix_strategy')prepareDriveOutput();
- const result=await request;
+ const result=await app.callServerTool({name,arguments:args});
  await applyResult(result,options);
  const filter=parseEventFilter((result.structuredContent as {event_filter?:unknown}|undefined)?.event_filter);
  if(filter)await shareEventFilter(filter);
@@ -608,7 +595,7 @@ function teardown(){
  clearSuspend();
  stopControllers();
  clearRaceView();
- releaseDriveOutput();cancelPreparedCircuit();observer.disconnect();
+ cancelPreparedCircuit();observer.disconnect();
  clearInterval(statusTimer);clearTimeout(setupNoteTimer);
  app.onhostcontextchanged=undefined;app.ontoolinput=undefined;app.ontoolresult=undefined;app.onerror=undefined;
  clearDriverKeyInput();
@@ -714,12 +701,10 @@ setup.onsubmit=async event=>{
   let configured=false;
   if(canConfigureLobby&&live&&practiceKey){
    try{
-    const request=app.callServerTool({
+    const result=await app.callServerTool({
      name:'configure_grand_prix_strategy',
      arguments:{room:live.room,key:practiceKey,circuit,laps,driver,multiplayer},
     });
-    if(driver==='human'&&strategyDriver!=='human')prepareDriveOutput();
-    const result=await request;
     if(!result.isError){
      await applyResult(result,{collapseMenu:true,autoStart:immediateAutoStart});
      const filter=parseEventFilter((result.structuredContent as {event_filter?:unknown}|undefined)?.event_filter);
@@ -745,7 +730,7 @@ setup.onsubmit=async event=>{
   if(needsKey)setMenuOpen(true);
   error.textContent=e instanceof Error?e.message:'Could not start race.';
  }
- finally{releaseDriveOutput();setupBusy=false;refreshSetup();}
+ finally{setupBusy=false;refreshSetup();}
 };
 async function stopActiveRace(){
  if(stopBusy)return;

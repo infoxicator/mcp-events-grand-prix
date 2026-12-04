@@ -21,7 +21,7 @@ export interface AudioFrame {
 
 const near: PositionMix = {distance: 0, gain: 1, pitch: 1, cutoff: 16000, pan: 0};
 const effects: EffectSample[] = ['impact', 'kerb', 'pit-gun', 'pit-jack', 'pit-release', 'flutter', 'pop',
- 'red-light', 'lights-out', 'radio-on', 'radio-off', 'shift', 'drs', 'rewind'];
+ 'red-light', 'lights-out', 'radio-on', 'radio-off', 'drs', 'rewind'];
 const layers: LoopSample[] = ['gearbox', 'turbo', 'inverter', 'tyre', 'brakes', 'gravel', 'grass', 'skid',
  'wind', 'crowd', 'spray', 'radio-static'];
 const cues: Sample[] = ['music-grid', 'music-race', 'music-lights', 'music-finish'];
@@ -51,7 +51,7 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
  const crowd = loopLayer(context, samples, 'crowd', mix.buses.aeroWeather, 1);
  const staticBed = loopLayer(context, samples, 'radio-static', mix.buses.radioUi, 3);
 
- let previousGear = 0, throttle = 0, shiftReady = true, drs = false, pit: Car['pit'] = 'none';
+ let throttle = 0, drs = false, pit: Car['pit'] = 'none';
  let service = -1, lastFlutter = -1, lights = -1, lastPhase: Race['phase'] | undefined, previousTeam: Team | undefined;
  let previousTick = -1, wasReplay = false, previousTime = 0;
  let wheelPhase = 0, previousSurfaceTime = 0;
@@ -162,19 +162,12 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
 
  function carEffects(sample: DriveAudioSample, position: PositionMix) {
   const now = context.currentTime, {gain: level, pan, pitch} = position;
-  if (previousGear > 0 && sample.gear > 0 && previousGear !== sample.gear) {
-   cue('pop', (sample.gear < previousGear ? .28 : .13) * level, 'fx', pitch, pan);
-  }
   if (throttle > .64 && sample.throttle < .27 && sample.rpm > 7100 && now - lastFlutter > .42) {
    cue('flutter', .23 * level, 'fx', pitch, pan);
    if (sample.rpm > 9900) cue('pop', .15 * level, 'fx', pitch * .88, pan, .079);
    lastFlutter = now;
   }
   if (sample.drs && !drs && drive) cue('drs', .18, 'radioUi');
-  if (drive && sample.rpm >= 11750 && sample.gear < 8 && shiftReady) {
-   cue('shift', .14, 'radioUi');
-   shiftReady = false;
-  } else if (sample.rpm < 11000 || sample.gear !== previousGear) shiftReady = true;
   if (sample.pit === 'stopped') {
    const next = sample.pitTime < .31 ? 0 : sample.pitTime < 1.36 ? 1 : sample.pitTime < 2.19 ? 2 : 3;
    if (next !== service) {
@@ -194,7 +187,6 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
   }
   drs = sample.drs;
   throttle = sample.throttle;
-  previousGear = sample.gear;
   pit = sample.pit;
  }
 
@@ -206,7 +198,6 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
   kerbNext.fill(0);
   wheelPhase = 0;
   previousSurfaceTime = 0;
-  previousGear = 0;
   throttle = 0;
   pit = 'none';
   service = -1;
@@ -248,7 +239,6 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
   if (timelineChanged || team !== previousTeam) {
    quietCars();
    previousListener = undefined;
-   shiftReady = true;
    drs = false;
   }
   previousTeam = team;

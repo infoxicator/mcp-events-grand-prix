@@ -3,6 +3,7 @@ import {createDriveAudio} from '../src/race/drive-audio';
 import {
  cameraProfile, engineBands, engineBlend, gearboxPitch, kerbFrequency, musicMix, spatialMix, startLights, still,
 } from '../src/race/audio/mix';
+import {createRaceMixer} from '../src/race/audio/race-mixer';
 import {createSampleBank, fallbackMotor} from '../src/race/audio/samples';
 import {carAudioSample, raceWeather} from '../src/race/audio/telemetry';
 import {createRace, stepRace} from '../src/race/physics';
@@ -35,6 +36,56 @@ describe('racing audio mix', () => {
   }
   expect(gearboxPitch(48, 4)).toBeGreaterThan(gearboxPitch(37, 4));
   expect(gearboxPitch(48, 4)).toBeGreaterThan(gearboxPitch(48, 6));
+ });
+
+ it.each([true, false])('plays no gear-change pop or shift beep (drive: %s)', async drive => {
+  const oneShots: string[] = [];
+  const param = () => ({value: 0, cancelScheduledValues() {}, setTargetAtTime() {}});
+  const node = () => ({connect<T>(output: T) { return output; }, disconnect() {}});
+  const compressor = () => ({...node(), threshold: param(), knee: param(), ratio: param(), attack: param(), release: param()});
+  const device = {
+   currentTime: 1, sampleRate: 8000, destination: node(),
+   createGain: () => ({...node(), gain: param()}),
+   createDynamicsCompressor: compressor,
+   createWaveShaper: node,
+   createConvolver: node,
+   createStereoPanner: () => ({...node(), pan: param()}),
+   createBiquadFilter: () => ({...node(), frequency: param(), Q: param(), gain: param()}),
+   createBuffer: (_channels: number, frames: number) => ({getChannelData: () => new Float32Array(frames)}),
+   createBufferSource: () => ({
+    ...node(), playbackRate: param(), loop: false, buffer: undefined as {id: string} | undefined,
+    start() { if (!this.loop && this.buffer) oneShots.push(this.buffer.id); },
+    stop() {},
+   }),
+   decodeAudioData: async (data: ArrayBuffer) => ({id: new TextDecoder().decode(data), duration: 1}),
+  };
+  vi.stubGlobal('fetch', async (url: string) => ({
+   ok: true,
+   arrayBuffer: async () => new TextEncoder().encode(url.split('/').at(-1)!.replace(/\.mp3.*/, '')).buffer,
+  }));
+  const mixer = createRaceMixer(device as unknown as AudioContext, .5, false, drive);
+  try {
+   const race = createRace(), track = getTrack('monza');
+   const frame = {camera: 'cockpit-a', visible: true, connected: true, replay: false};
+   const car = Object.assign(race.cars.a, {distance: 100, offset: 0, speed: 52, gear: 4, rpm: 12000, throttle: .9});
+   race.phase = 'racing';
+   mixer.update(race, 'a', track, frame);
+   device.currentTime += .1;
+   Object.assign(car, {gear: 5, rpm: 10000});
+   mixer.update(race, 'a', track, frame);
+   device.currentTime += .1;
+   Object.assign(car, {gear: 4, rpm: 11500});
+   mixer.update(race, 'a', track, frame);
+   await new Promise<void>(resolve => setImmediate(resolve));
+   expect(oneShots).toEqual([]);
+
+   device.currentTime += .1;
+   car.throttle = .1;
+   mixer.update(race, 'a', track, frame);
+   expect(oneShots).toEqual(['flutter', 'pop']);
+  } finally {
+   mixer.dispose();
+  }
  });
 
  it('changes the exhaust, drivetrain, wind and reverb perspective with the camera', () => {

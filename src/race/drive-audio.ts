@@ -8,9 +8,9 @@ import type {Race, Team} from './types';
 
 export type {DriveAudioSample} from './audio/telemetry';
 
-export function createDriveAudio(prepared: AudioContext | null = null) {
+export function createDriveAudio() {
  let context: AudioContext | undefined, mixer: RaceMixer | undefined;
- let enabled = true, visible = true, disposed = false, volume = .46;
+ let enabled = false, visible = true, disposed = false, volume = .46;
  let music = readAudioPreference('jev-music') !== '0';
  const voice = createRadioVoice(on => mixer?.radioGate(on));
 
@@ -18,11 +18,9 @@ export function createDriveAudio(prepared: AudioContext | null = null) {
   if (!enabled || !visible || disposed) return;
   if (!context) {
    const Device = audioDevice();
+   if (!Device) return;
    try {
-    const device = prepared ?? (Device ? new Device() : undefined);
-    if (!device) return;
-    context = device;
-    prepared = null;
+    context = new Device();
     mixer = createRaceMixer(context, volume, music, true);
    } catch {
     if (context) void context.close().catch(() => {});
@@ -69,10 +67,8 @@ export function createDriveAudio(prepared: AudioContext | null = null) {
    mixer?.dispose();
    voice.stop();
    mixer = undefined;
-   const device = context ?? prepared;
-   if (device) closeAudioDevice(device);
+   if (context) closeAudioDevice(context);
    context = undefined;
-   prepared = null;
   },
  };
 }
