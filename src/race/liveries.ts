@@ -266,7 +266,12 @@ export function applyLivery(material:T.MeshStandardMaterial,atlas:T.Texture,inst
     diffuseColor.rgb*=wrapTint;
    #endif`}
   `);
-  if(!endplate)shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=mix(.62,.25,lacquer);').replace('#include <metalnessmap_fragment>','#include <metalnessmap_fragment>\nmetalnessFactor=mix(.08,.62,smoothstep(.70,1.,lacquer));');
+  if(!endplate)shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
+   float peak=max(outgoingLight.r,max(outgoingLight.g,outgoingLight.b));
+   float excess=max(0.,peak-.76);
+   outgoingLight*=(min(peak,.76)+excess/(1.+excess/1.26))/max(.0001,peak);
+   #include <opaque_fragment>`);
+  if(!endplate)shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=mix(.56,.365,lacquer);').replace('#include <metalnessmap_fragment>','#include <metalnessmap_fragment>\nmetalnessFactor=mix(.065,.35,smoothstep(.70,1.,lacquer));');
  };
  material.customProgramCacheKey=()=>oldKey+'-side-paint-'+rows+'-'+(instanced?'grid':row)+(endplate?'wing':fieldFlap?'flap':'body');
 }

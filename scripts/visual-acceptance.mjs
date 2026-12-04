@@ -33,12 +33,12 @@ try{
    const track=getTrack(id),v=document.querySelector('#v'),scene=createScene(v,track,quality);
    window.prepareStripMeter?.(T);
    let brakingProof=false,tyreSmoke=0;
-   const pointsDrawn=T.Points.prototype.onAfterRender;
-   T.Points.prototype.onAfterRender=function(renderer,world,camera,...args){
-    pointsDrawn.call(this,renderer,world,camera,...args);
-    if(!brakingProof||camera.name!=='Race camera')return;
+   const meshDrawn=T.Mesh.prototype.onAfterRender;
+   T.Mesh.prototype.onAfterRender=function(renderer,world,camera,...args){
+    meshDrawn.call(this,renderer,world,camera,...args);
+    if(!brakingProof||camera.name!=='Race camera'||this.name!=='Tyre smoke')return;
     const puff=this.geometry.getAttribute('puff');
-    if(puff)for(let i=0;i<this.geometry.drawRange.count;i++)if(puff.getZ(i)===0||puff.getZ(i)===2)tyreSmoke++;
+    if(puff)for(let i=0;i<this.geometry.instanceCount;i++)if(puff.getZ(i)===0||puff.getZ(i)===2)tyreSmoke++;
    };
    const after=T.Scene.prototype.onAfterRender;
    T.Scene.prototype.onAfterRender=function(renderer,world,camera){

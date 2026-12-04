@@ -8,8 +8,10 @@ from mathutils import Vector
 from mathutils.kdtree import KDTree
 sys.path.insert(0,str(Path(__file__).parent))
 from pack_glb import pack
+from circuit_props import make_prop, distance_prop
 from pit_props import prototype
 from grandstand_people import spectator_mesh
+from grandstands import SITES, fan_zones, frame, footprint_distance, build_stands, surface_sampler
 from check_monza_clearance import barrier_distance,check as check_monza
 from track_people import staff_mesh,staff_material
 ROOT=Path(__file__).resolve().parents[2];OUT=ROOT/'src/race/assets/circuits'
@@ -40,18 +42,46 @@ def build(cid):
   if emission:bs.inputs['Emission Color'].default_value=(*color,1);bs.inputs['Emission Strength'].default_value=emission
   if tex:
    p=OUT/(tex+('.jpg' if tex=='gravel' else '.png')) if tex not in ('asphalt-color','grass-color') else ROOT/'src/race/assets'/(tex+'.jpg')
-   if tex.endswith(('-timing','-garage')) or tex.startswith('upper-') or tex in ('formed-concrete','garage-backplate','resort-facade','hospitality-glass','desert-district'):p=OUT/(tex+'.jpg')
+   if tex in ('service-finishes','pub-slate','pub-render','downland') or tex.endswith(('-timing','-garage')) or tex.startswith('upper-') or tex in ('formed-concrete','garage-backplate','resort-facade','hospitality-glass','desert-district'):p=OUT/(tex+'.jpg')
    node=m.node_tree.nodes.new('ShaderNodeTexImage');node.image=bpy.data.images.load(str(p),check_existing=True);m.node_tree.links.new(node.outputs['Color'],bs.inputs['Base Color'])
    if emission:m.node_tree.links.new(node.outputs['Color'],bs.inputs['Emission Color'])
    if alpha:m.node_tree.links.new(node.outputs['Alpha'],bs.inputs['Alpha']);m.surface_render_method='DITHERED'
   mats[name]=m;return name
- mat('Asphalt',(.19,.20,.21),.52 if night else .91,tex='asphalt-color');mat('Grass',(.23,.26,.15),tex='grass-color');mat('Gravel',(.62,.58,.49),tex='gravel');mat('White',(.76,.75,.68));mat('Red',(.46,.027,.022));mat('Green',(.10,.24,.15));mat('Steel',(.38,.42,.45),.48,.65);mat('Concrete',(.47,.48,.45),.86,tex='formed-concrete');mat('Dark',(.022,.027,.032));mat('Glass',(.10,.16,.20),.22,.45);mat('Fence',(.5,.5,.5),tex='fence',alpha=True);mat('Sign',(.6,.6,.6),tex='silverstone-barrier' if british else 'sign',emission=.25 if night else 0);mat('Windows',(.5,.4,.3),tex='hospitality-glass',emission=.70);mat('Gold',(.85,.52,.19),.5,emission=2);mat('Ice',(.6,.8,1),.5,emission=4);mat('Pink',(.8,.04,.3),emission=2);mat('Rubber',(.1,.1,.1),tex='rubber',alpha=True);mat('Water',(.015,.045,.06),.18,.5);mat('Trunk',(.14,.10,.07));mat('PalmFrond',(.12,.25,.085),.78);mat('Sphere',(.1,.5,.6),emission=1)
+ mat('Asphalt',(.19,.20,.21),.52 if night else .91,tex='asphalt-color');mat('Grass',(.23,.26,.15),tex='grass-color');mat('Gravel',(.62,.58,.49),tex='gravel');mat('White',(.76,.75,.68));mat('Red',(.46,.027,.022));mat('Green',(.10,.24,.15));mat('Steel',(.21,.235,.245),.56,.54);mat('Concrete',(.47,.48,.45),.86,tex='formed-concrete');mat('Dark',(.022,.027,.032));mat('Glass',(.10,.16,.20),.22,.45);mat('Fence',(.5,.5,.5),tex='fence',alpha=True);mat('Sign',(.6,.6,.6),tex='silverstone-barrier' if british else 'sign',emission=.25 if night else 0);mat('Windows',(.5,.4,.3),tex='hospitality-glass',emission=.70);mat('Gold',(.85,.52,.19),.5,emission=2);mat('Ice',(.6,.8,1),.5,emission=4);mat('Pink',(.8,.04,.3),emission=2);mat('Rubber',(.1,.1,.1),tex='rubber',alpha=True);mat('Water',(.015,.045,.06),.18,.5);mat('Trunk',(.14,.10,.07));mat('PalmFrond',(.12,.25,.085),.78);mat('Sphere',(.1,.5,.6),emission=1)
  for i,c in enumerate([(.085,.14,.035),(.12,.19,.05),(.17,.22,.065),(.09,.16,.07)]):mat('Canopy'+str(i),c,.94,tex=('leaves-oak','hornbeam','leaves-poplar','leaves-pine')[i],alpha=True)
  for i,c in enumerate([(.38,.025,.025),(.04,.08,.16),(.62,.60,.55),(.12,.15,.16)]):mat('Spectator'+str(i),c,.95)
  atlas=bpy.data.images.load(str(ROOT/'scripts/blender/textures/garage-staff.jpg'),check_existing=True)
- staff_material(mats['Spectator0'],bpy.data.images.load(str(ROOT/'scripts/blender/textures/spectators.jpg'),check_existing=True),'Wardrobe')
+ portrait='spectators-supporters.jpg'
+ staff_material(mats['Spectator0'],bpy.data.images.load(str(ROOT/'scripts/blender/textures'/portrait),check_existing=True),'Wardrobe')
+ # glTF uses one UV set for the portrait and team print and a separate
+ # parameterization for skin, hair and tailored cloth relief.
+ tree=mats['Spectator0'].node_tree
+ relief_uv=tree.nodes.new('ShaderNodeUVMap');relief_uv.uv_map='Surface relief'
+ def relief_texture(name):
+  node=tree.nodes.new('ShaderNodeTexImage')
+  node.image=bpy.data.images.load(str(ROOT/'scripts/blender/textures'/name),check_existing=True)
+  node.image.colorspace_settings.name='Non-Color'
+  tree.links.new(relief_uv.outputs[0],node.inputs['Vector'])
+  return node.outputs['Color']
+ normal=tree.nodes.new('ShaderNodeNormalMap');normal.uv_map='Surface relief'
+ tree.links.new(relief_texture('supporter-normal.png'),normal.inputs['Color'])
+ bs=tree.nodes.get('Principled BSDF')
+ tree.links.new(normal.outputs[0],bs.inputs['Normal'])
+ orm=tree.nodes.new('ShaderNodeSeparateColor')
+ tree.links.new(relief_texture('supporter-orm.png'),orm.inputs[0])
+ tree.links.new(orm.outputs['Green'],bs.inputs['Roughness'])
+ tree.links.new(orm.outputs['Blue'],bs.inputs['Metallic'])
+ output=bpy.data.node_groups.get('glTF Material Output')
+ if output is None:
+  output=bpy.data.node_groups.new('glTF Material Output','ShaderNodeTree')
+  output.interface.new_socket(name='Occlusion',in_out='INPUT',socket_type='NodeSocketFloat')
+ occlusion=tree.nodes.new('ShaderNodeGroup');occlusion.node_tree=output
+ tree.links.new(orm.outputs['Red'],occlusion.inputs['Occlusion'])
  mat('WorkshopBack',(.8,.8,.8),.85,tex=cid+'-garage',emission=.38 if night else .12)
- mat('GarageInterior',(.105,.103,.097),.92)
+ mat('GarageInterior',(.26,.26,.27),.59,.41)
+ mat('GarageJamb',(.41,.43,.45),.38,.66)
+ mat('GarageShutter',(.135,.15,.17),.47,.45)
+ mat('GarageContact',(1,1,1))
  mat('TimingScreen',(1,1,1),.58,emission=.68)
  mat('GantryCarbon',(.027,.033,.037),.35,.46)
  mat('WarmerFabric',(.055,.060,.065),.87)
@@ -63,9 +93,17 @@ def build(cid):
  mat('ImpactRed',(.58,.026,.016),.68)
  mat('ImpactIvory',(.73,.72,.65),.72)
  mat('RescueOrange',(.94,.16,.018),.8)
- mat('RunoffPaint',(.065,.12,.30) if british else (.046,.24,.137),.89)
+ mat('RunoffPaint',(.044,.075,.19) if british else (.026,.125,.065),.89)
+ if not night:
+  for name in ['KerbBlock','ApronStripe']:
+   mat(name,(1,1,1),.87)
+   m=mats[name];nodes=m.node_tree.nodes;ink=nodes.new('ShaderNodeVertexColor');ink.layer_name='Pigment'
+   m.node_tree.links.new(ink.outputs['Color'],nodes.get('Principled BSDF').inputs['Base Color'])
  mat('RepairCourse',(.15,.15,.16),.73,tex='asphalt-color');mat('TarSeam',(.045,.040,.037),.52)
  if british:mat('BridgeFascia',(1,1,1),tex='silverstone-bridge')
+ if cid=='monza':
+  mat('Bracken',(1,1,1),.98,tex='bracken',alpha=True)
+  mat('RootBark',(.048,.033,.021),.97)
  if not night:mat('GravelMargin',(.62,.58,.49),tex='gravel-margin',alpha=True)
  for i in range(4):mat('Sponsor'+str(i),(.8,.8,.8),.56,tex=('silverstone-' if british else '')+'sponsor-'+str(i),emission=.22 if night else 0)
  mat('BayAccent',(1,1,1),.42)
@@ -100,6 +138,17 @@ def build(cid):
  image.pixels.foreach_set(pixels);image.pack()
  ink=nodes.new('ShaderNodeTexImage');ink.image=image
  contact.node_tree.links.new(ink.outputs['Alpha'],nodes.get('Principled BSDF').inputs['Alpha'])
+ if not night:
+  mat('ServiceGlass',(.059,.103,.119),.16,.22)
+  glass=mats['ServiceGlass'];glass.node_tree.nodes.get('Principled BSDF').inputs['Alpha'].default_value=.49
+  glass.surface_render_method='DITHERED'
+  mat('ServiceFinishes',(1,1,1),tex='service-finishes')
+  service=mats['ServiceFinishes'];nodes=service.node_tree.nodes;links=service.node_tree.links
+  orm=nodes.new('ShaderNodeTexImage');orm.image=bpy.data.images.load(str(OUT/'service-orm.png'),check_existing=True)
+  orm.image.colorspace_settings.name='Non-Color'
+  channels=nodes.new('ShaderNodeSeparateColor');links.new(orm.outputs['Color'],channels.inputs[0])
+  for channel,parameter in [('Green','Roughness'),('Blue','Metallic')]:
+   links.new(channels.outputs[channel],nodes.get('Principled BSDF').inputs[parameter])
  mat('Skin',(.43,.28,.19),.9)
  mat('PaddockBanner',(.8,.82,.84),.48,tex='paddock-club')
  mat('LoungeLight',(1,.64,.31),.47,emission=1.4)
@@ -120,19 +169,20 @@ def build(cid):
    mat('Upper'+style,(.43,.46,.5),.55,.11,tex='upper-'+style.lower(),emission=.68)
   mat('RecessGlass',(.065,.105,.128),.36,.22,emission=.20)
   mat('CopperRoof',(.25,.17,.10),.38,.45)
-  mat('Fountain',(.86,.75,.48),.26,emission=3)
+  mat('Fountain',(.28,.35,.40),.45)
+  mat('TowerIron',(.18,.12,.068),.52,.62)
 
  if not night:
-  mats['Armco']=mats['Steel'].copy();mats['Armco'].name='Armco'
+  mat('Armco',(.235,.254,.258),.49,.62)
  mat('BarrierPrint',(1,1,1),.65,tex=cid+'-barriers',emission=.19 if night else 0)
  mat('GridNumber',(1,1,1),.85,tex='grid-numbers',alpha=True)
  if not night:mat('Astroturf',(.075,.27,.13),.95,tex='grass-color')
  for number in [300,200,150,100,80,50]:mat('Brake'+str(number),(.8,.8,.8),tex='brake-'+str(number))
- batches={};accent_colors={}
+ batches={};accent_colors={};apron_colors={};pigments={}
  tile_size=520
  tile_prefix=""
- def face(points,material,uv=None,special=None,top=False):
-  size=1200 if material in ('Grass','CityGround','DistantRidge','ParkHorizon') else tile_size
+ def face(points,material,uv=None,special=None,top=False,tints=None):
+  size=1200 if material in ('Grass','CityGround','DistantRidge','ParkHorizon') else 40 if material=='RootBark' else tile_size
   centre=tuple(sum(p[i] for p in points)/len(points) for i in range(3));key=(special or f'{tile_prefix}{int(centre[0]//size)}_{int(centre[2]//size)}',material)
   if material.startswith('BayAccent'):
    bay=int(material[9:]);key=(key[0],'BayAccent')
@@ -143,6 +193,9 @@ def build(cid):
    if (b-a).cross(c-a).y<0:
     points=list(reversed(points))
     if uv:uv=list(reversed(uv))
+    if tints:tints=list(reversed(tints))
+  if material in ('StandApron','GarageJamb','GarageInterior','GarageShutter'):apron_colors.setdefault(key,[]).extend(tints or [(1,1,1)]*len(points))
+  if material in ('KerbBlock','ApronStripe'):pigments.setdefault(key,[]).extend(tints)
   vs,fs,us=batches.setdefault(key,([],[],[]));start=len(vs);vs.extend((x,-z,y) for x,y,z in points);fs.append(tuple(range(start,start+len(points))));us.extend(uv or [(0,0),(1,0),(1,1),(0,1)][:len(points)])
  def box(p,size,m,yaw=0,facade_span=None):
   x,y,z=p;w,h,d=size;cs=math.cos(yaw);sn=math.sin(yaw)
@@ -173,11 +226,19 @@ def build(cid):
    else:
     along=[0,1,1,0,0,1,1,0] if index<2 else [0,0,0,0,1,1,1,1]
     uv=[(along[j],(v[j][1]-y+h/2)/h) for j in f] if index not in (2,3) else None
-    if uv and m=='Concrete':uv=[(u*(d if index>=4 else w)/3,t*h/3) for u,t in uv]
+    if uv and m in ('Concrete','Travertine'):uv=[(u*(d if index>=4 else w)/3,t*h/3) for u,t in uv]
    if uv and index in (0,4):
     span=max(u for u,_ in uv)+min(u for u,_ in uv)
     uv=[(span-u,t) for u,t in uv]
-   face(points,m,uv)
+   if m in ('GarageJamb','GarageInterior','GarageShutter'):
+    shades=[]
+    for j in f:
+     portal=1. if j in (1,3,5,7) else .18
+     high=1. if j in (2,3,6,7) else .55
+     gain=(.48+.50*portal)*high
+     shades.append((gain*(1+.17*high),gain*.97,gain*.94))
+    face(points,m,uv,tints=shades)
+   else:face(points,m,uv)
 
  def rod(a,b,r,m,sides=5):
   nonlocal instance_triangles
@@ -241,7 +302,8 @@ def build(cid):
   o=bpy.data.objects.new('Instance_'+m,mesh);bpy.context.collection.objects.link(o);o.parent=instanceRoot;o.location=(p[0],-p[2],p[1]);o.scale=(scale[0],scale[2],scale[1]);o.rotation_euler.z=(seed*2.39996 if m.startswith('Canopy') else 0);instance_triangles+=sum(len(f.vertices)-2 for f in mesh.polygons)
  def prop(name,p,yaw,scale=1):
   nonlocal instance_triangles
-  if name not in prototypes:prototypes[name]=prototype(name,mats[name])
+  if name not in prototypes:
+   prototypes[name]=prototype(name,mats[name]) if name in mats else make_prop(name,mats['ServiceFinishes'],mats['ServiceGlass'])
   mesh=prototypes[name];obj=bpy.data.objects.new('Instance_'+name,mesh);bpy.context.collection.objects.link(obj)
   obj.parent=instanceRoot;x,y,z=p;obj.location=(x,-z,y);obj.rotation_euler.z=yaw;obj.scale=(scale,scale,scale)
   instance_triangles+=sum(len(f.vertices)-2 for f in mesh.polygons)
@@ -261,30 +323,36 @@ def build(cid):
   instance_triangles+=sum(len(f.vertices)-2 for f in mesh.polygons)
   cs=math.cos(yaw);sn=math.sin(yaw)
   face([(x+xx*cs+zz*sn,y+.003,z-xx*sn+zz*cs) for xx,zz in [(-.38,-.41),(.38,-.41),(.38,.41),(-.38,.41)]],'BootContact',top=True)
- def spectator(p,h,yaw,kit,pose,engineer_colour=None):
+ def spectator(p,h,yaw,kit,pose,engineer_colour=None,stand=False,canopy=0):
   nonlocal instance_triangles
   kit='Spectator0' if engineer_colour is None else kit
   if engineer_colour is not None:engineer_colour=(1,1,1)
   key=(kit,pose,engineer_colour)
-  if key not in prototypes:prototypes[key]=spectator_mesh(mats[kit],pose,engineer_colour=engineer_colour)
-  mesh=prototypes[key];o=bpy.data.objects.new('Instance_PitWallEngineer' if engineer_colour is not None else 'Instance_Spectator',mesh)
+  if key not in prototypes:prototypes[key]=spectator_mesh(mats[kit],pose,engineer_colour=engineer_colour,supporter_regions=engineer_colour is None)
+  mesh=prototypes[key];o=bpy.data.objects.new('Instance_PitWallEngineer' if engineer_colour is not None else 'Instance_StandFan' if stand else 'Instance_Spectator',mesh)
   bpy.context.collection.objects.link(o);o.parent=instanceRoot
-  x,y,z=p;o.location=(x,-z,y);o.scale=(h*(.98+.065*math.sin(x*3)),h,h);o.rotation_euler.z=yaw
+  x,y,z=p;o.location=(x,-z,y);o.scale=(h*(.98+.089*math.sin(x*3)),h*(1+.075*canopy),h);o.rotation_euler.z=yaw
   instance_triangles+=sum(len(f.vertices)-2 for f in mesh.polygons)
  pavement_profile=json.loads((ROOT/'data/pavement.json').read_text())[cid]
  def pavement(d,offset):
   a=d*math.tau/L;w=pavement_profile['waves'];amp=pavement_profile['amplitudes']
   return amp[0]*math.sin(a*w[0])+amp[1]*math.sin(a*w[1]+.6)+offset*.00011*math.sin(a*w[0]+.9)+.012*max(0,1-(offset/sample(d)['width'])**2)
- def strip(start,end,left,right,m,y=.02,step=2,ys=None):
+ pigments_rgb={'White':(.41,.405,.38),'Red':(.31,.030,.023),'RoyalBlue':(.035,.075,.22),
+               'Dark':(.036,.039,.041),'Green':(.054,.16,.085)}
+ def strip(start,end,left,right,m,y=.02,step=2,ys=None,ink=None):
   count=math.ceil((end-start)/step)
   for i in range(count):
    a=start+(end-start)*i/count;b=start+(end-start)*(i+1)/count;l=left(a) if callable(left) else left;r=right(a) if callable(right) else right;lb=left(b) if callable(left) else left;rb=right(b) if callable(right) else right
    levels=[y,y,y+(ys or 0),y+(ys or 0)];coords=[(a,l),(b,lb),(b,rb),(a,r)]
    uv=[(x/3,q/3) for q,x in coords]
+   if m=='KerbBlock':
+    uv=[(abs(x)-sample(q)['width'], (start//1.8%8)+(q-start)/1.8) for q,x in coords]
+   if m=='Grass':
+    uv=[(512+x,barrier_distance(data,q)) for q,x in coords]
    if m in ('Rubber','GravelMargin'):
     pitch=6 if m=='Rubber' else 3
     uv=[(0,a/pitch),(0,b/pitch),(1,b/pitch),(1,a/pitch)]
-   face([pt(q,x,h+(pavement(q,x) if m=='Asphalt' else 0)) for (q,x),h in zip(coords,levels)],m,uv,top=True)
+   face([pt(q,x,h+(pavement(q,x) if m=='Asphalt' else 0)) for (q,x),h in zip(coords,levels)],m,uv,top=True,tints=[pigments_rgb[ink]]*4 if ink else None)
  def atbox(d,off,y,size,m):
   s=sample(d);box(pt(d,off,y),size,m,math.atan2(s['tx'],s['tz']))
  def street_hardware(d,off,h,size,material):
@@ -441,9 +509,13 @@ def build(cid):
     return inner(d)+width*runoff_taper(d,start,end,lead,tail)
    for a,b in clear_ranges(start,end,side):
     strip(a,b,lambda d:side*inner(d),lambda d:side*outer(d),material,.018,step=2.5)
+    if material=='RunoffPaint':
+     for j,ink in enumerate(['Red','White','RoyalBlue']):
+      strip(a,b,lambda d:side*(inner(d)+(outer(d)-inner(d))*j/3),
+            lambda d:side*(inner(d)+(outer(d)-inner(d))*(j+1)/3),'ApronStripe',.031,step=2.5,ink=ink)
     if material=='Gravel':
-     strip(a,b,lambda d:side*outer(d),
-           lambda d:side*(outer(d)+1.25*runoff_taper(d,start,end,lead,tail)),
+     strip(a,b,lambda d:side*(outer(d)-.42),
+           lambda d:side*(outer(d)+2.7*runoff_taper(d,start,end,lead,tail)),
            'GravelMargin',.019,step=2.5)
 
  last_braking_corner=-1000
@@ -465,18 +537,22 @@ def build(cid):
       return .50+.26*math.sin(d*.31+side)+.22*math.sin(d*.71)
      for a,b in clear_ranges(start-18,end+20,side):
       edge=lambda d:sample(d)['width']+apron(d)
-      strip(a,b,lambda d:side*(edge(d)-.23-.22*math.sin(d*.41+side)-.13*math.cos(d*.79)),lambda d:side*(edge(d)+.60),'Gravel',.039,step=1.)
+      # The inner edge crosses directly onto the painted apron. Overlap the
+      # opaque gravel at the dense end of the feather for continuous coverage.
+      strip(a,b,lambda d:side*(edge(d)+.24),lambda d:side*(edge(d)+.85),'Gravel',.039,step=1.)
+      strip(a,b,lambda d:side*(edge(d)+.31),lambda d:side*(edge(d)-.47-.08*math.sin(d*.91+side)),'GravelMargin',.050,step=1.)
      strip(start-29,end+33,lambda d:side*(gravel_edge(d)-.40),lambda d:side*(gravel_edge(d)+shoulder(d)),'Gravel',.038,step=1.5)
      strip(start-29,end+33,lambda d:side*(gravel_edge(d)+shoulder(d)),lambda d:side*(gravel_edge(d)+shoulder(d)+1.24+.33*math.sin(d*.23)),'GravelMargin',.037,step=1.5)
-    for a,b in clear_ranges(start-25,end+30,side):strip(a,b,lambda d:side*(sample(d)['width']+1.1),lambda d:side*(sample(d)['width']+apron(d)),'RunoffPaint',.03)
+    paint_overlap=.34 if c['name']=='Rettifilo' else 0
+    for a,b in clear_ranges(start-25,end+30,side):strip(a,b,lambda d:side*(sample(d)['width']+1.1),lambda d:side*(sample(d)['width']+apron(d)+paint_overlap),'RunoffPaint',.03)
     if c['name']!='Parabolica' or side<0:
      def trap_edge(q):
       fan=max(0,math.sin(math.pi*(q-start+35)/(end-start+75)))**.75
       return sample(q)['width']+apron(q)+18*fan
      for a,b in clear_ranges(start-35,end+40,side):
-      strip(a,b,lambda q:side*(sample(q)['width']+apron(q)),lambda q:side*trap_edge(q),'Gravel',.025)
+      strip(a,b,lambda q:side*(sample(q)['width']+apron(q)),lambda q:side*(trap_edge(q)+(.13 if british else 0)),'Gravel',.025)
       if c['name']!='Rettifilo':
-       strip(a,b,lambda q:side*trap_edge(q),lambda q:side*(trap_edge(q)+1.10+.24*math.sin(q*.23)),'GravelMargin',.026)
+       strip(a,b,lambda q:side*(trap_edge(q)-.42),lambda q:side*(trap_edge(q)+1.10+.24*math.sin(q*.23)),'GravelMargin',.026)
    d=start
    while d<end:
     if side<0 and any(a<d+1.8 and b>d for a,b in data['pitOpenings']):
@@ -487,20 +563,23 @@ def build(cid):
     # Rolled outer shoulder and sawtooth crown share edges between segments.
     section=[(0,.032),(.22*w,.046),(.76*w,.045+rise),(w,.034)]
     for (x,y),(xx,yy) in zip(section,section[1:]):
-     strip(d,stop,lambda q:side*(sample(q)['width']+x),lambda q:side*(sample(q)['width']+xx),m,y,ys=yy-y)
+     strip(d,stop,lambda q:side*(sample(q)['width']+x),lambda q:side*(sample(q)['width']+xx),m if night else 'KerbBlock',y,ys=yy-y,ink=None if night else m)
     d+=1.8
    if not night:
     for a,b in clear_ranges(start,end,side):
+     if british:continue  # Tricolour asphalt runs directly up to the kerb.
      strip(a,b,lambda q:side*(sample(q)['width']+1.12),lambda q:side*(sample(q)['width']+1.68),'Astroturf',.041,step=4)
      strip(a,b,lambda q:side*(sample(q)['width']+1.68),lambda q:side*(sample(q)['width']+1.78),'TarSeam',.043,step=4)
     if c['speed']<45:
      for j in range(7):
       st=c['d']-9+j*3;off=side*(sample(st)['width']+1.43)
-      for k in range(6):
-       angles=[k*math.pi/6,(k+1)*math.pi/6]
-       for q,r,qq,rr in [(-.92,.10,-.68,1),(-.68,1,.68,1),(.68,1,.92,.10)]:
+      for k in range(12):
+       angles=[k*math.pi/12,(k+1)*math.pi/12]
+       for q,r,qq,rr in [(-.92,.08,-.83,.56),(-.83,.56,-.68,1),(-.68,1,.68,1),(.68,1,.83,.56),(.83,.56,.92,.08)]:
         face([pt(st+dq,off+.21*f*math.cos(a),.041+.16*f*math.sin(a)) for dq,f,a in
-              [(q,r,angles[0]),(q,r,angles[1]),(qq,rr,angles[1]),(qq,rr,angles[0])]],'Red',top=True)
+              [(q,r,angles[0]),(q,r,angles[1]),(qq,rr,angles[1]),(qq,rr,angles[0])]],
+             'KerbBlock',[(k/12,(q+.92)/1.84),((k+1)/12,(q+.92)/1.84),((k+1)/12,(qq+.92)/1.84),(k/12,(qq+.92)/1.84)],
+             top=True,tints=[pigments_rgb['Red']]*4)
   # In a sequence of turns, mark the braking approach once. Mount the
   # printed face across the driver's sightline with the lettering upright.
   if c['speed']<=70 and c['d']-last_braking_corner>210:
@@ -573,6 +652,10 @@ def build(cid):
     for h in [.17,.48,.79]:
      levels=[(h+dy,x) for dy,x in [(0,.12),(.044,.20),(.09,.205),(.154,.12),(.218,.205),(.265,.20),(.31,.12)]]
      barrier_section(d,d+8,levels,'Armco')
+     if d%32==0 or abs(length-8)>.5:
+      barrier_section(d+.04,d+.40,[(y,x+.024) for y,x in levels],'Armco')
+      if abs(length-8)>.5:
+       barrier_section(d+.4,d+.75,[(y,x+.02-.045*(y-h)) for y,x in levels],'Armco')
     for station in [d,d+4]:atbox(station,barrier_offset(station,side)+side*.11,.54,(.12,1.08,.15),'Steel')
    rod(a,(a[0],a[1]+4,a[2]),.045,'Steel');rod((a[0],a[1]+4,a[2]),pt(d,off-side*.5,4.6),.035,'Steel');
    for hh in [1.7,2.6,3.4]:rod(pt(d,off,hh),pt(d+8,barrier_offset(d+8,side),hh),.009,'Steel',4)
@@ -760,6 +843,7 @@ def build(cid):
    for behind in [-27,-31]:atbox(d+j,behind,4.20,(.18,.055,5.4),'Ice' if night else 'White')
    # Wheel carts and monitor arms sit partly in the shade behind the raised shutters.
    if (i+j)%3!=0:
+    face([pt(d+j+2.6+z,-26.1+x,.111) for x,z in [(-.78,-1.16),(.78,-1.16),(.78,1.16),(-.78,1.16)]],'GarageContact',[(0,0),(1,0),(1,1),(0,1)],top=True)
     atbox(d+j+2.6,-26.1,.52,(.76,.89,1.40),'ServiceRed' if i%2 else 'Cabinet')
     atbox(d+j+2.6,-26.1,1.0,(.84,.09,1.48),'Dark')
     for shelf in [.38,.59,.80]:atbox(d+j+2.6,-25.70,shelf,(.05,.035,1.18),'Steel')
@@ -772,10 +856,10 @@ def build(cid):
         [(0,1-(row+1)/4),(1,1-(row+1)/4),(1,1-row/4),(0,1-row/4)])
    atbox(d+j,-24.82,4.08,(.12,.15,7.7),'Ice' if night else 'Steel')
    # Garage doors sit behind jambs with folded shutters and recessed bays.
-   for side in [-1,1]:atbox(d+j+side*3.63,-24.68,2.0,(.46,3.86,.16),'Steel')
-   for slat in range(5):atbox(d+j,-24.73,3.08+slat*.16,(.18,.115,7.12),'Steel')
+   for side in [-1,1]:atbox(d+j+side*3.63,-24.68,2.0,(.46,3.86,.16),'GarageJamb')
+   for slat in range(5):atbox(d+j,-24.73,3.08+slat*.16,(.18,.115,7.12),'GarageShutter')
    atbox(d+j,-24.65,.12,(.5,.16,7.2),'Concrete')
-   for k in [-4.2,4.2]:atbox(d+j+k,-24.9,2.2,(.25,4.4,.22),'White')
+   for k in [-4.2,4.2]:atbox(d+j+k,-24.9,2.2,(.25,4.4,.22),'GarageJamb')
   heading=sample(d);yaw=math.atan2(heading['tx'],heading['tz'])-math.pi/2
   kit,uniform=((1,1,1),'GarageUniform') if i in uniforms else ((.031,.09,.14),'PitCrewUniform')
   staff('crew',pt(d,-31.4,.104),yaw+.24,kit,uniform)
@@ -841,7 +925,12 @@ def build(cid):
   if st<data['length']/2:
    atbox(st,post,2.80,(.44,1.04,.26),'Dark')
    for j,lens in enumerate(['Blue','Go','Stop']):
-    rod(pt(st-.14,post,2.47+.32*j),pt(st-.17,post,2.47+.32*j),.126,'PitExit'+lens,14)
+    front=pt(st-.22,post,2.47+.32*j);centre=pt(st-.25,post,2.47+.32*j)
+    tangent=sample(st);normal=Vector((-tangent['tz'],0,tangent['tx']))
+    def rim(k):
+     angle=k*math.tau/14
+     return Vector(front)+normal*(.126*math.cos(angle))+Vector((0,.126*math.sin(angle),0))
+    for k in range(14):face([centre,rim(k+1),rim(k)],'PitExit'+lens)
  if not night:
   # The podium balcony projects out of the pit building at the finish.
   # Three stacked decks, a viewing gallery and a cantilevered steel gallery.
@@ -863,38 +952,88 @@ def build(cid):
   # Wind bends consecutive cloth strips into a changing three-dimensional silhouette.
   for colour in ('Green','White','Red'):
    name='ItalianFlag'+colour;mats[name]=mats[colour].copy();mats[name].name=name
-  for flag in range(19):
-   d=L-282+flag*13.4;off=49.1
-   rod(pt(d,off,8.7),pt(d,off,16.3),.061,'Steel')
-   for seg in range(12):
-    def flagpoint(k,v):
-     t=k/12;return pt(d+3.65*t,off+.53*math.sin(t*8+flag*.9)*t,16.15-1.92*v-.35*t+.31*math.sin(t*7+flag)*t)
-    face([flagpoint(seg,0),flagpoint(seg+1,0),flagpoint(seg+1,1),flagpoint(seg,1)],'UnionJack' if british else ['ItalianFlagGreen','ItalianFlagWhite','ItalianFlagRed'][seg//4],[(seg/12,1),((seg+1)/12,1),((seg+1)/12,0),(seg/12,0)] if british else None)
- # Grandstands: rake, seat rows, people cards, roof trusses and exposed frame.
- stations=[L-270,L-160,L-50] if not night else [L-230,L-110,1500,1620,2120,4370]
+  mat('BankTimber',(.079,.055,.034),.94)
+  mat('TowerSteel',(.062,.079,.084),.71,.48)
+  mat('StandFinish',(1,1,1),.76)
+  finish=mats['StandFinish'];attribute=finish.node_tree.nodes.new('ShaderNodeVertexColor')
+  attribute.layer_name='Stand finishes'
+  finish.node_tree.links.new(attribute.outputs['Color'],finish.node_tree.nodes.get('Principled BSDF').inputs['Base Color'])
+  mat('StandApron',(.07,.07,.07),.97,tex='asphalt-color')
+  mat('StandPlinth',(.15,.15,.15),.92,tex='formed-concrete')
+  mat('StandCheek',(.032,.050,.062) if british else (.037,.065,.052),.68,.22)
+  mat('StandCanvas',(.18,.157,.111),.96)
+  mat('StandPrint',(1,1,1),.85,tex=cid+'-stand-print')
+  flag_material=mats['GrandstandFlag']
+  flag_nodes=flag_material.node_tree.nodes
+  flag_print=flag_nodes.new('ShaderNodeTexImage')
+  flag_print.image=bpy.data.images[cid+'-stand-print.png']
+  flag_material.node_tree.links.new(flag_print.outputs['Color'],flag_nodes.get('Principled BSDF').inputs['Base Color'])
+  flag_nodes.get('Principled BSDF').inputs['Roughness'].default_value=.94
+  if british:mat('StandDrape',(1,1,1),.93,tex='union-jack')
+  corridor=KDTree(len(samples))
+  for i,s in enumerate(samples):corridor.insert((s['x'],s['z'],0),i)
+  corridor.balance()
+  # Use the same triangle split as the exported ground, including raised verges.
+  terrain_height=surface_sampler(
+   [(verts[i][0],verts[i][2],-verts[i][1]) for i in poly]
+   for (_,material),(verts,faces,_) in batches.items() if material=='Grass' for poly in faces)
+  stand_tris,stand_meshes=build_stands(cid,sample,pt,terrain_height,face,spectator,prop,finish,instanceRoot)
+  instance_triangles+=stand_tris
+  footprints=[(s,frame(s,sample,pt)) for s in SITES[cid]]
+  equipment=[]
+  def near_stands(x,z,radius):
+   return (any(footprint_distance(s,axes,x,z,sightline=True)<radius for s,axes in footprints)
+           or any(math.hypot(x-ex,z-ez)<radius+4.5 for ex,_,ez in equipment))
+ # The night street circuit retains its original floodlit stands.
+ stations=[L-230,L-110,1500,1620,2120,4370] if night else []
+ if night:
+  for name,color in [('VegasRailCarmine',(.39,.027,.039)),('VegasRailCream',(.62,.54,.39)),('VegasRailTeal',(.034,.25,.23))]:
+   mat(name,color,.92)
+  mat('VegasStandGlass',(.105,.18,.23),.24,.49)
  for station in stations:
   for block in range(3):
-   d=station+block*32;base=35 if not night else 22;s=sample(d);yaw=math.atan2(s['tx'],s['tz'])
+   d=station+block*32;base=22;s=sample(d);yaw=math.atan2(s['tx'],s['tz'])
+   last_row={}
    for row in range(12):
+    occupied={}
     off=base+row*.82;y=1+row*.57;atbox(d,off,y,(.88,.2,30),'Concrete');atbox(d,off+.16,y+.22,(.43,.32,29),'Steel' if row%3 else 'Dark')
     for j in range(-14,15):
-     if random.random()<.14:continue
-     dd=d+j+random.uniform(-.15,.15);h=random.uniform(.9,1.1);person=pt(dd,off,y+.28)
+     if random.random()<.07+.28*max(0,math.sin(.31*j+.29*row+block*2.7+station*.03)):continue
+     dd=d+j+random.uniform(-.15,.15);h=random.uniform(.9,1.1);person=pt(dd,off+.16,y+.38)
      x,yy,z=person;cloth='Spectator'+str(random.randrange(4))
      heading=yaw+math.pi/2+random.uniform(-.34,.34);variant=random.randrange(3)
      # Per-row shuffle leaves neighbouring seats distinct without a tiled pose sequence.
      if j==-14 or 'row_key' not in locals() or row_key!=(station,block,row):
       row_key=(station,block,row);previous=[];rng=random.Random(round(station)*113+block*427+row*59)
-     pool=[p for p in range(12) if p not in previous and (p not in (6,7,10) or rng.random()<.26)]
-     pose=rng.choice(pool);previous=(previous+[pose])[-4:]
-     spectator(person,h,heading,cloth,pose)
-     if (j*7+row*13+block)%20==0:prop('GrandstandFlag',person,heading,h)
+     pool=[p for p in range(12) if p not in previous and p!=last_row.get(j) and (p not in (6,7,10) or rng.random()<.26)]
+     pose=rng.choice(pool);previous=(previous+[pose])[-4:];occupied[j]=pose
+     if pose in (6,7,10):person=pt(dd,off-.27,y+.10)
+     spectator(person,h,heading,cloth,pose,canopy=row/11)
+     if pose==7 and (j+row+block)%3==0:prop('GrandstandFlag',person,heading,h)
+    last_row=occupied
+   # A supported front rail carries knitted section colours at race distance.
+   rod(pt(d-14.6,base-.47,1.98),pt(d+14.6,base-.47,1.98),.038,'Steel',6)
+   for jj in (-14,-7,0,7,14):
+    rod(pt(d+jj,base-.47,1.1),pt(d+jj,base-.47,1.98),.035,'Steel',5)
+   for centre in (-9+block,7-block):
+    def drape(t,v):
+     sag=math.sin(t*math.pi)
+     return pt(d+centre+(t-.5)*3.9,base-.53-.095*math.sin(19*t+.48*v)*v,2.0-.17*sag-v*(.75+.07*sag))
+    for k in range(12):
+     fabric='VegasRailCream' if k in (3,4,9) else 'VegasRailTeal' if block==1 else 'VegasRailCarmine'
+     face([drape(k/12,0),drape(k/12,1),drape((k+1)/12,1),drape((k+1)/12,0)],fabric)
+    for t in (0,1):
+     rod(drape(t,0),drape(t,.14),.033,'Steel',5)
+   for pane in range(8):
+    st=d-15.1+pane*3.8
+    face([pt(st,base+9.84,7.44),pt(st+3.68,base+9.84,7.44),
+          pt(st+3.68,base+9.72+.05*math.sin(pane),8.43),pt(st,base+9.72+.05*math.sin(pane),8.43)],'VegasStandGlass')
    # Folded sheet canopy with a pitched face, purlins and exposed triangular trusses.
    for rib in range(16):
     start=d-15.98+rib*2
     for left,right,h0,h1 in [(-1.6,5.5,9.78,10.58),(5.5,12.2,10.58,10.14)]:
-     face([pt(start,base+left,h0),pt(start+1.97,base+left,h0),
-           pt(start+1.97,base+right,h1),pt(start,base+right,h1)],'RoofSheet')
+     face([pt(start,base+left,h0),pt(start+2.012,base+left,h0),
+           pt(start+2.012,base+right,h1),pt(start,base+right,h1)],'RoofSheet',top=True)
      rod(pt(start,base+left,h0+.034),pt(start,base+right,h1+.034),.046,'Steel',4)
    for delta in [-15,-5,5,15]:
     station_d=d+delta
@@ -904,6 +1043,15 @@ def build(cid):
      rod(pt(station_d,o0,9.12),pt(station_d,o1,9.12),.063,'Steel',6)
      rod(pt(station_d,o0,9.12 if seg%2 else top),pt(station_d,o1,top if seg%2 else 9.12),.048,'Steel',5)
    for lip,h in [(-1.6,9.65),(12.2,10.0)]:atbox(d,base+lip,h,(.10,.29,31.95),'RoofSheet')
+   # Cross-braced rakers behind each exposed stair end transfer the deck
+   # loads into anchored feet. The rear braces show through the open risers.
+   for end_d in (d-14.68,d+14.68):
+    rod(pt(end_d,base-.22,.68),pt(end_d,base+9.4,6.97),.095,'Steel',5)
+    for rr in (1,5,10):
+     lateral=base+rr*.82
+     atbox(end_d,lateral,.08,(.50,.16,.50),'Concrete')
+     rod(pt(end_d,lateral,.16),pt(end_d,lateral,.80+rr*.57),.085,'Steel',5)
+     rod(pt(end_d,lateral,.23),pt(end_d,lateral+1.65,1.84+rr*.57),.057,'Steel',4)
    for j in [-14,14]:
     for off in [base-1,base+11]:rod(pt(d+j,off),pt(d+j,off,10),.10,'Steel')
     rod(pt(d+j,base-1,8.9),pt(d+j,base+11,10),.07,'Steel');rod(pt(d+j,base-1,10),pt(d+j,base+11,8.9),.07,'Steel')
@@ -942,33 +1090,33 @@ def build(cid):
      rod(bank(x,v,.7),bank(xx,v,.7),.075,'Steel')
      rod(bank(x,v,0),bank(x,v,.7),.055,'Steel')
     if abs(x)>16 and j%2==0:atbox(3520+x*.45,x,3.5,(1.4,8,8),'Concrete')
-  for station in ([1350,2850,4500] if british else [1010,4180,5320]):
-   if not british:
-    # Reuse the unit casting for recovery vehicle wheels/chassis and camera towers.
-    apron=edge(station)+9
-    street_hardware(station,apron,1.1,(2.4,1.3,4.6),'PitTarget')
-    street_hardware(station+1,apron,2.18,(1.7,1.35,1.62),'Glass')
-    for x in [-1.2,1.2]:
-     for z in [-1.55,1.55]:blob(pt(station+z,apron+x,.64),(.38,.64,.64),'Dark',10,5)
-    rod(pt(station-1.6,apron,1.45),pt(station+4,apron,5.4),.22,'PitTarget',4)
-    rod(pt(station+4,apron,5.4),pt(station+4.6,apron,4.6),.09,'Dark')
-    camera_off=apron+8
-    for x in [-1.25,1.25]:
-     for z in [-1.25,1.25]:
-      rod(pt(station+z,camera_off+x),pt(station+z,camera_off+x,6),.09,'Steel')
-      rod(pt(station-z,camera_off+x,.3),pt(station+z,camera_off+x,5.8),.06,'Steel')
-    atbox(station,camera_off,6,(3,.23,3),'RoofSheet')
-    rod(pt(station,camera_off,6),pt(station,camera_off,7.2),.13,'Steel')
-    atbox(station,camera_off,7.35,(1.15,.47,.48),'Dark')
-   off=edge(station)+12
-   for row in range(5):
-    atbox(station,off+row*.8,.8+row*.48,(.84,.28,28),'Concrete')
-    for seat in range(-13,14,2):
-     bearing=sample(station+seat)
-     spectator(pt(station+seat,off+row*.8,.94+row*.48),1.,math.atan2(bearing['tx'],bearing['tz'])+math.pi/2,'Spectator0',row%3)
-   atbox(station,off+2.0,1.32,(4.1,2.55,28),'Dark')
-   for j in range(-14,15,7):rod(pt(station+j,off+3.6),pt(station+j,off+3.6,4.5),.09,'Steel')
-   atbox(station,off+3.6,4.48,(.08,.08,28),'Steel')
+  for station in ([] if british else [1010,4180,5320]):
+   apron=edge(station)+9
+   x,_,z=pt(station,apron);t=sample(station)
+   yaw=math.atan2(t['tx'],t['tz'])
+   cs,sn=math.cos(yaw),math.sin(yaw)
+   def crane_pad(lateral,along):
+    return x+lateral*cs+along*sn,z-lateral*sn+along*cs
+   corners=[(-2.20,-2.79),(2.20,-2.79),(2.20,2.78),(-2.20,2.78)]
+   corners_xz=[crane_pad(*q) for q in corners]
+   level=max(terrain_height(xx,zz) for xx,zz in corners_xz)+.035
+   pad=[(xx,level,zz) for xx,zz in corners_xz]
+   face(pad,'RepairCourse',[(u/3,v/3) for u,v in corners],top=True)
+   for i,(u,v) in enumerate(corners):
+    j=(i+1)%4;verts=[pad[i],pad[j]]
+    for uu,vv in (corners[j],(u,v)):
+     xx,zz=crane_pad(uu*1.25,vv*1.17);verts.append((xx,terrain_height(xx,zz)-.015,zz))
+    face(verts,'Grass',[(xx/20,zz/20) for xx,_,zz in verts],top=True)
+   prop('RecoveryCrane',(x,level,z),yaw)
+   camera_off=apron+8
+   equipment.extend([pt(station,camera_off),pt(station,apron),pt(station+4,apron)])
+   for x in [-1.25,1.25]:
+    for z in [-1.25,1.25]:
+     rod(pt(station+z,camera_off+x),pt(station+z,camera_off+x,6),.09,'TowerSteel')
+     rod(pt(station-z,camera_off+x,.3),pt(station+z,camera_off+x,5.8),.06,'TowerSteel')
+   atbox(station,camera_off,6,(3,.23,3),'RoofSheet')
+   rod(pt(station,camera_off,6),pt(station,camera_off,7.2),.13,'TowerSteel')
+   atbox(station,camera_off,7.35,(1.15,.47,.48),'Dark')
  # Gantry is a real triangulated lattice, with five signal boxes.
  for off in [-10,10]:rod(pt(0,off),pt(0,off,8),.16,'Steel')
  for y in [6.9,8]:rod(pt(0,-10,y),pt(0,10,y),.10,'Steel')
@@ -991,20 +1139,64 @@ def build(cid):
  def outside(c):
   a,b=sample(c['d']-16),sample(c['d']+16)
   return -1 if a['tx']*b['tz']-a['tz']*b['tx']>0 else 1
- for c in ([] if night else data['corners']):
-  side=outside(c);off=side*(edge(c['d']-30)+4.5)
-  atbox(c['d']-30,off,1.2,(2,2.4,3),'White');atbox(c['d']-30,off,2.5,(2.4,.2,3.4),'Red');atbox(c['d']-30,off-side*1.1,1.7,(.03,.8,2),'Glass')
-  for j in range(12):atbox(c['d']+30+j*1.3,side*(edge(c['d']+30+j*1.3)+2.5),.65,(1.1,1.3,1.2),'Red' if j%3 else 'White')
+ def barrier_row(start,side):
+  # A metre along the centreline can span centimetres or several metres on
+  # the offset of a tight chicane. Measure the fence itself in world space.
+  def position(d):return pt(d,side*(edge(d)+2.5))
+  previous=position(start);centres=[previous];remaining=1.28
+  for k in range(1,601):
+   d=start+.25*k;current=position(d);dx=current[0]-previous[0];dz=current[2]-previous[2]
+   length=math.hypot(dx,dz);t=sample(d)
+   if dx*t['tx']+dz*t['tz']<.90*length:
+    centres=[current];remaining=1.28
+   elif length>=remaining:
+    f=remaining/length
+    centres.append((previous[0]+f*dx,0,previous[2]+f*dz))
+    if len(centres)==12:return centres
+    remaining=1.28-length+remaining
+   else:remaining-=length
+   previous=current
+  raise ValueError(f'No continuous barrier frontage near station {start}')
+ for index,c in enumerate([] if night else data['corners']):
+  station=c['d']-30;side=outside(c);off=side*(edge(station)+4.5)
+  x,_,z=pt(station,off);y=terrain_height(x,z);t=sample(station)
+  yaw=math.atan2(t['tx'],t['tz'])+(math.pi if side<0 else 0)
+  prop('MarshalPost',(x,y-.025,z),yaw)
+  # Number panel faces the track. Use the existing printed numeral sheet.
+  cs,sn=math.cos(yaw),math.sin(yaw)
+  u=index%8/8;v=1-(index//8+1)/4
+  panel=[(x+1.16*cs+dz*sn,y+h,z-1.16*sn+dz*cs) for dz,h in [(-.38,.49),(-.82,.49),(-.82,.95),(-.38,.95)]]
+  face(panel,'GridNumber',[(u,v),(u+.125,v),(u+.125,v+.25),(u,v+.25)])
+  start=c['d']+30
+  if side<0 and c['d']<data['pitEntry']<=start:start=c['d']-20
+  centres=barrier_row(start,side)
+  for j,(x,_,z) in enumerate(centres):
+   a=centres[max(0,j-1)];b=centres[min(j+1,len(centres)-1)]
+   yaw=math.atan2(b[0]-a[0],b[2]-a[2])+(math.pi if side<0 else 0)
+   prop('TecProRed' if j%3 else 'TecProIvory',(x,terrain_height(x,z)-.018,z),yaw)
  if not night:
   # Layered, perforated oak/hornbeam branchlet fans and exposed branch structure.
-  corridor=KDTree(len(samples))
-  clearance=[edge(s['d']) for s in samples]
-  for i,s in enumerate(samples):corridor.insert((s['x'],s['z'],0),i)
-  corridor.balance();max_clearance=max(clearance)
+  clearance=[edge(s['d']) for s in samples];max_clearance=max(clearance)
   def british_clearing(x,z):
    # Keep low open grass around the former airfield, campsites, pit plaza and the flypast.
    sites=[(65,-65,225),(3495,-98,137),(4060,-64,135),(3090,-65,105),(3710,-50,100),(3434,57,44),(3607,67,44),(4695,60,44),(5430,63,44),(178,65,44)]
    return any((x-pt(d,o)[0])**2+(z-pt(d,o)[2])**2<r*r for d,o,r in sites)
+  if not british:
+   # One crown serves the entire understorey through EXT_mesh_gpu_instancing.
+   verts=[];polys=[];layout=[]
+   for j in range(5):
+    az=j*math.tau/5;cs,sn=math.cos(az),math.sin(az)
+    reach=.88+.35*math.sin(az*3);rise=.71+.20*math.cos(az*2)
+    for t in (0,.45,1):
+     for side in (-1,1):
+      verts.append((cs*reach*t-sn*.32*side,-sn*reach*t-cs*.32*side,rise*(1-(1-1.42*t)**2)))
+      layout.append(((side+1)/2,t))
+    start=j*6
+    for row in (0,2):polys.append(tuple(start+row+k for k in (0,1,3,2)))
+   fern=bpy.data.meshes.new('Bent fern fronds');fern.from_pydata(verts,[],polys);fern.update()
+   fern.materials.append(mats['Bracken']);uv=fern.uv_layers.new(name='Frond')
+   for loop in fern.loops:uv.data[loop.index].uv=layout[loop.vertex_index]
+   prototypes['Bracken']=fern
   for i in range(1950 if british else 5100):
    d=random.random()*L;off=random.choice([-1,1])*(edge(d)+4+random.random()**1.6*175);p=pt(d,off);x,y,z=p;y=(height(d)-.07 if abs(off)<38 else ground(x,z)-2);p=(x,y,z)
    if (d>L-460 or d<150) and abs(off)<90:continue
@@ -1023,40 +1215,70 @@ def build(cid):
     h*=scale;crown*=scale*(.78 if i%4==1 else 1.09)
    # Test the final setback and the entire crown against every nearby track leg.
    envelope=crown*3.55+.073*h+1.5
+   if any(footprint_distance(s,axes,x,z)<envelope for s,axes in footprints):continue
    if any(dist<clearance[j]+envelope for _,j,dist in corridor.find_range((x,z,0),max_clearance+envelope)):continue
-   lean=math.sin(i*5.7)*h*.073;rod(p,(x+lean,y+h*.71,z),random.uniform(.16,.30),'Trunk',6)
-   # Oak, hornbeam, columnar poplar and spreading pine: distinct crown proportions.
+   # Sample the original candidate before the sightline cut so removing one
+   # tree preserves the exact woodland behind the stands and elsewhere.
+   trunk_radius=random.uniform(.16,.30)
    lobes=[4,3,3,4][species]
+   scales=[(random.uniform(.65,1.12),random.uniform(.65,1.05)) for _ in range(lobes)]
+   if near_stands(x,z,envelope):continue
+   if not british and abs(off)<110:
+    # Buttresses meet the actual verge triangles, including where the high
+    # trackside grass overlaps the lower regional terrain mesh.
+    base=terrain_height(x,z)
+    for k in range(4):
+     angle=i*2.39996+k*1.57+.14*math.sin(i+k)
+     cs,sn=math.cos(angle),math.sin(angle)
+     radius=trunk_radius*(3.3+.6*math.cos(i*3+k))
+     xx,zz=x+radius*cs,z+radius*sn
+     toe=terrain_height(xx,zz)+.014
+     width=trunk_radius*.74
+     left=(x+.6*trunk_radius*cs-width*sn,base-.045,z+.6*trunk_radius*sn+width*cs)
+     right=(x+.6*trunk_radius*cs+width*sn,base-.045,z+.6*trunk_radius*sn-width*cs)
+     ridge=(x+trunk_radius*.69*cs,base+trunk_radius*2.2,z+trunk_radius*.69*sn)
+     tip=(xx,toe,zz)
+     face([left,ridge,tip],'RootBark',top=True)
+     face([ridge,right,tip],'RootBark',top=True)
+    if i%2==0:
+     # Several crowns form an irregular bank. Sample each crown independently
+     # so the pinnae emerge above the sloping turf on both sides of the trunk.
+     for plant in range(1+i%3):
+      phase=i*2.39996+plant*2.1;radius=.92+.85*plant
+      u,v=x+radius*math.cos(phase),z+radius*math.sin(phase)
+      soil=terrain_height(u,v)+.025
+      prop('Bracken',(u,soil,v),phase,.87+.23*math.sin(phase*3.1))
+   lean=math.sin(i*5.7)*h*.073;rod(p,(x+lean,y+h*.71,z),trunk_radius,'Trunk',6)
    for k in range(lobes):
     a=k*math.tau/lobes+i*2.39996;spread=crown*(.28 if species==2 else .65)
     cx=x+lean+math.cos(a)*spread;cz=z+math.sin(a)*spread
     cy=y+h*([.66,.72,.55,.78][species]+k*[.035,.04,.14,.025][species])
     rod((x,y+h*.38,z),(cx,cy,cz),.075,'Trunk')
-    blob((cx,cy,cz),(crown*random.uniform(.65,1.12),h*[.24,.28,.28,.14][species],crown*random.uniform(.65,1.05)),'Canopy'+str(species),8,4,i+k)
+    blob((cx,cy,cz),(crown*scales[k][0],h*[.24,.28,.28,.14][species],crown*scales[k][1]),'Canopy'+str(species),8,4,i+k)
 
   if british:
    # Separate skyline and middle-distance tree belts give the airfield depth.
    rng=random.Random(1943)
    cx=(min(xs)+max(xs))/2;cz=(min(zs)+max(zs))/2
-   mat('FarDownland',(.14,.21,.20))
-   for radius,base,crest,material in [(3050,-48,118,'FarDownland'),(2410,-34,77,'Grass')]:
+   mat('FarDownland',(1,1,1),.98,tex='downland')
+   for radius,base,crest,material in [(3050,-48,118,'FarDownland'),(2410,-34,77,'FarDownland')]:
     def hill(k,r,h):
-     a=k*math.tau/160
-     undulation=.48*math.sin(5*a+.001*radius)+.28*math.sin(11*a)+.12*math.cos(19*a)
+     a=k*math.tau/256
+     undulation=.70*math.sin(5*a+.003*radius)+.39*math.sin(11*a+.004*radius)+.24*math.cos(19*a)+.09*math.sin(33*a)
      radius_at_angle=r+82*math.sin(3*a+.001*radius)+45*math.cos(8*a)
-     return (cx+radius_at_angle*math.cos(a),h+undulation*crest,cz+radius_at_angle*math.sin(a))
+     return (cx+radius_at_angle*math.cos(a),h+undulation*crest+14*math.sin(9*a+r*.006)+9*math.sin(15*a-r*.009)+3*math.sin(52*a+r*.005),cz+radius_at_angle*math.sin(a))
     profile=[(radius-900,base-80),(radius-530,base+34),(radius-260,crest-24),(radius,crest),(radius+200,crest-16)]
-    for k in range(160):
+    for k in range(256):
      for (r0,h0),(r1,h1) in zip(profile,profile[1:]):
       poly=[hill(k,r0,h0),hill(k+1,r0,h0),hill(k+1,r1,h1),hill(k,r1,h1)]
       tile=f'Hills_{int(sum(p[0] for p in poly)/4//750)}_{int(sum(p[2] for p in poly)/4//750)}'
-      face(poly,material,[(x/20,z/20) for x,_,z in poly],special=tile,top=True)
+      face(poly,material,[(x/1460,z/1460) for x,_,z in poly],special=tile,top=True)
    # Unequal groves and gaps along the outside of Maggotts, Copse, Hangar and Stowe.
    for d,o in [(2790,138),(3210,-260),(3350,-235),(3450,-285),(3550,-258),(3670,-185),(3735,142),(4010,-210),(4350,132),(4690,-147),(4800,158)]:
     P=pt(d,o)
     for j in range(34):
      x=P[0]+rng.gauss(0,30);z=P[2]+rng.gauss(0,17)
-     if corridor.find((x,z,0))[2]<67 or british_clearing(x,z):continue
+     if near_stands(x,z,24) or corridor.find((x,z,0))[2]<67 or british_clearing(x,z):continue
      y=ground(x,z)-2;h=rng.uniform(10,19);r=rng.uniform(3.6,6.4)
      rod((x,y,z),(x,y+h*.69,z),.28,'Trunk',6)
      for k in range(3):
@@ -1068,7 +1290,7 @@ def build(cid):
     px,_,pz=pt(d,offset)
     for k in range(20):
      x=px+k*6.8;z=pz+12*math.sin(k*.105+patch)+.35*k
-     if corridor.find((x,z,0))[2]<130 or british_clearing(x,z):continue
+     if near_stands(x,z,18) or corridor.find((x,z,0))[2]<130 or british_clearing(x,z):continue
      h=field_height(x,z)-1.35
      blob((x,h+1.1,z),(5.1,2.8,2.6),'Canopy'+str(patch%4),seed=k)
      if k%7==0:
@@ -1079,6 +1301,7 @@ def build(cid):
    for cx0,cz0,count in [(743,973,13),(673,1055,19),(607,1130,12)]:
     for j in range(count):
      x=cx0+pasture_rng.gauss(0,13);z=cz0+pasture_rng.gauss(0,9)
+     if near_stands(x,z,24):continue
      y=field_height(x,z)-2;h=pasture_rng.uniform(9,16);r=h*.30
      rod((x,y,z),(x,y+h*.72,z),.23,'Trunk',6)
      for k in range(3):
@@ -1087,37 +1310,23 @@ def build(cid):
            (r,h*.28,r),'Canopy'+str(j%2),seed=j+k)
    for k in range(57):
     t=k/56;x=779-194*t+7*math.sin(6*t);z=961+170*t+5*math.sin(9*t)
+    if near_stands(x,z,12):continue
     blob((x,field_height(x,z)-.65,z),(4.0,2.2+.3*math.sin(k),3.4),'Canopy1',seed=k)
-   # A distant belt follows the fields rather than repeating the track radius.
-   for k in range(150):
-    a=k*math.tau/150;b=(k+1)*math.tau/150
-    def belt(v,h):
-     r=1050+70*math.sin(v*7);return (cx+r*math.cos(v),h,cz+r*math.sin(v))
-    face([belt(a,-5),belt(b,-5),belt(b,20+6*math.sin(b*23)),belt(a,20+6*math.sin(a*23))],'ParkHorizon',[(k*.7,0),((k+1)*.7,0),((k+1)*.7,1),(k*.7,1)])
-  # Distant oak stands sit beyond the individual trees. Map continuous
-  # canopy silhouettes along shallow arcs so the nearest layers retain parallax.
-  for side in [-1,1]:
-   for d in range(170,int(L)-485,20):
-    offsets=[side*(108+12*math.sin(st/127)+8*math.sin(st/72)) for st in (d,d+20)]
-    endpoints=[pt(st,off) for st,off in zip((d,d+20),offsets)]
-    if british and any(british_clearing(x,z) for x,_,z in endpoints):continue
-    if any(min((x-q[0])**2+(z-q[1])**2 for q in coarse)<60**2 for x,_,z in endpoints):continue
-    pts=[]
-    for st,(x,_,z) in zip((d,d+20),endpoints):
-     base=ground(x,z)-4;pts.append(((x,base,z),(x,base+(16+5*math.sin(st/51)+3*math.sin(st/23) if 440<st<1290 else 23+3*math.sin(st/83)),z)))
-    face([pts[0][0],pts[1][0],pts[1][1],pts[0][1]],'ParkHorizon',[(d/74,0),((d+20)/74,0),((d+20)/74,1),(d/74,1)])
-  # The woodland-floor polygons are sheltered by Monza’s canopy.
-  if not british:
-   mat('RoughMeadow',(.30,.245,.14),.98,tex='grass-color')
-   mat('LeafLitter',(.18,.135,.083),1,tex='gravel')
-   for side in [-1,1]:
-    for j in range(math.ceil(L/31)):
-     station=j*31;near=edge(station)+1.8
-     broad=2.4+2*math.sin(j*1.73+side)**2
-     for offset,span,material in [(near,broad,'RoughMeadow'),(near+broad,5.,'LeafLitter')]:
-      points=[pt(station+d,side*(offset+w),-.047) for d,w in
-              [(0,.7),(9,0),(24,.4),(31,1.0),(24,span),(11,span+1.4),(3,span*.68)]]
-      face(points,material,[(v[0]/7,v[2]/7) for v in points],top=True)
+  # Close the entire silhouette outside the survey, including run-offs and
+  # grandstands. The last quad reuses the first pair of positions exactly.
+  cx=(min(xs)+max(xs))/2;cz=(min(zs)+max(zs))/2
+  rx=(max(xs)-min(xs))/2;rz=(max(zs)-min(zs))/2
+  envelope=max(math.hypot((x-cx)/rx,(z-cz)/rz) for x,z in zip(xs,zs))
+  belt=[]
+  for k in range(192):
+   a=k*math.tau/192
+   relief=38*math.sin(5*a)+17*math.sin(9*a)
+   x=cx+(rx*envelope+260+relief)*math.cos(a);z=cz+(rz*envelope+260+relief)*math.sin(a)
+   h=field_height(x,z)-2
+   belt.append(((x,h-12,z),(x,h+13+3*math.sin(17*a)+2*math.cos(27*a),z)))
+  for k,(lo,hi) in enumerate(belt):
+   end,top=belt[(k+1)%len(belt)]
+   face([lo,end,top,hi],'ParkHorizon',[(k/2,0),((k+1)/2,0),((k+1)/2,1),(k/2,1)])
   # A second vegetation stratum breaks the bare-trunk horizon; no billboard foliage.
   # Reuse crown prototypes so shrubs and saplings stay in the existing instanced batches.
   for i in range(600 if british else 1800):
@@ -1128,7 +1337,11 @@ def build(cid):
    if 490<d<1210:
     x,_,z=pt(d,off+math.copysign(18*max(0,math.sin(d/44+math.copysign(.8,off))),off));h*=.56+.29*math.sin(d/53)**2
    envelope=h*1.85+4.0
+   if near_stands(x,z,envelope):continue
    if any(dist<clearance[j]+envelope for _,j,dist in corridor.find_range((x,z,0),max_clearance+envelope)):continue
+   if not british and i%3==0:
+    # Replace some tall saplings with spreading, ground-hugging bracken.
+    h=.65+.26*(i%5);y=field_height(x,z)-2 if abs(off)>49 else max(y,height(d)-.32)
    for k in range(2):blob((x+k*1.8,y+h*.65,z+math.sin(i)*2),(h*.65,h*.7,h*.6),'Canopy'+str(species),8,4,i+k)
  else:
   for d in range(0,int(L),45):
@@ -1274,9 +1487,13 @@ def build(cid):
     box((x-5,g+160,z),(31,8,19),'CopperRoof')
     box((x-11,g+166,z),(13,6,12),'Travertine')
     for side in [-1,1]:
-     for bay in range(12):
+     for bay in range(0 if side==-1 else 1,12):
       zz=z+side*bay*12;xx=x+48;box((xx,g+8,zz),(30,16,12),'Travertine')
-      box((xx,g+17,zz),(33,1,13),'Gold');box((xx+15.2,g+8,zz),(.4,9,7),'Glass')
+      box((xx,g+16.45,zz),(32,.68,12),'Travertine')
+      box((xx,g+16.92,zz),(32.5,.18,12),'Gold')
+      box((xx+15.05,g+7.7,zz),(.2,10.4,8.4),'StoreGlass')
+      for dz in [-4.25,0,4.25]:box((xx+15.5,g+7.7,zz+dz),(.9,10.8,.22),'CopperRoof')
+      for yy in [2.4,8.9,13.1]:box((xx+15.5,g+yy,zz),(.9,.22,8.7),'CopperRoof')
       for dz in [-4.5,4.5]:rod((xx+17,g,zz+dz),(xx+17,g+14,zz+dz),.55,'Travertine',8)
      # Copper pavilion domes and layered eaves beside the fountains.
      xx=x+65;zz=z+side*132;box((xx,g+11,zz),(29,22,29),'Travertine')
@@ -1293,7 +1510,10 @@ def build(cid):
        crown=(6-abs(bay-3)*1.4)
        box((xx,g+hh+crown/2,zz+2),(11.6,crown,dep*.48),'CopperRoof',wing*a)
       box((xx+wing*6.5,g+hh*.52,zz),(1,hh*.96,dep*.63),'CopperRoof',wing*a)
-      box((xx,g+hh+1,zz),(14,2,dep*.64),'Gold',wing*a)
+      box((xx,g+hh+1,zz),(14,1.1,dep*.64),'Gold',wing*a)
+      # Projecting horizontal brows shade alternating banks of suites.
+      for floor in (.32,.65,.90):
+       box((xx,g+hh*floor,zz),(13.1,.64,dep*.65),'CopperRoof',wing*a)
     box((x,g+6,z),(w+90,12,dep*1.8),'Travertine')
     return
    if name=='METROPOLIS':
@@ -1386,8 +1606,14 @@ def build(cid):
     surface=('UpperCurtain','UpperStone','UpperRibbon')[i%3]
     box((p[0],p[1]+h/2,p[2]),(w,h,dep),surface,angle)
    box((p[0],p[1]+3,p[2]),(w+12,6,dep+10),'Concrete',angle)
-   for level in range(random.randint(1,3)):
-    box((p[0],p[1]+h+level*4+2,p[2]),(w*(.8-level*.16),4,dep*(.8-level*.16)),'Glass',angle)
+   levels=random.randint(1,3)
+   for level in range(levels):
+    offset=(level+1)*w*(.055 if i%2 else -.048)
+    cx,cz=p[0]+math.cos(angle)*offset,p[2]-math.sin(angle)*offset
+    cw,cd=w*(.78-level*.16),dep*(.76-level*.15)
+    box((cx,p[1]+h+level*4+2,cz),(cw,4,cd),'RecessGlass',angle)
+    if level==levels-1 and h>54:
+     box((cx,p[1]+h+levels*4+.26,cz),(cw+.82,.52,cd+.82),'Gold' if i%4==0 else 'CopperRoof',angle)
    accent=['Gold','Ice','Pink'][i%3]
    if i%3==0:box((p[0]+math.sin(angle)*(dep/2+.2),p[1]+h*.83,p[2]+math.cos(angle)*(dep/2+.2)),(w*.8,2,.4),accent,angle)
    if i%5==0:
@@ -1426,26 +1652,43 @@ def build(cid):
    for i in range(64):
     a=i*math.tau/64;h=5+math.sin(a*3+ring)**2*14
     points=[]
-    for j in range(7):
-     t=j/6;r=rad+14*t;points.append((x+r*math.cos(a),g+.3+h*4*t*(1-t),z+r*1.4*math.sin(a)))
-    for j in range(6):rod(points[j],points[j+1],.33*(1-j*.09),'Fountain',5)
-    b=(i+1)*math.tau/64;rod((x+rad*math.cos(a),g+.2,z+rad*1.4*math.sin(a)),(x+rad*math.cos(b),g+.2,z+rad*1.4*math.sin(b)),.23,'Fountain',5)
+    for j in range(19):
+     t=j/18;r=rad+14*t;points.append((x+r*math.cos(a),g+.3+h*4*t*(1-t),z+r*1.4*math.sin(a)))
+    # Two crossing sheets carry a spray-density profile across each jet.
+    for ux,uz in [(-math.sin(a),math.cos(a)),(math.cos(a),math.sin(a))]:
+     for j in range(18):
+      quad=[];uv=[]
+      for row,side in [(j,-1),(j,1),(j+1,1),(j+1,-1)]:
+       px,py,pz=points[row];t=row/18;width=.13+.63*t+.20*math.sin(math.pi*t)
+       quad.append((px+side*width*ux,py,pz+side*width*uz));uv.append(((side+1)/2,t))
+      face(quad,'Fountain',uv)
   x,z=project(-115.172,36.1125);g=ground(x,z)
   for level in range(10):
    y=g+level*12;a=25*(1-level/11)**1.6;b=25*(1-(level+1)/11)**1.6
    for sx in [-1,1]:
-    for sz in [-1,1]:rod((x+sx*a,y,z+sz*a),(x+sx*b,y+12,z+sz*b),.4,'Gold');rod((x+sx*a,y,z+sz*a),(x-sx*b,y+12,z+sz*b),.1,'Gold')
-   if level in [3,6]:box((x,y,z),(a*2+3,1,a*2+3),'Gold')
+    for sz in [-1,1]:rod((x+sx*a,y,z+sz*a),(x+sx*b,y+12,z+sz*b),.4,'TowerIron');rod((x+sx*a,y,z+sz*a),(x-sx*b,y+12,z+sz*b),.1,'TowerIron')
+   if level in (3,6):
+    span=a+1.5
+    for side in (-1,1):
+     for axis in (0,1):
+      def deck(u,h):return (x+(u if axis==0 else side*span),y+h,z+(side*span if axis==0 else u))
+      for h,radius in [(-.6,.24),(.48,.16),(1.6,.09)]:
+       rod(deck(-span,h),deck(span,h),radius,'TowerIron',5)
+      for j in range(10):
+       lo=-span+j*span/5;hi=lo+span/5
+       rod(deck(lo,-.6),deck(hi,.48),.10,'TowerIron')
+       rod(deck(lo,.48),deck(lo,1.6),.065,'TowerIron')
+    box((x,y,z),(2*span,.36,2*span),'TowerIron')
   # Wrought lattice and four base arches, visible in the broadcast silhouette.
   for k in range(30):
    y0=k*4;y1=y0+4;w0=25*(1-y0/132)**1.6;w1=25*(1-y1/132)**1.6
    for side in [-1,1]:
     for axes in [0,1]:
      def tp(v,w,y):return (x+v if axes==0 else x+side*w,g+y,z+side*w if axes==0 else z+v)
-     rod(tp(-w0,w0,y0),tp(w0,w0,y0),.16 if k<14 else .12,'Gold',5)
+     rod(tp(-w0,w0,y0),tp(w0,w0,y0),.16 if k<14 else .12,'TowerIron',5)
      for edge in [-1,1]:
-      rod(tp(edge*w0,w0,y0),tp(edge*w1*.68,w1,y1),.16,'Travertine',5)
-      rod(tp(edge*w0*.68,w0,y0),tp(edge*w1,w1,y1),.12,'Gold',5)
+      rod(tp(edge*w0,w0,y0),tp(edge*w1*.68,w1,y1),.16,'TowerIron',5)
+      rod(tp(edge*w0*.68,w0,y0),tp(edge*w1,w1,y1),.12,'TowerIron',5)
   for side in [-1,1]:
    for axes in [0,1]:
     def archpoint(t,r):
@@ -1453,9 +1696,9 @@ def build(cid):
      return (x+v if axes==0 else x+side*w,g+yy,z+side*w if axes==0 else z+v)
     for j in range(20):
      a=j*math.pi/20;b=(j+1)*math.pi/20
-     for radius in [19,20.8]:rod(archpoint(a,radius),archpoint(b,radius),.22,'Gold',7)
-     rod(archpoint(a,19),archpoint(b,20.8),.13,'Travertine',5)
-  rod((x,g+120,z),(x,g+165,z),.3,'Gold')
+     for radius in [19,20.8]:rod(archpoint(a,radius),archpoint(b,radius),.22,'TowerIron',7)
+     rod(archpoint(a,19),archpoint(b,20.8),.13,'TowerIron',5)
+  rod((x,g+120,z),(x,g+165,z),.3,'TowerIron')
   x,z=project(-115.1681,36.1176);g=ground(x,z)
   mat('RollerRim',(.49,.63,.84),.28,.46,emission=1.1)
   mat('RollerSpoke',(.33,.37,.41),.43,.6)
@@ -1528,7 +1771,7 @@ def build(cid):
  # Rounded Monza hospitality/control tower; three-level Vegas pit frontage.
  if british:
   from silverstone import landmarks
-  landmarks_profile=landmarks(pt,sample,mat,face,box,rod,blob,spectator,field_height,instance_box)
+  landmarks_profile=landmarks(pt,sample,mat,face,box,rod,blob,spectator,field_height,instance_box,prop)
  elif not night:
   x,y,z=pt(L-385,-34)
   for level in range(4):
@@ -1546,19 +1789,24 @@ def build(cid):
    for j in [-12,0,12]:atbox(d+j,-24.6,9.3,(.12,2,.12),'Steel')
    atbox(d,-36,11.7,(10,.5,23),'Dark');atbox(d,-36,12.05,(9,.1,22),'Pink')
  if not night:
-  for c in data['corners']:
-   for k in range(20):
-    x,y,z=pt(c['d']+22+k*.75,outside(c)*(edge(c['d']+22+k*.75)+3.7))
-    for row in range(3):
-     for i in range(10):
-      a=i*math.tau/10;b=(i+1)*math.tau/10
-      face([(x+.34*math.cos(a),y+row*.28,z+.34*math.sin(a)),(x+.34*math.cos(b),y+row*.28,z+.34*math.sin(b)),(x+.34*math.cos(b),y+row*.28+.26,z+.34*math.sin(b)),(x+.34*math.cos(a),y+row*.28+.26,z+.34*math.sin(a))],'Dark')
+  for name in ('TecProRed','TecProIvory','MarshalPost','Motorhome'):
+   if name not in prototypes:continue
+   mesh=distance_prop(name,mats['ServiceFinishes'])
+   bpy.context.collection.objects.link(bpy.data.objects.new('LOD_'+name,mesh))
  # Preserve the near silhouettes in the stands. At track-crossing distances a
  # seated and standing reduction share the same authored UVs and materials.
- for label,pose in [('Seated',0),('Standing',6)]:
-  mesh=spectator_mesh(mats['Spectator0'],pose,distant=True)
-  obj=bpy.data.objects.new('LOD_Grandstand'+label,mesh)
+ for pose in range(12):
+  mesh=spectator_mesh(mats['Spectator0'],pose,distant=True,supporter_regions=True)
+  obj=bpy.data.objects.new('LOD_GrandstandPose%02d'%pose,mesh)
   bpy.context.collection.objects.link(obj)
+  distant=spectator_mesh(mats['Spectator0'],pose,distant=True,low_poly=True,supporter_regions=True)
+  bpy.context.collection.objects.link(bpy.data.objects.new('LOD_GrandstandHorizon%02d'%pose,distant))
+  # When a whole person occupies only a few display pixels, retain the
+  # same bent legs, shirt and artwork, with fewer contour segments.
+  small=bpy.data.objects.new('LOD_GrandstandSmall%02d'%pose,distant.copy())
+  bpy.context.collection.objects.link(small);bpy.context.view_layer.objects.active=small
+  simplify=small.modifiers.new('Distant silhouette','DECIMATE');simplify.ratio=.30
+  bpy.ops.object.modifier_apply(modifier=simplify.name)
  # Garage staff and track officials keep their uniforms and flag at distance.
  # The close meshes retain their complete equipment and faces.
  for material in ['PitCrewUniform','MarshalUniform','FinishUniform','GarageUniform']:
@@ -1583,13 +1831,19 @@ def build(cid):
  triangles=instance_triangles
  for (tile,m),(verts,faces,uvs) in batches.items():
   mesh=bpy.data.meshes.new(f'{tile}_{m}');mesh.from_pydata(verts,[],faces);mesh.update();uv=mesh.uv_layers.new(name='UVMap')
+  if m in ('KerbBlock','ApronStripe'):
+   colors=mesh.color_attributes.new(name='Pigment',type='BYTE_COLOR',domain='POINT')
+   for i,col in enumerate(pigments[(tile,m)]):colors.data[i].color=(*col,1)
+  if m in ('StandApron','GarageJamb','GarageInterior','GarageShutter'):
+   color=mesh.color_attributes.new(name='Apron edge',type='BYTE_COLOR',domain='POINT')
+   for i,tint in enumerate(apron_colors[(tile,m)]):color.data[i].color=(*tint,1)
   if m=='BayAccent':
    colour=mesh.color_attributes.new(name='Team paint',type='BYTE_COLOR',domain='POINT')
    for index,c in enumerate(accent_colors[(tile,m)]):colour.data[index].color=c
   for poly in mesh.polygons:
    for li in poly.loop_indices:uv.data[li].uv=uvs[mesh.loops[li].vertex_index]
   obj=bpy.data.objects.new(f'{tile}_{m}',mesh);bpy.context.collection.objects.link(obj);obj.data.materials.append(mats[m]);
-  if m.startswith(('Canopy','Spectator')) or m in ('Skin','CrownZinc'):
+  if m.startswith(('Canopy','Spectator')) or m in ('Skin','CrownZinc') or (m=='Grass' and str(tile).startswith('StandFooting_')):
    bm=bmesh.new();bm.from_mesh(mesh);bmesh.ops.remove_doubles(bm,verts=list(bm.verts),dist=.001);bm.to_mesh(mesh);bm.free()
    for poly in mesh.polygons:poly.use_smooth=True
   triangles+=sum(len(f)-2 for f in faces)
@@ -1598,6 +1852,10 @@ def build(cid):
   from check_silverstone_clearance import check
   bpy.context.view_layer.update()
   check(data,height)
+ if not night:
+  from check_grandstand_clearance import check as check_stands
+  bpy.context.view_layer.update()
+  check_stands(cid,data)
  for img in bpy.data.images:
   if img.source=='FILE':img.pack()
  bpy.ops.wm.save_as_mainfile(filepath=str(ROOT/f'scripts/blender/{cid}.blend'))
@@ -1607,8 +1865,8 @@ def build(cid):
  bpy.ops.export_scene.gltf(filepath=str(raw),export_format='GLB',export_vertex_color='ACTIVE',export_all_vertex_colors=False,export_gpu_instances=True,export_draco_mesh_compression_enable=False,export_yup=True,export_cameras=False,export_lights=False)
  pack(raw,OUT/f'{cid}-mcp.glb.gz',positions=True);raw.unlink()
  (OUT/f'{cid}.glb.gz').write_bytes(gzip.compress((OUT/f'{cid}.glb').read_bytes(),compresslevel=9,mtime=0))
- profile={'length':L,'step':L/nr,'heights':heights,'source':'OpenTopoData Mapzen; median + Gaussian terrain smoothing; not survey grade','triangles':triangles,'chunks':len(batches),'sharedPrototypes':len(prototypes),'solidInstances':sum(1 for o in bpy.context.scene.objects if o.name.startswith('Instance_')),'round':ROUND,'blender':bpy.app.version_string}
- if not night:profile['canopyBounds']=canopy_bounds
+ profile={'length':L,'step':L/nr,'heights':heights,'source':'OpenTopoData Mapzen; median + Gaussian terrain smoothing; not survey grade','triangles':triangles,'chunks':len(batches),'sharedPrototypes':len(prototypes)+(0 if night else stand_meshes),'solidInstances':sum(1 for o in bpy.context.scene.objects if o.name.startswith('Instance_')),'round':ROUND,'blender':bpy.app.version_string}
+ if not night:profile.update(canopyBounds=canopy_bounds,fanZones=fan_zones(cid,sample,pt))
  if british:profile.update(landmarks_profile)
  if night:profile['rollerCenter']=roller_center
  (OUT/f'{cid}-manifest.json').write_text(json.dumps(profile,indent=2)+'\n');print('CIRCUIT',cid,triangles,'triangles',len(batches),'chunks',flush=True)

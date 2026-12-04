@@ -3,6 +3,8 @@ import sharp from 'sharp';
 type View={buffer:number;byteOffset?:number;byteLength:number};
 type TextureInfo={index:number;extensions?:Record<string,unknown>};
 interface Circuit {
+ meshes:{primitives:{attributes:Record<string,number>;indices?:number}[]}[];
+ accessors:{bufferView:number;componentType:number}[];
  materials:{name:string;pbrMetallicRoughness?:{baseColorTexture?:TextureInfo}}[];
  textures:{source:number}[];
  images:{bufferView:number;mimeType:string}[];
@@ -43,7 +45,18 @@ export async function packCircuitAtlases(doc:Circuit,bin:Buffer){
  // every accessor index and slice. Aliased image views share the atlas bytes.
  const parts:Buffer[]=[],offsets:number[]=[],sizes:number[]=[];
  let offset=0;
- for(const [i,view] of doc.bufferViews.entries()){
+ // Nearby positions, normals and indices from adjacent chunks share byte
+ // patterns. Keep each stream contiguous within gzip's sliding window.
+ const streams=new Map<number,string>();
+ for(const mesh of doc.meshes)for(const primitive of mesh.primitives){
+  for(const [semantic,index] of Object.entries({...primitive.attributes,indices:primitive.indices})){
+   if(index===undefined)continue;
+   const accessor=doc.accessors[index];
+   streams.set(accessor.bufferView,semantic+accessor.componentType);
+  }
+ }
+ const views=[...doc.bufferViews.entries()].sort(([i],[j])=>(streams.get(i)??'').localeCompare(streams.get(j)??''));
+ for(const [i,view] of views){
   if(aliases.has(i)&&aliases.get(i)!==i)continue;
   const start=view.byteOffset??0,data=replacements.get(i)??bin.subarray(start,start+view.byteLength);
   offsets[i]=offset;sizes[i]=data.length;parts.push(data);offset+=data.length;

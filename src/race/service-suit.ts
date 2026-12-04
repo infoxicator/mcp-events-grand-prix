@@ -53,12 +53,15 @@ export function suitFabric(source:T.MeshStandardMaterial,team:Constructor){
    float weave=sin(thread.x*6.283)*sin(thread.y*6.283);
    diffuseColor.rgb*=1.+.035*weave*(1.-smoothstep(.2,.7,max(fwidth(thread.x),fwidth(thread.y))));
   `).replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
-   float nap=.00030*weave*(1.-smoothstep(.18,.6,max(fwidth(thread.x),fwidth(thread.y))))-.00070*quilt;
+   float joint=sleeve?abs(restCloth.y-.20):abs(restCloth.y+.425);
+   float fold=exp(-joint*joint/.005)*sin(89.*restCloth.y+8.*restCloth.z+4.*sin(18.*restCloth.x));
+   float nap=.0038*fold+.00030*weave*(1.-smoothstep(.18,.6,max(fwidth(thread.x),fwidth(thread.y))))-.00070*quilt;
    vec3 dx=dFdx(-vViewPosition),dy=dFdy(-vViewPosition);
    vec3 tx=cross(dy,normal),ty=cross(normal,dx);
    float det=dot(tx,dx);
    normal=normalize(max(abs(det),1e-9)*normal-sign(det)*(dFdx(nap)*tx+dFdy(nap)*ty));
-  `);
+  `).replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
+   roughnessFactor-=.09*exp(-pow(abs(sleeve?restCloth.y-.20:restCloth.y+.425)*14.,2.));`);
  };fabric.customProgramCacheKey=()=>'constructor-service-patch';return {fabric,patch};
 }
 export function serviceSuit(source:T.SkinnedMesh,material:T.Material,size:number,skipHiddenMatrices=false){

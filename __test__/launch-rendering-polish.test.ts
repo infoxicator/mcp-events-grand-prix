@@ -15,6 +15,7 @@ import {surfaceEffects} from '../src/race/surface-effects';
 import {createSparks,sparkContact} from '../src/race/sparks';
 import {pitHoses} from '../src/race/pit-hoses';
 import {wetRoad} from '../src/race/wet-road';
+import {wheelStations} from '../src/race/suspension';
 import {createRedArrows} from '../src/race/red-arrows';
 import {createBritishShow} from '../src/race/british-show';
 import {circuitSignals} from '../src/race/circuit-signals';
@@ -63,7 +64,7 @@ vi.mock('../src/race/constructor-trim',async importOriginal=>{
 vi.mock('../src/race/field-model',()=>({createField:()=>({
  root:new T.Group(),signage:new T.Group(),inkMap:new T.Texture(),loaded:Promise.resolve(),ready:true,update:gpu.fieldUpdates,dispose(){},
 })}));
-vi.mock('../src/race/pit-crew',()=>({pitCrew:()=>({ready:true,loaded:Promise.resolve(),update:gpu.crewUpdates,dispose(){},warmNextFabric(){}})}));
+vi.mock('../src/race/pit-crew',()=>({pitCrew:()=>({ready:true,loaded:Promise.resolve(),update:gpu.crewUpdates,dispose(){},warmNextFabric(){},setMirrorHidden(){}})}));
 vi.mock('../src/race/liveries',async importOriginal=>{
  const actual=await importOriginal<typeof import('../src/race/liveries')>();
  return {...actual,liveryAtlas:()=>new T.Texture(),helmetLivery:()=>new T.Texture()};
@@ -120,6 +121,11 @@ class FakeRenderer {
  setPixelRatio(ratio:number){this.ratio=ratio;}
  getPixelRatio(){return this.ratio;}
  setSize(w:number,h:number){this.domElement.width=w;this.domElement.height=h;}
+ getScissor(rect:T.Vector4){return rect.set(0,0,this.domElement.width,this.domElement.height);}
+ getScissorTest(){return false;}
+ setScissor(){}
+ setScissorTest(){}
+ initTexture(){}
  clear(){}
  lose(){this.lost=true;const e=new Event('webglcontextlost',{cancelable:true});this.domElement.dispatchEvent(e);return e;}
  restore(){this.lost=false;this.domElement.dispatchEvent(new Event('webglcontextrestored'));}
@@ -207,11 +213,11 @@ describe('camera cuts and presentation',()=>{
  });
 
  it('separates pit wall and spectator shaders and distinguishes garage clothing variants',()=>{
-  const {bind}=tracksideMotion(true);
+  const {bind}=tracksideMotion(true,'las-vegas',[]);
   const key=(name:string)=>{const m=new T.MeshStandardMaterial();m.name=name;bind(m);return m.customProgramCacheKey();};
   expect(key('PitWallEngineer')).not.toBe(key('SpectatorCoat'));
   expect(key('GarageUniform')).not.toBe(key('PitCrewUniform'));
-  expect(key('SpectatorHat')).toBe(key('SpectatorCoat'));
+  expect(key('SpectatorHat')).not.toBe(key('SpectatorCoat'));
  });
 });
 
@@ -231,13 +237,22 @@ describe('rendering lifecycles',()=>{
    const root=new T.Group(),chassis=new T.Group();root.add(chassis);
    return {root,chassis,ready:true,loaded:Promise.resolve(),error:null,setFinish(){},setMirror(){},setMirrorVisible(){},setLodRange(){},update(){},dispose(){}} as ReturnType<typeof createCar>;
   });
-  const reset=vi.fn(),dispose=vi.fn();
-  vi.mocked(loadCircuit).mockReturnValue({ready:true,loaded:Promise.resolve(),heightAt:()=>0,update(){},viewDetail(){},dispose,
+  const reset=vi.fn(),dispose=vi.fn(),restoreEnvironment=vi.fn();
+  vi.mocked(loadCircuit).mockReturnValue({ready:true,loaded:Promise.resolve(),heightAt:()=>0,update(){},viewDetail(){},dispose,restoreEnvironment,mirrorObjects:[],
    puddles:{visible:{value:0},reset},people:{update(){}},signals:{update:()=>'GREEN'},
   } as unknown as ReturnType<typeof loadCircuit>);
   const container={clientWidth:800,clientHeight:450,append(){},classList:{toggle(){},remove(){}}} as unknown as HTMLElement;
   const view=createScene(container,getTrack('monza'));
   const renderer=gpu.renderers[0],race=snapshot(4,false).race;
+  async function present(start:number){
+   for(let i=1;i<12&&!view.ready;i++){
+    const now=start+16*i;
+    const pending=[...frames.values()];frames.clear();
+    for(const frame of pending)frame(now);
+    await settle();
+    view.render(race,now);
+   }
+  }
   await settle();
   renderer.info.programs=[{program:{},getUniforms(){},getAttributes(){}}];
   renderer.context.getExtension=vi.fn(()=>({COMPLETION_STATUS_KHR:1}));
@@ -251,11 +266,12 @@ describe('rendering lifecycles',()=>{
   await settle();
   expect(gpu.uploads).toHaveBeenCalledTimes(2);
   expect(reset).toHaveBeenCalledOnce();
+  expect(restoreEnvironment).toHaveBeenCalledOnce();
   const before=renderer.render.mock.calls.length;
   view.render(race,1016);
   expect(view.ready).toBe(false);
   await settle();
-  for(let i=1;i<7&&!view.ready;i++)view.render(race,1016+16*i);
+  await present(1016);
   expect(view.ready).toBe(true);
   expect(renderer.render.mock.calls.length).toBeGreaterThan(before);
   const validFrames=renderer.render.mock.calls.length;
@@ -269,7 +285,7 @@ describe('rendering lifecycles',()=>{
   view.render(race,1216);
   expect(view.ready).toBe(false);
   await settle();
-  for(let i=1;i<7&&!view.ready;i++)view.render(race,1216+16*i);
+  await present(1216);
   expect(view.ready).toBe(true);
   view.dispose();view.dispose();
   const after=renderer.render.mock.calls.length;
@@ -364,7 +380,7 @@ describe('rendering lifecycles',()=>{
   const dispose=vi.spyOn(mesh.geometry,'dispose');
   root.updateMatrixWorld=()=>{mesh.removeFromParent();throw Error('damaged asset');};
   vi.spyOn(GLTFLoader.prototype,'parseAsync').mockResolvedValue(gltf(root));
-  const scene=new T.Scene(),circuit=loadCircuit(scene,getTrack('monza'),1);
+  const scene=new T.Scene(),circuit=loadCircuit(scene,getTrack('monza'),new T.PMREMGenerator(new T.WebGLRenderer()),1);
   await circuit.loaded;
   expect(circuit.ready).toBe(false);expect(circuit.error).toContain('damaged asset');
   expect(dispose).toHaveBeenCalledOnce();
@@ -376,10 +392,10 @@ describe('rendering lifecycles',()=>{
   const template=()=>{
    const root=new T.Group(),chassis=new T.Group();chassis.name='Chassis';
    const panel=new T.Mesh(new T.BoxGeometry(1,.2,1),new T.MeshStandardMaterial());panel.name='Chassis_TwoToneCover';chassis.add(panel);
-   const hub=new T.Group();hub.name='FrontL';
+   for(const wheel of wheelStations){const hub=new T.Group();hub.name=wheel.name;root.add(hub);}
    const floor=new T.Group(),floorPanel=new T.Mesh(new T.BoxGeometry(1,.2,1),new T.MeshStandardMaterial());
    floor.name='Floor';floorPanel.name='Floor_Carbon';floor.add(floorPanel);
-   root.add(chassis,hub,floor);
+   root.add(chassis,floor);
    return root;
   };
   const kit=new T.Group(),contact=new T.Mesh(new T.BoxGeometry(),new T.MeshStandardMaterial());contact.name='Contact';kit.add(contact);
@@ -470,14 +486,14 @@ describe('circuits and effects',()=>{
  it('preserves skid marks through a clock gap and replays barrier dust after a restart',()=>{
   const scene=new T.Scene(),track=getTrack('monza'),effects=surfaceEffects(scene,track,()=>0);
   const race=snapshot(1,false).race,car=race.cars.a;
-  const [smoke,marks]=scene.children as [T.Points,T.InstancedMesh];
+  const [smoke,marks]=scene.children as [T.Mesh,T.InstancedMesh];
   expect(smoke.visible).toBe(false);
   Object.assign(car,{offset:0,distance:200,speed:45,lockup:.8});
   effects.update(race,720);
   race.time=1.1;car.distance+=3;effects.update(race,720);
-  expect(marks.count).toBe(2);
+  expect(marks.count).toBe(4);
   race.time=15;car.lockup=0;effects.update(race,720);
-  expect(marks.count).toBe(2);expect(smoke.visible).toBe(false);
+  expect(marks.count).toBe(4);expect(smoke.visible).toBe(false);
   race.time=1.2;car.lastImpact={source:'BARRIER',time:1.2};
   effects.update(race,720);expect(marks.count).toBe(0);expect(smoke.visible).toBe(true);
   race.time=1;effects.update(race,720);expect(smoke.visible).toBe(false);
