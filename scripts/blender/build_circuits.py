@@ -47,7 +47,7 @@ def build(cid):
    if emission:m.node_tree.links.new(node.outputs['Color'],bs.inputs['Emission Color'])
    if alpha:m.node_tree.links.new(node.outputs['Alpha'],bs.inputs['Alpha']);m.surface_render_method='DITHERED'
   mats[name]=m;return name
- mat('Asphalt',(.19,.20,.21),.52 if night else .91,tex='asphalt-color');mat('Grass',(.23,.26,.15),tex='grass-color');mat('Gravel',(.62,.58,.49),tex='gravel');mat('White',(.76,.75,.68));mat('Red',(.46,.027,.022));mat('Green',(.10,.24,.15));mat('Steel',(.21,.235,.245),.56,.54);mat('Concrete',(.47,.48,.45),.86,tex='formed-concrete');mat('Dark',(.022,.027,.032));mat('Glass',(.10,.16,.20),.22,.45);mat('Fence',(.5,.5,.5),tex='fence',alpha=True);mat('Sign',(.6,.6,.6),tex='silverstone-barrier' if british else 'sign',emission=.25 if night else 0);mat('Windows',(.5,.4,.3),tex='hospitality-glass',emission=.70);mat('Gold',(.85,.52,.19),.5,emission=2);mat('Ice',(.6,.8,1),.5,emission=4);mat('Pink',(.8,.04,.3),emission=2);mat('Rubber',(.1,.1,.1),tex='rubber',alpha=True);mat('Water',(.015,.045,.06),.18,.5);mat('Trunk',(.14,.10,.07));mat('PalmFrond',(.12,.25,.085),.78);mat('Sphere',(.1,.5,.6),emission=1)
+ mat('Asphalt',(.19,.20,.21),.52 if night else .91,tex='asphalt-color');mat('Grass',(.23,.26,.15),tex='grass-color');mat('Gravel',(.62,.58,.49),tex='gravel');mat('White',(.76,.75,.68));mat('Red',(.46,.027,.022));mat('Green',(.10,.24,.15));mat('Steel',(.21,.235,.245),.56,.54);mat('Concrete',(.47,.48,.45),.86,tex='formed-concrete');mat('Dark',(.022,.027,.032));mat('Glass',(.10,.16,.20),.22,.45);mat('Fence',(.5,.5,.5),tex='fence',alpha=True);mat('Sign',(.6,.6,.6),tex='sign',emission=.25 if night else .15);mat('Windows',(.5,.4,.3),tex='hospitality-glass',emission=.70);mat('Gold',(.85,.52,.19),.5,emission=2);mat('Ice',(.6,.8,1),.5,emission=4);mat('Pink',(.8,.04,.3),emission=2);mat('Rubber',(.1,.1,.1),tex='rubber',alpha=True);mat('Water',(.015,.045,.06),.18,.5);mat('Trunk',(.14,.10,.07));mat('PalmFrond',(.12,.25,.085),.78);mat('Sphere',(.1,.5,.6),emission=1)
  for i,c in enumerate([(.085,.14,.035),(.12,.19,.05),(.17,.22,.065),(.09,.16,.07)]):mat('Canopy'+str(i),c,.94,tex=('leaves-oak','hornbeam','leaves-poplar','leaves-pine')[i],alpha=True)
  for i,c in enumerate([(.38,.025,.025),(.04,.08,.16),(.62,.60,.55),(.12,.15,.16)]):mat('Spectator'+str(i),c,.95)
  atlas=bpy.data.images.load(str(ROOT/'scripts/blender/textures/garage-staff.jpg'),check_existing=True)
@@ -757,7 +757,8 @@ def build(cid):
   srgb=[int(value[k:k+2],16)/255 for k in (0,2,4)]
   linear=tuple(c/12.92 if c<=.04045 else ((c+.055)/1.055)**2.4 for c in srgb)
   uniforms[stall['bay']]=linear
- mats['GarageUniform']=mats['PitCrewUniform'].copy();mats['GarageUniform'].name='GarageUniform'
+ mat('GarageUniform',(1,1,1),.86)
+ staff_material(mats['GarageUniform'],atlas)
  def lounge(d,front,h):
   # Place seating, cafe tables and continuous lighting behind the glazing.
   atbox(d,front-3.7,h+1.16,(.16,2.32,27.7),'LoungeWall')
@@ -784,7 +785,6 @@ def build(cid):
    accent='BayAccent'+str(i);yaw=math.atan2(sample(d)['tx'],sample(d)['tz'])
    prop('SpareNoseRack',pt(d-5.4,-28.4,.106),yaw)
    prop('TyreBlanketRack',pt(d+3,-28.6,.106),yaw)
-   atbox(d,-33.68,2.92,(.04,.19,27.5),accent)
    for seam in (-9,-4.5,0,4.5,9):
     strip(d+seam-.012,d+seam+.012,-34.8,-25.2,'TarSeam',.105)
    # Cantilevered triangulated boom. Both lower rails and the upper chord
@@ -812,29 +812,55 @@ def build(cid):
    atbox(d,-20.94,2.9,(.12,.55,1.40),'GantryCarbon')
   # Raised timing islands between the apron and the racing surface.
   if i in uniforms:
-   atbox(d,-13.02,.58,(1.76,1.08,7.6),'Concrete')
-   atbox(d,-13.57,1.62,(.72,.12,7.15),'Cabinet')
-   for monitor,jj in enumerate([-2.7,-.9,.9,2.7]):
-    station=d+jj
-    atbox(station,-12.87,1.36,(.52,.12,.50),'Cabinet')
-    atbox(station,-12.64,1.49,(.08,.24,.46),'Dark')
-    v=sample(station);yaw=math.atan2(v['tx'],v['tz'])+math.pi/2
-    spectator(pt(station,-12.89,1.40),1.05,yaw,'PitWallEngineer',(i+monitor)%4,uniforms[i])
-    atbox(station,-13.65,1.94,(.11,.50,1.26),'Dark')
-    monitor_face(station,-13.58,1.94,1.18,.43,monitor)
-   for j in [-3.32,3.32]:
-    rod(pt(d+j,-13.79,1.15),pt(d+j,-13.79,3.03),.049,'Steel')
-    rod(pt(d+j,-13.79,3.0),pt(d+j,-12.13,2.89),.046,'Steel')
-   atbox(d,-13.15,3.05,(1.9,.11,7.63),accent)
-   atbox(d,-13.35,2.98,(.09,.034,7.0),'LoungeLight')
+   # Each prefabricated island is level, even on the graded pit straight.
+   # Use its rigid frame for the floor, furniture, crew and printed screens.
+   origin=Vector(pt(d,-13.02));v=sample(d)
+   tangent=Vector((v['tx'],0,v['tz'])).normalized()
+   across=Vector((-tangent.z,0,tangent.x));yaw=math.atan2(tangent.x,tangent.z)
+   def island(s,o,h):return origin+tangent*s+across*(o+13.02)+Vector((0,h,0))
+   def fitting(s,o,h,size,material):box(island(s,o,h),size,material,yaw)
+   fitting(0,-13.02,.56,(1.82,1.12,7.6),'Concrete')
+   deck=1.1465 # seat pivot 1.43 less 1.05 times the .27 m sole drop
+   fitting(0,-13.02,(deck+1.11)/2,(1.84,deck-1.11,7.61),'GantryCarbon')
+   fitting(0,-13.78,1.36,(.30,.47,7.12),'Cabinet')
+   for end in (-3.52,3.52):fitting(end,-13.55,1.36,(.72,.47,.11),'Cabinet')
+   for s in (-2.7,-.9,.9,2.7):
+    fitting(s,-13.935,1.37,(.024,.36,1.69),'GantryCarbon')
+    fitting(s,-13.953,1.46,(.018,.027,.22),'Steel')
+   fitting(0,-13.54,1.62,(.80,.12,7.17),'Cabinet')
+   for monitor,s in enumerate([-2.7,-.9,.9,2.7]):
+    fitting(s,-12.78,deck+.015,(.39,.03,.39),'GantryCarbon')
+    fitting(s,-12.78,1.27,(.14,.23,.14),'Steel')
+    fitting(s,-12.78,1.38,(.50,.10,.48),'Cabinet')
+    fitting(s,-12.55,1.56,(.08,.38,.46),'Dark')
+    spectator(island(s,-12.78,1.43),1.05,yaw+math.pi/2,'PitWallEngineer',(i+monitor)%4,uniforms[i])
+    fitting(s,-13.27,1.686,(.22,.012,.48),'Dark')
+    for r in range(4):fitting(s,-13.20-r*.042,1.696,(.021,.009,.42),'Cabinet')
+    fitting(s,-13.62,1.695,(.20,.03,.34),'Dark')
+    fitting(s,-13.65,1.78,(.09,.18,.09),'Steel')
+    fitting(s,-13.65,2.035,(.10,.49,1.26),'Dark')
+    u=(monitor%2)*.5;v=(1-monitor//2)*.5
+    face([island(s+x,-13.598,2.035+y) for x,y in [(-.59,-.213),(.59,-.213),(.59,.213),(-.59,.213)]],
+         'TimingScreen',[(u,v),(u+.5,v),(u+.5,v+.5),(u,v+.5)])
+   for s in (-3.32,3.32):
+    rod(island(s,-13.79,deck),island(s,-13.79,3.03),.049,'Steel')
+    rod(island(s,-13.79,3.0),island(s,-12.23,3.0),.046,'Steel')
+   fitting(0,-13.08,3.05,(1.9,.11,7.63),accent)
+   fitting(0,-13.35,2.99,(.09,.034,7.0),'LoungeLight')
    # The fine guard mesh continues between timing stands on the concrete wall.
    for segment in range(4):
     a=d-14+segment*7;b=a+7
     face([pt(a,-11.8,1.31),pt(b,-11.8,1.31),pt(b,-11.8,2.38),pt(a,-11.8,2.38)],'Fence',[(0,0),(10,0),(10,1.6),(0,1.6)])
     rod(pt(a,-11.8,1.30),pt(a,-11.8,2.39),.027,'Steel')
   for j in [-9,0,9]:
-   uv=[(0,0),(1,0),(1,1),(0,1)] if (i+j)%2 else [(1,0),(0,0),(0,1),(1,1)]
-   face([pt(d+j-4.02,-33.82,.16),pt(d+j+4.02,-33.82,.16),pt(d+j+4.02,-33.82,3.99),pt(d+j-4.02,-33.82,3.99)],'WorkshopBack',uv)
+   # Terminate the photographed wall at the cabinet feet; the physical floor
+   # meets a kick plate below them. All stripes follow the printed bay plane.
+   left,right=d+j-4.02,d+j+4.02
+   face([pt(left,-33.82,.16),pt(right,-33.82,.16),pt(right,-33.82,3.99),pt(left,-33.82,3.99)],
+        'WorkshopBack',[(0,.19),(1,.19),(1,1),(0,1)])
+   atbox(d+j,-33.8,.158,(.14,.18,8.38),'GantryCarbon')
+   if i in uniforms:
+    face([pt(left,-33.815,2.86),pt(right,-33.815,2.86),pt(right,-33.815,2.97),pt(left,-33.815,2.97)],accent)
    atbox(d+j,-33.96,2.1,(.09,3.8,8.4),'Dark')
    atbox(d+j+4.34,-29.5,2.14,(9,4.28,.28),'GarageInterior')
    atbox(d+j-2.15,-30.6,.76,(.92,1.45,2.2),'Cabinet')
@@ -861,7 +887,7 @@ def build(cid):
    atbox(d+j,-24.65,.12,(.5,.16,7.2),'Concrete')
    for k in [-4.2,4.2]:atbox(d+j+k,-24.9,2.2,(.25,4.4,.22),'GarageJamb')
   heading=sample(d);yaw=math.atan2(heading['tx'],heading['tz'])-math.pi/2
-  kit,uniform=((1,1,1),'GarageUniform') if i in uniforms else ((.031,.09,.14),'PitCrewUniform')
+  kit,uniform=(1,1,1),'GarageUniform'
   staff('crew',pt(d,-31.4,.104),yaw+.24,kit,uniform)
   staff('crew',pt(d+1.25,-31.9,.104),yaw-.59,kit,uniform,alternate=True)
   lounge(d,-24.9,4.72)
@@ -1121,7 +1147,9 @@ def build(cid):
  for off in [-10,10]:rod(pt(0,off),pt(0,off,8),.16,'Steel')
  for y in [6.9,8]:rod(pt(0,-10,y),pt(0,10,y),.10,'Steel')
  for j in range(-10,10,2):rod(pt(0,j,6.9),pt(0,j+2,8),.06,'Steel');rod(pt(0,j,8),pt(0,j+2,6.9),.06,'Steel')
- face([pt(-.2,-10,7),pt(-.2,10,7),pt(-.2,10,8),pt(-.2,-10,8)],'Sign')
+ atbox(.50,0,7.48,(20.12,1.06,1.48),'GantryCarbon')
+ for station,left,right in [(-.25,-10,10),(1.25,10,-10)]:
+  face([pt(station,left,7),pt(station,right,7),pt(station,right,7.96),pt(station,left,7.96)],'Sign')
  # The start lamps sit in individual hoods under a catwalk, visible on approach.
  for lateral in [-10,10]:
   rod(pt(1,lateral),pt(1,lateral,8),.14,'Steel')
@@ -1807,14 +1835,31 @@ def build(cid):
   bpy.context.collection.objects.link(small);bpy.context.view_layer.objects.active=small
   simplify=small.modifiers.new('Distant silhouette','DECIMATE');simplify.ratio=.30
   bpy.ops.object.modifier_apply(modifier=simplify.name)
+ # The four operators share a seated silhouette beyond the console close-up.
+ engineer=next(mesh for key,mesh in prototypes.items() if key[0]=='PitWallEngineer')
+ reduced=bpy.data.objects.new('LOD_PitWallEngineer',engineer.copy())
+ reduced.data.name='Seated console operator at distance'
+ bpy.context.collection.objects.link(reduced);bpy.context.view_layer.objects.active=reduced
+ mod=reduced.modifiers.new('Distant seated operator','DECIMATE')
+ mod.ratio=400/sum(len(f.vertices)-2 for f in reduced.data.polygons)
+ bpy.ops.object.modifier_apply(modifier=mod.name)
+ # Collapsing close-fitting clothing can leave coincident faces. Resolve them
+ # before saving so the editable mesh agrees with both glTF exports.
+ reduced.data.validate()
  # Garage staff and track officials keep their uniforms and flag at distance.
  # The close meshes retain their complete equipment and faces.
  for material in ['PitCrewUniform','MarshalUniform','FinishUniform','GarageUniform']:
-  mesh=next(mesh for key,mesh in prototypes.items() if key[0] in ('crew','marshal','finish') and mesh.materials[0].name==material)
-  obj=bpy.data.objects.new('LOD_Staff'+material,mesh.copy());bpy.context.collection.objects.link(obj)
-  bpy.context.view_layer.objects.active=obj
-  mod=obj.modifiers.new('Distant staff silhouette','DECIMATE');mod.ratio=min(1,330/max(1,sum(len(f.vertices)-2 for f in obj.data.polygons)))
-  bpy.ops.object.modifier_apply(modifier=mod.name)
+  variants=[(key,mesh) for key,mesh in prototypes.items() if key[0] in ('crew','marshal','finish','observer') and mesh.materials[0].name==material]
+  levels=[('LOD_Staff',330)]
+  if material=='GarageUniform':levels=[('LOD_Staff',760),('LOD_Distant',300)]
+  for key,mesh in variants if material=='GarageUniform' else variants[:1]:
+   suffix='Headset' if material=='GarageUniform' and key[2] else ''
+   for prefix,budget in levels:
+    obj=bpy.data.objects.new(prefix+material+suffix,mesh.copy());bpy.context.collection.objects.link(obj)
+    bpy.context.view_layer.objects.active=obj
+    mod=obj.modifiers.new('Distant staff silhouette','DECIMATE');mod.ratio=min(1,budget/max(1,sum(len(f.vertices)-2 for f in obj.data.polygons)))
+    bpy.ops.object.modifier_apply(modifier=mod.name)
+    obj.data.validate()
  # Authored distant crown LODs; runtime uses these meshes, never generated substitutes.
  if not night:
   for i in range(4):

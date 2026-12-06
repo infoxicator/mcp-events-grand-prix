@@ -13,10 +13,14 @@ def spectator_mesh(material,pose,distant=False,engineer_colour=None,low_poly=Fal
     middle=distant and not low_poly
     # Middle distance keeps the authored outlines and removes hidden caps and small fittings.
     distant=low_poly
+    engineer=engineer_colour is not None
     up=pose in (6,7,10)
     hips=Vector((0,.96 if up else .16,0))
     lean=[.02,.14,.03,-.055,.12,.07,.02,.03,-.055,.08,.015,.05][pose]
     twist=[-.08,.02,.1,-.40,.14,.09,-.22,.12,.43,.0,.21,-.22][pose]
+    if engineer:
+        lean=(.030,.054,.043,.021)[pose]
+        twist=(-.045,.035,.080,-.066)[pose]
     def vert(p,tone,group,head=False,uv=(.95,.018),surface=None):
         x,y,z=p
         ao=1.
@@ -54,14 +58,14 @@ def spectator_mesh(material,pose,distant=False,engineer_colour=None,low_poly=Fal
             cap_faces.add(len(faces));faces.append(tuple(reversed(rings[0])))
         if top:
             cap_faces.add(len(faces));faces.append(tuple(rings[-1]))
-    sides=8 if supporter_regions else 6
-    def tube(a,b,ra,rb,group,col,bottom=True,top=True):
+    sides=16 if engineer else 8 if supporter_regions else 6
+    def tube(a,b,ra,rb,group,col,bottom=True,top=True,head=False):
         a,b=Vector(a),Vector(b);axis=(b-a).normalized();u=axis.cross(Vector((0,0,1)))
         if u.length<.01:u=axis.cross(Vector((1,0,0)))
         u.normalize();v=axis.cross(u)
-        n=4 if distant else 6 if engineer_colour is None else 4
+        n=12 if engineer else 4 if distant else 6
         profile=[(0,ra),(1,rb)]
-        link([[vert(a+(b-a)*t+(u*math.cos(k*math.tau/n)+v*math.sin(k*math.tau/n))*r,col,group) for k in range(n)] for t,r in profile],bottom,top and (not distant or group==1))
+        link([[vert(a+(b-a)*t+(u*math.cos(k*math.tau/n)+v*math.sin(k*math.tau/n))*r,col,group,head) for k in range(n)] for t,r in profile],bottom,top and (not distant or group==1))
     def shape(rows,group,col,upper=False,head=False,bottom=True,top=True,badge=None):
         rings=[]
         if distant and len(rows)>2:
@@ -72,7 +76,7 @@ def spectator_mesh(material,pose,distant=False,engineer_colour=None,low_poly=Fal
             rows=[rows[i] for i in sorted(keep)]
         for x,y,z,rx,rz in rows:
             ring=[]
-            segments=12 if head and supporter_regions and (not low_poly or group==1) else 8 if head else sides
+            segments=20 if engineer and head else 12 if head and supporter_regions and (not low_poly or group==1) else 8 if head else sides
             for k in range(segments):
                 a=-k*math.tau/segments
                 p=Vector((x+rx*math.cos(a),y,z+rz*math.sin(a)))
@@ -115,14 +119,48 @@ def spectator_mesh(material,pose,distant=False,engineer_colour=None,low_poly=Fal
         return hips+Vector((x*math.cos(a)+z*math.sin(a),y,z*math.cos(a)-x*math.sin(a)))
     shirt=(.77,.75,.72);skin=(.98,.96,.95);denim=(.21,.23,.25);hair=(.18,.12,.080)
     if engineer_colour is not None:
-        shirt=engineer_colour;skin=(.62,.37,.24);denim=(.045,.05,.06)
+        shirt=engineer_colour;skin=[(.53,.32,.21),(.38,.208,.127),(.59,.39,.27),(.42,.26,.18)][pose];denim=(.045,.05,.06)
         headset=(.024,.029,.037)
         band=[(-.094,.55,.005),(-.088,.616,.005),(-.055,.654,.005),(0,.666,.005),(.055,.654,.005),(.088,.616,.005),(.094,.55,.005)]
-        for a,b in zip(band,band[1:]):tube(torso(a),torso(b),.012,.012,3,headset)
+        for a,b in zip(band,band[1:]):tube(torso(a),torso(b),.012,.012,3,headset,head=True)
         for sign in (-1,1):
-            tube(torso((sign*.082,.55,.008)),torso((sign*.109,.55,.008)),.046,.041,3,headset)
-        tube(torso((.107,.54,.015)),torso((.056,.49,.117)),.007,.007,3,headset)
+            tube(torso((sign*.082,.55,.008)),torso((sign*.109,.55,.008)),.046,.041,3,headset,head=True)
+        tube(torso((.107,.54,.015)),torso((.056,.49,.117)),.007,.007,3,headset,head=True)
+        for side in (-1,1):
+            shape([(side*.102,.515,.006,.015,.028),(side*.105,.547,.005,.021,.038),
+                   (side*.101,.581,.005,.017,.028)],3,(.055,.063,.069),True,True)
+        # The jaw projects from the neck, and the nose and eye sockets have a
+        # distinct profile even for the operator seen edge-on at the end desk.
+        shape([(0,.395,0,.053,.051),(0,.458,.007,.053,.054)],1,skin,True,True)
+        skin_rings=[];hair_rings=[]
+        hair=[(.059,.037,.024),(.034,.022,.018),(.082,.052,.036),(.093,.069,.052)][pose]
+        for centre_y,z,rx,rz in [(.442,.046,.031,.043),(.452,.031,.053,.066),
+                (.473,.020,.071,.079),(.505,.014,.081,.084),(.531,.011,.089,.091),
+                (.548,.010,.091,.092),(.575,.007,.094,.096),
+                (.614,.002,.090,.091),(.642,0,.071,.074),(.659,-.002,.031,.035)]:
+            ring=[];seam=[]
+            for k in range(20):
+                a=-k*math.tau/20;y=centre_y
+                if y==.575:
+                    y+=.026*math.sin(a)+.005*math.cos(2*a+pose)
+                pos=torso((rx*math.cos(a),y,z+rz*math.sin(a)))
+                if centre_y<=.575:ring.append(vert(pos,skin,1,True))
+                if centre_y>=.575:seam.append(vert(pos,hair,2,True))
+            if ring:skin_rings.append(ring)
+            if seam:hair_rings.append(seam)
+        link(skin_rings,top=False);link(hair_rings,bottom=False)
+        shape([(0,.506,.099,.011,.011),(0,.514,.105,.020,.017),
+               (0,.525,.104,.015,.020),(0,.552,.097,.009,.009)],1,skin,True,True)
+        for side in (-1,1):
+            x=side*.038
+            shape([(x,.541,.096,.013,.005),(x,.546,.097,.020,.008),(x,.550,.096,.014,.006)],
+                  3,(.51,.44,.36),True,True)
+            shape([(x,.541,.103,.006,.003),(x,.549,.104,.006,.002)],3,(.044,.033,.026),True,True)
+            tube(torso((side*.019,.558,.101)),torso((side*.061,.558,.085)),.0035,.003,3,hair,head=True)
+        shape([(0,.479,.099,.020,.003),(0,.482,.100,.025,.003)],3,tuple(c*.66 for c in skin),True,True)
     def arm_pose(side):
+        if engineer:
+            return (side*.220,.15,.085),(side*.156,.111,.33+.014*(pose%2))
         e=(side*.21,.17,.075);hand=(side*.148,.065,.245)
         if pose==1:e=(side*.19,.12,.22);hand=(side*.07,.075,.27)
         if pose==2:e=(side*.197,.16+.035*side,.12);hand=(.07+side*.040,.289+.015*side,.222+.034*side)
@@ -141,7 +179,7 @@ def spectator_mesh(material,pose,distant=False,engineer_colour=None,low_poly=Fal
     shape([(0,-.013,.003,hem,.110),(0,.039,.005,hem+.013,.117),(0,.132,.003,.164,.119),
            (0,.285,.010,.190,.126),(0,.348,.001,.192,.111),(0,.388,0,.144,.085),
            (0,.417,.007,.072,.057)],0,shirt,True,badge='chest' if supporter_regions else None)
-    shape([(0,.395,.009,.054,.054),(0,.443,.011,.058,.060),(0,.482,.024,.073,.082),(0,.528,.024,.087,.094),(0,.55,.025,.091,.094),(0,.603,.008,.088,.089),(0,.638,0,.061,.065)],1,skin,True,True)
+    if not engineer:shape([(0,.395,.009,.054,.054),(0,.443,.011,.058,.060),(0,.482,.024,.073,.082),(0,.528,.024,.087,.094),(0,.55,.025,.091,.094),(0,.603,.008,.088,.089),(0,.638,0,.061,.065)],1,skin,True,True)
     capped=pose in (0,4,7,9) and supporter_regions
     if supporter_regions and not capped:
         # Cropped/receding cuts hug the scalp. Longer cuts broaden at the
@@ -150,23 +188,23 @@ def spectator_mesh(material,pose,distant=False,engineer_colour=None,low_poly=Fal
         shape([(0,.582,.008,.089,.092),(-.003,.608,.005,.092,.096),
                (-.004,.637,.001,.070 if short else .081,.072 if short else .083),
                (.001,.648 if short else .664,-.008,.038,.045)],2,hair,True,True)
-        if not distant and pose in (2,8,11):
+        if not engineer and not distant and pose in (2,8,11):
             for sign in (-1,1):
                 shape([(sign*.068,.479,-.036,.025,.048),(sign*.079,.525,-.029,.026,.067),
                        (sign*.080,.588,-.019,.025,.072)],2,hair,True,True)
-    else:
+    elif not engineer:
         shape([(0,.579,.009,.096,.102),(0,.620,.006,.092,.100),(0,.646,.002,.071,.074),
                (0,.659,-.004,.039,.043)],5 if capped else 2,shirt if capped else hair,True,True,badge='cap' if capped else None)
-    if pose in (0,4,7,9):
+    if not engineer and pose in (0,4,7,9):
         shape([(0,.582,.066,.094,.113),(0,.592,.067,.093,.117)],5 if capped else 4,(.64,.63,.61) if capped else (.43,.44,.47),True,True)
-    elif pose in (2,5,8):
+    elif not engineer and pose in (2,5,8):
         shape([(0,.460,-.087,.043,.042),(0,.514,-.090,.067,.064),(0,.594,-.062,.074,.068)],2,hair,True,True)
     # Outer layers change the silhouette as well as the colour.
-    if pose in (1,6,11) and not distant:
+    if not engineer and pose in (1,6,11) and not distant:
         shape([(0,.298,-.077,.108,.062),(0,.354,-.085,.143,.087),(0,.414,-.061,.10,.061)],0 if supporter_regions else 4,(.53,.52,.50) if supporter_regions else (.33,.32,.32),True)
         for sign in (-1,1):
             tube(torso((sign*.045,.394,.083)),torso((sign*.052,.289,.119)),.004,.003,4,(.68,.65,.59))
-    if not distant and pose in (3,10):
+    if not engineer and not distant and pose in (3,10):
         for sign in (-1,1):
             shape([(sign*.102,.517,.001,.02,.032),(sign*.10,.563,.003,.022,.043),(sign*.093,.585,.006,.018,.029)],4,(.06,.066,.072),True,True)
     if supporter_regions and not distant:
@@ -179,9 +217,9 @@ def spectator_mesh(material,pose,distant=False,engineer_colour=None,low_poly=Fal
             shape([(.056,.18,.125,.032,.011),(.066,.30,.128,.037,.014),
                    (.033,.406,.077,.033,.016)],5,(.63,.65,.62),True)
             shape([(0,.392,.011,.105,.080),(0,.424,.013,.082,.070)],5,shirt,True)
-    if not distant and pose in (2,5,8,10):
+    if not engineer and not distant and pose in (2,5,8,10):
         shape([(0,.029,0,.16,.115),(0,.057,0,.164,.117)],4,(.65,.65,.60),True)
-    if not distant and pose in (0,3,4,9):
+    if not engineer and not distant and pose in (0,3,4,9):
         shape([(0,.397,.004,.098,.078),(0,.423,.008,.071,.067)],4,(.34,.32,.29),True)
     # The jacket hem overlaps the waistband. Seated trousers bear on the
     # chair at zero, while standing figures use the shoe sole as their pivot.
@@ -201,7 +239,7 @@ def spectator_mesh(material,pose,distant=False,engineer_colour=None,low_poly=Fal
         else:
             knee=(side*.112,.18,.26)
             foot=(side*(.085 if pose==8 else .138),-.23,.24)
-            if pose==3 and side==1:knee=(-.06,.30,.32);foot=(-.20,-.11,.26)
+            if not engineer and pose==3 and side==1:knee=(-.06,.30,.32);foot=(-.20,-.11,.26)
             tube(hips+Vector((side*.094,-.070,-.025)),knee,.119,.089,4,denim,bottom=False)
             # The calf tapers from a compressed kneecap to a turned trouser cuff.
             kx,ky,kz=knee
@@ -210,12 +248,33 @@ def spectator_mesh(material,pose,distant=False,engineer_colour=None,low_poly=Fal
                    ((kx+fx)/2,(ky+fy)/2,(kz+fz)/2-.012,.067,.076),
                    (kx,ky-.030,kz+.004,.079,.084),(kx,ky+.025,kz-.008,.073,.075)],4,denim,top=False)
             x,y,z=foot
-        shape([(x,y-.040,z+.041,.055,.103),(x,y-.017,z+.051,.070,.119),(x,y+.026,z+.040,.066,.105),(x,y+.066,z-.003,.052,.059)],4,(.34,.32,.29))
+        shape([(x,y-.040,z+.041,.055,.103),(x,y-.017,z+.051,.070,.119),(x,y+.026,z+.040,.066,.105),(x,y+.066,z-.003,.052,.059)],4,(.038,.041,.046) if engineer else (.34,.32,.29))
         e,hand=arm_pose(side)
         a,b,c=torso((side*.157,.35,0)),torso(e),torso(hand)
+        shoulder=torso((side*.137,.366,-.004))
+        if engineer:
+            # Rotate one continuous surface through the elbow instead of
+            # intersecting two cylinders, whose end caps show in profile.
+            normal=(b-a).cross(c-b).normalized()
+            def arm_surface(path,group,tone):
+                rings=[]
+                for i,(centre,r,depth) in enumerate(path):
+                    axis=(path[min(len(path)-1,i+1)][0]-path[max(0,i-1)][0]).normalized()
+                    across=axis.cross(normal)
+                    rings.append([vert(centre+r*math.cos(k*math.tau/12)*normal+depth*math.sin(k*math.tau/12)*across,
+                                       tone,group) for k in range(12)])
+                link(rings)
+            arm_surface([(shoulder,.049,.058),(a.lerp(b,.15),.067,.075),
+                         (a.lerp(b,.44),.064,.068),(a.lerp(b,.64),.056,.058)],0,shirt)
+            wrist=(c-b).normalized()
+            arm_surface([(a.lerp(b,.60),.049,.051),(a.lerp(b,.84),.045,.045),(b,.041,.043),
+                         (b.lerp(c,.19),.044,.045),(b.lerp(c,.38),.045,.045),
+                         (b.lerp(c,.73),.034,.036),(c,.028,.030),
+                         (c+wrist*.031,.032,.027),(c+wrist*.055,.030,.020),
+                         (c+wrist*.079,.021,.012)],1,skin)
+            continue
         # A continuous sleeve head covers the deltoid while the lower cuff
         # follows the upper arm. A naked open tube leaves a notch at the shoulder.
-        shoulder=torso((side*.137,.366,-.004))
         if distant:tube(shoulder,a.lerp(b,.67),.078,.058,0,shirt)
         else:
             tube(shoulder,a.lerp(b,.30),.059,.078,0,shirt)

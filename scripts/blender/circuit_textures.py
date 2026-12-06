@@ -320,7 +320,15 @@ im=Image.new('RGB',(256,256),(134,124,108));d=ImageDraw.Draw(im)
 for i in range(20000):
  x=random.randrange(256);y=random.randrange(256);v=random.randrange(85,180);r=random.randrange(1,3);d.ellipse((x,y,x+r,y+r),fill=(v,int(v*.94),int(v*.82)))
 
-im=Image.new('RGB',(1024,128),(24,31,35));d=ImageDraw.Draw(im);f=ImageFont.truetype(font,62);d.text((30,25),'NEXUS  /  MCP GRAND PRIX',font=f,fill=(240,234,210));save(im,'sign')
+# Match the long gantry fascia so the lettering keeps its printed proportions.
+im=Image.new('RGB',(2048,100),(24,31,35));d=ImageDraw.Draw(im)
+f=ImageFont.truetype(font,72)
+d.text((1024,50),'NEXUS  /  MCP GRAND PRIX',font=f,anchor='mm',fill=(242,239,226))
+for x in (42,1952):
+ for col in range(3):
+  for row in range(3):
+   if (col+row)%2==0:d.rectangle((x+18*col,23+18*row,x+18*col+17,40+18*row),fill=(194,194,184))
+save(im,'sign')
 im=Image.new('RGB',(1024,96),(21,32,38));d=ImageDraw.Draw(im)
 d.rectangle((0,87,1024,91),fill=(175,145,89))
 d.text((512,45),'F1   PADDOCK CLUB',anchor='mm',font=ImageFont.truetype(font,62),fill=(247,239,217))

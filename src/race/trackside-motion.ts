@@ -159,10 +159,11 @@ export function tracksideMotion(night:boolean,circuit:string,zones:readonly numb
      }
      lean(p,n,vec3(.183,1.39,0.),swing);
     }
+    ${name==='GarageUniform'?'headTurn*=.30;':''}
     if(group>.5&&group<1.5)yawPart(p,n,vec3(0.,1.46,.01),headTurn);
     float torso=smoothstep(.77,1.40,p.y);
     lean(p,n,vec3(0.,.87,0.),nod*.72*torso);
-    p.z+=torso*.011*sin(slow);
+    p.z+=torso*.011*sin(slow)${name==='GarageUniform'?'*nearby':''};
    `;
    shader.vertexShader=shader.vertexShader.replace('#include <common>',`#include <common>
     uniform float actorTime,finishSignal;uniform vec2 actorCarA,actorCarB,greenLaps;
@@ -175,7 +176,7 @@ export function tracksideMotion(night:boolean,circuit:string,zones:readonly numb
       if(p.y<=.19 && uv.y==0.)return;`:''}
       vec3 origin=(modelMatrix*instanceMatrix[3]).xyz;
       float nearby=1.-smoothstep(110.,175.,distance(origin,cameraPosition));
-      ${seated?'if(nearby<=0.)return;':''}
+      ${seated||name==='GarageUniform'?'if(nearby<=0.)return;':''}
       float seed=fract(sin(dot(origin.xz,vec2(.327,1.732)))*1735.2);
       ${seated&&name!=='PitWallEngineer'?`if(uv.y>.5){
        float jaw=p.y>(1.2)?1.39:.59;
