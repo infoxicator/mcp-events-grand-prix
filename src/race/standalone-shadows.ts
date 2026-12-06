@@ -1,10 +1,30 @@
-import {DoubleSide,InstancedMesh,Light,Quaternion,SkinnedMesh,Vector3,type Group,type PerspectiveCamera,
+import {DoubleSide,InstancedMesh,Light,Matrix4,Quaternion,SkinnedMesh,Vector3,type Group,type PerspectiveCamera,
  type Scene,type Vector4,type WebGLRenderer,type WebGLRenderTarget} from 'three';
+import type {DirectionalLight} from 'three';
 import type {SunLight} from 'three/addons/lights/SunLight.js';
 import {SunLightShadow} from 'three/addons/lights/SunLightShadow.js';
 import type {CameraMode,RenderRace} from './scene';
 
-const SHADOW_MAP_SIZE=[1024,512,512,256];
+const SHADOW_MAP_SIZE=[1024,512,512,256,256];
+
+type MatrixArrayUniform={setValue:(gl:WebGLRenderingContext,matrices:Matrix4[])=>void};
+const cachedArrays=new WeakSet<MatrixArrayUniform>();
+
+// Three caches individual matrix uniforms, but uploads its cascade array on
+// every material change. A linked program retains both shadow transforms
+// until their values change, including across camera and render-target cuts.
+export function cacheCascadeUniforms(uniforms:unknown){
+ const entry=(uniforms as {map?:{sunShadowMatrix?:MatrixArrayUniform}})?.map?.sunShadowMatrix;
+ if(!entry||cachedArrays.has(entry))return;
+ const upload=entry.setValue,previous:Matrix4[]=[];
+ cachedArrays.add(entry);
+ entry.setValue=function(gl,matrices){
+  if(previous.length===matrices.length&&matrices.every((m,i)=>previous[i].equals(m)))return;
+  upload.call(this,gl,matrices);
+  previous.length=matrices.length;
+  for(let i=0;i<matrices.length;i++)(previous[i]??=new Matrix4()).copy(matrices[i]);
+ };
+}
 
 export class StandaloneSunShadow extends SunLightShadow {
  declare private readonly _cascadeData:Vector4[];
@@ -35,7 +55,7 @@ export function standaloneShadowQuality(tier:number,mode:CameraMode,onboard:bool
 }
 
 export function warmStandalonePitShadows(renderer:WebGLRenderer,scene:Scene,camera:PerspectiveCamera,
- sun:SunLight,target:WebGLRenderTarget,distantSuit?:InstancedMesh,fieldRoot?:Group){
+ sun:DirectionalLight|SunLight,target:WebGLRenderTarget,distantSuit?:InstancedMesh,fieldRoot?:Group){
  const isBoot=(mesh:Scene['children'][number]):mesh is InstancedMesh=>
   mesh instanceof InstancedMesh&&mesh.name.endsWith(' pit Boot');
  const rig=scene.children.flatMap(object=>object.children).find(group=>group.children.some(isBoot));

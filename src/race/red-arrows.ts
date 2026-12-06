@@ -29,29 +29,46 @@ export function createRedArrows(scene:T.Scene){
  const jets=new T.InstancedMesh(geometry,new T.MeshStandardMaterial({vertexColors:true,roughness:.28,metalness:.42,side:T.DoubleSide}),9);
  // The six adjacent pairs of vertices across each tube give banked cameras a volumetric plume.
  const segments=56,sides=7,positions=new Float32Array(9*(segments+1)*sides*3);
- const tint:number[]=[],alpha:number[]=[],radials:number[]=[],lengths:number[]=[],indices:number[]=[];
+ const formation:number[]=[],tint:number[]=[],alpha:number[]=[],radials:number[]=[],lengths:number[]=[],indices:number[]=[];
  const diamond=[[0,0],[-1,1],[1,1],[-2,2],[0,2],[2,2],[-1,3],[1,3],[0,4]];
  const inks=['#e72c48','#fff7e6','#325ac3'].map(c=>new T.Color(c));
  const yaw=1.81,sn=Math.sin(yaw),cs=Math.cos(yaw);
  const ring=Array.from({length:sides},(_,k)=>({side:Math.cos(k*2*Math.PI/sides),up:Math.sin(k*2*Math.PI/sides)}));
  for(let j=0;j<9;j++)for(let n=0;n<=segments;n++)for(let k=0;k<sides;k++){
   const f=n/segments,c=inks[diamond[j][0]<0?0:diamond[j][0]>0?2:1];
+  const [column,row]=diamond[j],lag=6+f*280,along=-row*13-lag;
+  const radius=.42+Math.sqrt(f)*(2.2+.48*Math.sin(n*.77+j))+f*(4.8+1.7*Math.sin(n*.64+j));
+  const side=ring[k].side*radius;
+  const vertex=((j*(segments+1)+n)*sides+k)*3;
+  positions[vertex]=-650+along*sn+side*cs;
+  positions[vertex+1]=78+row*1.7+.022*along+ring[k].up*radius+f*f*5;
+  positions[vertex+2]=888+along*cs-side*sn;
+  formation.push(column*14,j*.7);
   radials.push(ring[k].side*cs,ring[k].up,-ring[k].side*sn);lengths.push(f);
   tint.push(c.r,c.g,c.b);alpha.push((.98-.31*f)*(1-T.MathUtils.smoothstep(f,.59,1)));
   if(n===segments)continue;
   const a=(j*(segments+1)+n)*sides+k,b=a-k+(k+1)%sides;
   indices.push(a,b,b+sides,a,b+sides,a+sides);
  }
- const trails=new T.BufferGeometry(),pos=new T.BufferAttribute(positions,3).setUsage(T.DynamicDrawUsage);
+ const trails=new T.BufferGeometry(),pos=new T.BufferAttribute(positions,3);
  trails.setAttribute('position',pos);trails.setAttribute('color',new T.Float32BufferAttribute(tint,3));trails.setAttribute('opacity',new T.Float32BufferAttribute(alpha,1));trails.setAttribute('radial',new T.Float32BufferAttribute(radials,3));trails.setAttribute('trailLength',new T.Float32BufferAttribute(lengths,1));trails.setIndex(indices);
- const smoke=new T.Mesh(trails,new T.ShaderMaterial({transparent:true,side:T.DoubleSide,depthWrite:false,vertexColors:true,
+ trails.setAttribute('formation',new T.Float32BufferAttribute(formation,2));
+ // The plume moves along a fixed path. Preserve its baked rings and deform
+ // only by the bank at emission and the wind drift at the current time.
+ const flightTime={value:0};
+ const smoke=new T.Mesh(trails,new T.ShaderMaterial({transparent:true,side:T.DoubleSide,depthWrite:false,vertexColors:true,uniforms:{flightTime},
   vertexShader:`
-   attribute float opacity;attribute vec3 radial;attribute float trailLength;
+   uniform float flightTime;attribute vec2 formation;attribute float opacity;attribute vec3 radial;attribute float trailLength;
    varying vec4 ink;varying float facing;varying vec3 plume;
    void main(){
-    vec4 mv=modelViewMatrix*vec4(position,1.);
+    float f=trailLength,lag=6.+f*280.;
+    float bank=.73*smoothstep(7.,12.,flightTime-lag/80.);
+    float travel=flightTime*80.;
+    float side=formation.x*cos(bank)+f*(4.*sin(f*15.+formation.y+flightTime*.5)+2.*sin(f*27.-flightTime*.7));
+    vec3 world=position+vec3(travel*${sn}+side*${cs},travel*.022+formation.x*sin(bank),travel*${cs}-side*${sn});
+    vec4 mv=modelViewMatrix*vec4(world,1.);
     facing=dot(normalize(normalMatrix*radial),normalize(-mv.xyz));
-    ink=vec4(color,opacity);plume=vec3(position.x*.18+position.z*.08,position.y*.81,trailLength);
+    ink=vec4(color,opacity);plume=vec3(world.x*.18+world.z*.08,world.y*.81,trailLength);
     gl_Position=projectionMatrix*mv;
    }`,
   fragmentShader:`
@@ -66,7 +83,10 @@ export function createRedArrows(scene:T.Scene){
    }`}));
  const flight=new T.Group();flight.name='Red Arrows • Diamond Nine';flight.add(smoke,jets);scene.add(flight);
  flight.visible=false;
- jets.frustumCulled=smoke.frustumCulled=false;
+ // The tail extends 286 m behind the last aircraft. Include the formation
+ // width, the bank excursions and the last ring when culling either mesh.
+ jets.boundingSphere=new T.Sphere(new T.Vector3(),50);
+ trails.boundingSphere=new T.Sphere(new T.Vector3(),183);
  const pose=new T.Object3D();
  // The team banks together over Becketts. Sample the bank at emission time
  // along each trail so the smoke stays where the aircraft laid it down.
@@ -80,23 +100,15 @@ export function createRedArrows(scene:T.Scene){
   flight.visible=!reduced&&time<20;
   if(!flight.visible)return;
   const distance=time*80;
+  flightTime.value=time;
+  jets.boundingSphere!.center.set(-650+(distance-26)*sn,83+distance*.022,888+(distance-26)*cs);
+  trails.boundingSphere!.center.set(-650+(distance-171)*sn,82+(distance-171)*.022,888+(distance-171)*cs);
   for(let j=0;j<9;j++){
    const [column,row]=diamond[j],along=distance-row*13,across=column*14;
    const bank=bankAt(time),lateral=across*Math.cos(bank);
    const x=-650+along*sn+lateral*cs,z=888+along*cs-lateral*sn,y=78+row*1.7+.022*along+across*Math.sin(bank);
    pose.position.set(x,y,z);pose.rotation.set(-.022,yaw,bank+.07*Math.sin(time*.31),'YXZ');pose.updateMatrix();jets.setMatrixAt(j,pose.matrix);
-   for(let n=0;n<=segments;n++){
-    const f=n/segments,lag=6+f*280,base=(j*(segments+1)+n)*sides;
-    const oldBank=bankAt(time-lag/80),bankDrift=across*Math.cos(oldBank)-lateral;
-    const drop=across*(Math.sin(oldBank)-Math.sin(bank));
-    const drift=bankDrift+f*(4*Math.sin(f*15+j*.7+time*.5)+2*Math.sin(f*27-time*.7));
-    const rad=.42+Math.sqrt(f)*(2.2+.48*Math.sin(n*.77+j))+f*(4.8+1.7*Math.sin(n*.64+j));
-    for(let k=0;k<sides;k++){
-     const side=drift+ring[k].side*rad;
-     pos.setXYZ(base+k,x-lag*sn+side*cs,y+drop-.022*lag+ring[k].up*rad+f*f*5,z-lag*cs-side*sn);
-    }
-   }
   }
-  jets.instanceMatrix.needsUpdate=pos.needsUpdate=true;
+  jets.instanceMatrix.needsUpdate=true;
  },dispose(){flight.removeFromParent();jets.dispose();geometry.dispose();jets.material.dispose();trails.dispose();smoke.material.dispose();}};
 }

@@ -1,7 +1,7 @@
 import * as T from 'three';
 import type {RenderRace} from './scene';
 import type {Track} from './track';
-import {contactNames} from './grid';
+import {constructors,opponents,playerEntry} from './grid';
 
 export function circuitSignals(scene:T.Scene,track:Track,heightAt:(station:number)=>number){
  const lenses:T.MeshStandardMaterial[]=[];
@@ -9,24 +9,22 @@ export function circuitSignals(scene:T.Scene,track:Track,heightAt:(station:numbe
   const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
   const map=new T.CanvasTexture(canvas);map.colorSpace=T.SRGBColorSpace;map.anisotropy=4;return {ctx:canvas.getContext('2d',{willReadFrequently:import.meta.env.MCP_APP==='true'})!,map};
  };
- const tower=make(192,384),board=make(192,96),station=track.LENGTH-40,point=track.pointAt(station,16.6),t=track.tangentAt(station);
+ const tower=make(192,384),board=make(192,96),station=track.LENGTH-40,t=track.tangentAt(station);
  board.map.flipY=false;
  const british=track.id==='silverstone',yaw=Math.atan2(t.x,t.z);
- const towerMaterial=new T.MeshBasicMaterial({map:tower.map,side:T.DoubleSide,toneMapped:!british});
+ const towerMaterial=new T.MeshBasicMaterial({map:tower.map,toneMapped:false});
  const towerFaces:T.Mesh[]=[];
  function display(x:number,z:number,width:number,h:number,heading:number){
   const mesh=new T.Mesh(new T.PlaneGeometry(width,h),towerMaterial);
-  mesh.position.set(x,heightAt(station)+(british?8.24:8),z);mesh.rotation.y=heading;
+  mesh.position.set(x,heightAt(station)+8.7,z);mesh.rotation.y=heading;
   scene.add(mesh);towerFaces.push(mesh);
  }
- if(british){
-  const centre=track.pointAt(station,18);
-  for(const side of [-1,1]){
-   const q=track.pointAt(station,18-side*1.31);
-   display(q.x,q.z,3.61,11.8,yaw+side*Math.PI/2);
-   display(centre.x+side*1.94*t.x,centre.z+side*1.94*t.z,2.35,11.8,yaw+(side<0?Math.PI:0));
-  }
- }else display(point.x,point.z,1.55,5.4,yaw+Math.PI/2);
+ const centre=track.pointAt(station,18);
+ for(const side of [-1,1]){
+  const q=track.pointAt(station,18-side*1.72);
+  display(q.x,q.z,3.62,13.8,yaw+side*Math.PI/2);
+  display(centre.x+side*1.92*t.x,centre.z+side*1.92*t.z,3.24,13.8,yaw+(side<0?Math.PI:0));
+ }
  const live=make(512,224),screens:T.Mesh[]=[],support=new T.MeshStandardMaterial({color:'#30383a',roughness:.65});
  const imageMaterial=new T.MeshBasicMaterial({map:live.map});
  const televisionSites:T.Vector3[]=[];
@@ -53,7 +51,9 @@ export function circuitSignals(scene:T.Scene,track:Track,heightAt:(station:numbe
  route.closePath();
  let traceIndex=0,lastWall=-Infinity,last='',lastSecond=-1;
  const exitLamps:Partial<Record<'PitExitStop'|'PitExitGo'|'PitExitBlue',T.MeshStandardMaterial>>={};
- const ranks=contactNames.map((code,i)=>({code,index:i,distance:0}));
+ const ranks=[playerEntry('a'),playerEntry('b'),...opponents].map(({code,team},index)=>({
+  code,index,distance:0,color:constructors[team][team==='Mercedes'||team==='Red Bull Racing'?1:0],
+ }));
  const displayedRanks=new Int16Array(10).fill(-1);let displayedCount=-1;
  const leaderRoute=new Path2D();
  outline.forEach((p,i)=>{const x=274+(p.x-minX)*scale,y=40+(p.z-minZ)*scale;if(i)leaderRoute.lineTo(x,y);else leaderRoute.moveTo(x,y);});leaderRoute.closePath();
@@ -162,8 +162,17 @@ export function circuitSignals(scene:T.Scene,track:Track,heightAt:(station:numbe
   }
   displayedCount=count;
   if(changed){
-   ctx.fillStyle='#10151a';ctx.fillRect(0,0,192,384);ctx.font='bold 22px monospace';ctx.fillStyle='#e9bb43';ctx.fillText('LIVE TIMING',12,29);
-   for(let i=0;i<Math.min(10,count);i++){ctx.fillStyle=i%2?'#202a32':'#142029';ctx.fillRect(6,42+i*33,180,30);ctx.fillStyle='#c9e6e2';ctx.fillText(String(i+1).padStart(2,'0')+' '+ranks[i].code,18,65+i*33);}
+   ctx.fillStyle='#0c141b';ctx.fillRect(0,0,192,384);
+   ctx.fillStyle='#f0b948';ctx.fillRect(5,5,182,31);
+   ctx.fillStyle='#171b20';ctx.font='bold 24px Arial';ctx.fillText('RACE ORDER',11,30);
+   for(let i=0;i<Math.min(10,count);i++){
+    const y=42+i*33,row=ranks[i];
+    ctx.fillStyle=i%2?'#1e2932':'#101b25';ctx.fillRect(5,y,182,31);
+    ctx.fillStyle=row.color;ctx.fillRect(50,y+2,10,27);
+    ctx.font='bold 29px Arial';ctx.fillStyle='#ccd3d6';ctx.fillText(String(i+1),9,y+26);
+    ctx.font='bold 33px Arial';ctx.fillStyle='#fff9ed';ctx.save();
+    ctx.translate(64,y+27);ctx.scale(1.45,1);ctx.fillText(row.code,0,0);ctx.restore();
+   }
    if(british && count<7){
     ctx.strokeStyle='#58d4d3';ctx.lineWidth=3;ctx.beginPath();
     outline.forEach((p,i)=>{const x=12+(p.x-minX)*scale*.83,y=158+(p.z-minZ)*scale*.85;if(i)ctx.lineTo(x,y);else ctx.moveTo(x,y);});

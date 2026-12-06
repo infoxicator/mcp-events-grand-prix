@@ -132,7 +132,7 @@ def surface_sampler(polygons):
     return height
 
 
-def bay_mesh(site, british, distant=False):
+def bay_mesh(site, british, distant=False, horizon=False):
     # Local Blender X spans a bay, +Y goes up the rake, Z is height.
     verts, faces, colours, uvs = [], [], [], []
     covered=site.style in ('wing','galleria')
@@ -202,15 +202,31 @@ def bay_mesh(site, british, distant=False):
             panel([(left,v-.42,h-step),(right,v-.42,h-step),(right,v-.42,h),(left,v-.42,h)],tread)
         else:
             slab(left,right,v-.42,v+.44,h-(step if covered else .105),h,tread)
-        slab(right-.52,right,v+.01,v+.44,h,h+step/2,tread)
-        slab(right-.52,right,v+.01,v+.056,h+step/2,h+step/2+.009,(.32,.224,.088))
-        for col in range(COLUMNS):
+        if distant:
+            top_step=h+step/2
+            panel([(right-.52,v+.01,top_step),(right,v+.01,top_step),(right,v+.44,top_step),(right-.52,v+.44,top_step)],tread)
+            panel([(right-.52,v+.01,h),(right,v+.01,h),(right,v+.01,top_step),(right-.52,v+.01,top_step)],tread)
+            panel([(right-.52,v+.01,top_step+.009),(right,v+.01,top_step+.009),(right,v+.056,top_step+.009),(right-.52,v+.056,top_step+.009)],(.32,.224,.088))
+        else:
+            slab(right-.52,right,v+.01,v+.44,h,h+step/2,tread)
+            slab(right-.52,right,v+.01,v+.056,h+step/2,h+step/2+.009,(.32,.224,.088))
+        if horizon:
+            # Below a pixel per seat, integrate the pan, seat back and gaps
+            # into two row faces, keeping the outer seats and stair aisle.
+            x0,x1=seat_x(0)-.20,seat_x(COLUMNS-1)+.20
+            panel([(x0,v-.21,h+.37),(x1,v-.21,h+.37),(x1,v+.12,h+.34),(x0,v+.12,h+.34)],seat)
+            panel([(x0,v+.12,h+.34),(x1,v+.12,h+.34),(x1,v+.19,h+.68),(x0,v+.19,h+.68)],seat)
+        for col in range(0 if horizon else COLUMNS):
             x=seat_x(col)
             tint=seat
             # Moulded seat shell with curled shoulders and a shallow recessed pan.
             pan=[(x-.19,v-.21,h+.37),(x+.19,v-.21,h+.37),(x+.222,v+.12,h+.34),(x-.222,v+.12,h+.34)]
             panel(pan,tint)
             back=[pan[3],pan[2],(x+.215,v+.18,h+.62),(x+.16,v+.19,h+.68),(x-.16,v+.19,h+.68),(x-.215,v+.18,h+.62)]
+            if distant:
+                # At a one-pixel deck thickness both turned-in shoulder
+                # corners share the outer silhouette of a single back panel.
+                back=[back[j] for j in (0,1,3,4)]
             panel(back,tint)
         # One mounting rail beneath all the individual shells.
         slab(-3.52,3.52,v-.05,v+.08,h+.21,h+.32,steel)
@@ -467,8 +483,9 @@ def build_stands(cid, sample, pt, terrain_height, face, spectator, prop, materia
         if key not in meshes:
             finish=material.copy()
             finish.name=f'StandFinish_{site.style}_{site.rows}'
-            for distant in (False,True):
-                verts,faces,colors,uvs=bay_mesh(site,cid=='silverstone',distant)
+            for detail_level in range(3 if cid=='silverstone' and site.style!='bank' else 2):
+                distant,horizon=detail_level>0,detail_level==2
+                verts,faces,colors,uvs=bay_mesh(site,cid=='silverstone',distant,horizon)
                 name=f'Grandstand bay {site.style} {site.rows}'
                 mesh=bpy.data.meshes.new(('Distant '+name) if distant else name)
                 mesh.from_pydata(verts,[],faces)
@@ -479,7 +496,7 @@ def build_stands(cid, sample, pt, terrain_height, face, spectator, prop, materia
                 for loop in mesh.loops:detail.data[loop.index].uv=uvs[loop.vertex_index]
                 mesh.update()
                 if distant:
-                    lod=bpy.data.objects.new('LOD_'+finish.name,mesh)
+                    lod=bpy.data.objects.new(('LOD_Distant' if horizon else 'LOD_')+finish.name,mesh)
                     bpy.context.collection.objects.link(lod)
                 else:
                     meshes[key]=(mesh,sum(len(f)-2 for f in faces))

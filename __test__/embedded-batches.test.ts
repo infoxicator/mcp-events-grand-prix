@@ -91,6 +91,21 @@ it('merges rigid body sections only when their UV storage agrees',()=>{
 });
 
 
+it('uses the compact chassis depth mesh only when the renderer requests it',()=>{
+ const root=new T.Group(),chassis=new T.Group(),owned=new Set<T.BufferGeometry>();
+ chassis.name='Chassis';root.add(chassis);
+ const material=new T.MeshBasicMaterial(),geometry=new T.SphereGeometry(.45,96,64);
+ const panel=new T.Mesh(geometry,material);panel.castShadow=true;chassis.add(panel);root.updateMatrixWorld(true);
+ const select=rigidCarParts(root,new Set([panel]),owned);
+ const shadow=root.getObjectByName('Rigid car shadow') as T.Mesh;
+ select(false);const original=shadow.geometry;
+ select(false,true);
+ expect(shadow.geometry.index!.count).toBeLessThan(original.index!.count);
+ expect(shadow.geometry.boundingSphere!.radius).toBeCloseTo(.45,2);
+ select(false);expect(shadow.geometry).toBe(original);
+ for(const g of owned)g.dispose();geometry.dispose();material.dispose();(shadow.material as T.Material).dispose();
+});
+
 it('updates the combined shadow when pit repairs restore a panel or a detached triangle',()=>{
  const root=new T.Group(),chassis=new T.Group();
  chassis.name='Chassis';root.add(chassis);

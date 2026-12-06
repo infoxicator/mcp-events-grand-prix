@@ -166,6 +166,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
  let circuitRoot:T.Group|undefined;
  let sourceResources:MeshResources|undefined;
  const mirrorObjects:T.Mesh[]=[];
+ const metalPairs=new Map<string,{near?:T.Mesh;far?:T.Mesh;distant:boolean}>();
  const mirrorSurface=/^(Asphalt|RepairCourse|White|Red|Concrete|Armco|Grass|CityGround|UpperRibbon|Sphere)$/;
  let batches:T.BatchedMesh[]=[];
  let distantInstances:ReturnType<typeof batchDistantInstances>|undefined;
@@ -175,7 +176,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
  let receivers:T.Mesh[]=[];
  type SurveyRange={mesh:T.Mesh;center:T.Vector3;radius:number;caster:boolean;highCaster:boolean;receiver:boolean;distant:boolean};
  const surveyRanges:SurveyRange[]=[];
- const detailProps:{mesh:T.InstancedMesh;stations:readonly {matrix:T.Matrix4}[];colors:T.Color[]|null;range:number}[]=[];
+ const detailProps:{mesh:T.InstancedMesh;stations:readonly {matrix:T.Matrix4}[];colors:T.Color[]|null;bounds:T.Sphere[];indices:Int32Array;range:number}[]=[];
  const lastPropCamera=new T.Vector3(Infinity,0,0);
 
  const circuitLods:T.LOD[]=[],otherLods:T.LOD[]=[];
@@ -203,7 +204,35 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
   batches=[];distantInstances=undefined;britishShow=undefined;sphereShow=undefined;
   distant.length=casters.length=highCasters.length=receivers.length=detailProps.length=surveyRanges.length=0;
   circuitLods.length=otherLods.length=visibleLods.length=wetMaterials.length=mirrorObjects.length=0;
-  crowdCells.clear();previousCamera=null;
+  crowdCells.clear();metalPairs.clear();previousCamera=null;
+ }
+ function updateProps(eye:T.Vector3,frustum?:T.Frustum){
+  for(const {mesh,stations,colors,bounds,indices,range} of detailProps){
+   let count=0,firstChanged=Infinity;
+   for(let i=0;i<stations.length;i++){
+    const sphere=bounds[i];
+    if(sphere.center.distanceToSquared(eye)>(range+sphere.radius)**2)continue;
+    if(frustum){
+     // The manual survey update reuses its frustum between small camera
+     // movements. Include that angular and positional guard at the screen edge.
+     cellBounds.copy(sphere);cellBounds.radius+=.5+.01*Math.sqrt(sphere.center.distanceToSquared(eye));
+     if(!frustum.intersectsSphere(cellBounds))continue;
+    }
+    if(indices[count]!==i){
+     indices[count]=i;firstChanged=Math.min(firstChanged,count);
+     mesh.setMatrixAt(count,stations[i].matrix);
+     if(colors)mesh.setColorAt(count,colors[i]);
+    }
+    count++;
+   }
+   mesh.visible=count>0;mesh.count=count;
+   if(firstChanged<count){
+    mesh.instanceMatrix.addUpdateRange(firstChanged*16,(count-firstChanged)*16);mesh.instanceMatrix.needsUpdate=true;
+    if(mesh.instanceColor){
+     mesh.instanceColor.addUpdateRange(firstChanged*3,(count-firstChanged)*3);mesh.instanceColor.needsUpdate=true;
+    }
+   }
+  }
  }
  const loaded=source.then(gltf=>{
   const original=new MeshResources().collect(gltf.scene);
@@ -215,7 +244,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
   const drySurfaces=new Set<T.MeshStandardMaterial>();
   const farCrowns=new Map<string,T.BufferGeometry>(),lodSources:T.Mesh[]=[];
   gltf.scene.traverse(o=>{
-   if(!(o instanceof T.Mesh)||!(o.name.startsWith('LOD_Canopy')||o.name.startsWith('LOD_DistantCanopy')||o.name==='LOD_PitWallEngineer'||o.name==='LOD_DistantPitWallEngineer'||o.name.startsWith('LOD_DistantGarageUniform')||o.name.startsWith('LOD_StandFinish')||o.name.startsWith('LOD_Grandstand')||o.name.startsWith('LOD_Staff')||/^LOD_(TecPro|MarshalPost|Motorhome)/.test(o.name)))return;
+   if(!(o instanceof T.Mesh)||!(o.name.startsWith('LOD_Canopy')||o.name.startsWith('LOD_DistantCanopy')||o.name==='LOD_PitWallEngineer'||o.name==='LOD_DistantPitWallEngineer'||o.name.startsWith('LOD_DistantGarageUniform')||o.name.startsWith('LOD_DistantStandFinish')||o.name.startsWith('LOD_StandFinish')||o.name.startsWith('LOD_Grandstand')||o.name.startsWith('LOD_Staff')||/^LOD_(TecPro|MarshalPost|Motorhome)/.test(o.name)))return;
    const geometry=o.geometry.clone(),position=geometry.getAttribute('position');original.geometries.add(geometry);
    if(position.normalized){
     // Apply the MCP export's placement in metres without clipping it back to [-1,1].
@@ -295,13 +324,15 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
     const horizon=horizonGeometry?new T.InstancedMesh(horizonGeometry,first.material,objects.length):null;
     const smallGeometry=batchCrowds&&spectator?farCrowns.get(key.replace('Pose','Small')):null;
     const small=smallGeometry?new T.InstancedMesh(smallGeometry,first.material,objects.length):null;
+    const farSeatGeometry=batchCrowds&&spectator?farCrowns.get(key.replace('Pose','Far')):null;
+    const farSeats=farSeatGeometry?new T.InstancedMesh(farSeatGeometry,first.material,objects.length):null;
     far.name=first.name+'_far';
     const nearLevel=new T.Group();
     const poses=new Map<T.Mesh,number[]>();
     objects.forEach((o,i)=>{
      if(materialName==='GarageUniform'||engineer){const color=garageColor(o.matrix);far.setColorAt(i,color);horizon?.setColorAt(i,color);}
      const matrix=o.matrix.premultiply(offset);
-     far.setMatrixAt(i,matrix);horizon?.setMatrixAt(i,matrix);small?.setMatrixAt(i,matrix);
+     far.setMatrixAt(i,matrix);horizon?.setMatrixAt(i,matrix);small?.setMatrixAt(i,matrix);farSeats?.setMatrixAt(i,matrix);
      const pose=poses.get(o.mesh);
      if(pose)pose.push(i);else poses.set(o.mesh,[i]);
     });
@@ -328,6 +359,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
     lod.userData.spectator=spectator;
     if(horizon){horizon.name=first.name+'_horizon';horizon.computeBoundingSphere();lod.addLevel(horizon,spectator?154+tileStagger:engineer?90:290,.12);}
     if(small){small.name=first.name+'_small';small.computeBoundingSphere();lod.addLevel(small,195+tileStagger,.12);}
+    if(farSeats){farSeats.name=first.name+'_far_seats';farSeats.computeBoundingSphere();lod.addLevel(farSeats,280+tileStagger,.12);}
     lod.addLevel(new T.Group(),engineer?165:staff?360:spectator?550:stand?6500:950,.1);lod.autoUpdate=!manualDetail;circuitLods.push(lod);
     if(spectator){
      const x=Math.floor(centre.x/96),z=Math.floor(centre.z/96),key=x+'/'+z;
@@ -346,9 +378,12 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
      if(materialName==='PitWallEngineer')batch.setColorAt(i,garageColor(o.matrix));
     });
     batch.computeBoundingSphere();gltf.scene.add(batch);
-    if(materialName==='ServiceGlass'||materialName==='ConsoleFittings'||materialName==='BenchTrim'||materialName==='Photographer'||materialName.endsWith('Rack')||(materialName==='GrandstandFlag'&&import.meta.env.MCP_APP==='true')){
+    if(materialName==='ServiceGlass'||materialName==='ConsoleFittings'||materialName==='BenchTrim'||materialName==='Photographer'||materialName.endsWith('Rack')||materialName==='GrandstandFlag'){
      const colors=batch.instanceColor?objects.map((_,i)=>{const color=new T.Color();batch.getColorAt(i,color);return color;}):null;
-     detailProps.push({mesh:batch,stations:objects,colors,range:materialName==='GrandstandFlag'?105:materialName==='Photographer'?150:105});
+     if(!batch.geometry.boundingSphere)batch.geometry.computeBoundingSphere();
+     const bounds=objects.map(({matrix})=>batch.geometry.boundingSphere!.clone().applyMatrix4(matrix));
+     detailProps.push({mesh:batch,stations:objects,colors,bounds,indices:new Int32Array(objects.length).fill(-1),
+      range:materialName==='GrandstandFlag'&&!embedded?Infinity:materialName==='Photographer'?150:105});
     }
    }
   }
@@ -382,6 +417,11 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
     people.bind(m);signals.bind(m);
     if(silverstone&&m.name==='WorkshopBack')m.color.multiplyScalar(.81);
     if(m.name==='AccessPath')m.depthWrite=false;
+    if(m.name==='PitHatch'){
+     m.transparent=true;m.alphaTest=0;m.depthWrite=false;
+     m.polygonOffset=true;m.polygonOffsetFactor=-1;m.polygonOffsetUnits=-1;
+    }
+    if(track.night&&m.name==='GarageFloor')m.emissive.setRGB(.032,.034,.038);
     if(m.name==='GarageFloor'){
      m.roughness=.57;m.envMapIntensity=.83;
      m.onBeforeCompile=shader=>{
@@ -428,7 +468,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
      // share the same lifetime as the daylight and wet-weather environments.
      garageEnvironment??=pmrem.fromEquirectangular(bayProbe);
      garageMaterials.add(m);
-     m.envMap=garageEnvironment.texture;m.envMapIntensity=1.35;m.envMapRotation.y=Math.atan2(tangent.x,tangent.z);
+     m.envMap=garageEnvironment.texture;m.envMapIntensity=track.night?1.72:1.35;m.envMapRotation.y=Math.atan2(tangent.x,tangent.z);
     }
     if(['WorkshopBack','GarageInterior','GarageShutter','GarageJamb'].includes(m.name)){
      m.onBeforeCompile=shader=>{
@@ -454,6 +494,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
        vec2 edge=min(bayUv,1.-bayUv);
        float occlusion=.42+.58*smoothstep(.0,.17,min(edge.x,.7*edge.y));
        outgoingLight*=occlusion;
+       ${track.night?'outgoingLight+=diffuseColor.rgb*vec3(.21,.23,.26)*occlusion;':''}
        #include <opaque_fragment>`);
      };
      m.customProgramCacheKey=()=>'bay-finish-'+m.name;
@@ -624,7 +665,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
      };m.customProgramCacheKey=()=>program+'-venue-'+(name.startsWith('Canopy')?'canopy':name);
     }
     if(m.map){m.map.anisotropy=anisotropy;m.map.wrapS=m.map.wrapT=T.RepeatWrapping;}
-    if(m.map&&/^(Brake\d+|BarrierPrint|Sign$|StandPrint|StandFinish|GarageFascia)/.test(m.name)){
+    if(m.map&&/^(Brake\d+|BarrierPrint|StripBridge|Sign$|StandPrint|StandFinish|GarageFascia)/.test(m.name)){
      m.map.anisotropy=printAnisotropy;
      const prior=m.onBeforeCompile,key=m.customProgramCacheKey();
      m.onBeforeCompile=function(shader,renderer){
@@ -644,9 +685,9 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
      m.roughness=m.name==='RepairCourse'?.68:track.night?.445:.88;m.metalness=.015;m.envMapIntensity=track.night?1.15:.74;
      // Physical aggregate at the original survey UV scale, plus broad,
      // non-repeating binder variation between the racing line and the verge.
-     if(embedded){
-      // Read the surveyed rubber line once. The albedo and normal tiles already
-      // carry the chip bed at the scale resolved by an iframe.
+     if(embedded||(silverstone&&batchCrowds)){
+      // The albedo and normal tiles resolve the chip bed in the adaptive
+      // framebuffer. Keep a second aggregate footprint on the pit apron.
       m.onBeforeCompile=shader=>{
        shader.uniforms.surfaceWater=surfaceWater;shader.uniforms.courseLine={value:lineMap};
        shader.vertexShader='varying vec2 roadMetres;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nroadMetres=uv*3.;');
@@ -657,6 +698,13 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
          float lineDistance=abs(lateralMetres-(course.r*32.-16.));
          float lateral=lineDistance-.77;
          float rubber=exp(-6.*lateral*lateral)*(.46+.62*course.g);
+         ${!embedded?`float chip=texture2D(map,mat2(.82,.57,-.57,.82)*vMapUv*2.37).g;
+         diffuseColor.rgb*=.66+3.4*chip;
+         if(lateralMetres < -13.){
+          float tracks=abs(abs(lateralMetres+18.)-.83);
+          float deposit=1.-smoothstep(.09,.40,tracks);
+          diffuseColor.rgb*=1.-.17*deposit;roughnessFactor-=.06*deposit;
+         }`:''}
          diffuseColor.rgb*=1.-.43*rubber;
          roughnessFactor-=.135*rubber;
          ${silverstone?silverstoneFilm:`diffuseColor.rgb*=1.-.40*surfaceWater;
@@ -1120,6 +1168,12 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
    // camera, rear mirrors and shadow cameras in both delivery formats.
    const worldBounds=new T.Sphere(o.userData.cullCenter,o.userData.cullRadius);
    o.intersectsFrustum=frustum=>frustum.intersectsSphere(worldBounds);
+   const profile=/^Metal(Near|Far)_(.+)$/.exec(o.name);
+   if(profile){
+    const key=profile[2],pair=metalPairs.get(key)??{distant:false};
+    if(profile[1]==='Near')pair.near=o;else pair.far=o;
+    metalPairs.set(key,pair);
+   }
   });
   for(const material of drySurfaces){
    const concrete=material.name==='Concrete';
@@ -1195,6 +1249,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
    if(!(o instanceof T.Mesh)||!o.layers.isEnabled(0)||o.parent instanceof T.LOD||'isReflector' in o)return;
    if(embedded||(!Array.isArray(o.material)&&mirrorSurface.test(o.material.name)))mirrorObjects.push(o);
   });
+  for(const pair of metalPairs.values())if(pair.far&&pair.near)pair.far.visible=false;
   const active=new MeshResources().collect(gltf.scene);
   original.dispose(active);
   sourceResources=undefined;
@@ -1222,7 +1277,10 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
   if(manualDetail!==!!camera){
    manualDetail=!!camera;
    for(const lod of circuitLods)lod.autoUpdate=!manualDetail;
-   if(!camera)for(const {group} of crowdCells.values())group.visible=true;
+   if(!camera){
+    for(const {group} of crowdCells.values())group.visible=true;
+    for(const pair of metalPairs.values())if(pair.near&&pair.far){pair.near.visible=true;pair.far.visible=false;pair.distant=false;}
+   }
   }
   if(camera){
    // Survey LODs are fixed. Use the camera origin once for the whole venue.
@@ -1231,8 +1289,8 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
    const projectionScale=viewHeight?viewHeight*camera.zoom/(2*Math.tan(camera.fov*Math.PI/360)):Infinity;
    const crowdLimit=1.7*projectionScale/3;
    // At the nominal near switch a seated body is 0.85 m high. Below about
-   // twenty pixels the articulated mid mesh preserves the silhouette.
-   const poseScale=cullCrowds?T.MathUtils.clamp(projectionScale*.85/(75*20),.38,1):1;
+   // twenty-four pixels the articulated mid mesh preserves the silhouette.
+   const poseScale=cullCrowds?T.MathUtils.clamp(projectionScale*.85/(75*24),.30,1):1;
    const moved=previousEye.distanceToSquared(camera.position)>.09;
    const turned=cullCrowds&&(Math.abs(previousAim.dot(camera.quaternion))<.99999||previousFov!==camera.fov||previousAspect!==camera.aspect);
    if(camera!==previousCamera||moved||turned||previousDetail!==detail||previousRange!==drawDistance||previousCrowdLimit!==crowdLimit||detailRevision!==cullRevision){
@@ -1244,6 +1302,16 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
      previousAim.copy(camera.quaternion);previousFov=camera.fov;previousAspect=camera.aspect;
      crowdFrustum.setFromProjectionMatrix(crowdProjection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse),camera.coordinateSystem,camera.reversedDepth);
     }
+    for(const pair of metalPairs.values()){
+     if(!pair.near||!pair.far)continue;
+     // The folded beam and tube profiles differ by at most 9 cm. Preserve
+     // the close model until that difference falls below half a pixel.
+     const radius=pair.near.userData.cullRadius;
+     const range=projectionScale*.20*(pair.distant?.92:1)+radius;
+     pair.distant=pair.near.userData.cullCenter.distanceToSquared(camera.position)>range*range;
+     pair.far.visible=pair.distant;pair.near.visible=!pair.distant;
+    }
+    if(batchCrowds)updateProps(camera.position,cullCrowds?crowdFrustum:undefined);
     for(const {group,bounds,lods} of crowdCells.values()){
      group.visible=bounds.center.distanceToSquared(camera.position)<(outerRange+bounds.radius+2)**2;
      if(group.visible&&cullCrowds){
@@ -1268,7 +1336,14 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
       // The compact rig differs by at most 0.375 screen pixels in 192
       // silhouette comparisons at a twelve-pixel adult height. Use projected
       // height here so a long lens keeps its detail at any camera distance.
-      if(i===3&&i<end&&lod.userData.spectator)cutoff=projectionScale*1.7*1.125/12;
+      if(i===3&&i<end&&lod.userData.spectator)cutoff=projectionScale*1.7*1.125/15;
+      // Keep all twelve poses for the most distant rows. The simpler mesh
+      // takes over when even a standing fan occupies twelve pixels or less.
+      if(i===4&&i<end&&lod.userData.spectator)cutoff=projectionScale*1.7*1.125/12;
+      // The distant stand keeps each seat, the canopy and all exterior rails.
+      // Switch when the 10 cm deck thickness projects to one pixel.
+      if(i===1&&cullCrowds&&lod.userData.stand)cutoff=Math.min(cutoff,projectionScale*.10);
+      if(i===2&&i<end&&lod.userData.stand)cutoff=projectionScale*.44*1.125;
       const range=cutoff*(level.object.visible?1-level.hysteresis:1);
       if(distanceSq<range*range)break;
       selected=i;
@@ -1279,19 +1354,8 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
   }else previousCamera=null;
   distantInstances?.(embedded||surfaceWater.value===0?camera:null);
  },update(time:number,focus:T.Vector3,camera:T.Vector3,shadowExtent:number,balanced:boolean,highQuality:boolean){
-  if(lastPropCamera.distanceToSquared(camera)>36){
-   lastPropCamera.copy(camera);
-   for(const prop of detailProps){
-    const batch=prop.mesh;batch.count=0;
-    for(let i=0;i<prop.stations.length;i++){
-     const matrix=prop.stations[i].matrix,m=matrix.elements;
-     if((m[12]-camera.x)**2+(m[13]-camera.y)**2+(m[14]-camera.z)**2>=prop.range**2)continue;
-     if(prop.colors)batch.setColorAt(batch.count,prop.colors[i]);
-     batch.setMatrixAt(batch.count++,matrix);
-    }
-    batch.visible=batch.count>0;batch.instanceMatrix.needsUpdate=true;
-    if(batch.instanceColor)batch.instanceColor.needsUpdate=true;
-   }
+  if(!batchCrowds&&lastPropCamera.distanceToSquared(camera)>36){
+   lastPropCamera.copy(camera);updateProps(camera);
   }
   if(embedded&&lastWet!==surfaceWater.value){
    lastWet=surfaceWater.value;

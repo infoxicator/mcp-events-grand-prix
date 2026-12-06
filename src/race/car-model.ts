@@ -196,7 +196,7 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
  }
  const cowlStripPower={value:0};
  const owned=new MeshResources();
- const tyreCaster=import.meta.env.MCP_APP==='true'?{
+ const tyreCaster=!reviewPose?{
   geometry:new T.CylinderGeometry(.358,.358,1,24).rotateZ(Math.PI/2),material:new T.MeshBasicMaterial(),
  }:null;
  if(tyreCaster){owned.geometries.add(tyreCaster.geometry);owned.material(tyreCaster.material);}
@@ -299,6 +299,9 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
  const linkageMeshes:T.Mesh[]=[],frontFlaps:T.Mesh[]=[],paddles:T.Mesh[]=[];
  let lastGear=0,shiftTime=-Infinity,shiftSide=1;
  const cockpitFittings:T.Mesh[]=[],neckPivot=new T.Vector3();
+ const cockpitOccluders:T.Mesh[]=[],lowTransfers:T.Mesh[]=[];
+ const wheelShadows:{proxy:T.Mesh;sources:T.Mesh[]}[]=[];
+ let compactRace:boolean|undefined;
  const heroSheet=team==='b'&&import.meta.env.MCP_APP!=='true'?liveryAtlas([playerEntry(team)],3):null;
  const helmetMap=helmetLivery(team),discHeat={value:0};
  let wheelBrand:T.CanvasTexture|undefined;
@@ -797,9 +800,10 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
    if(tyreCaster){
     // At shadow-map resolution the opaque slick hides its rim and fasteners.
     // The brake rotor keeps its own shadow when the pit crew removes the tyre.
-    hub.traverse(part=>{if(part instanceof T.Mesh&&!part.name.includes('BrakeDisc'))part.castShadow=false;});
+    const sources:T.Mesh[]=[];
+    hub.traverse(part=>{if(part instanceof T.Mesh&&part.castShadow&&!part.name.includes('BrakeDisc'))sources.push(part);});
     const caster=new T.Mesh(tyreCaster.geometry,tyreCaster.material);caster.scale.x=w.z>0?.305:.405;
-    caster.name='Tyre shadow';caster.layers.set(2);caster.castShadow=true;hub.add(caster);
+    caster.name='Tyre shadow';caster.layers.set(2);caster.castShadow=false;hub.add(caster);wheelShadows.push({proxy:caster,sources});
    }
    const rim=w.z>0?exposures.front:exposures.rear;
    const veil=new T.Mesh(rim.geometry,rim.material);
@@ -843,9 +847,11 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
    });
   }
   if(!reviewPose){
-   rigidUpdates.push(rigidCarParts(model,changing));
+   rigidUpdates.push(rigidCarParts(model,changing,owned.geometries));
    model.traverse(o=>{
     if(!(o instanceof T.Mesh))return;
+    if(index>0&&!Array.isArray(o.material)&&/^(GloveStitch|VisorInk|FoilInk|BankInk|FlapInk)$/.test(o.material.name)&&o.visible)lowTransfers.push(o);
+    if(o.renderOrder===0&&!Array.isArray(o.material)&&!o.material.transparent&&o.material.depthWrite)cockpitOccluders.push(o);
     // Wheel hubs, arm joints and fingers animate their children through the
     // hierarchy. Only the flap and paddle meshes change their local pose.
     if(o.matrixAutoUpdate&&!o.children.length&&!o.userData.hinge&&!(o instanceof T.SkinnedMesh)&&!o.name.includes('ShiftPaddle')&&!o.name.includes('MovingFlap')){
@@ -913,13 +919,13 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
    // in the moving chassis frame so neither pitch nor roll lifts a tyre.
    const height=CAR_DIMENSIONS.tyreRadius-suspension.compression[i]+suspension.heights[i];
    const uncovered=service&&cornerService(seconds,i).off;
-   if(hub.userData.uncovered!==uncovered){
+   if(hub.userData.uncovered!==uncovered||hub.userData.compact!==compactRace){
     for(const part of hub.children){
      const replacedCover=team==='b'&&part.name.endsWith('_WheelDish');
-     const smallFitting=import.meta.env.MCP_APP==='true'&&r>0&&/_(ButtonBlue|ButtonRed|ButtonYellow|Centrelock gunmetal)$/.test(part.name);
+     const smallFitting=compactRace&&r>0&&/_(ButtonBlue|ButtonRed|ButtonYellow|Centrelock gunmetal)$/.test(part.name);
      part.visible=!replacedCover&&!smallFitting&&(!uncovered||part.name.includes('BrakeDisc'));
     }
-    hub.userData.uncovered=uncovered;
+    hub.userData.uncovered=uncovered;hub.userData.compact=compactRace;
    }
    const exposure=(station.z>0?exposures.front:exposures.rear).material.opacity;
    hub.userData.exposure.visible=!uncovered&&exposure>.001;
@@ -948,15 +954,29 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
   return true;
  }
  let lastInk='';
- let dashKey='',lastDash=-1,lastCockpitDetail:boolean|undefined;
+ let dashKey='',lastDash=-1,lastCockpitDetail:boolean|undefined,earlyDepth=false;
  return {root,chassis,loaded,setLodRange(range:number){if(lod.levels[1])lod.levels[1].distance=range;},get ready(){return ready;},get error(){return error;},setFinish,setMirrorVisible(visible:boolean){for(const mirror of mirrorFaces)mirror.visible=visible;},setMirror(texture:T.Texture|null){for(const m of mirrors){const map=texture??mirrorFallback;if(m.map!==map){const recompile=!!m.map!==!!map;m.map=map;m.emissiveMap=map;m.emissive.set(texture?'#ffffff':'#000000');m.emissiveIntensity=.7;m.roughness=texture?.16:.08;m.metalness=texture?.40:.9;m.clearcoat=.72;m.ior=1.47;if(recompile)m.needsUpdate=true;}}},
  update(c:CarTelemetry,onboard=false,studio=false,now=performance.now(),showDash=onboard||studio,flag=c.flag,highQuality=true){
   if(dead)return;
+  const compact=!studio&&(!highQuality||import.meta.env.MCP_APP==='true');
+  if(ready&&compact!==compactRace){
+   compactRace=compact;
+   for(const {proxy,sources} of wheelShadows){
+    proxy.castShadow=compact;
+    for(const source of sources)source.castShadow=!compact;
+   }
+   for(const mesh of lowTransfers)mesh.visible=!compact;
+  }
+  // The cockpit covers a large fraction of the onboard view. Fill its depth
+  // before shading the landscape and the other cars hidden behind the body.
+  if(ready&&earlyDepth!==onboard){
+   earlyDepth=onboard;
+   for(const mesh of cockpitOccluders)mesh.renderOrder=onboard?-1:0;
+  }
   jackLift(c,lift);
   const liftHeight=(lift.front+lift.rear)*.5;
   if(contact){contact.visible=!studio&&highQuality;contact.material.uniforms.strength.value=.80*(1.-T.MathUtils.clamp(liftHeight/.12,0,1));}
   setInspection(studio);
-  for(const update of rigidUpdates)update(studio);
   const flashing=!studio&&(surfaceWater.value>.08||c.instruction?.ers==='harvest'||(c.ersPowerKw??0)<0||(c.ers??90)<1||(c.pit&&c.pit!=='none')||(c.acceleration??0)<-10);
   for(const light of rainLights)light.emissiveIntensity=flashing?(now%250<115?4.6:.06):light.name==='TailOptic'?.90:.26;
   // Three selects the LOD during the draw, after the camera has moved. A cut to
@@ -982,6 +1002,9 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
   if(ready&&panels.some((value,index)=>value!==currentPanels[index])){
    currentPanels=[...panels];damageRevision++;
   }
+  // After an impact, the full shadow follows the actual deformed vertices
+  // and detached triangles through service and repair.
+  for(const update of rigidUpdates)update(studio,!highQuality&&!studio&&damageRevision===0);
   tyreWear.value=studio?0:T.MathUtils.clamp(c.wear??0,0,1);
   const service=c.pit==='stopped'&&!studio,seconds=c.pitTime??0;
   const compound=service&&seconds>1.66?(c.instruction?.tyre??c.compound):c.compound;

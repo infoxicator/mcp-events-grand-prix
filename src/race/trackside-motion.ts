@@ -133,6 +133,10 @@ export function tracksideMotion(night:boolean,circuit:string,zones:readonly numb
      }`).replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
       if(textile.w>1.5 && textile.w<2.5)roughnessFactor*=.81;`);
    }
+   if(night&&seated&&name!=='PitWallEngineer'){
+    shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_end>',`#include <lights_fragment_end>
+     reflectedLight.indirectDiffuse+=diffuseColor.rgb*vec3(.16,.155,.15);`);
+   }
    const deform=seated?`
     float torso=smoothstep(.19,.55,p.y);
     float pass=min(distance(origin.xz,actorCarA),distance(origin.xz,actorCarB));
@@ -292,7 +296,7 @@ export function tracksideMotion(night:boolean,circuit:string,zones:readonly numb
      // Blender encodes row depth in torso depth / height. Rigid spatial
      // batching preserves both matrix column lengths and all twelve poses.
      float canopy=clamp((length(instanceMatrix[2].xyz)/length(instanceMatrix[1].xyz)-1.)/.075,0.,1.);
-     vColor.rgb*=mix(vec3(1.),vec3(.55,.59,.65),smoothstep(0.,1.,canopy));
+     vColor.rgb*=mix(vec3(1.),${night?'vec3(1.18,1.13,1.07)':'vec3(.55,.59,.65)'},smoothstep(0.,1.,canopy));
      if(region>2.5&&region<3.5&&tone>.95){float flash=smoothstep(.996,.999,sin(actorTime*1.71+tone*85.));vColor.rgb+=vec3(2.8)*flash;}
     #endif`);
   };

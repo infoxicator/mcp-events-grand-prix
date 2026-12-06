@@ -96,8 +96,8 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
   controls:new T.InstancedBufferAttribute(new Float32Array(opponents.length*2),2),
   forms:new T.InstancedBufferAttribute(new Float32Array(opponents.length),1),
   rows:new T.InstancedBufferAttribute(new Float32Array(opponents.length),1),
+  removedWheels:new T.InstancedBufferAttribute(new Float32Array(opponents.length),1),
   count:0,dirty:false,shadowCount:0});
- const removedWheels=new T.InstancedBufferAttribute(new Float32Array(opponents.length),1);
  const rotorHeat=new T.InstancedBufferAttribute(new Float32Array(opponents.length),1);
  const lastDistance=new Float64Array(opponents.length).fill(NaN),lastSpeed=new Float32Array(opponents.length),heat=new Float32Array(opponents.length);
  const far=level(),close=level(),wasClose=new Uint8Array(opponents.length);
@@ -293,8 +293,8 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
     };material.customProgramCacheKey=()=>key+'-field-surface-'+obj.name;
    }
    const batch=new T.InstancedMesh(obj.geometry,material,opponents.length),color=new T.Color();
-   if(near&&(obj.name==='WheelMetal'||obj.name==='Tyre')){
-    obj.geometry.setAttribute('removedWheels',removedWheels);serviceWheels(material);
+   if(obj.name==='WheelMetal'||obj.name==='Tyre'||(!near&&trim)){
+    obj.geometry.setAttribute('removedWheels',tier.removedWheels);serviceWheels(material);
     const depth=new T.MeshDepthMaterial({depthPacking:T.RGBADepthPacking});
     serviceWheels(depth);batch.customDepthMaterial=depth;
    }
@@ -349,7 +349,12 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
    const p=track.pointAt(c.distance,c.offset,carPoint),centre=centres[i];
    centre.set(p.x,heightAt(c.distance)+.55,p.z);bounds.center.copy(centre);
    visibleInCamera[i]=Number(frustum.intersectsSphere(bounds));
-   if(casterRadiusSq&&centre.distanceToSquared(focus)<casterRadiusSq)order[casters++]=i;
+   // Include off-screen cars when their projected shadow can reach the
+   // image. The margin also covers travel before the cached map refreshes.
+   bounds.radius=20;
+   const caster=casterRadiusSq&&centre.distanceToSquared(focus)<casterRadiusSq&&(visibleInCamera[i]||frustum.intersectsSphere(bounds));
+   bounds.radius=3.6;
+   if(caster)order[casters++]=i;
    else if(visibleInCamera[i])order[--others]=i;
   }
   for(let k=0;k<order.length;k++){
@@ -362,14 +367,15 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
    const stopped=c.pit==='stopped',seconds=track.PIT_STOP_SECONDS-(c.service??0);
    const movingRange=balanced?(wasClose[i]?24:19):(wasClose[i]?38:32);
    const pixelRange=viewHeight?viewHeight/(2*Math.tan(camera.fov*Math.PI/360))*2/48:Infinity;
-   const range=mirror?(stopped?12:6):stopped?65:Math.min(movingRange,pixelRange);
+   const serviceRange=balanced?Math.min(65,pixelRange*(wasClose[i]?2:1.7)):65;
+   const range=mirror?(stopped?12:6):stopped?serviceRange:Math.min(movingRange,pixelRange);
    const travel=c.distance-lastDistance[i];
    if(!mirror&&travel>0&&travel<35){
     const decel=(lastSpeed[i]**2-c.speed**2)/(2*Math.max(.02,travel)),dt=travel/Math.max(2,c.speed);
     const goal=T.MathUtils.clamp(decel/23,0,1);heat[i]+=(goal-heat[i])*(-Math.expm1(-dt*(goal>heat[i]?5:.26)));
    }else if(!Number.isFinite(travel)||Math.abs(travel)>=35)heat[i]=0;
    if(!mirror){lastDistance[i]=c.distance;lastSpeed[i]=c.speed;}
-   const near=(inCamera||stopped)&&distanceSq<range**2;
+   const near=inCamera&&distanceSq<range**2;
    if(!mirror)wasClose[i]=Number(near);
    const tier=near?close:far,slot=tier.count++;if(inShadow)tier.shadowCount++;
    let off=0;
@@ -377,9 +383,9 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
     rotorHeat.setX(slot,stopped?Math.max(heat[i],.46*Math.exp(-seconds/4)):heat[i]);
     tier.controls.setXY(slot,stopped?0:T.MathUtils.clamp(-3.6*track.signedCurvatureAt(c.distance)+.45*(c.pitHeading??0),-.45,.45),!stopped&&c.speed>46&&track.isDrsZone(c.distance)?-.43:0);
     tier.wheels.setXY(slot,(c.distance/.36)%(2*Math.PI),c.speed);
-    if(stopped)for(let w=0;w<4;w++)if(cornerService(seconds,w).off)off|=1<<w;
-    removedWheels.setX(slot,off);
    }
+   if(stopped)for(let w=0;w<4;w++)if(cornerService(seconds,w).off)off|=1<<w;
+   if(tier.removedWheels.getX(slot)!==off){tier.removedWheels.setX(slot,off);tier.removedWheels.needsUpdate=true;}
    const module=modules.get(near?profiles[i]:farModules[i])!,contact=modules.get('Contact')!;
    service.pitTime=seconds;
    if(stopped)jackLift(service,lift);
@@ -415,7 +421,7 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
   }
   exposure.count=close.count;exposure.visible=close.count>0;
   tails.visible=tails.count>0;if(tails.count)tails.instanceMatrix.needsUpdate=true;
-  if(close.count){removedWheels.needsUpdate=true;close.wheels.needsUpdate=true;close.controls.needsUpdate=true;rotorHeat.needsUpdate=true;}
+  if(close.count){close.wheels.needsUpdate=true;close.controls.needsUpdate=true;rotorHeat.needsUpdate=true;}
   for(const m of modules.values()){m.visible=m.count>0;if(!m.count)continue;for(const name of ['wheelMotion','removedWheels','fieldFlapAngle']){const a=m.geometry.getAttribute(name);if(a)a.needsUpdate=true;}m.instanceMatrix.needsUpdate=true;}
   for(const tier of [far,close]){
    if(tier.count)tier.matrices.needsUpdate=true;

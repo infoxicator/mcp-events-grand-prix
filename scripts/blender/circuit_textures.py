@@ -337,6 +337,19 @@ for x in (42,1952):
   for row in range(3):
    if (col+row)%2==0:d.rectangle((x+18*col,23+18*row,x+18*col+17,40+18*row),fill=(194,194,184))
 save(im,'sign')
+im=Image.new('RGB',(2048,96),'#131d29');d=ImageDraw.Draw(im)
+bridge_font=ImageFont.truetype('/System/Library/Fonts/Supplemental/Arial Bold.ttf',78)
+for x in (142,1906):
+ for dx in (-38,0,38):
+  d.polygon([(x+dx-21,72),(x+dx+5,22),(x+dx+22,22),(x+dx-4,72)],fill='#d7ac65')
+d.text((1024,48),'LAS VEGAS   /   GRAND PRIX',font=bridge_font,anchor='mm',fill='#f3ecdd')
+save(im,'strip-bridge')
+# A two-metre repeat with a 22 cm stroke normal to the diagonal.
+ink=Image.new('L',(512,192),0)
+ImageDraw.Draw(ink).polygon([(24,192),(121,192),(377,0),(280,0)],fill=255)
+hatch=Image.new('RGBA',(256,96),(185,186,181,255))
+hatch.putalpha(ink.resize(hatch.size,Image.Resampling.LANCZOS))
+save(hatch,'pit-hatch')
 im=Image.new('RGB',(1024,96),(21,32,38));d=ImageDraw.Draw(im)
 d.rectangle((0,87,1024,91),fill=(175,145,89))
 d.text((512,45),'F1   PADDOCK CLUB',anchor='mm',font=ImageFont.truetype(font,62),fill=(247,239,217))

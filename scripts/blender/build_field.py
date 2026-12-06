@@ -43,6 +43,11 @@ for obj in list(bpy.context.scene.objects):
     if near:
         # Keep the nose and tyre profiles smooth at the near-field transition.
         dec.ratio = .25 if obj.name.startswith(('Chassis_Livery','Front','Rear')) else .092
+    if not near and obj.parent.name!='Helmet' and all(mat.name not in {'Livery','DeepLivery','Ivory'} for mat in obj.data.materials):
+        # Far trim combines all four wheels, suspension and carbon returns in
+        # one draw per car. Preserve the paint and helmet silhouettes while
+        # reducing these much smaller profiles in a distant multi-car pack.
+        dec.ratio *= .53
     if obj.parent.name=='Helmet':
         dec.ratio=.54 if near else .25
     geo = obj.evaluated_get(bpy.context.evaluated_depsgraph_get()).data

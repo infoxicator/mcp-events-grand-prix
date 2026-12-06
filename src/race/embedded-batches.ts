@@ -12,19 +12,37 @@ function attributeLayout(geometry:T.BufferGeometry){
 export function batchCircuit(root:T.Group,potentialCasters?:ReadonlySet<T.Mesh>){
  const buckets=new Map<string,T.Mesh[]>();
  const localClusters=new Map<T.BufferGeometry,Float32Array>();
- const localClusterStep=384;
+ const localClusterStep=192;
  root.traverse(o=>{
   if(!(o instanceof T.Mesh)||o instanceof T.SkinnedMesh||Array.isArray(o.material)||o.material.transparent||!o.visible||o.children.length)return;
   for(let p=o.parent;p&&p!==root;p=p.parent)if(p instanceof T.LOD)return;
   const m=o.material;
-  if(!/^(StandApron|StandPlinth|StandCheek|StandPrint|StandDrape|ServiceFinishes|Cabinet|GantryCarbon|Armco|Asphalt|RepairCourse|Concrete|Steel|White|Red|Green|Dark|Glass|Windows|WarmWindows|RoofSheet|DistantRidge|FarDownland|Grass|Gravel|Sign|Gold|Ice|Barrier|Stage|Roof|ParkHorizon|CityGround|Kerb|KerbBlock|ApronStripe|Bracken|TowerIron|RunoffPaint|LeafLitter|RoughMeadow|BarrierPrint|Astroturf|UpperCurtain|UpperStone|UpperRibbon|TarSeam|Fence|UnionJack|ItalianFlagGreen|ItalianFlagWhite|ItalianFlagRed|CopperRoof|Travertine|RecessGlass|StoreGlass|ImpactIvory|ImpactRed)$/.test(m.name))return;
+  if(!/^(Crimson|RoyalBlue|Marigold|Canvas(?:Teal|Pine|Sand|Slate|Wine|Navy|Olive)|PlazaStone|CourtyardPavers|Balustrade|AccessPath|OakTimber|RAFKhaki|GarageFascia|GarageFinish|GarageFloor|LoungeLeather|LoungeWall|PaddockBanner|WingFascia|WingFinish|WingGlazing|WorkshopBack|Hospitality|RescueOrange|ObservationSteel|Brake(?:50|100|150|200|300)|GridNumber|DistrictStone|StreetLamp|Pink|LoungeLight|OxfordSlate|Portland|WingAluminium|CrownZinc|GarageInterior|GarageJamb|GarageShutter|BayAccent|PitTarget|ServiceRed|StandApron|StandPlinth|StandCheek|StandPrint|StandDrape|ServiceFinishes|Cabinet|GantryCarbon|Armco|Asphalt|RepairCourse|Concrete|Steel|White|Red|Green|Dark|Glass|Windows|WarmWindows|RoofSheet|DistantRidge|FarDownland|Grass|Gravel|Sign|Gold|Ice|Barrier|Stage|Roof|ParkHorizon|CityGround|Kerb|KerbBlock|ApronStripe|Bracken|TowerIron|RunoffPaint|LeafLitter|RoughMeadow|BarrierPrint|Astroturf|UpperCurtain|UpperStone|UpperRibbon|TarSeam|Fence|UnionJack|ItalianFlagGreen|ItalianFlagWhite|ItalianFlagRed|CopperRoof|Travertine|RecessGlass|StoreGlass|ImpactIvory|ImpactRed)$/.test(m.name))return;
   if(o instanceof T.InstancedMesh&&(!o.count||o.instanceColor||o.morphTexture))return;
   // Draco venue chunks also span hundreds of metres. Compute bounds on the
   // decoded, indexed strips once so pit-wall steel, cabinets and barriers outside
   // the view can be skipped in both the camera and shadow passes.
   const geometry=o.geometry,index=geometry.index,position=geometry.attributes.position;
   if(potentialCasters&&!(o instanceof T.InstancedMesh)&&!geometry.userData.clusterBounds&&
-     index&&index.count>=1536&&!localClusters.has(geometry)&&/^(Steel|Armco|Concrete|Cabinet|GantryCarbon)$/.test(m.name)){
+     index&&index.count>=1536&&!geometry.groups.length&&geometry.drawRange.start===0&&geometry.drawRange.count>=index.count&&!localClusters.has(geometry)&&/^(Steel|Armco|Concrete|Cabinet|GantryCarbon)$/.test(m.name)){
+   // Draco's index order follows the compressor. Group nearby triangles
+   // before building frustum ranges, so an invisible stretch of barrier
+   // doesn't share a draw range with steelwork on the next straight.
+   const tiles=new Map<string,number[]>();
+   for(let j=0;j<index.count;j+=3){
+    const a=index.getX(j),b=index.getX(j+1),c=index.getX(j+2);
+    const x=Math.floor((position.getX(a)+position.getX(b)+position.getX(c))/48);
+    const z=Math.floor((position.getZ(a)+position.getZ(b)+position.getZ(c))/48);
+    const key=x+'/'+z;
+    let tile=tiles.get(key);
+    if(!tile){tile=[];tiles.set(key,tile);}
+    tile.push(a,b,c);
+   }
+   let cursor=0;
+   for(const tile of tiles.values()){
+    index.array.set(tile,cursor);cursor+=tile.length;
+   }
+   index.needsUpdate=true;
    const bounds=new Float32Array(Math.ceil(index.count/localClusterStep)*6),box=new T.Box3(),point=new T.Vector3();
    for(let first=0,offset=0;first<index.count;first+=localClusterStep,offset+=6){
     box.makeEmpty();
@@ -40,6 +58,14 @@ export function batchCircuit(root:T.Group,potentialCasters?:ReadonlySet<T.Mesh>)
   const meshes=buckets.get(key)??[];meshes.push(o);buckets.set(key,meshes);
  });
  const batchMaterials=new Set<T.Material>(),matrix=new T.Matrix4(),inverse=root.matrixWorld.clone().invert();
+ // Web venue tiles usually contain absolute survey coordinates. In that
+ // case all draw IDs select the same identity transform. Keep draw ranges
+ // for culling, and avoid fetching a matrix texture per trackside vertex.
+ const transformedMaterials=new Set<T.Material>();
+ for(const sources of buckets.values()){
+  if(sources.some(o=>o instanceof T.InstancedMesh||!o.matrixWorld.equals(root.matrixWorld)))
+   transformedMaterials.add(sources[0].material as T.Material);
+ }
  const batches:T.BatchedMesh[]=[];
  const frustum=new T.Frustum(),projection=new T.Matrix4(),lastView=new T.Matrix4(),lastProjection=new T.Matrix4();
  const positiveX=new Uint8Array(6),positiveY=new Uint8Array(6),positiveZ=new Uint8Array(6);
@@ -56,7 +82,7 @@ export function batchCircuit(root:T.Group,potentialCasters?:ReadonlySet<T.Mesh>)
   // Each multi-draw batch owns matrix and draw-ID textures. Small static
   // groups are cheaper to leave as individually frustum-culled survey tiles.
   if(sources.length<3)continue;
-  if(sources.length<8&&!sources.some(mesh=>mesh.geometry.userData.clusterBounds||localClusters.has(mesh.geometry)))continue;
+  if(sources.length<(potentialCasters?4:8)&&!sources.some(mesh=>mesh.geometry.userData.clusterBounds||localClusters.has(mesh.geometry)))continue;
   const shapes=new Set(sources.map(o=>o.geometry));
   let vertices=0,indices=0,instances=0;
   for(const g of shapes){vertices+=g.attributes.position.count;indices+=g.index?.count??0;}
@@ -65,11 +91,14 @@ export function batchCircuit(root:T.Group,potentialCasters?:ReadonlySet<T.Mesh>)
   // The venue shaders explicitly look up world-space survey coordinates.
   if(!batchMaterials.has(m)){
    const previous=m.onBeforeCompile,key=m.customProgramCacheKey();
+   const identity=!transformedMaterials.has(m);
    m.onBeforeCompile=function(shader,renderer){
     previous.call(this,shader,renderer);
     shader.vertexShader='#ifdef USE_BATCHING\n#define venueModel (modelMatrix * batchingMatrix)\n#else\n#define venueModel modelMatrix\n#endif\n'+shader.vertexShader.replace(/\bmodelMatrix\b/g,'venueModel');
+    if(identity)shader.vertexShader=shader.vertexShader.replace('#include <batching_vertex>',
+     '#ifdef USE_BATCHING\nmat4 batchingMatrix=mat4(1.);\n#endif');
    };
-   m.customProgramCacheKey=()=>key+'-venue-batches';batchMaterials.add(m);
+   m.customProgramCacheKey=()=>key+(identity?'-survey-space':'-venue-batches');batchMaterials.add(m);
   }
   const batch=new T.BatchedMesh(instances,vertices,indices,m),shapeIDs=new Map<T.BufferGeometry,number>();
   batch.layers.mask=sources[0].layers.mask;batch.name='Circuit '+m.name;batch.sortObjects=false;batch.renderOrder=sources[0].renderOrder;
@@ -225,9 +254,34 @@ export function batchCircuit(root:T.Group,potentialCasters?:ReadonlySet<T.Mesh>)
  return batches;
 }
 
+// The rigid shadow contains no UVs, textures or normal seams. Under the
+// automatic shadow budget, collapse coincident and sub-texel chassis details.
+function compactDepthGeometry(source:T.BufferGeometry){
+ const point=source.getAttribute('position'),index=source.index;
+ if(!index||index.count<6000)return null;
+ const remap=new Uint32Array(point.count),cells=new Map<number,number>();
+ const vertices:number[]=[],triangles:number[]=[];
+ for(let i=0;i<point.count;i++){
+  const x=point.getX(i),y=point.getY(i),z=point.getZ(i);
+  // A race chassis fits within ±12 m on each axis. Store a 2.5 cm grid
+  // coordinate in each 10-bit field, with the original vertex as its sample.
+  const key=(Math.round(x*40)+512)*1048576+(Math.round(y*40)+512)*1024+Math.round(z*40)+512;
+  let slot=cells.get(key);
+  if(slot===undefined){slot=vertices.length/3;cells.set(key,slot);vertices.push(x,y,z);}
+  remap[i]=slot;
+ }
+ for(let i=0;i<index.count;i+=3){
+  const a=remap[index.getX(i)],b=remap[index.getX(i+1)],c=remap[index.getX(i+2)];
+  if(a!==b&&b!==c&&a!==c)triangles.push(a,b,c);
+ }
+ const compact=new T.BufferGeometry();
+ compact.setAttribute('position',new T.Float32BufferAttribute(vertices,3));compact.setIndex(triangles);
+ compact.computeBoundingSphere();return compact;
+}
+
 // Rigid shell parts share a chassis transform. Preserve independent parts and
 // bind the shadow proxy only while the body has its original, undamaged shape.
-export function rigidCarParts(model:T.Group,changing:Set<T.Mesh>){
+export function rigidCarParts(model:T.Group,changing:Set<T.Mesh>,ownedGeometry?:Set<T.BufferGeometry>){
  const candidates:T.Mesh[]=[],opaque=new Map<string,T.Mesh[]>();
  const inverse=model.matrixWorld.clone().invert();
  model.traverse(o=>{
@@ -270,6 +324,8 @@ export function rigidCarParts(model:T.Group,changing:Set<T.Mesh>){
  }
  const combined=shadowGeometry.length?mergeGeometries(shadowGeometry):null;
  for(const g of shadowGeometry)g.dispose();
+ const compact=combined&&ownedGeometry?compactDepthGeometry(combined):null;
+ if(compact&&combined){ownedGeometry!.add(combined);ownedGeometry!.add(compact);}
  const shadow=combined?new T.Mesh(combined,new T.MeshBasicMaterial({side:T.DoubleSide})):null;
  if(shadow&&combined){
   shadow.name='Rigid car shadow';shadow.castShadow=true;shadow.layers.set(2);model.add(shadow);
@@ -298,7 +354,8 @@ export function rigidCarParts(model:T.Group,changing:Set<T.Mesh>){
   };
  }
  let previous='';
- return (studio:boolean)=>{
+ return (studio:boolean,compactDepth=false)=>{
+  if(shadow&&combined)shadow.geometry=compactDepth&&compact?compact:combined;
   const key=studio?'studio':'race';if(previous===key)return;previous=key;
   for(const {sources,mesh} of merged){mesh.visible=!studio;for(const s of sources)s.visible=studio;}
   const proxy=!!shadow&&!studio;
@@ -321,7 +378,8 @@ export function batchDistantInstances(root:T.Group,batchCrowds=false,crowdShadow
   const stand=batchCrowds&&o.material.name.startsWith('StandFinish');
   const teamKit=o.material.name==='PitWallEngineer'||o.material.name==='GarageUniform';
   if(o.instanceColor&&!teamKit)return;
-  if(!crowd&&!stand&&((o.count<2&&!teamKit)||(o.material.name!=='Trunk'&&!/_(far|horizon)$/.test(o.name))))return;
+  const tree=batchCrowds&&(o.material.name==='Trunk'||o.material.name.startsWith('Canopy'));
+  if(!crowd&&!stand&&!tree&&((o.count<2&&!teamKit)||(o.material.name!=='Trunk'&&!/_(far|horizon)$/.test(o.name))))return;
   if(!/^(Trunk|Canopy|Spectator|ServiceFinishes|StandFinish|PitWallEngineer|.*Uniform)/.test(o.material.name))return;
   const key=o.geometry.uuid+o.material.uuid+o.layers.mask+Boolean(o.instanceColor);
   const group=groups.get(key)??[];group.push(o);groups.set(key,group);
@@ -342,7 +400,7 @@ export function batchDistantInstances(root:T.Group,batchCrowds=false,crowdShadow
   const cells=new Map<T.Object3D,Tile[]>();
   // A 60 m tree chunk can contain an entire seating block. Tighter crowd
   // bounds keep off-camera rows out of close-camera vertex submissions.
-  const chunkSize=crowd?8:60;
+  const chunkSize=crowd?8:stand?16:32;
   for(const source of sources){
    if(!source.geometry.boundingSphere)source.geometry.computeBoundingSphere();
    const sphere=source.geometry.boundingSphere!,chunkCells=new Map<string,{indices:number[];bounds:T.Box3;radius:number}>();
@@ -366,7 +424,7 @@ export function batchDistantInstances(root:T.Group,batchCrowds=false,crowdShadow
    // A near level can contain several instanced mesh primitives. Keep the
    // visibility of its enclosing LOD level when packing those primitives.
    let level:T.Object3D=source;
-   if(crowd||stand){
+   if(crowd||stand||(ref.material as T.Material).name.startsWith('Canopy')){
     while(level.parent&&level.parent!==root&&!(level.parent instanceof T.LOD))level=level.parent;
    }
    const cell=level.parent?.parent??root;

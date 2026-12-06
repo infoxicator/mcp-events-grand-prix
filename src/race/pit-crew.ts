@@ -544,7 +544,7 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
   const distantCrew=suitBatches.get(group);
   if(distantCrew){
    const previous=distantCrew.active;
-   const distant=actorPixels<(previous?54:48);
+   const distant=actorPixels<(previous?78:68);
    // Keep the featured fabric and IK while smaller tools fall below the
    // pixel size at which their bevels, tread and visor fittings resolve.
    const wasCompact=compactTools.has(group);

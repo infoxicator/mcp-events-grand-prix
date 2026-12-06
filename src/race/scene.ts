@@ -34,7 +34,7 @@ import {createRacingLine,type RacingLineMode} from './racing-line';
 import {TrackingCameraRig,AERIAL_CAMERA,SIDE_CAMERA,CHASE_CAMERA} from './tracking-camera';
 import {createSafetyCar} from './safety-car-model';
 import type {RaceControl} from './race-control';
-import {StandaloneSunShadow,standaloneShadowMotion,standaloneShadowQuality,warmStandalonePitShadows} from './standalone-shadows';
+import {cacheCascadeUniforms,StandaloneSunShadow,standaloneShadowMotion,standaloneShadowQuality,warmStandalonePitShadows} from './standalone-shadows';
 
 export type CameraMode='broadcast'|'side'|'cockpit-a'|'cockpit-b'|'helicopter'|'flythrough'|'detail'|'sphere'|'strip'|'wing'|'fanzone'|'maggotts'|'showroom'|'tcam-a'|'tcam-b'|'chase'|'pits'|'trackside'|'chase-a'|'chase-b'|'nose-a'|'nose-b';
 export function circuitCamera(mode:CameraMode,circuit:Track['id']):CameraMode{
@@ -616,7 +616,17 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    if(o instanceof T.Mesh&&(o.castShadow||/haloink|glove|wheeldish|wheel exposure/i.test(o.name)))objects.push(o);
   });
   field.root.traverse(o=>{if(o instanceof T.InstancedMesh)objects.push(o);});
-  if(!embedded)objects.push(...crew.warmMeshes());
+  if(!embedded){
+   objects.push(...crew.warmMeshes());
+   // compile() links the survey shaders but does not upload their meshes
+   // or textures. Submit one primitive from each static geometry before
+   // the first camera cut can reveal an entire district in one frame.
+   const seen=new Set<T.BufferGeometry>();
+   circuit.root?.traverse(mesh=>{
+    if(!(mesh instanceof T.Mesh)||mesh instanceof T.BatchedMesh||seen.has(mesh.geometry))return;
+    seen.add(mesh.geometry);objects.push(mesh);
+   });
+  }
   const restoreRanges=warmGeometry(objects);
   const restore=objects.map(o=>{
    const visible=o.visible,culled=o.frustumCulled,cast=o.castShadow;
@@ -777,7 +787,11 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    const check=renderer.debug.checkShaderErrors;
    if(!gl.getProgramParameter(entry.program as WebGLProgram,gl.LINK_STATUS))throw Error(gl.getProgramInfoLog(entry.program as WebGLProgram)??"Shader link failed");
    if(check&&embedded&&!cameraDebug)renderer.debug.checkShaderErrors=false;
-   try{entry.getUniforms();entry.getAttributes();}finally{renderer.debug.checkShaderErrors=check;}
+   try{
+    const uniforms=entry.getUniforms();
+    if(standaloneSunShadow)cacheCascadeUniforms(uniforms);
+    entry.getAttributes();
+   }finally{renderer.debug.checkShaderErrors=check;}
    if(performance.now()-slice>5){await nextWarmFrame();slice=performance.now();}
   }
  }
@@ -803,11 +817,18 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    return;
   }
   if(quality==='high')return;
-  pressure=T.MathUtils.clamp(pressure+(frameMs>17.1||submitMs>14?dt:-dt),0,1000);
-  recovery=frameMs<16.85&&submitMs<11?recovery+dt:0;
+  // An approaching stand or a busy pit straight can fill the GPU before a
+  // full second of missed frames accumulates. Leave a submission margin
+  // while those draws are on screen, including multi-window race sessions.
+  const crowded=renderer.info.render.triangles>800000||renderer.info.render.calls>480;
+  const overloaded=frameMs>17.1||submitMs>12||(crowded&&frameMs>15.3);
+  pressure=T.MathUtils.clamp(pressure+(overloaded?dt:-dt),0,1000);
+  recovery=frameMs<(standaloneTier===4?13:16.85)&&submitMs<11?recovery+dt:0;
   // Resolution and depth-target reallocations can block a busy GPU process.
   // Require sustained headroom before rebuilding larger targets.
-  const tier=pressure>850?Math.min(3,standaloneTier+1):recovery>45000?Math.max(0,standaloneTier-1):standaloneTier;
+  // A packed pit straight can still exhaust the shared GPU at tier three.
+  // Use one further resolution step while the frame budget is under pressure.
+  const tier=pressure>220?Math.min(4,standaloneTier+1):recovery>45000?Math.max(0,standaloneTier-1):standaloneTier;
   if(tier!==standaloneTier){
    standaloneTier=tier;edgeAA.value=tier>=2;
    balanced=tier>0;pressure=0;recovery=0;
@@ -885,7 +906,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    }
    if(warmStep===2){
     warmStep++;
-    if(selectedMode!=='showroom'&&sun instanceof SunLight&&composer){
+    if(selectedMode!=='showroom'&&composer){
      warmStandalonePitShadows(renderer,scene,camera,sun,composer.readBuffer,crew?.distantSuit,field.root);
      return;
     }
