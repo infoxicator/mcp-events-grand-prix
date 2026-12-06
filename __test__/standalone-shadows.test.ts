@@ -1,4 +1,4 @@
-import {Matrix4} from 'three';
+import {Matrix4,Vector4} from 'three';
 import {expect,it,vi} from 'vitest';
 import {cacheCascadeUniforms} from '../src/race/standalone-shadows';
 
@@ -14,4 +14,16 @@ it('uploads sunlight cascades once per program and refreshes after an in-place m
  expect(upload).toHaveBeenCalledTimes(2);
  const otherUpload=vi.fn(),other={setValue:otherUpload};cacheCascadeUniforms({map:{sunShadowMatrix:other}});
  other.setValue(gl,matrices);expect(otherUpload).toHaveBeenCalledOnce();
+});
+
+it('updates the cascade splits independently when the shadow range changes',()=>{
+ const upload=vi.fn(),entry={setValue:upload},gl={} as WebGLRenderingContext;
+ const splits=[new Vector4(0,60,1,0),new Vector4()];
+ cacheCascadeUniforms({map:{sunShadowCascade:entry}});
+ entry.setValue(gl,splits);
+ entry.setValue(gl,splits.map(split=>split.clone()));
+ expect(upload).toHaveBeenCalledOnce();
+ splits[0].y=76;
+ entry.setValue(gl,splits);
+ expect(upload).toHaveBeenCalledTimes(2);
 });

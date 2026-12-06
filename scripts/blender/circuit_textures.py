@@ -416,7 +416,7 @@ blades=rng.normal(0,1,(size,size));blades=(blades+np.roll(blades,1,0)+np.roll(bl
 texture([79,98,55],blades*12+macro*3+3*np.cos(xx*phase*2)).save(out.parent/'grass-color.jpg',quality=90)
 ridge=np.cos(phase*(yy*24+xx*2)+3.8*np.sin(xx*phase)+1.4*np.sin(xx*phase*2+yy*phase))
 grit=rng.normal(0,1,(size,size))
-pebbles=texture([137,119,97],grit*14+1.6*ridge+.9*macro+aggregate*9)
+pebbles=texture([137,119,97],grit*12+7*ridge+3.5*macro+aggregate*13)
 pebbles.save(out/'gravel.jpg',quality=89)
 normal_map(ridge*.9+grit*.62+aggregate*.65,.35).save(out/'raked-normal.jpg',quality=91)
 gravel_margin(Image.open(out/'gravel.jpg'))

@@ -102,6 +102,17 @@ it('uses the compact chassis depth mesh only when the renderer requests it',()=>
  select(false,true);
  expect(shadow.geometry.index!.count).toBeLessThan(original.index!.count);
  expect(shadow.geometry.boundingSphere!.radius).toBeCloseTo(.45,2);
+ const compact=shadow.geometry,position=geometry.getAttribute('position');
+ const before=compact.getAttribute('position').getY(0);
+ for(let i=0;i<position.count;i++)position.setY(i,position.getY(i)+.12);
+ position.needsUpdate=true;
+ const sourceIndex=geometry.index!,restIndex=sourceIndex.array.slice(),restCompact=compact.index!.array.slice();
+ for(let i=0;i<sourceIndex.count;i+=3)sourceIndex.setX(i+1,sourceIndex.getX(i));
+ sourceIndex.needsUpdate=true;root.updateMatrixWorld(true);
+ expect(compact.getAttribute('position').getY(0)).toBeCloseTo(before+.12);
+ expect(compact.index!.getX(1)).toBe(compact.index!.getX(0));
+ sourceIndex.array.set(restIndex);sourceIndex.needsUpdate=true;root.updateMatrixWorld(true);
+ expect(compact.index!.array).toEqual(restCompact);
  select(false);expect(shadow.geometry).toBe(original);
  for(const g of owned)g.dispose();geometry.dispose();material.dispose();(shadow.material as T.Material).dispose();
 });

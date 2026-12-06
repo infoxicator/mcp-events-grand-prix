@@ -55,6 +55,7 @@
     "@modelcontextprotocol/server": "^2.4.0",
     "@typesafe-ai/sdk": "0.7.0",
     "dotenv": "^18.0.10",
+    "meshoptimizer": "1.1.1",
     "three": "^0.187.0",
     "tsx": "^4.23.15",
     "ws": "^8.23.0",

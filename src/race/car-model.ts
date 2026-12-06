@@ -1,5 +1,5 @@
 import {exposedRim} from './wheel-exposure';
-import {rigidCarParts} from './embedded-batches';
+import {batchCarHardware,rigidCarParts} from './embedded-batches';
 import {MeshResources} from './mesh-resources';
 import {finishRotor} from './brake-rotor';
 import {helmetLivery} from './helmet-livery';
@@ -157,7 +157,31 @@ function drawTelemetry(ctx:CanvasRenderingContext2D,c:CarTelemetry,studio:boolea
   label(Math.round(100*(1-(c.wear??0)))+'%',x+8,244,27,'#edf0f1',true);
  }
 }
-export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMorph:(source:T.BufferGeometry)=>T.BufferGeometry,surfaceWater={value:0},reviewPose?:string,progress=1){
+// A steering assembly or a wing can have a large bounding sphere while its
+// actual thickness is only centimetres. Project the three box axes onto each
+// frustum plane. This stays exact through every rigid suspension transform.
+function cullRigidCarPart(mesh:T.Mesh){
+ const geometry=mesh.geometry;
+ if(!geometry.boundingBox)geometry.computeBoundingBox();
+ const box=geometry.boundingBox!,centre=box.getCenter(new T.Vector3()),half=box.getSize(new T.Vector3()).multiplyScalar(.5);
+ const world=new T.Vector3(),matrix=new T.Matrix4(),extent=[new T.Vector3(),new T.Vector3(),new T.Vector3()];
+ let valid=false;
+ mesh.intersectsFrustum=frustum=>{
+  if(!(frustum instanceof T.Frustum))return frustum.intersectsObject(mesh);
+  if(!valid||!matrix.equals(mesh.matrixWorld)){
+   valid=true;matrix.copy(mesh.matrixWorld);world.copy(centre).applyMatrix4(matrix);
+   extent[0].setFromMatrixColumn(matrix,0).multiplyScalar(half.x);
+   extent[1].setFromMatrixColumn(matrix,1).multiplyScalar(half.y);
+   extent[2].setFromMatrixColumn(matrix,2).multiplyScalar(half.z);
+  }
+  for(const plane of frustum.planes){
+   const n=plane.normal;
+   if(plane.distanceToPoint(world)+Math.abs(n.dot(extent[0]))+Math.abs(n.dot(extent[1]))+Math.abs(n.dot(extent[2]))<-.002)return false;
+  }
+  return true;
+ };
+}
+export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMorph:(source:T.BufferGeometry)=>T.BufferGeometry,surfaceWater={value:0},reviewPose?:string,progress=1,batchHardware=false,viewHeight=()=>0){
  const lift={front:0,rear:0,dropBounce:0};
  const suspension=new Suspension(),inverseBody=new T.Quaternion();
  const root=new T.Group(),chassis=new T.Group(),lod=new T.LOD();root.add(chassis);chassis.add(lod);
@@ -180,6 +204,7 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
      rig.revision=damageRevision;
     }
     if(rigUpdated||selected.userData.deferredPose)selected.updateMatrixWorld(true);
+    if(camera instanceof T.PerspectiveCamera)shellDetails[this.getCurrentLevel()]?.(camera,viewHeight(),!!compactRace);
    }
   };
  }
@@ -211,7 +236,8 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
  const isPrint=(mesh:T.Mesh)=>/^(ConformalDecals|Number[AB])_|_(VisorInk|MarkWhite|BrandBlue|BrandGold|CompoundInk)$/.test(mesh.name);
  const originals=new Map<T.Mesh,T.Material|T.Material[]>(),wireLines:T.LineSegments[]=[];
  const tyreWear={value:0};
- const {carbonMap,weaveNormal,grainMap,fabricMap}=getSharedMaps(),tyreUniforms:{spin:{value:number};load:{value:number};shutter:{value:number};grooves:{value:number};wheel:number}[]=[],aoMap=getAoMap();let ready=false,dead=false,finish:Finish='colour',error:string|null=null;
+ const shutterArc={value:0},shutterRotation={value:new Float32Array(14)};
+ const {carbonMap,weaveNormal,grainMap,fabricMap}=getSharedMaps(),tyreUniforms:{spin:{value:number};load:{value:number};grooves:{value:number};wheel:number}[]=[],aoMap=getAoMap();let ready=false,dead=false,finish:Finish='colour',error:string|null=null;
  type FinishMaterials={wireWheel:T.MeshStandardMaterial;wireCover:T.MeshStandardMaterial;wheelGrid:T.LineBasicMaterial;wirePrint:T.MeshBasicMaterial;clay:T.MeshStandardMaterial;wire:T.MeshStandardMaterial;lineMaterial:T.LineBasicMaterial;shellSurface:T.MeshStandardMaterial;shellGrid:T.LineBasicMaterial;floorSurface:T.MeshStandardMaterial;floorLines:T.LineBasicMaterial;fenceSurface:T.MeshStandardMaterial};
  let finishMats:FinishMaterials|undefined;
  function getFinishMaterials():FinishMaterials{
@@ -307,13 +333,14 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
  let wheelBrand:T.CanvasTexture|undefined;
  const lampColor=new T.Color(),rams:T.Mesh[]=[];
  let brakeHeat=0,lastHeatTime=0;
- // Keep the map shader variant stable when the rear camera supplies its first image.
  // Keep the sampler variant ready before the first live rear-view target arrives.
- const mirrorFallback=import.meta.env.MCP_APP==='true'||track.id==='silverstone'?new T.DataTexture(new Uint8Array([255,255,255,255]),1,1):null;
- if(mirrorFallback){mirrorFallback.needsUpdate=true;owned.textures.add(mirrorFallback);}
+ const mirrorFallback=new T.DataTexture(new Uint8Array([255,255,255,255]),1,1);
+ mirrorFallback.needsUpdate=true;owned.textures.add(mirrorFallback);
  const mirrorFaces=new Set<T.Mesh>(),mirrors:T.MeshPhysicalMaterial[]=[];
  type RigNodes={model:T.Group;revision:number;hubs:(T.Object3D|undefined)[];knuckles:(T.Object3D|undefined)[];hands:T.Object3D|undefined;suit:T.Object3D|undefined;helmet:T.Object3D|undefined;steering:T.Object3D|undefined;drs:T.Object3D|undefined};
  const rigFrame={car:undefined as CarTelemetry|undefined,revision:0,studio:false,cockpitDetail:false,service:false,seconds:0,spin:0};
+ const shellDetails:ReturnType<typeof import('./distant-geometry').shellDetail>[]=[];
+ const hardware:ReturnType<typeof batchCarHardware>[]=[];
  const rigidUpdates:ReturnType<typeof rigidCarParts>[]=[];
  const rigs:T.Group[]=[],rigNodes:RigNodes[]=[],dashTextures:T.CanvasTexture[]=[],dashContexts:CanvasRenderingContext2D[]=[],lights:T.InstancedMesh[]=[];
  const damageRigs=new Map<T.Object3D,{revision:number;bindings:((panels:PanelDamage)=>void)[]}>();
@@ -384,7 +411,8 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
   setFinish(finish);
  }
  const bodyGroups=new Set(['Chassis','Floor','ConformalDecals','NumberA','NumberB','DRS']);
- const loaded=Promise.all([assets(!!reviewPose),constructorKit(),team==='a'&&reviewPose?loadWireShell():undefined,reviewPose?gzipBytes(posesURL).then(b=>JSON.parse(new TextDecoder().decode(b)) as InspectionPoses):undefined]).then(([models,kit,inspection,poseData])=>{if(dead)return;shell=inspection;poses=poseData;tyreContacts=trimMesh(kit,'Contact','#ffffff');root.add(tyreContacts);models.forEach((template,index)=>{
+ const detail=batchHardware&&!reviewPose?import('./distant-geometry').then(async m=>(await m.distanceGeometry())?m.shellDetail:undefined):undefined;
+ const loaded=Promise.all([detail,assets(!!reviewPose),constructorKit(),team==='a'&&reviewPose?loadWireShell():undefined,reviewPose?gzipBytes(posesURL).then(b=>JSON.parse(new TextDecoder().decode(b)) as InspectionPoses):undefined]).then(([detail,models,kit,inspection,poseData])=>{if(dead)return;shell=inspection;poses=poseData;tyreContacts=trimMesh(kit,'Contact','#ffffff');root.add(tyreContacts);models.forEach((template,index)=>{
   const model=cloneSkeleton(template) as T.Group;const materials=new Map<T.Material,T.Material>();
   const hand=model.getObjectByName('HandR');
   hand?.updateWorldMatrix(true,false);
@@ -451,6 +479,9 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
     p.customProgramCacheKey=()=>'packed-carbon';
    }
    if(p.name==='Camera ID')p.color.set(team==='b'?'#d3ff16':'#17181a');
+   // Each transfer is a printed sheet over an opaque body panel. Its two
+   // orientations can share a draw without sorting a back layer of glass.
+   if(batchHardware&&p.transparent&&p.name.endsWith('Ink'))p.forceSinglePass=true;
    if(p.name==='HaloInk'){p.transparent=false;p.alphaTest=.4;}
    if(p.name==='Livery'&&import.meta.env.MCP_APP!=='true'){
     p.clearcoatNormalMap=microflake();p.clearcoatNormalScale.setScalar(.08);
@@ -485,8 +516,8 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
    if(p.name==='HaloComposite'){p.clearcoat=.14;p.clearcoatRoughness=.44;}
    if(p.name.startsWith('Button')){p.roughness=.44;p.clearcoat=.20;p.clearcoatRoughness=.30;}
    if(p.name==='Mirror'){
-    if(mirrorFallback)p.map=p.emissiveMap=mirrorFallback;
-    if(import.meta.env.MCP_APP!=='true'&&mirrorFallback){p.clearcoat=.72;p.ior=1.47;}
+    p.map=p.emissiveMap=mirrorFallback;
+    if(import.meta.env.MCP_APP!=='true'){p.clearcoat=.72;p.ior=1.47;}
     mirrors.push(p);o.geometry.computeBoundingBox();const bounds=o.geometry.boundingBox!,pos=o.geometry.getAttribute('position'),uv=new Float32Array(pos.count*2),mid=(bounds.min.x+bounds.max.x)/2;
     for(let i=0;i<pos.count;i++){
      const left=pos.getX(i)>mid,cx=left?bounds.max.x-.0875:bounds.min.x+.0875;
@@ -558,7 +589,7 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
    if(wheelRubber){
     p.roughnessMap=null;p.roughness=.89;p.metalness=0;p.specularIntensity=.48;p.ior=1.49;
     if(p.map)p.map.anisotropy=import.meta.env.MCP_APP==='true'?4:8;
-    const u={spin:{value:0},load:{value:.008},shutter:{value:0},grooves:{value:0},wheel:wheelStations.findIndex(w=>w.name===o.parent!.name)};tyreUniforms.push(u);
+    const u={spin:{value:0},load:{value:.008},grooves:{value:0},wheel:wheelStations.findIndex(w=>w.name===o.parent!.name)};tyreUniforms.push(u);
     p.onBeforeCompile=shader=>{// Sidewall mould lines and circumferential tread scrub are anchored to
      // tyre space, so their finish rotates with the wheel and survives LOD changes.
      shader.uniforms.surfaceWater=surfaceWater;shader.uniforms.compoundInk=compoundInk;shader.uniforms.tyreGrooves=u.grooves;shader.uniforms.tyreWear=tyreWear;
@@ -606,15 +637,15 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
       #endif`);
      // Integrate the printed sidewall over a 1/240 s exposure. Only the
      // rotating ink changes; the stationary showroom retains the source print.
-     shader.uniforms.shutterArc=u.shutter;
+     shader.uniforms.shutterArc=shutterArc;shader.uniforms.shutterRotation=shutterRotation;
      shader.fragmentShader=shader.fragmentShader.replace('#include <common>',
-      '#include <common>\nuniform float shutterArc;').replace('#include <map_fragment>',`
+      '#include <common>\nuniform float shutterArc;uniform vec2 shutterRotation[7];').replace('#include <map_fragment>',`
        vec2 sideDirection=tyrePoint.yz/max(length(tyrePoint.yz),.0001);
        float sector=sideDirection.y*sideDirection.y;
        float sectorAA=max(.006,fwidth(sector));
        float printedArc=smoothstep(.52-sectorAA,.52+sectorAA,sector);
        #ifdef USE_MAP
-        vec4 ink=texture2D(map,vMapUv);
+        vec4 ink;
         vec2 radialUv=vMapUv-.5;
         vec2 dx=dFdx(vMapUv),dy=dFdy(vMapUv);
         if(shutterArc>.015 && dot(radialUv,radialUv)<.255){
@@ -623,14 +654,14 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
          vec2 major=length(sweep)>length(dx)?sweep:dx;
          ink=vec4(0.);printedArc=0.;
          for(int tap=-3;tap<=3;tap++){
-          float a=float(tap)*shutterArc/7.,cs=cos(a),sn=sin(a);
-          mat2 turn=mat2(cs,sn,-sn,cs);
+          vec2 cs=shutterRotation[tap+3];
+          mat2 turn=mat2(cs.x,cs.y,-cs.y,cs.x);
           vec2 uv=.5+turn*radialUv;
           float phase=(turn*sideDirection).y;
           printedArc+=smoothstep(.52-sectorAA,.52+sectorAA,phase*phase)/7.;
           ink+=textureGrad(map,uv,major,dy)/7.;
          }
-        }
+        }else ink=textureGrad(map,vMapUv,dx,dy);
         diffuseColor*=ink;
        #endif
       `);
@@ -811,6 +842,8 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
    hub.add(veil);hub.userData.exposure=veil;
    hub.userData.staticCover=hub.children.find(child=>team==='a'?child.name.endsWith('_WheelDish'):child.name.includes('ForgedSpokes'));
   }
+  // Damage bindings also wrap materials shared by undamaged wheel and cockpit pieces.
+  const plainFinishes=new Set([...materials.values()].filter(m=>m.onBeforeCompile===T.Material.prototype.onBeforeCompile));
   const changing=new Set<T.Mesh>(cockpitFittings);
   const bindings:((panels:PanelDamage)=>void)[]=[];
   damageRigs.set(model,{revision:0,bindings});
@@ -848,8 +881,13 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
   }
   if(!reviewPose){
    rigidUpdates.push(rigidCarParts(model,changing,owned.geometries));
+   if(batchHardware)hardware.push(batchCarHardware(model,plainFinishes));
+   if(detail)shellDetails[index]=detail(model,owned.geometries);
    model.traverse(o=>{
     if(!(o instanceof T.Mesh))return;
+    if(track.id==='silverstone'&&import.meta.env.MCP_APP!=='true'&&o.frustumCulled&&!changing.has(o)&&o.name!=='Rigid car shadow'&&o.name!=='Race hardware'&&
+      !(o.material instanceof T.Material&&o.material.name==='SlickRubber')&&
+      !(o instanceof T.SkinnedMesh||o instanceof T.InstancedMesh)&&!Object.keys(o.geometry.morphAttributes).length)cullRigidCarPart(o);
     if(index>0&&!Array.isArray(o.material)&&/^(GloveStitch|VisorInk|FoilInk|BankInk|FlapInk)$/.test(o.material.name)&&o.visible)lowTransfers.push(o);
     if(o.renderOrder===0&&!Array.isArray(o.material)&&!o.material.transparent&&o.material.depthWrite)cockpitOccluders.push(o);
     // Wheel hubs, arm joints and fingers animate their children through the
@@ -881,7 +919,7 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
    const canvas=document.createElement('canvas');canvas.width=512;canvas.height=256;
    // This LCD is a WebGL upload source. Keep its tiny raster on the CPU so
    // first use in a cockpit cut does not wait on another GPU canvas.
-   const ctx=canvas.getContext('2d',{willReadFrequently:import.meta.env.MCP_APP==='true'})!;
+   const ctx=canvas.getContext('2d',{willReadFrequently:true})!;
    const tex=new T.CanvasTexture(canvas);tex.colorSpace=T.SRGBColorSpace;
    dashTextures.push(tex);dashContexts.push(ctx);
    const material=new T.MeshBasicMaterial({map:tex,toneMapped:false});const display=new T.Mesh(new T.PlaneGeometry(.151,.084),material);display.position.set(-.012,.012,-.025);display.rotation.y=Math.PI;steering.add(display);instruments.push(display);originals.set(display,material);
@@ -955,12 +993,13 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
  }
  let lastInk='';
  let dashKey='',lastDash=-1,lastCockpitDetail:boolean|undefined,earlyDepth=false;
- return {root,chassis,loaded,setLodRange(range:number){if(lod.levels[1])lod.levels[1].distance=range;},get ready(){return ready;},get error(){return error;},setFinish,setMirrorVisible(visible:boolean){for(const mirror of mirrorFaces)mirror.visible=visible;},setMirror(texture:T.Texture|null){for(const m of mirrors){const map=texture??mirrorFallback;if(m.map!==map){const recompile=!!m.map!==!!map;m.map=map;m.emissiveMap=map;m.emissive.set(texture?'#ffffff':'#000000');m.emissiveIntensity=.7;m.roughness=texture?.16:.08;m.metalness=texture?.40:.9;m.clearcoat=.72;m.ior=1.47;if(recompile)m.needsUpdate=true;}}},
+ return {root,chassis,loaded,setLodRange(range:number){if(lod.levels[1])lod.levels[1].distance=range;},get ready(){return ready;},get error(){return error;},setFinish,setMirrorVisible(visible:boolean){for(const mirror of mirrorFaces)mirror.visible=visible;},setMirror(texture:T.Texture|null){for(const m of mirrors){const map=texture??mirrorFallback;if(m.map!==map){m.map=map;m.emissiveMap=map;m.emissive.set(texture?'#ffffff':'#000000');m.emissiveIntensity=.7;m.roughness=texture?.16:.08;m.metalness=texture?.40:.9;m.clearcoat=.72;m.ior=1.47;}}},
  update(c:CarTelemetry,onboard=false,studio=false,now=performance.now(),showDash=onboard||studio,flag=c.flag,highQuality=true){
   if(dead)return;
   const compact=!studio&&(!highQuality||import.meta.env.MCP_APP==='true');
   if(ready&&compact!==compactRace){
    compactRace=compact;
+   for(const group of hardware)group.setActive(compact);
    for(const {proxy,sources} of wheelShadows){
     proxy.castShadow=compact;
     for(const source of sources)source.castShadow=!compact;
@@ -1002,9 +1041,8 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
   if(ready&&panels.some((value,index)=>value!==currentPanels[index])){
    currentPanels=[...panels];damageRevision++;
   }
-  // After an impact, the full shadow follows the actual deformed vertices
-  // and detached triangles through service and repair.
-  for(const update of rigidUpdates)update(studio,!highQuality&&!studio&&damageRevision===0);
+  // Both shadow meshes follow the deformed vertices through contact and repair.
+  for(const update of rigidUpdates)update(studio,!highQuality&&!studio);
   tyreWear.value=studio?0:T.MathUtils.clamp(c.wear??0,0,1);
   const service=c.pit==='stopped'&&!studio,seconds=c.pitTime??0;
   const compound=service&&seconds>1.66?(c.instruction?.tyre??c.compound):c.compound;
@@ -1032,7 +1070,15 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
   brakeHeat+=(heatTarget-brakeHeat)*(1-Math.exp(-thermalStep*(heatTarget>brakeHeat?5:.26)));
   discHeat.value=studio?0:Math.max(brakeHeat,service?.46*Math.exp(-seconds/4):0);
   const spin=studio?0:c.distance/CAR_DIMENSIONS.tyreRadius;
-  for(const u of tyreUniforms){u.grooves.value=compound==='wet'?2:compound==='intermediate'?1:0;u.spin.value=spin;u.load.value=suspension.compression[u.wheel];u.shutter.value=studio?0:Math.min(2.4,Math.abs(c.speed)/(96*CAR_DIMENSIONS.tyreRadius))*T.MathUtils.smoothstep(Math.abs(c.speed),10,19);}
+  const shutter=studio?0:Math.min(2.4,Math.abs(c.speed)/(96*CAR_DIMENSIONS.tyreRadius))*T.MathUtils.smoothstep(Math.abs(c.speed),10,19);
+  if(shutter!==shutterArc.value){
+   shutterArc.value=shutter;
+   for(let tap=-3;tap<=3;tap++){
+    const angle=tap*shutter/7,offset=(tap+3)*2;
+    shutterRotation.value[offset]=Math.cos(angle);shutterRotation.value[offset+1]=Math.sin(angle);
+   }
+  }
+  for(const u of tyreUniforms){u.grooves.value=compound==='wet'?2:compound==='intermediate'?1:0;u.spin.value=spin;u.load.value=suspension.compression[u.wheel];}
   exposures.rear.material.opacity=studio?0:T.MathUtils.smoothstep(Math.abs(c.speed),14,42);
   exposures.front.material.opacity=exposures.rear.material.opacity*(1-(c.lockup??0));
   rigFrame.car=c;rigFrame.revision++;rigFrame.studio=studio;rigFrame.cockpitDetail=cockpitDetail;
@@ -1067,6 +1113,7 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
  },dispose(){
   if(dead)return;
   dead=true;ready=false;rigFrame.car=undefined;
+  for(const group of hardware)group.dispose();
   owned.collect(root);
   root.removeFromParent();
   for(const material of originals.values())for(const m of Array.isArray(material)?material:[material])owned.material(m);

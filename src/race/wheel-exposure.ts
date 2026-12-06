@@ -4,13 +4,12 @@ import {wheelStations} from './suspension';
 
 // A shallow, dished annulus represents the time-integrated radiance of the
 // vanes. The centrelock, bead and tyre silhouette remain actual geometry.
-export function exposedRim(kind:'front'|'rear'|'field'){
+export function exposedRim(kind:'front'|'rear'|'field',segments=48){
  const positions:number[]=[],normals:number[]=[],shades:number[]=[],indices:number[]=[];
  const dish=kind==='rear'?1.24:1;
  const profile=[[.036,-.006,.17],[.053,-.003,.34],[.066,.001,.55],[.075,-.006,.26],
   [.094,-.018,.14],[.133,-.031*dish,.09],[.151,-.028*dish,.15],[.178,-.019*dish,.22],
   [.190,-.016,.26],[.204,-.011,.32],[.220,-.003,.40],[.232,.001,.55],[.239,.002,.49],[.243,-.003,.14]];
- const segments=48;
  for(const [row,[radius,depth,shade]] of profile.entries()){
   for(let i=0;i<segments;i++){
    const a=2*Math.PI*i/segments,y=Math.cos(a),z=Math.sin(a);

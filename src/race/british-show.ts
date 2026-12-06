@@ -146,7 +146,8 @@ export function createBritishShow(centre:T.Vector3,bearing:number){
     return col;
    }
    void main(){
-    vec3 col=mix(show(previous),show(programme),smoothstep(0.,1.,transition));
+    vec3 col=show(programme);
+    if(transition<1.)col=mix(show(previous),col,smoothstep(0.,1.,transition));
     vec2 grid=panel*vec2(836.,204.);vec2 cell=fract(grid+vec2(mod(floor(grid.y),2.)*.5,0.))-.5;
     float resolved=1.-smoothstep(.22,1.,max(fwidth(grid.x),fwidth(grid.y)));
     float dotLED=1.-smoothstep(.29,.49,length(cell));float louver=1.-.15*smoothstep(.31,.49,abs(cell.y));

@@ -18,7 +18,10 @@ function fanSectionMap(zones:readonly number[][]){
  }
  const map=new T.DataTexture(data,width,height,T.RedFormat);
  map.needsUpdate=true;
- return {map,origin:new T.Vector2(minX,minZ)};
+ return {map,origin:new T.Vector2(minX,minZ),at(x:number,z:number){
+  const col=T.MathUtils.clamp(Math.floor(x/cell)-minX,0,width-1),row=T.MathUtils.clamp(Math.floor(z/cell)-minZ,0,height-1);
+  return data[row*width+col];
+ }};
 }
 
 const fanLookup=`
@@ -109,6 +112,7 @@ export function tracksideMotion(night:boolean,circuit:string,zones:readonly numb
    if(seated&&name!=='PitWallEngineer'){
     if(sections)Object.assign(shader.uniforms,{fanMap:{value:sections.map},fanOrigin:{value:sections.origin}});
     const textiles='varying vec4 textile; varying vec3 underShirt;\n';
+    shader.vertexShader='#ifdef PACKED_FAN\nattribute vec4 fanData;\n#endif\n'+shader.vertexShader;
     shader.vertexShader=(sections?fanLookup:'')+fanFabric+textiles+shader.vertexShader;
     shader.fragmentShader=textiles+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
      if(textile.w>.5 && vViewPosition.z<45.){
@@ -230,12 +234,16 @@ export function tracksideMotion(night:boolean,circuit:string,zones:readonly numb
     #if defined(USE_INSTANCING) && defined(USE_COLOR)
      vec2 seat=(modelMatrix*instanceMatrix[3]).xz;
      // Hash the seat once. Two 16-bit samples separate attendance and fabric.
+     #ifdef PACKED_FAN
+     float hue=fanData.x,tone=fanData.y;
+     #else
      ivec2 seatKey=ivec2(floor(seat*16.+.5));
      uint seed=uint(seatKey.x)*1597334677u ^ uint(seatKey.y)*3812015801u ^ 97809u;
      seed=(seed^(seed>>16u))*2246822519u;
      seed^=seed>>13u;
      float hue=float(seed&65535u)/65536.;
      float tone=float(seed>>16u)/65536.;
+     #endif
      float region=floor(uv.x*5.+.5);
      float style=fract(tone*73.91+hue*19.37);
      if(region>5.5){
@@ -247,10 +255,18 @@ export function tracksideMotion(night:boolean,circuit:string,zones:readonly numb
      textile=vec4(position,float(region<.5 || region>3.5));
      textile.y=position.y-(position.y>.9?.96:.16);
      if(region<.5||region>4.5){
+      #ifdef PACKED_FAN
+      int team=int(fanData.z);
+      #else
       int team=${sections?'fanSection(seat)':'0'};
+      #endif
       const float support[7]=float[7](${circuit==='monza'?'.56,.62,.70,.62,.60,.65,.60':'.52,.68,.68,.68,.65,.65,.60'});
+      #ifdef PACKED_FAN
+      float share=support[team]+fract(fanData.z)-.5;
+      #else
       float pocket=.5+.5*sin(seat.x*.36+sin(seat.y*.49))*cos(seat.y*.24);
       float share=support[team]+.30*(pocket-.5);
+      #endif
       float identity=fract(tone*13.47+hue*3.13);
       if(hue>=share)team=${circuit==='monza'?'(team!=0 && team!=2 && hue<share+.045)?2:0':'0'};
       else if(team==0){
@@ -259,7 +275,11 @@ export function tracksideMotion(night:boolean,circuit:string,zones:readonly numb
       }
       // Independent draws for garment, teammate and neutral fabric.
       // Terrace guests are authored with slightly shallower jackets than stand fans.
+      #ifdef PACKED_FAN
+      bool hospitality=fanData.w<0.;
+      #else
       bool hospitality=length(instanceMatrix[2].xyz)<.98*length(instanceMatrix[1].xyz);
+      #endif
       if(hospitality)team=0;
       bool numbered=team!=0 && style<.155;
       bool shell=style>=.275 && style<.54;
@@ -295,14 +315,30 @@ export function tracksideMotion(night:boolean,circuit:string,zones:readonly numb
      }
      // Blender encodes row depth in torso depth / height. Rigid spatial
      // batching preserves both matrix column lengths and all twelve poses.
+     #ifdef PACKED_FAN
+     float canopy=max(0.,fanData.w);
+     #else
      float canopy=clamp((length(instanceMatrix[2].xyz)/length(instanceMatrix[1].xyz)-1.)/.075,0.,1.);
+     #endif
      vColor.rgb*=mix(vec3(1.),${night?'vec3(1.18,1.13,1.07)':'vec3(.55,.59,.65)'},smoothstep(0.,1.,canopy));
      if(region>2.5&&region<3.5&&tone>.95){float flash=smoothstep(.996,.999,sin(actorTime*1.71+tone*85.));vColor.rgb+=vec3(2.8)*flash;}
     #endif`);
   };
   material.customProgramCacheKey=()=>'trackside-'+(marshal||name==='PitWallEngineer'||name==='GarageUniform'||name==='PitCrewUniform'?name:seated?name+'-'+circuit:'crew');
  }
- return {bind,dispose:()=>sections?.map.dispose(),update(time:number,a:T.Vector3,b:T.Vector3,openingA:boolean,openingB:boolean,finished:boolean,signal:string){
+ // These inputs depend only on the fixed seat, never on the camera or race.
+ // Calculate them once while packing the batch, alongside its instance matrix.
+ function packFan(matrix:T.Matrix4,out:Float32Array,offset:number){
+  const m=matrix.elements,x=Math.fround(m[12]),z=Math.fround(m[14]);
+  let seed=Math.imul(Math.floor(x*16+.5),1597334677)^Math.imul(Math.floor(z*16+.5),3812015801)^97809;
+  seed=Math.imul(seed^(seed>>>16),2246822519);seed^=seed>>>13;
+  out[offset]=(seed&65535)/65536;out[offset+1]=(seed>>>16)/65536;
+  const section=sections?.at(x,z)??0;
+  out[offset+2]=section+.5+.15*Math.sin(x*.36+Math.sin(z*.49))*Math.cos(z*.24);
+  const scale=Math.hypot(m[8],m[9],m[10])/Math.hypot(m[4],m[5],m[6]);
+  out[offset+3]=scale<.98?-1:T.MathUtils.clamp((scale-1)/.075,0,1);
+ }
+ return {bind,packFan,dispose:()=>sections?.map.dispose(),update(time:number,a:T.Vector3,b:T.Vector3,openingA:boolean,openingB:boolean,finished:boolean,signal:string){
   clock.value=time;carA.value.set(a.x,a.z);carB.value.set(b.x,b.z);
   green.value.set(+openingA,+openingB);finish.value=+finished;waveFlag.value=Number(signal!=='GREEN');safetyBoard.value=Number(signal==='SC'||signal==='VSC');
   flag.value.setHex(signal==='GREEN'?0x18bd55:signal==='BLUE'?0x347bff:signal==='RED'?0xfe3324:signal==='WHITE'?0xffffff:0xffd02b);

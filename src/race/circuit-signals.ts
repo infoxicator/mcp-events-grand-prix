@@ -7,9 +7,9 @@ export function circuitSignals(scene:T.Scene,track:Track,heightAt:(station:numbe
  const lenses:T.MeshStandardMaterial[]=[];
  const make=(w:number,h:number)=>{
   const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
-  const map=new T.CanvasTexture(canvas);map.colorSpace=T.SRGBColorSpace;map.anisotropy=4;return {ctx:canvas.getContext('2d',{willReadFrequently:import.meta.env.MCP_APP==='true'})!,map};
+  const map=new T.CanvasTexture(canvas);map.colorSpace=T.SRGBColorSpace;map.anisotropy=4;return {ctx:canvas.getContext('2d',{willReadFrequently:true})!,map};
  };
- const tower=make(192,384),board=make(192,96),station=track.LENGTH-40,t=track.tangentAt(station);
+ const tower=make(192,768),board=make(192,96),station=track.LENGTH-40,t=track.tangentAt(station);
  board.map.flipY=false;
  const british=track.id==='silverstone',yaw=Math.atan2(t.x,t.z);
  const towerMaterial=new T.MeshBasicMaterial({map:tower.map,toneMapped:false});
@@ -72,7 +72,7 @@ export function circuitSignals(scene:T.Scene,track:Track,heightAt:(station:numbe
   lastTelevision=now;
   const c=live.ctx;c.fillStyle='#10171d';c.fillRect(0,0,512,224);c.fillStyle='#bd1634';c.fillRect(0,0,512,30);
   c.fillStyle='#ffffff';c.font='bold 20px Arial';c.fillText(track.name.toUpperCase()+'   •   LIVE RACE ORDER',10,22);
-  c.drawImage(tower.ctx.canvas,6,43,180,198,9,36,239,181);
+  c.drawImage(tower.ctx.canvas,9,84,174,396,9,36,239,181);
   c.lineWidth=3;c.strokeStyle='#8d9f9d';c.stroke(leaderRoute);
   for(let i=0;i<2;i++){track.pointAt(i?r.cars.b.distance:r.cars.a.distance,0,dot);c.fillStyle=i?'#0de0c9':'#fa494e';c.beginPath();c.arc(274+(dot.x-minX)*scale,40+(dot.z-minZ)*scale,5,0,2*Math.PI);c.fill();}
   live.map.needsUpdate=true;
@@ -84,7 +84,7 @@ export function circuitSignals(scene:T.Scene,track:Track,heightAt:(station:numbe
   lastWall=now;
   const ctx=monitors.ctx;ctx.fillStyle='#0b151e';ctx.fillRect(0,0,512,256);ctx.fillStyle='#76d7cf';ctx.font='bold 16px monospace';
   ctx.fillText('LIVE TIMING',8,19);ctx.fillText('CIRCUIT GPS',263,19);ctx.fillText('SPEED  /  KM/H',8,148);ctx.fillText('PIT STRATEGY',263,148);
-  ctx.drawImage(tower.ctx.canvas,6,42,180,199,8,24,225,101);
+  ctx.drawImage(tower.ctx.canvas,9,84,174,396,8,24,225,101);
   ctx.strokeStyle='#718a9a';ctx.lineWidth=2;ctx.stroke(route);
   const a=r.cars.a,b=r.cars.b;
   for(let i=0;i<2+(r.field?.length??0);i++){
@@ -162,21 +162,20 @@ export function circuitSignals(scene:T.Scene,track:Track,heightAt:(station:numbe
   }
   displayedCount=count;
   if(changed){
-   ctx.fillStyle='#0c141b';ctx.fillRect(0,0,192,384);
-   ctx.fillStyle='#f0b948';ctx.fillRect(5,5,182,31);
-   ctx.fillStyle='#171b20';ctx.font='bold 24px Arial';ctx.fillText('RACE ORDER',11,30);
+   ctx.fillStyle='#080e13';ctx.fillRect(0,0,192,768);
+   ctx.fillStyle='#f0b948';ctx.fillRect(9,12,174,58);
+   ctx.fillStyle='#171b20';ctx.font='bold 24px Arial';ctx.textAlign='center';ctx.fillText('RACE ORDER',96,50);
    for(let i=0;i<Math.min(10,count);i++){
-    const y=42+i*33,row=ranks[i];
-    ctx.fillStyle=i%2?'#1e2932':'#101b25';ctx.fillRect(5,y,182,31);
-    ctx.fillStyle=row.color;ctx.fillRect(50,y+2,10,27);
-    ctx.font='bold 29px Arial';ctx.fillStyle='#ccd3d6';ctx.fillText(String(i+1),9,y+26);
-    ctx.font='bold 33px Arial';ctx.fillStyle='#fff9ed';ctx.save();
-    ctx.translate(64,y+27);ctx.scale(1.45,1);ctx.fillText(row.code,0,0);ctx.restore();
+    const y=84+i*66,row=ranks[i];
+    ctx.fillStyle=i%2?'#1e2932':'#101b25';ctx.fillRect(9,y,174,62);
+    ctx.fillStyle=row.color;ctx.fillRect(59,y+8,7,46);
+    ctx.font='bold 35px Arial';ctx.fillStyle='#ccd3d6';ctx.textAlign='right';ctx.fillText(String(i+1),53,y+44);
+    ctx.font='bold 43px Arial';ctx.fillStyle='#fff9ed';ctx.textAlign='left';ctx.fillText(row.code,74,y+46);
    }
    if(british && count<7){
     ctx.strokeStyle='#58d4d3';ctx.lineWidth=3;ctx.beginPath();
-    outline.forEach((p,i)=>{const x=12+(p.x-minX)*scale*.83,y=158+(p.z-minZ)*scale*.85;if(i)ctx.lineTo(x,y);else ctx.moveTo(x,y);});
-    ctx.closePath();ctx.stroke();ctx.fillStyle='#e8d9a4';ctx.font='bold 19px monospace';ctx.fillText('SILVERSTONE',12,354);
+    outline.forEach((p,i)=>{const x=12+(p.x-minX)*scale*.83,y=390+(p.z-minZ)*scale*.85;if(i)ctx.lineTo(x,y);else ctx.moveTo(x,y);});
+    ctx.closePath();ctx.stroke();ctx.fillStyle='#e8d9a4';ctx.font='bold 19px monospace';ctx.fillText('SILVERSTONE',12,708);
    }
    tower.map.needsUpdate=true;
   }

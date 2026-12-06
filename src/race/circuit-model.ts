@@ -1,3 +1,4 @@
+import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {batchCircuit,batchDistantInstances} from './embedded-batches';
 import {MeshResources} from './mesh-resources';
 import {constructors} from './grid';
@@ -162,7 +163,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
    roughnessFactor=mix(roughnessFactor,.15,clamp(film*1.19,0.,1.));
   }
  `;
- let reflectionMs=import.meta.env.MCP_APP==='true'?50:33.33;
+ let reflectionMs=embedded?50:batchCrowds?80:33.33;
  let circuitRoot:T.Group|undefined;
  let sourceResources:MeshResources|undefined;
  const mirrorObjects:T.Mesh[]=[];
@@ -234,13 +235,41 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
    }
   }
  }
- const loaded=source.then(gltf=>{
+ const geometryReduction=silverstone&&!embedded&&batchCrowds?import('./distant-geometry').then(async m=>({reduce:await m.distanceGeometry(),sections:m.surveySections})).catch(()=>undefined):undefined;
+ const loaded=Promise.all([source,geometryReduction]).then(([gltf,reduction])=>{
+  const reduceGeometry=reduction?.reduce;
   const original=new MeshResources().collect(gltf.scene);
   if(disposed){original.dispose();return;}
   sourceResources=original;
   circuitRoot=gltf.scene;
   // Partition Blender EXT_mesh_gpu_instancing by spatial tile for culling and shadows.
   gltf.scene.updateMatrixWorld(true);
+  if(reduceGeometry){
+   const metal:T.Mesh[]=[];
+   gltf.scene.traverse(o=>{
+    if(o instanceof T.Mesh&&!(o instanceof T.InstancedMesh)&&!Array.isArray(o.material)&&
+     /^(Steel|Armco)$/.test(o.material.name)&&!/^Metal(Near|Far)_|^Instance_/.test(o.name))metal.push(o);
+   });
+   for(const source of metal){
+    const scale=source.matrixWorld.getMaxScaleOnAxis();
+    const sections=reduction!.sections(source.geometry,64/scale);
+    const parent=source.parent!;
+    for(const geometry of sections){
+     const near=geometry===source.geometry?source:new T.Mesh(geometry,source.material);
+     if(near!==source){
+      near.name=source.name;near.matrix.copy(source.matrix);near.matrixAutoUpdate=false;
+      parent.add(near);near.updateMatrixWorld(true);original.geometries.add(geometry);
+     }
+     const coarse=reduceGeometry(geometry,.085/scale,sections.length>1);
+     if(!coarse)continue;
+     const far=new T.Mesh(coarse,near.material);far.name='Distant '+near.name;
+     far.matrix.copy(near.matrix);far.matrixAutoUpdate=false;
+     parent.add(far);far.updateMatrixWorld(true);original.geometries.add(coarse);
+     metalPairs.set(near.uuid,{near,far,distant:false});
+    }
+    if(sections.length>1)source.removeFromParent();
+   }
+  }
   const drySurfaces=new Set<T.MeshStandardMaterial>();
   const farCrowns=new Map<string,T.BufferGeometry>(),lodSources:T.Mesh[]=[];
   gltf.scene.traverse(o=>{
@@ -253,7 +282,12 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
     geometry.setAttribute('position',floats);
    }
    const key=/^LOD_(Canopy|StandFinish)/.test(o.name)?(o.material as T.Material).name:o.name;
-   farCrowns.set(key,geometry.applyMatrix4(o.matrixWorld));lodSources.push(o);
+   geometry.applyMatrix4(o.matrixWorld);
+   // The horizon level starts beyond the individual-seat transition. A four
+   // centimetre tolerance retains the seat colours, rails and roof outline.
+   const horizon=key.startsWith('LOD_DistantStandFinish')?reduceGeometry?.(geometry,.04):undefined;
+   if(horizon)original.geometries.add(horizon);
+   farCrowns.set(key,horizon??geometry);lodSources.push(o);
   });
   lodSources.forEach(o=>{o.removeFromParent();});
   function spectatorLevel(mesh:T.Mesh){
@@ -326,13 +360,15 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
     const small=smallGeometry?new T.InstancedMesh(smallGeometry,first.material,objects.length):null;
     const farSeatGeometry=batchCrowds&&spectator?farCrowns.get(key.replace('Pose','Far')):null;
     const farSeats=farSeatGeometry?new T.InstancedMesh(farSeatGeometry,first.material,objects.length):null;
+    const distantPose=silverstone&&!embedded&&farSeats?farCrowns.get(key.replace('Pose','Distant')):undefined;
+    const distantSeats=distantPose?new T.InstancedMesh(distantPose,first.material,objects.length):null;
     far.name=first.name+'_far';
     const nearLevel=new T.Group();
     const poses=new Map<T.Mesh,number[]>();
     objects.forEach((o,i)=>{
      if(materialName==='GarageUniform'||engineer){const color=garageColor(o.matrix);far.setColorAt(i,color);horizon?.setColorAt(i,color);}
      const matrix=o.matrix.premultiply(offset);
-     far.setMatrixAt(i,matrix);horizon?.setMatrixAt(i,matrix);small?.setMatrixAt(i,matrix);farSeats?.setMatrixAt(i,matrix);
+     far.setMatrixAt(i,matrix);horizon?.setMatrixAt(i,matrix);small?.setMatrixAt(i,matrix);farSeats?.setMatrixAt(i,matrix);distantSeats?.setMatrixAt(i,matrix);
      const pose=poses.get(o.mesh);
      if(pose)pose.push(i);else poses.set(o.mesh,[i]);
     });
@@ -360,6 +396,15 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
     if(horizon){horizon.name=first.name+'_horizon';horizon.computeBoundingSphere();lod.addLevel(horizon,spectator?154+tileStagger:engineer?90:290,.12);}
     if(small){small.name=first.name+'_small';small.computeBoundingSphere();lod.addLevel(small,195+tileStagger,.12);}
     if(farSeats){farSeats.name=first.name+'_far_seats';farSeats.computeBoundingSphere();lod.addLevel(farSeats,280+tileStagger,.12);}
+    if(distantSeats&&farSeatGeometry){
+     // Seated fans are about a metre high. Measure each pose and its largest
+     // placement so that long lenses and taller, standing fans keep their detail.
+     if(!farSeatGeometry.boundingBox)farSeatGeometry.computeBoundingBox();
+     const box=farSeatGeometry.boundingBox!;
+     lod.userData.poseHeight=(box.max.y-box.min.y)*Math.max(...objects.map(o=>o.matrix.getMaxScaleOnAxis()));
+     distantSeats.name=first.name+'_distant_seats';distantSeats.computeBoundingSphere();
+     lod.addLevel(distantSeats,350+tileStagger,.12);
+    }
     lod.addLevel(new T.Group(),engineer?165:staff?360:spectator?550:stand?6500:950,.1);lod.autoUpdate=!manualDetail;circuitLods.push(lod);
     if(spectator){
      const x=Math.floor(centre.x/96),z=Math.floor(centre.z/96),key=x+'/'+z;
@@ -370,6 +415,16 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
      }
      cell.bounds.expandByPoint(centre);cell.lods.push(lod);cell.group.add(lod);
     }else{otherLods.push(lod);gltf.scene.add(lod);}
+   }else if(silverstone&&!embedded&&batchCrowds&&objects.length>1&&
+      /^(Canvas(?:Navy|Olive|Pine|Sand|Slate|Teal|Wine)|Crimson|Marigold|OxfordSlate|Portland|RoyalBlue|RAFKhaki|Glass)$/.test(materialName)&&
+      !first.geometry.getAttribute('position').normalized&&objects.every(o=>o.matrix.determinant()>0)){
+    // These fixed, unanimated castings already share a survey tile. A multi-draw
+    // of hundreds of tiny window frames still gives Metal one range per frame.
+    const parts=objects.map(({mesh,matrix})=>mesh.geometry.clone().applyMatrix4(matrix));
+    const geometry=mergeGeometries(parts)!;
+    const tile=new T.Mesh(geometry,first.material);tile.name=first.name;
+    gltf.scene.add(tile);original.geometries.add(geometry);
+    for(const part of parts)part.dispose();
    }else{
     const batch=new T.InstancedMesh(first.geometry,first.material,objects.length);batch.name=first.name;
     objects.forEach((o,i)=>{
@@ -978,6 +1033,9 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
        totalEmissiveRadiance*=mix(vec3(1.8,.96,.46),vec3(.81,.95,1.07),smoothstep(.02,.49,jet.y));`);
      };
     }
+    // Coplanar road markings, contact patches and fence sheets have no
+    // enclosing back surface. Keep both orientations in a single submission.
+    if(!embedded&&batchCrowds&&/^(AccessPath|BootContact|GarageContact|Fence|GridNumber|GravelMargin|PitHatch|Rubber)$/.test(m.name))m.forceSinglePass=true;
     if(m.name==='BootContact'){m.transparent=true;m.depthWrite=false;m.polygonOffset=true;m.polygonOffsetFactor=-2;}
     if(m.name==='Water'){m.envMapIntensity=.55;m.roughness=.24;m.metalness=.37;}
     if(m.name==='FarDownland')m.color.set('#abb6a6');
@@ -1167,7 +1225,13 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
    // The venue matrices are frozen. Reuse these world bounds for the main
    // camera, rear mirrors and shadow cameras in both delivery formats.
    const worldBounds=new T.Sphere(o.userData.cullCenter,o.userData.cullRadius);
-   o.intersectsFrustum=frustum=>frustum.intersectsSphere(worldBounds);
+   if(silverstone&&!embedded&&!(o instanceof T.InstancedMesh)&&materials.every(m=>!/^(Roller|UnionJack|FlagCloth|Windsock)/.test(m.name))){
+    // A material tile may contain a long, narrow piece of the pit frontage.
+    // Its sphere also reaches many cameras on the far side of the straight.
+    if(!o.geometry.boundingBox)o.geometry.computeBoundingBox();
+    const box=o.geometry.boundingBox!.clone().applyMatrix4(o.matrixWorld);
+    o.intersectsFrustum=frustum=>frustum.intersectsBox(box);
+   }else o.intersectsFrustum=frustum=>frustum.intersectsSphere(worldBounds);
    const profile=/^Metal(Near|Far)_(.+)$/.exec(o.name);
    if(profile){
     const key=profile[2],pair=metalPairs.get(key)??{distant:false};
@@ -1231,13 +1295,29 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
    const kerb=['Red','White','Green'].includes(material.name);
    material.customProgramCacheKey=()=>`wet-${kerb?'kerb':material.name}`;
   }
+  if(track.night&&!embedded){
+   // Each local floodlight has finite reach. Outside it Three returns zero
+   // radiance, so the GGX evaluation contributes nothing to either lobe.
+   const lighting=T.ShaderChunk.lights_fragment_begin.replaceAll('RE_Direct( directLight,','if ( directLight.visible ) RE_Direct( directLight,');
+   for(const material of configured){
+    if(!(material instanceof T.MeshStandardMaterial))continue;
+    const compile=material.onBeforeCompile,key=material.customProgramCacheKey();
+    material.onBeforeCompile=function(shader,renderer){
+     compile.call(this,shader,renderer);
+     shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_begin>',lighting);
+    };
+    material.customProgramCacheKey=()=>key+'-local-light-range';
+   }
+  }
   if(multiDraw&&(embedded||batchCrowds||silverstone)){
-   batches=batchCircuit(gltf.scene,embedded?undefined:new Set([...casters,...highCasters]));
+   // Two or three survey tiles share most finishes along the Wing. A single
+   // material submission still lets each tile pass its own frustum test.
+   batches=batchCircuit(gltf.scene,embedded?undefined:new Set([...casters,...highCasters]),silverstone&&!embedded&&batchCrowds);
    // Detached source receivers have no draw of their own. Their caster flags
    // still determine which ranges enter a shadow pass.
    receivers=receivers.filter(mesh=>mesh.parent!==null);
   }
-  if(embedded||!track.night||batchCrowds)distantInstances=batchDistantInstances(gltf.scene,batchCrowds,!embedded);
+  if(embedded||!track.night||batchCrowds)distantInstances=batchDistantInstances(gltf.scene,batchCrowds,!embedded,silverstone&&!embedded&&batchCrowds?people.packFan:undefined);
   // A tile may be a caster, receiver and distance-limited prop. Evaluate its
   // survey distance once, irrespective of how many flags need updating.
   const casting=new Set(casters),highCasting=new Set(highCasters),receiving=new Set(receivers),limited=new Set(distant);
@@ -1265,6 +1345,20 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
   disposeCircuitRoot();error=String(e);console.error('Blender circuit asset failed',e);
  }).finally(()=>draco?.dispose());
  return {get root(){return circuitRoot;},mirrorObjects,setReflectionCadence(ms:number){reflectionMs=ms;},loaded,heightAt,spherePosition,people,signals,puddles,britanniaCentre,get britishShow(){return britishShow;},get sphereShow(){return sphereShow;},get ready(){return ready;},get error(){return error;},
+ warmLake(renderer:T.WebGLRenderer,main:T.PerspectiveCamera,target:T.WebGLRenderTarget){
+  if(!reflection)return;
+  // Exercise the lake's half-float framebuffer, mip chain and reflected skyline
+  // before its first live appearance on the Strip.
+  const lakeTexture=reflection.getRenderTarget().texture;
+  lakeTexture.format=target.texture.format;lakeTexture.type=target.texture.type;
+  const eye=main.clone();eye.name='Race camera';
+  eye.position.copy(reflection.position).add(new T.Vector3(0,7,140));
+  eye.lookAt(reflection.position);eye.updateMatrixWorld();
+  const previous=renderer.getRenderTarget(),shadows=renderer.shadowMap.autoUpdate;
+  try{
+   renderer.shadowMap.autoUpdate=false;renderer.setRenderTarget(target);renderer.render(scene,eye);
+  }finally{renderer.setRenderTarget(previous);renderer.shadowMap.autoUpdate=shadows;}
+ },
  restoreEnvironment(generator:T.PMREMGenerator){
   pmrem=generator;
   if(!garageEnvironment)return;
@@ -1339,11 +1433,16 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
       if(i===3&&i<end&&lod.userData.spectator)cutoff=projectionScale*1.7*1.125/15;
       // Keep all twelve poses for the most distant rows. The simpler mesh
       // takes over when even a standing fan occupies twelve pixels or less.
-      if(i===4&&i<end&&lod.userData.spectator)cutoff=projectionScale*1.7*1.125/12;
+      if(i===4&&i<end&&lod.userData.spectator)cutoff=projectionScale*(lod.userData.poseHeight??1.7)*1.125/12;
+      if(i===5&&i<end&&lod.userData.poseHeight)cutoff=projectionScale*lod.userData.poseHeight*1.125/8;
       // The distant stand keeps each seat, the canopy and all exterior rails.
       // Switch when the 10 cm deck thickness projects to one pixel.
       if(i===1&&cullCrowds&&lod.userData.stand)cutoff=Math.min(cutoff,projectionScale*.10);
-      if(i===2&&i<end&&lod.userData.stand)cutoff=projectionScale*.44*1.125;
+      if(i===2&&i<end&&lod.userData.stand){
+       // The horizon mesh combines seat backs across each row. The gap
+       // between moulded shells is 15 cm, including the widest placement.
+       cutoff=projectionScale*(silverstone&&!embedded&&batchCrowds?.23:.44)*1.125;
+      }
       const range=cutoff*(level.object.visible?1-level.hysteresis:1);
       if(distanceSq<range*range)break;
       selected=i;

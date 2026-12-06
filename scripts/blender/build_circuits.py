@@ -365,7 +365,7 @@ def build(cid):
   return amp[0]*math.sin(a*w[0])+amp[1]*math.sin(a*w[1]+.6)+offset*.00011*math.sin(a*w[0]+.9)+.012*max(0,1-(offset/sample(d)['width'])**2)
  pigments_rgb={'White':(.41,.405,.38),'Red':(.31,.030,.023),'RoyalBlue':(.035,.075,.22),
                'Dark':(.036,.039,.041),'Green':(.054,.16,.085)}
- def strip(start,end,left,right,m,y=.02,step=2,ys=None,ink=None):
+ def strip(start,end,left,right,m,y=.02,step=2,ys=None,ink=None,point=pt):
   count=math.ceil((end-start)/step)
   for i in range(count):
    a=start+(end-start)*i/count;b=start+(end-start)*(i+1)/count;l=left(a) if callable(left) else left;r=right(a) if callable(right) else right;lb=left(b) if callable(left) else left;rb=right(b) if callable(right) else right
@@ -378,7 +378,7 @@ def build(cid):
    if m in ('Rubber','GravelMargin'):
     pitch=6 if m=='Rubber' else 3
     uv=[(0,a/pitch),(0,b/pitch),(1,b/pitch),(1,a/pitch)]
-   face([pt(q,x,h+(pavement(q,x) if m=='Asphalt' else 0)) for (q,x),h in zip(coords,levels)],m,uv,top=True,tints=[pigments_rgb[ink]]*4 if ink else None)
+   face([point(q,x,h+(pavement(q,x) if m=='Asphalt' else 0)) for (q,x),h in zip(coords,levels)],m,uv,top=True,tints=[pigments_rgb[ink]]*4 if ink else None)
  def atbox(d,off,y,size,m,foundation=False):
   s=sample(d);box(pt(d,off,y),size,m,math.atan2(s['tx'],s['tz']),foundation=foundation)
  def street_hardware(d,off,h,size,material):
@@ -463,13 +463,32 @@ def build(cid):
      corners.append((x,field_height(x,z)-2.20,z))
     face(corners,'Grass',[(x/20,z/20) for x,_,z in corners],top=True)
  elif not night:
-  strip(0,L,-38,38,'Grass',-.06,step=4)
+  turn=next(c['d'] for c in data['corners'] if c['name']=='Rettifilo')
+  entry,apex=sample(turn-45),sample(turn)
+  nx,nz=-entry['tz']-apex['tz'],entry['tx']+apex['tx']
+  norm=math.hypot(nx,nz);nx/=norm;nz/=norm
+  def apron_edge(d):
+   t=max(0,min(1,(d-turn+70)/25,(turn+100-d)/30))
+   return sample(d)['width']+1.1+2.9*t*t*(3-2*t)
+  def rettifilo_point(d,off,h):
+   # The 38 m verge is wider than the 15 m inner bend radius. Sweep
+   # grass and gravel from the same apron along parallel cross-sections.
+   blend=max(0,min(1,(d-turn+140)/48,(turn+165-d)/45))
+   if not blend:return pt(d,off,h)
+   edge=math.copysign(min(abs(off),apron_edge(d)),off)
+   s=sample(d);x,y,z=pt(d,edge,h)
+   travel=(off-edge)/(-nx*s['tz']+nz*s['tx'])
+   return (x+blend*nx*travel-(1-blend)*s['tz']*(off-edge),y,z+blend*nz*travel+(1-blend)*s['tx']*(off-edge))
+  strip(0,turn-140,-38,38,'Grass',-.06,step=4)
+  strip(turn+165,L,-38,38,'Grass',-.06,step=4)
+  for left,right in [(-38,lambda d:-apron_edge(d)),(lambda d:-apron_edge(d),apron_edge),(apron_edge,38)]:
+   strip(turn-140,turn+165,left,right,'Grass',-.06,step=1,point=rettifilo_point)
   for side in (-1,1):
    for k in range(math.ceil(L/4)):
     a=4*k;b=min(a+4,L)
-    corners=[pt(a,side*38,-.06),pt(b,side*38,-.06)]
+    corners=[rettifilo_point(st,side*38,-.06) for st in (a,b)]
     for station in (b,a):
-     x,_,z=pt(station,side*49);corners.append((x,ground(x,z)-2.25,z))
+     x,_,z=rettifilo_point(station,side*49,0);corners.append((x,ground(x,z)-2.25,z))
     if side>0:corners.reverse()
     face(corners,'Grass',[(x/20,z/20) for x,_,z in corners],top=True)
  def lane_edge(d,j):return (sample(d)['width']+(2 if night else .7))*(j/3-1)
@@ -553,7 +572,9 @@ def build(cid):
     def apron(d):
      taper=min(1,max(0,(d-start+25)/25),max(0,(end+30-d)/30))
      return 1.1+2.9*taper*taper*(3-2*taper)
+    gravel_point=pt
     if c['name']=='Rettifilo':
+     gravel_point=rettifilo_point
      # Loose aggregate settles into a scalloped grass margin. Keep the
      # whole boundary in one low strip with coarse, distance-stable detail.
      def gravel_edge(d):
@@ -565,10 +586,10 @@ def build(cid):
       edge=lambda d:sample(d)['width']+apron(d)
       # The inner edge crosses directly onto the painted apron. Overlap the
       # opaque gravel at the dense end of the feather for continuous coverage.
-      strip(a,b,lambda d:side*(edge(d)+.24),lambda d:side*(edge(d)+.85),'Gravel',.039,step=1.)
-      strip(a,b,lambda d:side*(edge(d)+.31),lambda d:side*(edge(d)-.47-.08*math.sin(d*.91+side)),'GravelMargin',.050,step=1.)
-     strip(start-29,end+33,lambda d:side*(gravel_edge(d)-.40),lambda d:side*(gravel_edge(d)+shoulder(d)),'Gravel',.038,step=1.5)
-     strip(start-29,end+33,lambda d:side*(gravel_edge(d)+shoulder(d)),lambda d:side*(gravel_edge(d)+shoulder(d)+1.24+.33*math.sin(d*.23)),'GravelMargin',.037,step=1.5)
+      strip(a,b,lambda d:side*(edge(d)+.24),lambda d:side*(edge(d)+.85),'Gravel',.039,step=1.,point=gravel_point)
+      strip(a,b,lambda d:side*(edge(d)+.31),lambda d:side*(edge(d)-.47-.08*math.sin(d*.91+side)),'GravelMargin',.050,step=1.,point=gravel_point)
+     strip(start-29,end+33,lambda d:side*(gravel_edge(d)-.40),lambda d:side*(gravel_edge(d)+shoulder(d)),'Gravel',.038,step=1.5,point=gravel_point)
+     strip(start-29,end+33,lambda d:side*(gravel_edge(d)+shoulder(d)),lambda d:side*(gravel_edge(d)+shoulder(d)+1.24+.33*math.sin(d*.23)),'GravelMargin',.037,step=1.5,point=gravel_point)
     paint_overlap=.34 if c['name']=='Rettifilo' else 0
     for a,b in clear_ranges(start-25,end+30,side):strip(a,b,lambda d:side*(sample(d)['width']+1.1),lambda d:side*(sample(d)['width']+apron(d)+paint_overlap),'RunoffPaint',.03)
     if c['name']!='Parabolica' or side<0:
@@ -576,7 +597,7 @@ def build(cid):
       fan=max(0,math.sin(math.pi*(q-start+35)/(end-start+75)))**.75
       return sample(q)['width']+apron(q)+18*fan
      for a,b in clear_ranges(start-35,end+40,side):
-      strip(a,b,lambda q:side*(sample(q)['width']+apron(q)),lambda q:side*(trap_edge(q)+(.13 if british else 0)),'Gravel',.025)
+      strip(a,b,lambda q:side*(sample(q)['width']+apron(q)),lambda q:side*(trap_edge(q)+(.13 if british else 0)),'Gravel',.025,point=gravel_point)
       if c['name']!='Rettifilo':
        strip(a,b,lambda q:side*(trap_edge(q)-.42),lambda q:side*(trap_edge(q)+1.10+.24*math.sin(q*.23)),'GravelMargin',.026)
    d=start
@@ -672,6 +693,7 @@ def build(cid):
  for d in range(0,int(L),8):
   for side in [-1,1]:
    if side<0 and (d>=wall_start or d+8<=wall_end):continue
+   if cid=='monza' and side<0 and d+8>L-405 and d<wall_start:continue
    off=barrier_offset(d,side);a=pt(d,off);b=pt(d+8,barrier_offset(d+8,side));yaw=math.atan2(b[0]-a[0],b[2]-a[2]);mid=tuple((a[i]+b[i])/2 for i in range(3));length=math.dist(a,b)
    # Cross-sections run between the actual endpoint frames so changing grade
    # and curvature remain continuous. Split joints cast a narrow contact shadow.
@@ -1165,7 +1187,11 @@ def build(cid):
    for off in range(-int(edge(d)),int(edge(d)),2):rod(pt(d,off,6.5),pt(d,off+2,7.7),.074,'Steel')
    for direction in (-1,1):
     station=d+direction*(2.24 if british else .78);left=direction*(min(16.,edge(d)) if british and j==1 else edge(d))
-    face([pt(station,left,6.35),pt(station,-left,6.35),pt(station,-left,8.32 if british and j==1 else 7.78),pt(station,left,8.32 if british and j==1 else 7.78)],'BridgeFascia' if british and j==1 else 'Sponsor'+str(j))
+    # Sponsor artwork is 8:1. Centre a whole panel on each approach and
+    # let the UVs tile at its printed aspect ratio out to the end posts.
+    panels=abs(2*left)/(8*1.43)
+    fascia_uv=None if british else [(.5-panels/2,0),(.5+panels/2,0),(.5+panels/2,1),(.5-panels/2,1)]
+    face([pt(station,left,6.35),pt(station,-left,6.35),pt(station,-left,8.32 if british and j==1 else 7.78),pt(station,left,8.32 if british and j==1 else 7.78)],'BridgeFascia' if british and j==1 else 'Sponsor'+str(j),fascia_uv)
    if not british:
     atbox(d,0,7.84,(edge(d)*2,.14,1.8),'RoofSheet')
     for lateral in range(-int(edge(d)),int(edge(d)),6):
@@ -1178,11 +1204,20 @@ def build(cid):
     x=j*5;xx=x+5
     def bank(lateral,v,y):return pt(3520+lateral*.45+v,lateral,6.8+y+v*.27+.0008*lateral*lateral)
     face([bank(x,-4,0),bank(xx,-4,0),bank(xx,5,0),bank(x,5,0)],'RepairCourse',[(x/3,0),(xx/3,0),(xx/3,3),(x/3,3)],top=True)
+    face([bank(x,5,-.8),bank(xx,5,-.8),bank(xx,-4,-.8),bank(x,-4,-.8)],'Concrete',[(x/4,2.25),(xx/4,2.25),(xx/4,0),(x/4,0)])
     for v in [-4,5]:
-     face([bank(x,v,-.8),bank(xx,v,-.8),bank(xx,v,0),bank(x,v,0)],'Concrete')
+     left,right=(x,xx) if v<0 else (xx,x)
+     length=math.dist(bank(x,v,0),bank(xx,v,0))
+     face([bank(left,v,-.8),bank(right,v,-.8),bank(right,v,0),bank(left,v,0)],'Concrete',[(0,0),(length/4,0),(length/4,.4),(0,.4)])
      rod(bank(x,v,.7),bank(xx,v,.7),.075,'Steel')
      rod(bank(x,v,0),bank(x,v,.7),.055,'Steel')
-    if abs(x)>16 and j%2==0:atbox(3520+x*.45,x,3.5,(1.4,8,8),'Concrete')
+    if abs(x)>16 and j%2==0:
+     # All four corners meet the tilted soffit, including its low edge.
+     rim=[bank(x+u,v,-.8) for u,v in [(-.7,-3.7),(.7,-3.7),(.7,4.3),(-.7,4.3)]]
+     base=min(terrain_height(px,pz) for px,_,pz in rim)-.3
+     for a,b in zip(rim,rim[1:]+rim[:1]):
+      span=math.hypot(b[0]-a[0],b[2]-a[2])/4
+      face([(a[0],base,a[2]),(b[0],base,b[2]),b,a],'Concrete',[(0,0),(span,0),(span,(b[1]-base)/2),(0,(a[1]-base)/2)])
   for station in ([] if british else [1010,4180,5320]):
    apron=edge(station)+9
    x,_,z=pt(station,apron);t=sample(station)
@@ -1876,7 +1911,7 @@ def build(cid):
   from silverstone import landmarks
   landmarks_profile=landmarks(pt,sample,mat,face,box,rod,blob,spectator,field_height,instance_box,prop)
  elif not night:
-  x,y,z=pt(L-385,-34)
+  x,y,z=pt(L-412,-46)
   for level in range(4):
    for i in range(40):
     a=i*math.tau/40;b=(i+1)*math.tau/40
@@ -1907,7 +1942,9 @@ def build(cid):
   # When a whole person occupies only a few display pixels, retain the
   # same bent legs, shirt and artwork, with fewer contour segments.
   source=distant
-  for label,ratio in [('Small',.30),('Far',.50)]:
+  levels=[('Small',.30),('Far',.50)]
+  if british:levels.append(('Distant',.40))
+  for label,ratio in levels:
    reduction=bpy.data.objects.new('LOD_Grandstand%s%02d'%(label,pose),source.copy())
    bpy.context.collection.objects.link(reduction);bpy.context.view_layer.objects.active=reduction
    simplify=reduction.modifiers.new('Distant silhouette','DECIMATE');simplify.ratio=ratio

@@ -80,7 +80,7 @@ function serviceWheels(material:T.Material){
  };
  material.customProgramCacheKey=()=>key+'-service-wheels';
 }
-export function createField(track:Track,heightAt:(distance:number)=>number,paintSheet:T.Texture,surfaceWater={value:0}){
+export function createField(track:Track,heightAt:(distance:number)=>number,paintSheet:T.Texture,surfaceWater={value:0},compactField=false){
  const loadingAssets=new AbortController();
  const root=new T.Group(),pose=new T.Object3D(),inkMap=new T.TextureLoader().load(tyrePrintURL);
  inkMap.colorSpace=T.SRGBColorSpace;inkMap.anisotropy=import.meta.env.MCP_APP==='true'?4:8;
@@ -102,6 +102,12 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
  const lastDistance=new Float64Array(opponents.length).fill(NaN),lastSpeed=new Float32Array(opponents.length),heat=new Float32Array(opponents.length);
  const far=level(),close=level(),wasClose=new Uint8Array(opponents.length);
  const rims=exposedRim('field');
+ const farRim=compactField?exposedRim('field',16):undefined;
+ if(farRim){
+  farRim.material.dispose();
+  farRim.geometry.setAttribute('wheelMotion',close.wheels);
+  farRim.geometry.setAttribute('fieldControl',close.controls);
+ }
  rims.geometry.setAttribute('wheelMotion',close.wheels);rims.geometry.setAttribute('fieldControl',close.controls);
  const exposure=new T.InstancedMesh(rims.geometry,rims.material,opponents.length);
  exposure.name='Moving field wheel exposure';exposure.instanceMatrix=close.matrices;
@@ -118,7 +124,9 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
  // Signed airbox and wing families, shared by the base mesh, trim and shadow at either LOD.
  const shapes:Record<(typeof grid)[number]['team'],number>={Mercedes:.82,'Aston Martin':.68,Williams:.90,Alpine:1,Ferrari:0,Haas:-.68,Audi:-1,Cadillac:-.9,McLaren:.18,'Red Bull Racing':-.18,'Racing Bulls':0};
  const strengths=opponents.map(e=>shapes[e.team]),modules=new Map<string,T.InstancedMesh>();
- const loaded=Promise.allSettled([embeddedGLB(fieldURL,true,loadingAssets.signal),embeddedGLB(nearURL,true,loadingAssets.signal),constructorKit()] as const).then(([low,high,library])=>{
+ const distantParts:{mesh:T.InstancedMesh;full:T.BufferGeometry;compact:T.BufferGeometry}[]=[];
+ const distantGeometry=compactField?import('./distant-geometry').then(m=>m.distanceGeometry()):undefined;
+ const loaded=Promise.allSettled([embeddedGLB(fieldURL,true,loadingAssets.signal),embeddedGLB(nearURL,true,loadingAssets.signal),constructorKit(),distantGeometry] as const).then(([low,high,library,reduction])=>{
   const sources=new MeshResources();
   if(low.status==='fulfilled')sources.collect(low.value.scene);
   if(high.status==='fulfilled')sources.collect(high.value.scene);
@@ -330,6 +338,10 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
     const tint=near&&trim&&import.meta.env.MCP_APP!=='true'?new T.Color(primary):obj.name==='HelmetTint'?new T.Color().setHSL(entry.number*.137%1,.53,.52,T.SRGBColorSpace):color.set(entry.team==='Mercedes'&&paint?'#637278':entry.team==='Mercedes'&&obj.name==='Accent'?'#263439':obj.name==='Accent'?accent:paint?primary:'#ffffff');
     return tint.clone();
    });
+   if(!near&&reduction.status==='fulfilled'&&reduction.value){
+    const compact=reduction.value(obj.geometry,.018);
+    if(compact)distantParts.push({mesh:batch,full:obj.geometry,compact});
+   }
    tier.palettes.push(palette);root.add(batch);tier.batches.push(batch);
   });sources.dispose(new MeshResources().collect(root));ready=true;
  }).catch(e=>{error=String(e);});
@@ -357,6 +369,8 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
    if(caster)order[casters++]=i;
    else if(visibleInCamera[i])order[--others]=i;
   }
+  let nearestFarDepth=Infinity,nearestRimDepth=Infinity,movingWheelCount=0;
+  const view=camera.matrixWorldInverse.elements;
   for(let k=0;k<order.length;k++){
    if(k>=casters&&k<others)continue;
    const i=order[k],c=field[i],inShadow=k<casters,inCamera=visibleInCamera[i];
@@ -376,10 +390,19 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
    }else if(!Number.isFinite(travel)||Math.abs(travel)>=35)heat[i]=0;
    if(!mirror){lastDistance[i]=c.distance;lastSpeed[i]=c.speed;}
    const near=inCamera&&distanceSq<range**2;
+   if(inCamera&&!near&&distantParts.length){
+    const p=bounds.center,depth=-(view[2]*p.x+view[6]*p.y+view[10]*p.z+view[14]);
+    nearestFarDepth=Math.min(nearestFarDepth,depth-bounds.radius);
+   }
    if(!mirror)wasClose[i]=Number(near);
    const tier=near?close:far,slot=tier.count++;if(inShadow)tier.shadowCount++;
    let off=0;
    if(near){
+    if(compactField&&Math.abs(c.speed)>14){
+     movingWheelCount=slot+1;
+     const p=bounds.center;
+     nearestRimDepth=Math.min(nearestRimDepth,-(view[2]*p.x+view[6]*p.y+view[10]*p.z+view[14])-bounds.radius);
+    }
     rotorHeat.setX(slot,stopped?Math.max(heat[i],.46*Math.exp(-seconds/4)):heat[i]);
     tier.controls.setXY(slot,stopped?0:T.MathUtils.clamp(-3.6*track.signedCurvatureAt(c.distance)+.45*(c.pitHeading??0),-.45,.45),!stopped&&c.speed>46&&track.isDrsZone(c.distance)?-.43:0);
     tier.wheels.setXY(slot,(c.distance/.36)%(2*Math.PI),c.speed);
@@ -389,7 +412,7 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
    const module=modules.get(near?profiles[i]:farModules[i])!,contact=modules.get('Contact')!;
    service.pitTime=seconds;
    if(stopped)jackLift(service,lift);
-   if(!stopped||Math.max(lift.front,lift.rear)<.025)contact.setMatrixAt(contact.count++,pose.matrix);
+   if(inCamera&&(!stopped||Math.max(lift.front,lift.rear)<.025))contact.setMatrixAt(contact.count++,pose.matrix);
    if(!mirror&&!balanced&&near&&!stopped){
     pose.rotation.x+=heat[i]*.018;
     const edge=kerbHeight(track,c.distance,c.offset+Math.sign(c.offset)*.82);
@@ -400,14 +423,17 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
    if(inCamera&&(surfaceWater.value>.07||heat[i]>.16||c.pit&&c.pit!=='none'||harvesting)&&(time*4+i*.373)%1<.46){
     tails.setMatrixAt(tails.count++,pose.matrix);
    }
-   const row=module.geometry.getAttribute('liveryRow');
-   if(row.getX(module.count)!==rows[i]){row.setX(module.count,rows[i]);row.needsUpdate=true;}
-   module.geometry.getAttribute('fieldFlapAngle').setX(module.count,!stopped&&c.speed>46&&track.isDrsZone(c.distance)?-.43:0);
-   module.setMatrixAt(module.count++,pose.matrix);
-   if(opponents[i].team==='Cadillac'||opponents[i].team==='Racing Bulls'){
-    const faces=modules.get('BrightWheelFaces')!;faces.geometry.getAttribute('removedWheels').setX(faces.count,off);
-    faces.geometry.getAttribute('wheelMotion').setXY(faces.count,(c.distance/.36)%(2*Math.PI),c.speed);
-    faces.setMatrixAt(faces.count++,pose.matrix);
+   // The constructor decals and wheel faces do not cast shadows.
+   if(!compactField||inCamera){
+    const row=module.geometry.getAttribute('liveryRow');
+    if(row.getX(module.count)!==rows[i]){row.setX(module.count,rows[i]);row.needsUpdate=true;}
+    module.geometry.getAttribute('fieldFlapAngle').setX(module.count,!stopped&&c.speed>46&&track.isDrsZone(c.distance)?-.43:0);
+    module.setMatrixAt(module.count++,pose.matrix);
+    if(opponents[i].team==='Cadillac'||opponents[i].team==='Racing Bulls'){
+     const faces=modules.get('BrightWheelFaces')!;faces.geometry.getAttribute('removedWheels').setX(faces.count,off);
+     faces.geometry.getAttribute('wheelMotion').setXY(faces.count,(c.distance/.36)%(2*Math.PI),c.speed);
+     faces.setMatrixAt(faces.count++,pose.matrix);
+    }
    }
    // Every material in this LOD draws the same ordered cars.
    pose.matrix.toArray(tier.matrices.array,slot*16);
@@ -419,7 +445,20 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
    if(tier.entries[slot]!==i){tier.entries[slot]=i;tier.rows.setX(slot,rows[i]);
     tier.forms.setX(slot,strengths[i]);tier.dirty=true;}
   }
-  exposure.count=close.count;exposure.visible=close.count>0;
+  // Switch the whole instanced field batch only when the nearest car's
+  // 18 mm geometric error projects below half a pixel in this lens.
+  if(distantParts.length){
+   const height=mirror?96:viewHeight;
+   const compact=height>0&&nearestFarDepth>height*camera.zoom*.018/Math.tan(camera.fov*Math.PI/360);
+   for(const part of distantParts)part.mesh.geometry=compact?part.compact:part.full;
+  }
+  // The wheel exposure shader is fully transparent below 14 m/s. Trim
+  // stationary trailing slots, including the whole batch in a stopped bay.
+  // A 16-sided ring deviates from the circular bead by 4.7 mm. Keep
+  // all 48 sectors when that error could reach a third of a pixel.
+  if(farRim)exposure.geometry=nearestRimDepth>(mirror?96:viewHeight)*camera.projectionMatrix.elements[5]*.0071
+   ?farRim.geometry:rims.geometry;
+  exposure.count=compactField?movingWheelCount:close.count;exposure.visible=exposure.count>0;
   tails.visible=tails.count>0;if(tails.count)tails.instanceMatrix.needsUpdate=true;
   if(close.count){close.wheels.needsUpdate=true;close.controls.needsUpdate=true;rotorHeat.needsUpdate=true;}
   for(const m of modules.values()){m.visible=m.count>0;if(!m.count)continue;for(const name of ['wheelMotion','removedWheels','fieldFlapAngle']){const a=m.geometry.getAttribute(name);if(a)a.needsUpdate=true;}m.instanceMatrix.needsUpdate=true;}
@@ -431,7 +470,11 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
  },dispose(){
   if(disposed)return;
   disposed=true;loadingAssets.abort();inkMap.dispose();root.removeFromParent();signage.removeFromParent();
-  new MeshResources().collect(root).collect(signage).dispose();
+  const resources=new MeshResources().collect(root).collect(signage);
+  resources.geometries.add(rims.geometry);
+  if(farRim)resources.geometries.add(farRim.geometry);
+  for(const part of distantParts){resources.geometries.add(part.full);resources.geometries.add(part.compact);}
+  resources.dispose();distantParts.length=0;
   root.clear();signage.clear();modules.clear();far.batches.length=close.batches.length=0;
  }};
 }

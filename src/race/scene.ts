@@ -34,7 +34,7 @@ import {createRacingLine,type RacingLineMode} from './racing-line';
 import {TrackingCameraRig,AERIAL_CAMERA,SIDE_CAMERA,CHASE_CAMERA} from './tracking-camera';
 import {createSafetyCar} from './safety-car-model';
 import type {RaceControl} from './race-control';
-import {cacheCascadeUniforms,StandaloneSunShadow,standaloneShadowMotion,standaloneShadowQuality,warmStandalonePitShadows} from './standalone-shadows';
+import {cacheCascadeUniforms,prepareSunLighting,StandaloneSunShadow,standaloneShadowMotion,standaloneShadowQuality,warmStandalonePitShadows} from './standalone-shadows';
 
 export type CameraMode='broadcast'|'side'|'cockpit-a'|'cockpit-b'|'helicopter'|'flythrough'|'detail'|'sphere'|'strip'|'wing'|'fanzone'|'maggotts'|'showroom'|'tcam-a'|'tcam-b'|'chase'|'pits'|'trackside'|'chase-a'|'chase-b'|'nose-a'|'nose-b';
 export function circuitCamera(mode:CameraMode,circuit:Track['id']):CameraMode{
@@ -57,6 +57,30 @@ function reflectionData(url:string,signal:AbortSignal|undefined,embedded:boolean
 export function prepareEmbeddedRace(night:boolean){
  // Start shared downloads while the selected race session connects.
  void Promise.allSettled([prepareRaceCars(),reflectionData(night?stripReflectionURL:daylightURL,undefined,true)]);
+}
+// Light and project the moving field from the same world-space vertex. The
+// normal matrix handles nonuniform scales on suspension and driver rigs.
+function reuseWorldPosition(...roots:T.Object3D[]){
+ const seen=new Set<T.Material>();
+ const project=T.ShaderChunk.project_vertex.replace('mvPosition = modelViewMatrix * mvPosition;',
+  'vec4 raceWorldPosition = modelMatrix * mvPosition;\nmvPosition = viewMatrix * raceWorldPosition;');
+ for(const root of roots)root.traverse(object=>{
+  if(!(object instanceof T.Mesh))return;
+  for(const material of Array.isArray(object.material)?object.material:[object.material]){
+   if(!(material instanceof T.MeshStandardMaterial)||seen.has(material))continue;
+   seen.add(material);
+   const compile=material.onBeforeCompile,key=material.customProgramCacheKey();
+   material.onBeforeCompile=function(shader,renderer){
+    compile.call(this,shader,renderer);
+    if(shader.vertexShader.includes('#include <project_vertex>')&&shader.vertexShader.includes('#include <worldpos_vertex>')){
+     shader.vertexShader=shader.vertexShader.replace('#include <project_vertex>',project)
+      .replace('#include <worldpos_vertex>','vec4 worldPosition = raceWorldPosition;');
+    }
+   };
+   material.customProgramCacheKey=()=>key+'-world-projection';
+   material.needsUpdate=true;
+  }
+ });
 }
 function trackShadowMaterials(renderer:T.WebGLRenderer,standaloneSunShadow?:StandaloneSunShadow,cullSmall=false){
  // Three owns the default depth materials outside the scene graph. Release their
@@ -106,11 +130,18 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
  const highQuality=!embedded&&quality==='high';
  // Warm automatic quality at the same resolution and shadow budget it uses under
  // load. Reallocating both targets during a crowded first pit window drops frames.
- let standaloneTier=!embedded&&!highQuality?2:0;
+ // The Wing and its occupied garages share the Silverstone pit approach.
+ // Allocate its sustained-load tier before warming the HDR and depth targets.
+ let standaloneTier=embedded||highQuality?0:track.id==='silverstone'?3:2;
  const renderRatio=()=>standaloneTier>0?Math.min(devicePixelRatio*.80,1)*(.83**(standaloneTier-1)):Math.min(devicePixelRatio,embedded?1:1.5);
  const british=track.id==='silverstone';
  const scene=new T.Scene();scene.background=new T.Color(night?'#02040d':british?'#bcc9d0':'#c6c6bd');scene.fog=new T.FogExp2(night?'#02040d':british?'#bcc9d0':'#c6c6bd',night?.00024:british?.00035:.00069);
- const renderer=new T.WebGLRenderer({antialias:false,powerPreference:'high-performance',depth:embedded});renderer.setPixelRatio(renderRatio());renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=night?.96:.92;renderer.info.autoReset=false;renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFShadowMap;
+ // The standalone output is opaque and gets its depth from the HDR target.
+ // Present it directly on browsers that support a low-latency canvas.
+ const canvas=document.createElement('canvas');
+ const context=!embedded?canvas.getContext('webgl2',{alpha:false,antialias:false,depth:false,stencil:false,
+  desynchronized:true,powerPreference:'high-performance'}):undefined;
+ const renderer=new T.WebGLRenderer({canvas,context:context??undefined,antialias:false,powerPreference:'high-performance',depth:embedded});renderer.setPixelRatio(renderRatio());renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=night?.96:.92;renderer.info.autoReset=false;renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFShadowMap;
  renderer.debug.checkShaderErrors=import.meta.env.DEV||params.has('shaderDebug');
  renderer.domElement.style.visibility='hidden';container.append(renderer.domElement);renderer.domElement.setAttribute('aria-label',`Live 3D ${track.name} ${night?'night ':''}circuit`);
  const sunTint=night?'#c9dfff':british?'#fff5e8':'#ffe6c7';
@@ -264,6 +295,13 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
  const panPoint=new T.Vector3(),panOrigin=new T.Vector3();
  const bloom=highQuality?new UnrealBloomPass(new T.Vector2(1,1),.30,.21,1.20):null;
  if(composer){
+  const renderBeauty=beauty.render;
+  beauty.render=function(...args){
+   renderBeauty.apply(this,args);
+   // Only the HDR colour is consumed by the output pass. Let tile GPUs
+   // retire the depth attachment without storing it in device memory.
+   if(!this.renderToScreen&&!args[2].samples)gl.invalidateFramebuffer?.(gl.FRAMEBUFFER,[gl.DEPTH_ATTACHMENT]);
+  };
   composer.addPass(beauty);
   if(bloom)composer.addPass(bloom);
   const output=new OutputPass();
@@ -338,7 +376,9 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   if(!geometry){geometry=source.clone();geometry.userData.shared=true;morphGeometry.set(source,geometry);}
   return geometry;
  }
- const cars={a:createCar('a',track,paintSheet,sceneMorph,surfaceWater,reviewPose??undefined,reviewProgress),b:createCar('b',track,paintSheet,sceneMorph,surfaceWater)};scene.add(cars.a.root,cars.b.root);
+ const batchHardware=!embedded&&!highQuality;
+ const carViewHeight=()=>renderer.domElement.height;
+ const cars={a:createCar('a',track,paintSheet,sceneMorph,surfaceWater,reviewPose??undefined,reviewProgress,batchHardware,carViewHeight),b:createCar('b',track,paintSheet,sceneMorph,surfaceWater,undefined,1,batchHardware,carViewHeight)};scene.add(cars.a.root,cars.b.root);
  let safetyCar:ReturnType<typeof createSafetyCar>|undefined;
  let rearTarget:T.WebGLRenderTarget|undefined;
  function mirrorTarget(){
@@ -356,7 +396,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
  let studioSeat:'a'|'b'=params.get('subject')==='b'?'b':'a';
  let studio:ReturnType<typeof createShowroom>|undefined;let finish:Finish='colour';
  const turntable=new ShowroomTurntable();
- const field=createField(track,circuit.heightAt,paintSheet,surfaceWater);scene.add(field.root,field.signage);
+ const field=createField(track,circuit.heightAt,paintSheet,surfaceWater,!embedded&&!highQuality&&british);scene.add(field.root,field.signage);
  const crew=pitCrew(scene,track,field.inkMap);
  const loading=document.createElement('div');loading.className='model-loading';loading.setAttribute('elementtiming','race-loading');loading.textContent='LOADING MCP GP';if(!embedded)container.append(loading);
  let assetsLoaded=false,presentationReady=false,mirrorMs=0,mainMs=0,contextLost=false;
@@ -417,6 +457,10 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   if(disposed)return;
   if(!cars.a.ready||!cars.b.ready||!circuit.ready||!crew.ready||!field.ready){
    loading.textContent='3D ASSET UNAVAILABLE';return;
+  }
+  if(!highQuality&&british){
+   reuseWorldPosition(cars.a.root,cars.b.root,field.root);
+   prepareSunLighting(scene);
   }
   assetsLoaded=true;
  }).catch(err=>{if(!disposed){reflectionError=String(err);loading.textContent='3D ASSET UNAVAILABLE';}});
@@ -613,7 +657,9 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   const pools=new Set<T.Mesh|T.Points>([...impacts.pools,...surfaceFx.pools,...sparks.pools]);
   const objects=[...pools];
   for(const car of [cars.a,cars.b])car.root.traverse(o=>{
-   if(o instanceof T.Mesh&&(o.castShadow||/haloink|glove|wheeldish|wheel exposure/i.test(o.name)))objects.push(o);
+   // A rival coming alongside can expose previously hidden non-casters,
+   // including the moving front-wing decals, in either render target.
+   if(o instanceof T.Mesh&&(!embedded||o.castShadow||/haloink|glove|wheeldish|wheel exposure/i.test(o.name)))objects.push(o);
   });
   field.root.traverse(o=>{if(o instanceof T.InstancedMesh)objects.push(o);});
   if(!embedded){
@@ -804,7 +850,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
  function updateQuality(now:number){
   const dt=now-lastPresented;lastPresented=now;
   if(!presentationReady||dt<=0||dt>(embedded?500:160))return;
-  frameMs+=.08*((embedded?Math.min(dt,80):dt)-frameMs);
+  frameMs+=.08*(Math.min(dt,embedded?80:40)-frameMs);
   if(embedded){
    pressure=frameMs>18.5?pressure+dt:Math.max(0,pressure-dt);
    recovery=frameMs<17.4?recovery+dt:0;
@@ -817,18 +863,13 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    return;
   }
   if(quality==='high')return;
-  // An approaching stand or a busy pit straight can fill the GPU before a
-  // full second of missed frames accumulates. Leave a submission margin
-  // while those draws are on screen, including multi-window race sessions.
-  const crowded=renderer.info.render.triangles>800000||renderer.info.render.calls>480;
-  const overloaded=frameMs>17.1||submitMs>12||(crowded&&frameMs>15.3);
-  pressure=T.MathUtils.clamp(pressure+(overloaded?dt:-dt),0,1000);
-  recovery=frameMs<(standaloneTier===4?13:16.85)&&submitMs<11?recovery+dt:0;
+  // A 14 ms CPU submission still fits a 60 Hz frame. Resize only when
+  // the presented frames themselves miss budget over a sustained interval.
+  pressure=T.MathUtils.clamp(pressure+(frameMs>17.1?Math.min(dt,40):-dt),0,1000);
+  recovery=frameMs<16.85&&submitMs<11?recovery+dt:0;
   // Resolution and depth-target reallocations can block a busy GPU process.
   // Require sustained headroom before rebuilding larger targets.
-  // A packed pit straight can still exhaust the shared GPU at tier three.
-  // Use one further resolution step while the frame budget is under pressure.
-  const tier=pressure>220?Math.min(4,standaloneTier+1):recovery>45000?Math.max(0,standaloneTier-1):standaloneTier;
+  const tier=pressure>850?Math.min(3,standaloneTier+1):recovery>45000?Math.max(0,standaloneTier-1):standaloneTier;
   if(tier!==standaloneTier){
    standaloneTier=tier;edgeAA.value=tier>=2;
    balanced=tier>0;pressure=0;recovery=0;
@@ -907,7 +948,9 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    if(warmStep===2){
     warmStep++;
     if(selectedMode!=='showroom'&&composer){
-     warmStandalonePitShadows(renderer,scene,camera,sun,composer.readBuffer,crew?.distantSuit,field.root);
+     warmStandalonePitShadows(renderer,scene,camera,sun,composer.readBuffer,crew?.distantSuit,field.root,cars.a.root.getObjectByName('Rigid car shadow'));
+     while(crew.warmNextFabric(renderer)){/* Upload each team's suit patch during loading. */}
+     vegas?.warmLake(renderer,camera,composer.readBuffer);
      return;
     }
    }
@@ -994,7 +1037,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    drawShowroom(race,now,prepare);
    return;
   }
-  if(presentationReady)crew?.warmNextFabric(renderer);
+  if(embedded&&presentationReady)crew?.warmNextFabric(renderer);
   const safety=race.phase==='racing'?race.control?.safetyCar:undefined;
   if(safety){
    if(!safetyCar){safetyCar=createSafetyCar(!!night,!embedded&&!!night);scene.add(safetyCar.car);}

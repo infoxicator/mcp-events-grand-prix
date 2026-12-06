@@ -1,4 +1,4 @@
-import {DoubleSide,InstancedMesh,Light,Matrix4,Quaternion,SkinnedMesh,Vector3,type Group,type PerspectiveCamera,
+import {DoubleSide,InstancedMesh,Light,Mesh,MeshStandardMaterial,ShaderChunk,type Object3D,Matrix4,Quaternion,SkinnedMesh,Vector3,type Group,type PerspectiveCamera,
  type Scene,type Vector4,type WebGLRenderer,type WebGLRenderTarget} from 'three';
 import type {DirectionalLight} from 'three';
 import type {SunLight} from 'three/addons/lights/SunLight.js';
@@ -7,23 +7,68 @@ import type {CameraMode,RenderRace} from './scene';
 
 const SHADOW_MAP_SIZE=[1024,512,512,256,256];
 
-type MatrixArrayUniform={setValue:(gl:WebGLRenderingContext,matrices:Matrix4[])=>void};
-const cachedArrays=new WeakSet<MatrixArrayUniform>();
+type ArrayUniform<T>={setValue:(gl:WebGLRenderingContext,values:T[])=>void};
+const cachedArrays=new WeakSet<object>();
 
-// Three caches individual matrix uniforms, but uploads its cascade array on
-// every material change. A linked program retains both shadow transforms
-// until their values change, including across camera and render-target cuts.
-export function cacheCascadeUniforms(uniforms:unknown){
- const entry=(uniforms as {map?:{sunShadowMatrix?:MatrixArrayUniform}})?.map?.sunShadowMatrix;
+function cacheUniformArray<T extends {equals(other:T):boolean;copy(other:T):T;clone():T}>(entry:ArrayUniform<T>|undefined){
  if(!entry||cachedArrays.has(entry))return;
- const upload=entry.setValue,previous:Matrix4[]=[];
+ const upload=entry.setValue,previous:T[]=[];
  cachedArrays.add(entry);
- entry.setValue=function(gl,matrices){
-  if(previous.length===matrices.length&&matrices.every((m,i)=>previous[i].equals(m)))return;
-  upload.call(this,gl,matrices);
-  previous.length=matrices.length;
-  for(let i=0;i<matrices.length;i++)(previous[i]??=new Matrix4()).copy(matrices[i]);
+ entry.setValue=function(gl,values){
+  if(previous.length===values.length&&values.every((v,i)=>v.equals(previous[i])))return;
+  upload.call(this,gl,values);
+  previous.length=values.length;
+  for(let i=0;i<values.length;i++){
+   const v=values[i];
+   if(previous[i])previous[i].copy(v);
+   else previous[i]=v.clone();
+  }
  };
+}
+
+// A linked program retains both the cascade transforms and their split/fade
+// vectors across material changes. Three uploads both arrays for each finish.
+export function cacheCascadeUniforms(uniforms:unknown){
+ const map=(uniforms as {map?:{sunShadowMatrix?:ArrayUniform<Matrix4>;sunShadowCascade?:ArrayUniform<Vector4>}}).map;
+ cacheUniformArray(map?.sunShadowMatrix);
+ cacheUniformArray(map?.sunShadowCascade);
+}
+
+// Back-facing paint and garage surfaces receive zero direct sunlight. Three
+// still evaluates the shadow kernel and both BRDF lobes there. Preserve the
+// independent clearcoat normal, which can face the sun on a grazing surface.
+export function prepareSunLighting(scene:Scene){
+ const begin=ShaderChunk.lights_fragment_begin;
+ const start=begin.indexOf('#if ( NUM_SUN_LIGHTS > 0 )'),end=begin.indexOf('#if ( NUM_DIR_LIGHTS > 0 )',start);
+ const sunlight=begin.slice(start,end)
+  .replace('getSunLightInfo( sunLight, directLight );',`getSunLightInfo( sunLight, directLight );
+   if (dot(geometryNormal,directLight.direction)>0. || dot(geometryClearcoatNormal,directLight.direction)>0.) {`)
+  .replace('#pragma unroll_loop_end','}\n #pragma unroll_loop_end');
+ const lights=begin.slice(0,start)+sunlight+begin.slice(end);
+ // All five PCF taps rotate by the same noise angle. Rotate constant disk
+ // offsets once using the same radius and golden angle as Three's kernel.
+ const kernel=ShaderChunk.shadowmap_pars_fragment
+  .replace('float phi = interleavedGradientNoise( gl_FragCoord.xy ) * PI2;',`float phi = interleavedGradientNoise( gl_FragCoord.xy ) * PI2;
+   float c=cos(phi),s=sin(phi);mat2 diskRotation=mat2(c,s,-s,c);`)
+  .replace(/vogelDiskSample\( (\d), 5, phi \)/g,(_,number:string)=>{
+   const i=Number(number),angle=i*2.399963229728653,r=Math.sqrt((i+.5)/5);
+   return '(diskRotation*vec2('+(r*Math.cos(angle)).toFixed(9)+','+(r*Math.sin(angle)).toFixed(9)+'))';
+  });
+ const seen=new Set<MeshStandardMaterial>();
+ scene.traverse(o=>{
+  if(!(o instanceof Mesh))return;
+  for(const m of Array.isArray(o.material)?o.material:[o.material]){
+   if(!(m instanceof MeshStandardMaterial)||seen.has(m))continue;
+   seen.add(m);
+   const compile=m.onBeforeCompile,key=m.customProgramCacheKey();
+   m.onBeforeCompile=function(shader,renderer){
+    compile.call(this,shader,renderer);
+    shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_begin>',lights)
+     .replace('#include <shadowmap_pars_fragment>',kernel);
+   };
+   m.customProgramCacheKey=()=>key+'-daylight';m.needsUpdate=true;
+  }
+ });
 }
 
 export class StandaloneSunShadow extends SunLightShadow {
@@ -55,7 +100,7 @@ export function standaloneShadowQuality(tier:number,mode:CameraMode,onboard:bool
 }
 
 export function warmStandalonePitShadows(renderer:WebGLRenderer,scene:Scene,camera:PerspectiveCamera,
- sun:DirectionalLight|SunLight,target:WebGLRenderTarget,distantSuit?:InstancedMesh,fieldRoot?:Group){
+ sun:DirectionalLight|SunLight,target:WebGLRenderTarget,distantSuit?:InstancedMesh,fieldRoot?:Group,rigid?:Object3D){
  const isBoot=(mesh:Scene['children'][number]):mesh is InstancedMesh=>
   mesh instanceof InstancedMesh&&mesh.name.endsWith(' pit Boot');
  const rig=scene.children.flatMap(object=>object.children).find(group=>group.children.some(isBoot));
@@ -72,12 +117,12 @@ export function warmStandalonePitShadows(renderer:WebGLRenderer,scene:Scene,came
  const fieldState=field&&{count:field.count,before:field.onBeforeShadow,after:field.onAfterShadow};
  const shadowUpdate=renderer.shadowMap.autoUpdate,sunUpdate=sun.shadow.autoUpdate;
  const meshes=field?[boot,suit,field]:[boot,suit];
- const casters=meshes.map(mesh=>({mesh,layers:mesh.layers.mask,culled:mesh.frustumCulled,visible:mesh.visible,castShadow:mesh.castShadow}));
+ const casters=[...meshes,...(rigid instanceof Mesh?[rigid]:[])].map(mesh=>({mesh,layers:mesh.layers.mask,culled:mesh.frustumCulled,visible:mesh.visible,castShadow:mesh.castShadow}));
  try{
   boot.count=1;
   if(field){field.count=1;field.onBeforeShadow=field.onAfterShadow=()=>{};}
   for(const {mesh} of casters){mesh.layers.set(2);mesh.frustumCulled=false;mesh.visible=mesh.castShadow=true;}
-  scene.children=[...children.filter(object=>object instanceof Light),...meshes];
+  scene.children=[...children.filter(object=>object instanceof Light),...casters.map(({mesh})=>mesh)];
   renderer.setRenderTarget(target);renderer.shadowMap.autoUpdate=true;sun.shadow.autoUpdate=true;
   renderer.render(scene,camera);
   if(distantSuit){
