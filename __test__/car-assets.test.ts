@@ -55,7 +55,9 @@ describe('Blender assets',()=>{
    expect(hub.x).toBeCloseTo(x,4);expect(hub.z).toBeCloseTo(z,4);expect(hub.y).toBeCloseTo(.35,4);
   }
   let draws=0;scene.traverse(o=>{if(o instanceof Mesh)draws++;});
-  expect(draws+1).toBeLessThanOrEqual(25); // Include the runtime contact patch.
+  expect(draws+2).toBeLessThanOrEqual(26); // Contact patch and the shared night beam.
+  const window=scene.getObjectByName('Smoked_glass') as Mesh;
+  expect(window.material).toMatchObject({transparent:true,opacity:expect.closeTo(.76,2)});
   const left=scene.getObjectByName('BeaconL'),right=scene.getObjectByName('BeaconR');
   expect(left).toBeInstanceOf(Mesh);expect(right).toBeInstanceOf(Mesh);
   expect((left as Mesh).material).toBe((right as Mesh).material);

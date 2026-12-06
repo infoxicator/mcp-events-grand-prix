@@ -110,7 +110,7 @@ def build(cid):
  accent_nodes=mats['BayAccent'].node_tree.nodes;attr=accent_nodes.new('ShaderNodeVertexColor');attr.layer_name='Team paint'
  mats['BayAccent'].node_tree.links.new(attr.outputs['Color'],accent_nodes.get('Principled BSDF').inputs['Base Color'])
  mat('PitTarget',(.95,.71,.024),.61)
- for name in ('GrandstandFlag','SafetyBoard','Photographer','SpareNoseRack','TyreBlanketRack'):
+ for name in ('GrandstandFlag','SafetyBoard','Photographer','SpareNoseRack','TyreBlanketRack','ConsoleFittings','BenchTrim'):
   mat(name,(1,1,1),.70)
   material=mats[name];nodes=material.node_tree.nodes;attribute=nodes.new('ShaderNodeVertexColor');attribute.layer_name='Equipment colour'
   material.node_tree.links.new(attribute.outputs['Color'],nodes.get('Principled BSDF').inputs['Base Color'])
@@ -183,7 +183,12 @@ def build(cid):
  tile_prefix=""
  def face(points,material,uv=None,special=None,top=False,tints=None):
   size=1200 if material in ('Grass','CityGround','DistantRidge','ParkHorizon') else 40 if material=='RootBark' else tile_size
-  centre=tuple(sum(p[i] for p in points)/len(points) for i in range(3));key=(special or f'{tile_prefix}{int(centre[0]//size)}_{int(centre[2]//size)}',material)
+  # Keep the dense pit structure in bay-sized ranges for camera and shadow frusta.
+  prefix=tile_prefix
+  if prefix=='Pit_':
+   if material in ('Steel','GantryCarbon','Concrete','Cabinet'):size=38
+   else:prefix=''
+  centre=tuple(sum(p[i] for p in points)/len(points) for i in range(3));key=(special or f'{prefix}{int(centre[0]//size)}_{int(centre[2]//size)}',material)
   if material.startswith('BayAccent'):
    bay=int(material[9:]);key=(key[0],'BayAccent')
    accent_colors.setdefault(key,[]).extend([(*uniforms[bay],1)]*len(points))
@@ -323,7 +328,7 @@ def build(cid):
   instance_triangles+=sum(len(f.vertices)-2 for f in mesh.polygons)
   cs=math.cos(yaw);sn=math.sin(yaw)
   face([(x+xx*cs+zz*sn,y+.003,z-xx*sn+zz*cs) for xx,zz in [(-.38,-.41),(.38,-.41),(.38,.41),(-.38,.41)]],'BootContact',top=True)
- def spectator(p,h,yaw,kit,pose,engineer_colour=None,stand=False,canopy=0):
+ def spectator(p,h,yaw,kit,pose,engineer_colour=None,stand=False,canopy=0,hospitality=False):
   nonlocal instance_triangles
   kit='Spectator0' if engineer_colour is None else kit
   if engineer_colour is not None:engineer_colour=(1,1,1)
@@ -331,7 +336,8 @@ def build(cid):
   if key not in prototypes:prototypes[key]=spectator_mesh(mats[kit],pose,engineer_colour=engineer_colour,supporter_regions=engineer_colour is None)
   mesh=prototypes[key];o=bpy.data.objects.new('Instance_PitWallEngineer' if engineer_colour is not None else 'Instance_StandFan' if stand else 'Instance_Spectator',mesh)
   bpy.context.collection.objects.link(o);o.parent=instanceRoot
-  x,y,z=p;o.location=(x,-z,y);o.scale=(h*(.98+.089*math.sin(x*3)),h*(1+.075*canopy),h);o.rotation_euler.z=yaw
+  depth=.966 if hospitality else 1+.075*canopy
+  x,y,z=p;o.location=(x,-z,y);o.scale=(h*(.98+.089*math.sin(x*3)),h*depth,h);o.rotation_euler.z=yaw
   instance_triangles+=sum(len(f.vertices)-2 for f in mesh.polygons)
  pavement_profile=json.loads((ROOT/'data/pavement.json').read_text())[cid]
  def pavement(d,offset):
@@ -770,6 +776,7 @@ def build(cid):
    atbox(d+j,front-3.18,h+.83,(.17,.52,2.45),'LoungeLeather')
    atbox(d+j,front-1.95,h+.50,(.65,.085,1.20),'White')
    atbox(d+j,front-1.95,h+.25,(.14,.50,.14),'Steel')
+ tile_prefix="Pit_"
  # Recessed garages, mullions, balcony rail, fascia and roof overhang.
  for i in range(14):
   d=L-380+i*28;heightB=11 if night else 7.5
@@ -829,15 +836,10 @@ def build(cid):
     fitting(s,-13.953,1.46,(.018,.027,.22),'Steel')
    fitting(0,-13.54,1.62,(.80,.12,7.17),'Cabinet')
    for monitor,s in enumerate([-2.7,-.9,.9,2.7]):
-    fitting(s,-12.78,deck+.015,(.39,.03,.39),'GantryCarbon')
-    fitting(s,-12.78,1.27,(.14,.23,.14),'Steel')
+    prop('ConsoleFittings',island(s,-12.78,deck),yaw)
     fitting(s,-12.78,1.38,(.50,.10,.48),'Cabinet')
     fitting(s,-12.55,1.56,(.08,.38,.46),'Dark')
     spectator(island(s,-12.78,1.43),1.05,yaw+math.pi/2,'PitWallEngineer',(i+monitor)%4,uniforms[i])
-    fitting(s,-13.27,1.686,(.22,.012,.48),'Dark')
-    for r in range(4):fitting(s,-13.20-r*.042,1.696,(.021,.009,.42),'Cabinet')
-    fitting(s,-13.62,1.695,(.20,.03,.34),'Dark')
-    fitting(s,-13.65,1.78,(.09,.18,.09),'Steel')
     fitting(s,-13.65,2.035,(.10,.49,1.26),'Dark')
     u=(monitor%2)*.5;v=(1-monitor//2)*.5
     face([island(s+x,-13.598,2.035+y) for x,y in [(-.59,-.213),(.59,-.213),(.59,.213),(-.59,.213)]],
@@ -865,7 +867,10 @@ def build(cid):
    atbox(d+j+4.34,-29.5,2.14,(9,4.28,.28),'GarageInterior')
    atbox(d+j-2.15,-30.6,.76,(.92,1.45,2.2),'Cabinet')
    atbox(d+j-2.15,-30.6,1.5,(1.04,.08,2.32),'Steel')
-   for h in [.54,.84,1.14]:atbox(d+j-2.15,-30.12,h,(.035,.045,1.80),'Steel')
+   bay_yaw=math.atan2(sample(d+j)['tx'],sample(d+j)['tz'])
+   prop('BenchTrim',pt(d+j-2.15,-30.12),bay_yaw)
+   if j==0 or (i+j)%3==1:
+    prop('TyreBlanketRack',pt(d+j+2.55,-32.35,.106),bay_yaw+math.pi/2,.78)
    for behind in [-27,-31]:atbox(d+j,behind,4.20,(.18,.055,5.4),'Ice' if night else 'White')
    # Wheel carts and monitor arms sit partly in the shade behind the raised shutters.
    if (i+j)%3!=0:
@@ -903,28 +908,36 @@ def build(cid):
     face([pt(a,-22.78,6.89),pt(b,-22.78,6.89),pt(b,-22.78,7.36),pt(a,-22.78,7.36)],'PaddockBanner',[(0,0),(1,0),(1,1),(0,1)])
   for j in range(-13,14,4):atbox(d+j,-22.9,7.8,(.06,1.1,.06),'Steel')
   atbox(d,-22.9,8.35,(.06,.06,28),'Steel')
+  # Occupied lounge levels over the working garage, with continuous
+  # cantilevered terraces and vertical stair cores at the module joints.
+  for deck in range(1 if night else 2):
+   h=7.7+deck*3.35
+   lounge(d,-26.8,h+.15)
+   atbox(d,-24.18,h+.10,(.09,.045,27.8),'LoungeLight')
+   atbox(d,-26.8,h+1.47,(.10,2.94,27.95),'Hospitality')
+   atbox(d,-26.23,h,(4.0,.26,27.95),'Concrete')
+   atbox(d,-24.22,h+.72,(.08,1.0,27.85),'Balustrade')
+   for station in range(-12,14,4):
+    atbox(d+station,-26.65,h+1.53,(.22,3.12,.16),'White')
+    atbox(d+station,-24.18,h+.68,(.085,1.16,.085),'Steel')
+   atbox(d,-24.20,h+1.30,(.073,.075,27.96),'Steel')
+   for jj in range(-11,13,3):
+    if (i+jj+deck)%4:
+     angle=(i*11+jj*7+deck*19)*2.39996
+     # This slab is horizontal. Its guests share the module datum even where
+     # the track beneath opposite ends of the terrace changes elevation.
+     x,_,z=pt(d+jj+.48*math.cos(angle),-24.83+.14*math.sin(angle))
+     spectator((x,height(d)+h+.13,z),
+               .97+.035*math.sin(angle),yaw+.27*math.cos(angle),'Spectator0',
+               (6,7,10)[(i+jj//3+deck)%3],hospitality=True)
   if not night:
-   # Two occupied lounge levels over the working garage, with continuous
-   # cantilevered terraces and vertical stair cores at the module joints.
-   for deck in range(2):
-    h=7.7+deck*3.35
-    lounge(d,-26.8,h+.15)
-    atbox(d,-24.18,h+.10,(.09,.045,27.8),'LoungeLight')
-    atbox(d,-26.8,h+1.47,(.10,2.94,27.95),'Hospitality')
-    atbox(d,-26.23,h,(4.0,.26,27.95),'Concrete')
-    atbox(d,-24.22,h+.72,(.08,1.0,27.85),'Balustrade')
-    for station in range(-12,14,4):
-     atbox(d+station,-26.65,h+1.53,(.22,3.12,.16),'White')
-     atbox(d+station,-24.18,h+.68,(.085,1.16,.085),'Steel')
-    atbox(d,-24.20,h+1.30,(.073,.075,27.96),'Steel')
-    for jj in range(-11,13,3):
-     if (i+jj)%4: spectator(pt(d+jj,-25.47,h+.05),1.0,math.atan2(sample(d)['tx'],sample(d)['tz'])-math.pi/2,'Spectator'+str((i+jj)%4),(i+jj)%3)
    if not british:atbox(d,-32.7,14.52,(17.2,.30,28),'White')
    if not british:atbox(d,-24.2,14.48,(.16,.49,28),'RoofSheet')
    if i%4==2:
     atbox(d+9,-34,8.0,(10.2,15.9,4.5),'Concrete')
     for yy in [4.0,7.5,11.0,14.5]:atbox(d+9,-28.78,yy,(.08,.70,3.15),'Glass')
   if night:atbox(d,-24.6,10.7,(.15,.12,27),'Pink')
+ tile_prefix=""
  for stall in data['pitBoxes']:
   d=stall['distance'];off=stall['offset']
   strip(d-3.5,d+3.5,off-1.89,off+1.89,'GantryCarbon',.047)
@@ -1846,6 +1859,10 @@ def build(cid):
  # Collapsing close-fitting clothing can leave coincident faces. Resolve them
  # before saving so the editable mesh agrees with both glTF exports.
  reduced.data.validate()
+ horizon=bpy.data.objects.new('LOD_DistantPitWallEngineer',reduced.data.copy())
+ bpy.context.collection.objects.link(horizon);bpy.context.view_layer.objects.active=horizon
+ mod=horizon.modifiers.new('Distant console silhouette','DECIMATE');mod.ratio=.26
+ bpy.ops.object.modifier_apply(modifier=mod.name);horizon.data.validate()
  # Garage staff and track officials keep their uniforms and flag at distance.
  # The close meshes retain their complete equipment and faces.
  for material in ['PitCrewUniform','MarshalUniform','FinishUniform','GarageUniform']:

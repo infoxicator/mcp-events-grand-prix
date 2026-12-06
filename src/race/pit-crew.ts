@@ -71,7 +71,7 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
    const far=results[2];
    if(far?.status==='fulfilled'){
     farSuit=(far.value.scene.getObjectByName('ServiceSuit') as T.SkinnedMesh).geometry;
-    for(const name of ['SpareWheel','Boot','Glove','GloveLeft','Helmet']){
+    for(const name of ['SpareWheel','Boot','Glove','GloveLeft','Helmet','SocketGun','JackFoot','RearJackFoot','ReleaseHousing']){
      const mesh=far.value.scene.getObjectByName(name+'Far'),source=gltf.scene.getObjectByName(name);
      if(mesh instanceof T.Mesh&&source instanceof T.Mesh)gearLods.set(name,{far:mesh.geometry,full:source.geometry});
     }

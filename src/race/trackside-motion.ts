@@ -198,7 +198,7 @@ export function tracksideMotion(night:boolean,circuit:string,zones:readonly numb
     if(uv.x>.86){vColor.rgb=marshalFlag;}
     #endif`).replace('float swing=mix','signal=max(signal,waveFlag);float swing=mix');
    }
-   if(night&&(name==='MarshalUniform'||name==='PitCrewUniform')){
+   if(night&&(marshal||name==='PitCrewUniform')){
     shader.vertexShader='varying float reflectiveTape;\n'+shader.vertexShader.replace('#include <color_vertex>',`#include <color_vertex>
      reflectiveTape=0.;
      #ifdef USE_COLOR
@@ -254,6 +254,9 @@ export function tracksideMotion(night:boolean,circuit:string,zones:readonly numb
          'identity<.27?1:identity<.51?2:identity<.70?3:identity<.87?4:identity<.96?5:6'};
       }
       // Independent draws for garment, teammate and neutral fabric.
+      // Terrace guests are authored with slightly shallower jackets than stand fans.
+      bool hospitality=length(instanceMatrix[2].xyz)<.98*length(instanceMatrix[1].xyz);
+      if(hospitality)team=0;
       bool numbered=team!=0 && style<.155;
       bool shell=style>=.275 && style<.54;
       bool casual=team==0 || style>=.68;
@@ -266,6 +269,7 @@ export function tracksideMotion(night:boolean,circuit:string,zones:readonly numb
       bool trim=region>4.5;
       float swatch=fract(tone*7.31+hue*4.79);
       vec3 dye=fanFabric(casual?0:team,swatch,trim);
+      if(hospitality)dye=swatch<.33?vec3(.075,.104,.15):swatch<.65?vec3(.55,.50,.40):vec3(.73,.79,.80);
       if(shell&&!casual&&!trim){
        vec3 jacket=mix(vec3(.021,.026,.032),vec3(.055,.067,.088),swatch);
        underShirt=clamp(dye/jacket,vec3(.32),vec3(14.));dye=jacket;

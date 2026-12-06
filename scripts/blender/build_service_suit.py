@@ -38,7 +38,9 @@ for side,tag in [(-1,'L'),(1,'R')]:
         append(bpy.data.objects[role],anchor,direction,names,a,b)
 material=bpy.data.objects['Torso'].data.materials[0].copy()
 gear={bpy.data.objects[name]:ratio for name,ratio in {
-    'SpareWheel':.13,'Boot':.28,'Glove':.32,'GloveLeft':.32,'Helmet':.40,
+    # At the compact rig's 105 px transition, fingers and soles span just a few pixels.
+    'SpareWheel':.064,'Boot':.13,'Glove':.14,'GloveLeft':.14,'Helmet':.24,
+    'SocketGun':.22,'JackFoot':.35,'RearJackFoot':.35,'ReleaseHousing':.30,
 }.items()} if far else {}
 for obj in list(bpy.context.scene.objects):
     if obj not in gear:bpy.data.objects.remove(obj,do_unlink=True)
@@ -53,7 +55,7 @@ suit=bpy.data.objects.new('ServiceSuit',mesh);bpy.context.collection.objects.lin
 bpy.context.view_layer.objects.active=suit;suit.select_set(True)
 # Keep pockets, belts and cuffs as the tailored source surfaces. Collapse the
 # curved panels directly so thin seams survive the lower-detail skin.
-simplify=suit.modifiers.new('Tailored race-distance panels','DECIMATE');simplify.ratio=.085 if far else .42
+simplify=suit.modifiers.new('Tailored race-distance panels','DECIMATE');simplify.ratio=.056 if far else .42
 bpy.ops.object.modifier_apply(modifier=simplify.name)
 mesh=suit.data;mesh.materials.clear();mesh.materials.append(material)
 if far:mesh.validate(clean_customdata=False)

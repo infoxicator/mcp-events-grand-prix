@@ -33,6 +33,11 @@ paint = finish('Podium green', (.008, .205, .151), .58, .25)
 paint.node_tree.nodes['Principled BSDF'].inputs['Coat Weight'].default_value = .85
 carbon = finish('Satin carbon', (.014, .019, .022), .35, .36)
 glass = finish('Smoked glass', (.018, .035, .045), .43, .13)
+glazing=glass.node_tree.nodes['Principled BSDF']
+glazing.inputs['Alpha'].default_value=.76
+glazing.inputs['Coat Weight'].default_value=.78
+glazing.inputs['Coat Roughness'].default_value=.12
+glass.use_backface_culling=True
 alloy = finish('Machined alloy', (.15, .18, .19), .78, .31)
 graphite = finish('Forged graphite', (.043,.052,.059),.70,.30)
 lime = finish('Lime coachline', (.64, .9, .025), .23, .31)
@@ -228,7 +233,7 @@ for side in (-1,1):
     box('Flush handle',flank_point(.73,-.56),(.012,.021,.14),carbon,.005)
     bead('Mirror arm', [(side*.80,.88,.46),(side*.965,.96,.40)], .022, carbon)
     oval('Mirror fairing',(side*1.015,.973,.401),(.122,.055,.113),paint)
-    oval('Mirror glass',(side*1.015,.974,.340),(.105,.041,.049),glass)
+    oval('Mirror glass',(side*1.015,.974,.340),(.105,.041,.049),alloy)
 
 # Weld the two halves along the bonnet spine so the reflected sky crosses it continuously.
 rows=[left[:-1]+right[::-1] for left,right in zip(*body_rows)]
@@ -267,8 +272,40 @@ for poly in cabin.data.polygons:
     i,j=divmod(poly.index,20)
     band=min(j,19-j)
     z=(cabin_z[i]+cabin_z[i+1])*.5
-    pillar=band<=3 and (z<-.85 or band==3 or z>.33 and band>=2)
+    pillar=band<=3 and (z<-.85 or band==3 or z>.78)
     poly.material_index=1 if band==0 or pillar or (band>=4 and -.83<z<.23) else 2 if band<3 and -.55<z<-.48 else 0
+
+# Dark parcel shelf masks the body skin beneath the glazing. Cabin fittings
+# share the existing opaque finishes in the game export.
+liner=[]
+for z in (-1.36,-1.06,-.68,-.30,.14,.48,.70):
+    w,base,_,_=interpolate(z,canopy)
+    h=profile(z)[1]
+    liner.append([(f*(w-.052),h+.027-.009*f*f,z) for f in (1,.8,.5,0,-.5,-.8,-1)])
+skin('Cockpit liner',liner,carbon)
+for side in (-1,1):
+    # Backrest wings curl forward around the shoulders. The head restraint
+    # grows from the same shell and tapers into a rounded rectangular crown.
+    seat=[]
+    for h,w,d,z in [(.846,.174,.063,-.25),(.947,.196,.072,-.29),(1.035,.218,.068,-.32),
+                     (1.077,.177,.058,-.35),(1.096,.110,.052,-.36),
+                     (1.162,.102,.049,-.384),(1.190,.087,.041,-.392),(1.194,.018,.012,-.392)]:
+        ring=[]
+        for k in range(17):
+            a=-k*math.tau/16
+            x=math.copysign(abs(math.cos(a))**.64,math.cos(a))
+            back=math.copysign(abs(math.sin(a))**.65,math.sin(a))
+            wing=.06*x*x if h<1.085 else 0
+            ring.append((side*.35+x*w,h,z+d*back+wing))
+        seat.append(ring)
+    skin('Bucket seat shell',seat,carbon)
+skin('Dash brow', [[(x,y,z-(x/.71)**2*.085) for z,y in
+      [(.29,.863),(.32,.925),(.37,.950),(.50,.947),(.63,.909),(.72,.848)]]
+      for x in [-.71,-.58,-.34,0,.34,.58,.71]],carbon)
+bead('Steering rim',[(-.34+.147*math.cos(a),.985+.125*math.sin(a),.222+.038*math.sin(a))
+                     for a in [math.tau*i/24 for i in range(25)]],.014,carbon,8)
+bead('Rear roll hoop',[(-.65,.876,-.64),(-.57,1.153,-.686),(-.49,1.211,-.70),
+                       (.49,1.211,-.70),(.57,1.153,-.686),(.65,.876,-.64)],.021,graphite,8)
 
 def width_at(y):
     for (x0,y0),(x1,y1) in zip(grille,grille[1:]):
@@ -324,7 +361,7 @@ for s in (-1,1):
     for z,f in [(2.075,.843),(2.165,.839)]:
         x,y,pz=on_wing(f,z,.019)
         oval('Projector bezel',(x,y,pz),(.035,.010,.044),alloy)
-        oval('Projector optic',(x,y+.005,pz+.008),(.024,.009,.032),glass)
+        oval('Projector optic',(x,y+.005,pz+.008),(.024,.009,.032),graphite)
         oval('Projector hotspot',(x,y+.013,pz+.013),(.013,.003,.015),led)
     bead('Daylight light blade',[on_wing(lo+(hi-lo)*f,z,.020) for (z,lo,hi),f in
          zip(lamp,[.52,.76,.84,.82,.68,.36])],.008,led,10)

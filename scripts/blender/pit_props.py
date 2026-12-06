@@ -29,7 +29,19 @@ def prototype(name, material):
         face(rows[0][::-1],color);face(rows[1],color)
         for i in range(n):face([rows[0][i],rows[0][(i+1)%n],rows[1][(i+1)%n],rows[1][i]],color)
 
-    if name.endswith('Rack'):
+    if name=='ConsoleFittings':
+        # Origin is the operator's seat axis on the deck. Local X points across the desk.
+        box((0,.015,0),(.39,.03,.39),carbon)
+        box((0,.124,0),(.14,.23,.14),steel)
+        box((.49,.5395,0),(.22,.012,.48),carbon)
+        for row in range(4):
+            box((.42+row*.042,.5495,0),(.021,.009,.42),(.13,.15,.16))
+        box((.84,.5485,0),(.20,.03,.34),carbon)
+        box((.87,.6335,0),(.09,.18,.09),steel)
+    elif name=='BenchTrim':
+        for height in (.54,.84,1.14):
+            box((0,height,0),(.035,.045,1.80),steel)
+    elif name.endswith('Rack'):
         box((0,.19,0),(2.28,.12,1.03),steel)
         for x in (-.92,.92):
             for z in (-.35,.35):

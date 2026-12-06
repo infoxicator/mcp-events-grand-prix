@@ -21,6 +21,11 @@ for(const id of ['monza','las-vegas','silverstone'] as const)describe(id+' Blend
    }
    expect(bayCount).toBeGreaterThan(100);
   }
+  const operatorTriangles=(name:string)=>{
+   const node=g.nodes.find((n:{name:string})=>n.name===name);
+   return g.meshes[node.mesh].primitives.reduce((n:number,p:{indices:number})=>n+g.accessors[p.indices].count/3,0);
+  };
+  expect(operatorTriangles('LOD_DistantPitWallEngineer')).toBeLessThan(operatorTriangles('LOD_PitWallEngineer')*.35);
   const stands=g.nodes.filter((n:any)=>n.mesh!==undefined&&g.meshes[n.mesh].name.startsWith('Pit wall engineer'));
   expect(stands).toHaveLength(4);
   for(const stand of stands){

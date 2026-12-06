@@ -976,7 +976,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   if(presentationReady)crew?.warmNextFabric(renderer);
   const safety=race.phase==='racing'?race.control?.safetyCar:undefined;
   if(safety){
-   if(!safetyCar){safetyCar=createSafetyCar(!embedded&&night);scene.add(safetyCar.car);}
+   if(!safetyCar){safetyCar=createSafetyCar(!!night,!embedded&&!!night);scene.add(safetyCar.car);}
    const point=pointAt(safety.distance,safety.offset),tangent=tangentAt(safety.distance);
    safetyCar.car.visible=safetyCar.ready;
    const front=safety.distance+1.49,rear=safety.distance-1.49,offset=safety.offset??0;

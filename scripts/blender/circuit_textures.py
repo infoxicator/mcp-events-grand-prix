@@ -246,9 +246,17 @@ def timing_bank(circuit):
   draw.text((167,39+27*j),f'{j+1:02}    S{j%3+1}     +0.{14+27*j:03}',font=ImageFont.truetype(font,16),fill=(150,206-j*7,194))
  panel.save(out/(circuit+'-timing.jpg'),quality=91)
  photo=Image.open(out/'garage-backplate.jpg').convert('RGB');w,h=photo.size
- for x0,x1 in [(.253,.448),(.613,.784)]:
+ tyre=Image.new('RGB',panel.size,'#101820');td=ImageDraw.Draw(tyre)
+ td.text((12,5),'TYRE TEMPERATURE   /   °C',font=ImageFont.truetype(font,19),fill='#bce4e4')
+ for j,(label,temp) in enumerate([('FL',94),('FR',97),('RL',90),('RR',92)]):
+  y=49+34*j
+  td.text((14,y-6),label,font=ImageFont.truetype(font,18),fill='#c7d1d5')
+  td.rectangle((58,y,295,y+11),fill='#26353e')
+  td.rectangle((58,y,58+(temp-68)*7,y+11),fill=['#56c4c1','#f0ab56','#46a393','#59b8a5'][j])
+  td.text((314,y-8),str(temp),font=ImageFont.truetype(font,20),fill='#e6edf0')
+ for x0,x1,screen in [(.253,.448,panel),(.613,.784,tyre)]:
   rect=(int(w*x0),int(h*.284),int(w*x1),int(h*.392))
-  photo.paste(panel.resize((rect[2]-rect[0],rect[3]-rect[1]),Image.Resampling.LANCZOS),rect)
+  photo.paste(screen.resize((rect[2]-rect[0],rect[3]-rect[1]),Image.Resampling.LANCZOS),rect)
  photo.save(out/(circuit+'-garage.jpg'),quality=91)
 
 def british_panels():

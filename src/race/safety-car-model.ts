@@ -5,7 +5,7 @@ import {embeddedGLB} from './embedded-glb';
 
 export const safetyWheelStations=[{x:-.91,z:1.49},{x:.91,z:1.49},{x:-.91,z:-1.49},{x:.91,z:-1.49}] as const;
 
-export function createSafetyCar(night=false){
+export function createSafetyCar(night=false,beaconLight=night){
  const car=new T.Group();
  car.name='Safety car';car.visible=false;
  const loading=new AbortController(),wheels:T.Object3D[]=[];
@@ -19,7 +19,24 @@ export function createSafetyCar(night=false){
   fragmentShader:'varying vec2 st;void main(){gl_FragColor=vec4(0.,0.,0.,.49*(1.-smoothstep(.65,1.,max(abs(st.x),abs(st.y)))));}',
  }));
  contact.rotation.x=-Math.PI/2;contact.position.y=.012;car.add(contact);
- const strobe=night?new T.PointLight('#ffad24',0,.64,2):null;
+ if(night){
+  // Both dipped beams share one ground patch. Its near edge clears the nose.
+  const beams=new T.Mesh(new T.PlaneGeometry(8,12),new T.ShaderMaterial({
+   transparent:true,depthWrite:false,blending:T.AdditiveBlending,
+   polygonOffset:true,polygonOffsetFactor:-2,polygonOffsetUnits:-2,
+   vertexShader:'varying vec2 road;void main(){road=uv;gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);}',
+   fragmentShader:`varying vec2 road;
+    void main(){
+     float metres=(1.-road.y)*12., lateral=abs((road.x-.5)*8.);
+     float width=.23+.16*metres, offset=(lateral-.76-.035*metres)/width;
+     float beam=exp(-1.8*offset*offset)*smoothstep(0.,1.1,metres)*(1.-smoothstep(2.,11.8,metres));
+     gl_FragColor=vec4(.70,.83,1.,.14*beam);
+    }`,
+  }));
+  beams.name='Dipped headlight pools';beams.rotation.x=-Math.PI/2;beams.position.set(0,.037,8.4);
+  car.add(beams);
+ }
+ const strobe=beaconLight?new T.PointLight('#ffad24',0,.64,2):null;
  if(strobe){strobe.position.set(0,1.45,-.19);car.add(strobe);}
  void embeddedGLB(gtURL,true,loading.signal).then(g=>{
   if(disposed){new MeshResources().collect(g.scene).dispose();return;}
