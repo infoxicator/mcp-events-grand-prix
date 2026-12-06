@@ -11,12 +11,30 @@ function attributeLayout(geometry:T.BufferGeometry){
 // visible chunks of each opaque material together without joining distant bounds.
 export function batchCircuit(root:T.Group,potentialCasters?:ReadonlySet<T.Mesh>){
  const buckets=new Map<string,T.Mesh[]>();
+ const localClusters=new Map<T.BufferGeometry,Float32Array>();
+ const localClusterStep=384;
  root.traverse(o=>{
   if(!(o instanceof T.Mesh)||o instanceof T.SkinnedMesh||Array.isArray(o.material)||o.material.transparent||!o.visible||o.children.length)return;
   for(let p=o.parent;p&&p!==root;p=p.parent)if(p instanceof T.LOD)return;
   const m=o.material;
-  if(!/^(StandApron|StandPlinth|StandCheek|StandPrint|StandDrape|ServiceFinishes|Armco|Asphalt|RepairCourse|Concrete|Steel|White|Red|Green|Dark|Glass|Windows|WarmWindows|RoofSheet|DistantRidge|FarDownland|Grass|Gravel|Sign|Gold|Ice|Barrier|Stage|Roof|ParkHorizon|CityGround|Kerb|KerbBlock|ApronStripe|Bracken|TowerIron|RunoffPaint|LeafLitter|RoughMeadow|BarrierPrint|Astroturf|UpperCurtain|UpperStone|UpperRibbon|TarSeam|Fence|UnionJack|ItalianFlagGreen|ItalianFlagWhite|ItalianFlagRed|CopperRoof|Travertine|RecessGlass|StoreGlass|ImpactIvory|ImpactRed)$/.test(m.name))return;
+  if(!/^(StandApron|StandPlinth|StandCheek|StandPrint|StandDrape|ServiceFinishes|Cabinet|GantryCarbon|Armco|Asphalt|RepairCourse|Concrete|Steel|White|Red|Green|Dark|Glass|Windows|WarmWindows|RoofSheet|DistantRidge|FarDownland|Grass|Gravel|Sign|Gold|Ice|Barrier|Stage|Roof|ParkHorizon|CityGround|Kerb|KerbBlock|ApronStripe|Bracken|TowerIron|RunoffPaint|LeafLitter|RoughMeadow|BarrierPrint|Astroturf|UpperCurtain|UpperStone|UpperRibbon|TarSeam|Fence|UnionJack|ItalianFlagGreen|ItalianFlagWhite|ItalianFlagRed|CopperRoof|Travertine|RecessGlass|StoreGlass|ImpactIvory|ImpactRed)$/.test(m.name))return;
   if(o instanceof T.InstancedMesh&&(!o.count||o.instanceColor||o.morphTexture))return;
+  // Draco venue chunks also span hundreds of metres. Compute bounds on the
+  // decoded, indexed strips once so pit-wall steel, cabinets and barriers outside
+  // the view can be skipped in both the camera and shadow passes.
+  const geometry=o.geometry,index=geometry.index,position=geometry.attributes.position;
+  if(potentialCasters&&!(o instanceof T.InstancedMesh)&&!geometry.userData.clusterBounds&&
+     index&&index.count>=1536&&!localClusters.has(geometry)&&/^(Steel|Armco|Concrete|Cabinet|GantryCarbon)$/.test(m.name)){
+   const bounds=new Float32Array(Math.ceil(index.count/localClusterStep)*6),box=new T.Box3(),point=new T.Vector3();
+   for(let first=0,offset=0;first<index.count;first+=localClusterStep,offset+=6){
+    box.makeEmpty();
+    for(let j=first,end=Math.min(first+localClusterStep,index.count);j<end;j++){
+     box.expandByPoint(point.fromBufferAttribute(position,index.getX(j)));
+    }
+    box.min.toArray(bounds,offset);box.max.toArray(bounds,offset+3);
+   }
+   localClusters.set(geometry,bounds);
+  }
   const layout=attributeLayout(o.geometry);
   const key=[m.uuid,layout,Boolean(o.geometry.index),o.renderOrder,o.layers.mask,o.receiveShadow].join('/');
   const meshes=buckets.get(key)??[];meshes.push(o);buckets.set(key,meshes);
@@ -38,11 +56,11 @@ export function batchCircuit(root:T.Group,potentialCasters?:ReadonlySet<T.Mesh>)
   // Each multi-draw batch owns matrix and draw-ID textures. Small static
   // groups are cheaper to leave as individually frustum-culled survey tiles.
   if(sources.length<3)continue;
-  if(sources.length<8&&!sources.some(mesh=>mesh.geometry.userData.clusterBounds))continue;
+  if(sources.length<8&&!sources.some(mesh=>mesh.geometry.userData.clusterBounds||localClusters.has(mesh.geometry)))continue;
   const shapes=new Set(sources.map(o=>o.geometry));
   let vertices=0,indices=0,instances=0;
   for(const g of shapes){vertices+=g.attributes.position.count;indices+=g.index?.count??0;}
-  for(const o of sources)instances+=(o instanceof T.InstancedMesh?o.count:1)*(o.geometry.userData.clusterBounds?.length/6||1);
+  for(const o of sources)instances+=(o instanceof T.InstancedMesh?o.count:1)*((o.geometry.userData.clusterBounds??localClusters.get(o.geometry))?.length/6||1);
   const m=sources[0].material as T.Material;
   // The venue shaders explicitly look up world-space survey coordinates.
   if(!batchMaterials.has(m)){
@@ -91,12 +109,14 @@ export function batchCircuit(root:T.Group,potentialCasters?:ReadonlySet<T.Mesh>)
     else matrix.copy(o.matrixWorld);
     if(!o.geometry.boundingBox)o.geometry.computeBoundingBox();
     boxes.push(o.geometry.boundingBox!.clone().applyMatrix4(matrix));
-    const coords=o.geometry.userData.clusterBounds as number[]|undefined;
+    const local=localClusters.get(o.geometry);
+    const coords=local??(o.geometry.userData.clusterBounds as number[]|undefined);
+    const unit=local?1:1/32767;
     const bounds=coords?new Float32Array(coords.length):emptyBounds;
     const blocks=coords?new Float32Array(Math.ceil(bounds.length/96)*6):emptyBounds;
     if(coords)for(let j=0;j<coords.length;j+=6){
-     scratch.min.fromArray(coords,j).multiplyScalar(1/32767);
-     scratch.max.fromArray(coords,j+3).multiplyScalar(1/32767);
+     scratch.min.fromArray(coords,j).multiplyScalar(unit);
+     scratch.max.fromArray(coords,j+3).multiplyScalar(unit);
      scratch.applyMatrix4(matrix).expandByScalar(.025);
      scratch.min.toArray(bounds,j);scratch.max.toArray(bounds,j+3);
      if(j%96===0)blockBox.makeEmpty();
@@ -105,7 +125,7 @@ export function batchCircuit(root:T.Group,potentialCasters?:ReadonlySet<T.Mesh>)
       const offset=Math.floor(j/96)*6;blockBox.min.toArray(blocks,offset);blockBox.max.toArray(blocks,offset+3);
      }
     }
-    clusters.push({bounds,blocks,step:o.geometry.userData.clusterStep??0});
+    clusters.push({bounds,blocks,step:local?localClusterStep:o.geometry.userData.clusterStep??0});
     batch.setMatrixAt(batch.addInstance(id),matrix.premultiply(inverse));slot++;
    }
    const bounds=count>1?boxes[first].clone():null;
@@ -236,23 +256,52 @@ export function rigidCarParts(model:T.Group,changing:Set<T.Mesh>){
   merged.push({sources,mesh});
  }
  const shadowGeometry:T.BufferGeometry[]=[],point=new T.Vector3();
+ const deformations:{mesh:T.Mesh;transform:T.Matrix4;vertex:number;index:number;positionVersion:number;indexVersion:number}[]=[];
+ let vertices=0,indices=0;
  for(const mesh of candidates){
   const g=mesh.geometry,position=g.attributes.position,xyz=new Float32Array(position.count*3);
   const transform=new T.Matrix4().multiplyMatrices(inverse,mesh.matrixWorld);
   for(let i=0;i<position.count;i++)point.fromBufferAttribute(position,i).applyMatrix4(transform).toArray(xyz,3*i);
   const part=new T.BufferGeometry();part.setAttribute('position',new T.BufferAttribute(xyz,3));
   if(g.index)part.setIndex(g.index);
+  if(changing.has(mesh))deformations.push({mesh,transform,vertex:vertices,index:indices,positionVersion:0,indexVersion:0});
+  vertices+=position.count;indices+=g.index?.count??0;
   shadowGeometry.push(part);
  }
  const combined=shadowGeometry.length?mergeGeometries(shadowGeometry):null;
  for(const g of shadowGeometry)g.dispose();
  const shadow=combined?new T.Mesh(combined,new T.MeshBasicMaterial({side:T.DoubleSide})):null;
- if(shadow){shadow.name='Rigid car shadow';shadow.castShadow=true;shadow.layers.set(2);model.add(shadow);}
+ if(shadow&&combined){
+  shadow.name='Rigid car shadow';shadow.castShadow=true;shadow.layers.set(2);model.add(shadow);
+  // Wing repair and contact deform the source vertices and may collapse
+  // detached triangles. Copy just the edited ranges into the depth mesh.
+  const pose=shadow.updateMatrixWorld,destination=combined.getAttribute('position') as T.BufferAttribute;
+  shadow.updateMatrixWorld=function(force){
+   pose.call(this,force);
+   if(!this.visible)return;
+   for(const part of deformations){
+    const position=part.mesh.geometry.getAttribute('position'),index=part.mesh.geometry.index;
+    const version=position instanceof T.InterleavedBufferAttribute?position.data.version:position.version;
+    if(part.positionVersion!==version){
+     for(let i=0;i<position.count;i++){
+      point.fromBufferAttribute(position,i).applyMatrix4(part.transform);
+      destination.setXYZ(part.vertex+i,point.x,point.y,point.z);
+     }
+     destination.addUpdateRange(part.vertex*3,position.count*3);destination.needsUpdate=true;
+     combined.boundingSphere=null;part.positionVersion=version;
+    }
+    if(index&&combined.index&&index.version!==part.indexVersion){
+     for(let i=0;i<index.count;i++)combined.index.setX(part.index+i,part.vertex+index.getX(i));
+     combined.index.addUpdateRange(part.index,index.count);combined.index.needsUpdate=true;part.indexVersion=index.version;
+    }
+   }
+  };
+ }
  let previous='';
- return (studio:boolean,damaged:boolean)=>{
-  const key=studio?'studio':damaged?'damaged':'race';if(previous===key)return;previous=key;
+ return (studio:boolean)=>{
+  const key=studio?'studio':'race';if(previous===key)return;previous=key;
   for(const {sources,mesh} of merged){mesh.visible=!studio;for(const s of sources)s.visible=studio;}
-  const proxy=!!shadow&&!studio&&!damaged;
+  const proxy=!!shadow&&!studio;
   if(shadow)shadow.visible=proxy;
   for(const mesh of candidates)mesh.castShadow=!proxy;
   for(const {sources,mesh} of merged)mesh.castShadow=!proxy&&sources[0].castShadow;
@@ -263,15 +312,18 @@ export function rigidCarParts(model:T.Group,changing:Set<T.Mesh>){
 // Keep the original tile whenever its shadows matter. Otherwise submit the
 // visible instance ranges together, using the original world transforms.
 export function batchDistantInstances(root:T.Group,batchCrowds=false,crowdShadow=false){
- type Chunk={bounds:T.Box3;matrices:Float32Array};
+ type Chunk={bounds:T.Box3;matrices:Float32Array;colors:Float32Array|null};
  type Tile={source:T.InstancedMesh;level:T.Object3D;layers:number;chunks:Chunk[];bounds:T.Box3};
  const groups=new Map<string,T.InstancedMesh[]>();
  root.traverse(o=>{
-  if(!(o instanceof T.InstancedMesh)||o.instanceColor||o.morphTexture||Array.isArray(o.material))return;
+  if(!(o instanceof T.InstancedMesh)||o.morphTexture||Array.isArray(o.material))return;
   const crowd=batchCrowds&&o.material.name==='Spectator0';
-  if(!crowd&&(o.count<2||(o.material.name!=='Trunk'&&!/_(far|horizon)$/.test(o.name))))return;
-  if(!/^(Trunk|Canopy|Spectator|ServiceFinishes|.*Uniform)/.test(o.material.name))return;
-  const key=o.geometry.uuid+o.material.uuid+o.layers.mask;
+  const stand=batchCrowds&&o.material.name.startsWith('StandFinish');
+  const teamKit=o.material.name==='PitWallEngineer'||o.material.name==='GarageUniform';
+  if(o.instanceColor&&!teamKit)return;
+  if(!crowd&&!stand&&((o.count<2&&!teamKit)||(o.material.name!=='Trunk'&&!/_(far|horizon)$/.test(o.name))))return;
+  if(!/^(Trunk|Canopy|Spectator|ServiceFinishes|StandFinish|PitWallEngineer|.*Uniform)/.test(o.material.name))return;
+  const key=o.geometry.uuid+o.material.uuid+o.layers.mask+Boolean(o.instanceColor);
   const group=groups.get(key)??[];group.push(o);groups.set(key,group);
  });
  const frustum=new T.Frustum(),projection=new T.Matrix4(),matrix=new T.Matrix4(),point=new T.Vector3(),worldToRoot=root.matrixWorld.clone().invert();
@@ -280,8 +332,12 @@ export function batchDistantInstances(root:T.Group,batchCrowds=false,crowdShadow
   if(sources.length<3)continue;
   const ref=sources[0],batch=new T.InstancedMesh(ref.geometry,ref.material,sources.reduce((n,o)=>n+o.count,0));
   const crowd=batchCrowds&&(ref.material as T.Material).name==='Spectator0';
+  const stand=(ref.material as T.Material).name.startsWith('StandFinish');
   batch.receiveShadow=crowd&&crowdShadow;
   batch.name='Distant '+(ref.material as T.Material).name;batch.layers.mask=ref.layers.mask;batch.frustumCulled=false;
+  if(ref.instanceColor){
+   batch.instanceColor=new T.InstancedBufferAttribute(new Float32Array(batch.count*3),3).setUsage(T.DynamicDrawUsage);
+  }
   batch.instanceMatrix.setUsage(T.DynamicDrawUsage);batch.count=0;batch.visible=false;root.add(batch);
   const cells=new Map<T.Object3D,Tile[]>();
   // A 60 m tree chunk can contain an entire seating block. Tighter crowd
@@ -299,15 +355,18 @@ export function batchDistantInstances(root:T.Group,batchCrowds=false,crowdShadow
    const bounds=new T.Box3(),chunks:Chunk[]=[];
    for(const cell of chunkCells.values()){
     const values=new Float32Array(cell.indices.length*16);
+    const colors=source.instanceColor?new Float32Array(cell.indices.length*3):null;
+    const tint=new T.Color();
     for(let j=0;j<cell.indices.length;j++){
+     if(colors){source.getColorAt(cell.indices[j],tint);tint.toArray(colors,j*3);}
      source.getMatrixAt(cell.indices[j],matrix);matrix.premultiply(source.matrixWorld).premultiply(worldToRoot).toArray(values,j*16);
     }
-    cell.bounds.expandByScalar(cell.radius+.1);bounds.union(cell.bounds);chunks.push({bounds:cell.bounds,matrices:values});
+    cell.bounds.expandByScalar(cell.radius+.1);bounds.union(cell.bounds);chunks.push({bounds:cell.bounds,matrices:values,colors});
    }
    // A near level can contain several instanced mesh primitives. Keep the
    // visibility of its enclosing LOD level when packing those primitives.
    let level:T.Object3D=source;
-   if(crowd){
+   if(crowd||stand){
     while(level.parent&&level.parent!==root&&!(level.parent instanceof T.LOD))level=level.parent;
    }
    const cell=level.parent?.parent??root;
@@ -344,12 +403,17 @@ export function batchDistantInstances(root:T.Group,batchCrowds=false,crowdShadow
    if(first===next.length&&first===last.length)continue;
    const start=offset;
    for(let i=first;i<next.length;i++){
-    const values=next[i].matrices;batch.instanceMatrix.array.set(values,offset);offset+=values.length;
+    const {matrices,colors}=next[i];
+    if(colors)batch.instanceColor!.array.set(colors,(offset/16)*3);
+    batch.instanceMatrix.array.set(matrices,offset);offset+=matrices.length;
    }
    batch.count=offset/16;
    if(offset>start){
     // Several passes may repack a batch before the renderer uploads it.
     // Three merges overlapping ranges when it consumes the attribute.
+    if(batch.instanceColor){
+     batch.instanceColor.addUpdateRange(start/16*3,(offset-start)/16*3);batch.instanceColor.needsUpdate=true;
+    }
     batch.instanceMatrix.addUpdateRange(start,offset-start);batch.instanceMatrix.needsUpdate=true;
    }
    set.last=next;set.next=last;

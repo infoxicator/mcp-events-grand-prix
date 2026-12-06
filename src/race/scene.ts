@@ -21,6 +21,7 @@ import {UnrealBloomPass} from 'three/addons/postprocessing/UnrealBloomPass.js';
 import {SunLight} from 'three/addons/lights/SunLight.js';
 import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
 import {createCar,prepareRaceCars,type Finish} from './car-model';
+import {pavementHeight} from './pavement';
 import {pitCrew} from './pit-crew';
 import {BOX_OFFSET,garageVisits,garageBay,pitBox,type Constructor,type GarageVisit} from './pit-service';
 import {createShowroom,ShowroomTurntable} from './showroom';
@@ -57,13 +58,18 @@ export function prepareEmbeddedRace(night:boolean){
  // Start shared downloads while the selected race session connects.
  void Promise.allSettled([prepareRaceCars(),reflectionData(night?stripReflectionURL:daylightURL,undefined,true)]);
 }
-function trackShadowMaterials(renderer:T.WebGLRenderer,standaloneSunShadow?:StandaloneSunShadow){
+function trackShadowMaterials(renderer:T.WebGLRenderer,standaloneSunShadow?:StandaloneSunShadow,cullSmall=false){
  // Three owns the default depth materials outside the scene graph. Release their
  // programs before renderer.dispose() clears the material-to-program bindings.
  const shadowMaterials=new Set<WeakRef<T.Material>>(),seenShadowMaterials=new WeakSet<T.Material>();
  const shadowMap=renderer.shadowMap,renderShadows=shadowMap.render;
  let drawShadow=renderer.renderBufferDirect;
  const trackShadowDraw:typeof drawShadow=function(camera,scene,geometry,material,object,group){
+  if(cullSmall&&standaloneSunShadow&&camera instanceof T.OrthographicCamera&&geometry.boundingSphere&&
+   !(object instanceof T.InstancedMesh||object instanceof T.BatchedMesh||object instanceof T.SkinnedMesh)){
+   const texel=(camera.right-camera.left)/standaloneSunShadow.mapSize.x;
+   if(geometry.boundingSphere.radius*2*object.matrixWorld.getMaxScaleOnAxis()<texel)return;
+  }
   if(!seenShadowMaterials.has(material)){
    seenShadowMaterials.add(material);
    shadowMaterials.add(new WeakRef(material));
@@ -92,12 +98,19 @@ function trackShadowMaterials(renderer:T.WebGLRenderer,standaloneSunShadow?:Stan
 }
 export function createScene(container:HTMLElement,track:Track=getTrack(),quality:'auto'|'high'='auto'){
  const params=new URLSearchParams(location.search);
+ // Driver windows and the broadcast share a GPU at a live event. Space their
+ // secondary views across the same display clock, including separate tabs.
+ const displaySlot=params.get('team')==='a'?0:params.get('team')==='b'?2:4;
  const loadingAssets=new AbortController();
  const {pointAt,tangentAt}=track,night=track.night,embedded=import.meta.env.MCP_APP==='true';
  const highQuality=!embedded&&quality==='high';
+ // Warm automatic quality at the same resolution and shadow budget it uses under
+ // load. Reallocating both targets during a crowded first pit window drops frames.
+ let standaloneTier=!embedded&&!highQuality?2:0;
+ const renderRatio=()=>standaloneTier>0?Math.min(devicePixelRatio*.80,1)*(.83**(standaloneTier-1)):Math.min(devicePixelRatio,embedded?1:1.5);
  const british=track.id==='silverstone';
  const scene=new T.Scene();scene.background=new T.Color(night?'#02040d':british?'#bcc9d0':'#c6c6bd');scene.fog=new T.FogExp2(night?'#02040d':british?'#bcc9d0':'#c6c6bd',night?.00024:british?.00035:.00069);
- const renderer=new T.WebGLRenderer({antialias:false,powerPreference:'high-performance',depth:embedded});renderer.setPixelRatio(Math.min(devicePixelRatio,embedded?1:1.5));renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=night?.96:.92;renderer.info.autoReset=false;renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFShadowMap;
+ const renderer=new T.WebGLRenderer({antialias:false,powerPreference:'high-performance',depth:embedded});renderer.setPixelRatio(renderRatio());renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=night?.96:.92;renderer.info.autoReset=false;renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFShadowMap;
  renderer.debug.checkShaderErrors=import.meta.env.DEV||params.has('shaderDebug');
  renderer.domElement.style.visibility='hidden';container.append(renderer.domElement);renderer.domElement.setAttribute('aria-label',`Live 3D ${track.name} ${night?'night ':''}circuit`);
  const sunTint=night?'#c9dfff':british?'#fff5e8':'#ffe6c7';
@@ -107,7 +120,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
  const camera=new T.PerspectiveCamera(45,1,.06,night?7500:5000),sun=night||embedded?new T.DirectionalLight(sunTint,sunPower):new SunLight(sunTint,sunPower);
  const standaloneSunShadow=!embedded&&sun instanceof SunLight?new StandaloneSunShadow():undefined;
  if(standaloneSunShadow&&sun instanceof SunLight)sun.shadow=standaloneSunShadow;
- let releaseShadowMaterials=trackShadowMaterials(renderer,standaloneSunShadow);
+ let releaseShadowMaterials=trackShadowMaterials(renderer,standaloneSunShadow,!embedded&&!highQuality);
  sun.position.set(-80,sunHeight,-50);sun.castShadow=true;sun.shadow.mapSize.setScalar(embedded?768:2048);sun.shadow.camera.left=-65;sun.shadow.camera.right=65;sun.shadow.camera.top=65;sun.shadow.camera.bottom=-65;sun.shadow.camera.near=1;sun.shadow.camera.far=350;sun.shadow.normalBias=.025;sun.shadow.bias=-.00005;
  camera.name='Race camera';camera.layers.enable(understoreyLayer);
  sun.shadow.camera.layers.enable(2);
@@ -244,9 +257,9 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
  const packedHDR=!embedded&&renderer.extensions.has('EXT_color_buffer_float')&&
   Array.from(gl.getInternalformatParameter(gl.RENDERBUFFER,gl.R11F_G11F_B10F,gl.SAMPLES) as Int32Array).includes(maxRaceSamples);
  const composer=embedded?null:new EffectComposer(renderer,new T.WebGLRenderTarget(1,1,{
-  type:packedHDR?T.UnsignedInt101111Type:T.HalfFloatType,format:packedHDR?T.RGBFormat:T.RGBAFormat,samples:maxRaceSamples,resolveDepthBuffer:false,storeMultisampledDepthBuffer:false
+  type:packedHDR?T.UnsignedInt101111Type:T.HalfFloatType,format:packedHDR?T.RGBFormat:T.RGBAFormat,samples:standaloneTier>=2?0:maxRaceSamples,resolveDepthBuffer:false,storeMultisampledDepthBuffer:false
  }));
- const panStep={value:new T.Vector2()},protectedCars={value:[new T.Vector4(),new T.Vector4()]};
+ const edgeAA={value:standaloneTier>=2},edgePixel={value:new T.Vector2(1,1)},panStep={value:new T.Vector2()},protectedCars={value:[new T.Vector4(),new T.Vector4()]};
  let panSpeed=0,panSubject:'a'|'b'='a';
  const panPoint=new T.Vector3(),panOrigin=new T.Vector3();
  const bloom=highQuality?new UnrealBloomPass(new T.Vector2(1,1),.30,.21,1.20):null;
@@ -255,6 +268,30 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   if(bloom)composer.addPass(bloom);
   const output=new OutputPass();
   output.material.fragmentShader=output.material.fragmentShader.replace('// color space','gl_FragColor.rgb*=1.-.048*smoothstep(.10,.52,dot(vUv-.5,vUv-.5));\n// color space');
+  if(!highQuality){
+   // Edge-directed antialiasing in the existing output pass avoids resolving
+   // a multisample HDR target for every automatic-quality race window.
+   output.uniforms.edgeAA=edgeAA;output.uniforms.edgePixel=edgePixel;
+   output.material.fragmentShader=output.material.fragmentShader.replace('void main()',`
+    uniform bool edgeAA;uniform vec2 edgePixel;
+    float luminanceForAA(vec3 c){float y=dot(c,vec3(.299,.587,.114));return y/(1.+y);}
+    vec3 smoothEdges(vec3 centre){
+     vec2 pixel=edgePixel;
+     float nw=luminanceForAA(texture2D(tDiffuse,vUv+pixel*vec2(-1.,1.)).rgb);
+     float ne=luminanceForAA(texture2D(tDiffuse,vUv+pixel).rgb);
+     float sw=luminanceForAA(texture2D(tDiffuse,vUv-pixel).rgb);
+     float se=luminanceForAA(texture2D(tDiffuse,vUv+pixel*vec2(1.,-1.)).rgb);
+     float mid=luminanceForAA(centre),lo=min(mid,min(min(nw,ne),min(sw,se))),hi=max(mid,max(max(nw,ne),max(sw,se)));
+     if(hi-lo<max(.025,hi*.12))return centre;
+     vec2 edge=vec2(sw+se-nw-ne,nw+sw-ne-se);
+     edge=clamp(edge/(min(abs(edge.x),abs(edge.y))+max((nw+ne+sw+se)*.03125,.008)),-6.,6.)*pixel;
+     vec3 inner=.5*(texture2D(tDiffuse,vUv-edge/6.).rgb+texture2D(tDiffuse,vUv+edge/6.).rgb);
+     vec3 outer=.5*inner+.25*(texture2D(tDiffuse,vUv-edge*.5).rgb+texture2D(tDiffuse,vUv+edge*.5).rgb);
+     float y=luminanceForAA(outer);return y<lo||y>hi?inner:outer;
+    }
+    void main()`).replace('gl_FragColor = texture2D( tDiffuse, vUv );',
+     'gl_FragColor = texture2D( tDiffuse, vUv ); if(edgeAA)gl_FragColor.rgb=smoothEdges(gl_FragColor.rgb);');
+  }
   output.uniforms.panStep=panStep;output.uniforms.protectedCars=protectedCars;
   output.material.fragmentShader=output.material.fragmentShader.replace('varying vec2 vUv;',
    `varying vec2 vUv; uniform vec2 panStep; uniform vec4 protectedCars[2];
@@ -355,7 +392,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   surveyDepth?.dispose();surveyDepth=undefined;warmupError=null;atlasUploaded=false;contextLost=false;programsWarming=false;programsWarmed=false;
   warmStep=mirrorFrame=mirrorSide=0;lastShadow=lastSpot=lastRearRefresh=-Infinity;
   // Three replaces the shadow renderer and discards framebuffer contents.
-  releaseShadowMaterials();releaseShadowMaterials=trackShadowMaterials(renderer,standaloneSunShadow);
+  releaseShadowMaterials();releaseShadowMaterials=trackShadowMaterials(renderer,standaloneSunShadow,!embedded&&!highQuality);
   standaloneShadowDirty=true;mirrorSeat=undefined;mirrorDeferred=false;
   for(const id of seats){
    cars[id].setMirror(null);
@@ -427,7 +464,8 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
  const crewFrustum=new T.Frustum(),crewProjection=new T.Matrix4();
  const crewBounds=new Map(garages.map(team=>{
   const box=pitBox(track,team),pos=carPosition({distance:box,offset:BOX_OFFSET});
-  return [team,new T.Sphere(pos,10)] as const;
+  pos.y+=1.0;
+  return [team,new T.Sphere(pos,5.7)] as const;
  }));
  function warmRivalMirror(root:T.Group){
   // The first close rival in a mirror uses an LDR target. A main HDR draw
@@ -558,7 +596,10 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    const g=mesh.geometry;
    if(mesh instanceof T.BatchedMesh||g.groups.length||ranges.has(g))continue;
    ranges.set(g,g.drawRange.count);
-   g.setDrawRange(g.drawRange.start,Math.min(mesh instanceof T.Points?1:3,g.drawRange.count));
+   // Empty dynamic ranges already have their index storage. Submit the first
+   // primitive now so entering a garage never allocates a new VAO mid-frame.
+   const available=(g.index??g.attributes.position).count-g.drawRange.start;
+   g.setDrawRange(g.drawRange.start,Math.max(0,Math.min(mesh instanceof T.Points?1:3,g.drawRange.count||available)));
   }
   return ()=>{for(const [g,count] of ranges)g.setDrawRange(g.drawRange.start,count);};
  }
@@ -575,6 +616,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    if(o instanceof T.Mesh&&(o.castShadow||/haloink|glove|wheeldish|wheel exposure/i.test(o.name)))objects.push(o);
   });
   field.root.traverse(o=>{if(o instanceof T.InstancedMesh)objects.push(o);});
+  if(!embedded)objects.push(...crew.warmMeshes());
   const restoreRanges=warmGeometry(objects);
   const restore=objects.map(o=>{
    const visible=o.visible,culled=o.frustumCulled,cast=o.castShadow;
@@ -743,8 +785,8 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
  // avoids reallocating targets on camera cuts or isolated shader compiles.
  const shadowCentre=new T.Vector3();
  const shadowMotion=embedded?undefined:standaloneShadowMotion(),sunDirection=embedded?undefined:new T.Vector3();
- let shadowExtent=0,embeddedTier=0,standaloneTier=0,dispatchDelay=0;
- let balanced=embedded,lastPresented=0,submitMs=0,frameMs=16.7,pressure=0,recovery=0,lastShadow=-Infinity;
+ let shadowExtent=0,embeddedTier=0,dispatchDelay=0;
+ let balanced=embedded||standaloneTier>0,lastPresented=0,submitMs=0,frameMs=16.7,pressure=0,recovery=0,lastShadow=-Infinity;
  function updateQuality(now:number){
   const dt=now-lastPresented;lastPresented=now;
   if(!presentationReady||dt<=0||dt>(embedded?500:160))return;
@@ -767,13 +809,13 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   // Require sustained headroom before rebuilding larger targets.
   const tier=pressure>850?Math.min(3,standaloneTier+1):recovery>45000?Math.max(0,standaloneTier-1):standaloneTier;
   if(tier!==standaloneTier){
-   standaloneTier=tier;
+   standaloneTier=tier;edgeAA.value=tier>=2;
    balanced=tier>0;pressure=0;recovery=0;
    standaloneShadowDirty=true;
-   const ratio=balanced?Math.min(devicePixelRatio*.80,1)*(.83**(tier-1)):Math.min(devicePixelRatio,1.5);
+   const ratio=renderRatio();
    if(composer){
     // Reduce multisample resolve cost under sustained frame pressure.
-    const samples=Math.min(maxRaceSamples,tier>=2?2:4);
+    const samples=tier>=2?0:maxRaceSamples;
     composer.renderTarget1.samples=composer.renderTarget2.samples=samples;
    }
    if(ratio!==renderer.getPixelRatio()){renderer.setPixelRatio(ratio);composer?.setPixelRatio(ratio);}
@@ -792,7 +834,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    if(!Number.isFinite(distance)||!Number.isFinite(offset)||!Number.isFinite(speed)||!Number.isFinite(heading)
      ||!Number.isFinite(steering)||!Number.isFinite(acceleration)||!Number.isFinite(lateralG))return;
   }
-  if(embedded)dispatchDelay=performance.now()-now;
+  dispatchDelay=performance.now()-now;
   updateQuality(now);
   if(embedded){
    const waitForLighting=!reflectionReady&&now<reflectionDeadline;
@@ -843,7 +885,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    }
    if(warmStep===2){
     warmStep++;
-    if(british&&selectedMode!=='showroom'&&sun instanceof SunLight&&composer){
+    if(selectedMode!=='showroom'&&sun instanceof SunLight&&composer){
      warmStandalonePitShadows(renderer,scene,camera,sun,composer.readBuffer,crew?.distantSuit,field.root);
      return;
     }
@@ -937,9 +979,11 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    if(!safetyCar){safetyCar=createSafetyCar(!embedded&&night);scene.add(safetyCar.car);}
    const point=pointAt(safety.distance,safety.offset),tangent=tangentAt(safety.distance);
    safetyCar.car.visible=safetyCar.ready;
-   safetyCar.car.position.set(point.x,circuit.heightAt(safety.distance),point.z);
-   safetyCar.car.rotation.y=Math.atan2(tangent.x,tangent.z);
-   safetyCar.car.rotation.x=Math.atan2(circuit.heightAt(safety.distance-2)-circuit.heightAt(safety.distance+2),4);
+   const front=safety.distance+1.49,rear=safety.distance-1.49,offset=safety.offset??0;
+   const frontY=circuit.heightAt(front)+pavementHeight(track,front,offset);
+   const rearY=circuit.heightAt(rear)+pavementHeight(track,rear,offset);
+   safetyCar.car.position.set(point.x,.020+(frontY+rearY)*.5,point.z);
+   safetyCar.car.rotation.set(Math.atan2(rearY-frontY,2.98),Math.atan2(tangent.x,tangent.z),0,'YXZ');
    safetyCar.flash(race.time,safety.distance,safety.releaseDistance-safety.distance<150,!balanced);
   }else if(safetyCar)safetyCar.car.visible=false;
   const visits=garageVisits(track,race.cars,race.field,visitMap);
@@ -964,7 +1008,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    const cockpit=mode===`cockpit-${id}`;
    // The elevated T-cam has a separate telemetry overlay. Under iframe
    // pressure, skip the small dashboard and fittings behind the helmet.
-   const dash=cockpit||(mode===`tcam-${id}`&&(!embedded||embeddedTier===0))||mode==='detail';
+   const dash=cockpit||(mode===`tcam-${id}`&&(embedded?embeddedTier===0:!balanced))||mode==='detail';
    cars[id].update(c,cockpit,false,now,dash,flag,!embedded&&!balanced);}
   const onboard=mode.startsWith('cockpit')||mode.startsWith('tcam');
   const playerCam=onboard||mode.startsWith('chase-')||mode.startsWith('nose-');
@@ -1135,26 +1179,27 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   const signal=circuit.signals.update(race,camera.position,now);
   circuit.people.update(elapsed,cars.a.root.position,cars.b.root.position,race.phase==='racing'&&race.cars.a.distance<track.LENGTH,race.phase==='racing'&&race.cars.b.distance<track.LENGTH,chequered,signal);
   crewFrustum.setFromProjectionMatrix(crewProjection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
-  const crewProjectionHeight=!embedded&&british&&standaloneTier>=2
+  const crewProjectionHeight=!embedded
    ?1.7*renderer.domElement.height/(2*Math.tan(camera.fov*Math.PI/360)):0;
   const featuredBox=crewProjectionHeight&&mode==='pits'&&featured?pitBox(track,featured.entry.team):undefined;
   if(crew)for(const team of garages){
    const visit=visits.get(team),bounds=crewBounds.get(team)!;
    const distanceSquared=camera.position.distanceToSquared(bounds.center);
-   // Preserve the featured bay and its neighbours through arrival, service
-   // and release. Further bays in the same shot can use the distant rig.
-   const useDistantRig=crewProjectionHeight>0&&(featuredBox===undefined||Math.abs(pitBox(track,team)-featuredBox)>28.01);
-   const actorPixels=useDistantRig?crewProjectionHeight/Math.max(1,Math.sqrt(distanceSquared)-3):Infinity;
+   const closeToBox=distanceSquared<14**2;
+   const useDistantRig=crewProjectionHeight>0&&!closeToBox&&pitBox(track,team)!==featuredBox;
+   const projected=crewProjectionHeight/Math.max(1,Math.sqrt(distanceSquared)-3);
+   const actorPixels=useDistantRig?projected:!embedded&&!highQuality?Math.max(56,projected):Infinity;
    const visible=visit&&distanceSquared<300**2&&actorPixels>=4&&crewFrustum.intersectsSphere(bounds);
    crew.update(team,visible?visit.car:undefined,race.time,camera.position,visible?visit.entry.code:undefined,
-    actorPixels,useDistantRig?crewFrustum:undefined,useDistantRig&&!cameraCut?now:undefined);
+    actorPixels,!embedded?crewFrustum:undefined,!cameraCut?now:undefined,
+    !visit&&race.phase==='racing'&&closeToBox&&crewFrustum.intersectsSphere(bounds));
   }
   // Estimate detail from the actual framebuffer. Under sustained iframe
   // pressure, keep fine fittings on cars that still occupy enough pixels.
   const detailHeight=embedded?renderer.domElement.height/(1+embeddedTier*.32):highQuality?0:renderer.domElement.height;
-  if(embedded)for(const id of seats){
+  if(!highQuality)for(const id of seats){
    const protectedView=id===focus&&(onboard||mode==='detail'||mode==='pits');
-   const range=protectedView?Infinity:Math.min(30/(1+embeddedTier*.23),Math.max(12,detailHeight/(2*Math.tan(camera.fov*Math.PI/360))*2/58));
+   const range=protectedView?Infinity:Math.min(30/(1+(embedded?embeddedTier:standaloneTier)*.23),Math.max(10,detailHeight/(2*Math.tan(camera.fov*Math.PI/360))*2/64));
    cars[id].setLodRange(range);
   }
   const rainfall=weather.update(race,camera,mode,elapsed,reducedMotion.matches,renderer.domElement.height);
@@ -1197,9 +1242,10 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   let refreshMirror=onboard&&(embedded
    ?mirrorReady&&!cameraCut&&!renderer.shadowMap.autoUpdate&&(now<lastRearRefresh||now-lastRearRefresh>=94+cadenceOffset)
    :!!warmMode||mirrorFrame++%(balanced?2+standaloneTier:1)===0);
-  if(!embedded&&!highQuality&&refreshMirror&&!warmMode&&!cameraCut&&now>=lastRearRefresh){
-   refreshMirror=Math.floor(now*.06)!==Math.floor(lastRearRefresh*.06);
-  }
+  const schedulePasses=!embedded&&!highQuality&&balanced&&presentationReady&&!warmMode;
+  const frameSlot=Math.floor((performance.timeOrigin+now)*.06)%6;
+  if(schedulePasses)refreshMirror=onboard&&(now<lastRearRefresh||now-lastRearRefresh>=74&&
+   (frameSlot===(displaySlot+3)%6||now-lastRearRefresh>=125));
   let refreshSun=false,refreshSpot=false;
   const safetyOnTrack=!embedded&&!!safetyCar?.car.visible;
   if(!embedded){
@@ -1210,6 +1256,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    if(sun instanceof T.DirectionalLight)sunDirection!.sub(sun.target.position);
    sunDirection!.normalize();
    refreshSun=forced||now-lastShadow>=cadence&&shadowMotion!.changed(race,camera,p,sunDirection!,close,mode==='pits'&&visits.size>0,safetyOnTrack);
+   if(schedulePasses&&!forced&&frameSlot!==displaySlot&&now-lastShadow<135)refreshSun=false;
    refreshSpot=!!spot&&(forced||!spot.shadow.map||now<lastSpot||now-lastSpot>=(balanced?250:75));
    if(onboard){
     if(forced){
@@ -1222,6 +1269,14 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
      refreshMirror=false;mirrorDeferred=true;
     }
    }else mirrorDeferred=false;
+  }
+  if(!embedded&&!highQuality&&presentationReady&&dispatchDelay>3&&!cameraCut&&!warmMode){
+   // A late callback has less than a full refresh interval left. The driver
+   // still gets a new race view. Move optional mirror and shadow work to an
+   // earlier callback, with deadlines for both if the renderer stays busy.
+   if(now-lastRearRefresh<155)refreshMirror=false;
+   if(now-lastShadow<145)refreshSun=false;
+   if(now-lastSpot<320)refreshSpot=false;
   }
   if(seedMirror||refreshMirror){
    lastRearRefresh=now;
@@ -1250,6 +1305,8 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
     const rival=cars[id==='a'?'b':'a'].root,rivalVisible=rival.visible;
     try{
      if(!highQuality){
+      // A rival in a 256 px mirror resolves its high rig only alongside.
+      if(!embedded)cars[id==='a'?'b':'a'].setLodRange(6);
       if(!rearScene.children.length){
        rearScene.children.push(...scene.children.filter(o=>o instanceof T.Light),cars.a.root,cars.b.root,field.root,...circuit.mirrorObjects);
       }
@@ -1272,6 +1329,8 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
      }else renderer.render(scene,rearCamera);
     }finally{
      rival.visible=rivalVisible;
+     if(!highQuality&&!embedded)cars[id==='a'?'b':'a'].setLodRange(Math.min(30/(1+standaloneTier*.23),
+      Math.max(10,detailHeight/(2*Math.tan(camera.fov*Math.PI/360))*2/64)));
      if(hideMirrorCrew)crew?.setMirrorHidden(false);
      renderer.setRenderTarget(oldTarget);renderer.shadowMap.autoUpdate=oldShadow;
      cars[id].root.visible=id!==hiddenCar;cars.a.setMirrorVisible(true);cars.b.setMirrorVisible(true);
@@ -1299,8 +1358,11 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   const rival=cars[focus==='a'?'b':'a'].root,rivalVisible=rival.visible;
   if(!highQuality&&rivalVisible){
    carBounds.center.copy(rival.position);carBounds.center.y+=.55;
-   const casts=(embedded?renderer.shadowMap.autoUpdate:refreshSun||refreshSpot)&&rival.position.distanceToSquared(p)<(3*extent+65)**2;
-   rival.visible=casts||crewFrustum.intersectsSphere(carBounds);
+   // Keep the off-screen caster only if its shadow can reach the live view.
+   const casting=embedded?renderer.shadowMap.autoUpdate:refreshSun||refreshSpot;
+   carBounds.radius=casting?(night?14:8):4.2;
+   rival.visible=crewFrustum.intersectsSphere(carBounds);
+   carBounds.radius=4.2;
   }
   try{
    if(embedded)renderer.render(beauty.scene,camera);
@@ -1332,6 +1394,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
  }
  let hasSize=false,lastWidth=0,lastHeight=0;
  function sizeBloom(width:number,height:number){
+  edgePixel.value.set(1/Math.max(1,renderer.domElement.width),1/Math.max(1,renderer.domElement.height));
   const scale=Math.min(renderer.getPixelRatio()*.5,960/Math.max(1,width),540/Math.max(1,height));
   bloom?.setSize(2*Math.max(1,Math.round(width*scale)),2*Math.max(1,Math.round(height*scale)));
  }

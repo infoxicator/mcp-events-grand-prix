@@ -30,6 +30,28 @@ it('submits only intersecting authored index ranges and keeps independent caster
  batch.dispose();geo.dispose();material.dispose();
 });
 
+it('culls decoded web geometry in metres and includes the partial last cluster',()=>{
+ const root=new T.Group(),material=new T.MeshStandardMaterial(),geo=new T.BufferGeometry();
+ material.name='Cabinet';
+ const vertices:number[]=[],indices:number[]=[];
+ for(let cluster=0;cluster<5;cluster++){
+  const x=cluster*10,vertex=vertices.length/3;
+  vertices.push(x-.2,0,0,x+.2,0,0,x,.2,0);
+  for(let triangle=0;triangle<(cluster===4?1:128);triangle++)indices.push(vertex,vertex+1,vertex+2);
+ }
+ geo.setAttribute('position',new T.Float32BufferAttribute(vertices,3));geo.setIndex(indices);
+ for(const x of [3,103,203]){
+  const source=new T.Mesh(geo,material);source.position.x=x;root.add(source);
+ }
+ root.updateMatrixWorld(true);
+ const [batch]=batchCircuit(root,new Set()),cam=new T.OrthographicCamera(-1,1,1,-1,.1,10);
+ cam.position.set(43,0,2);cam.updateMatrixWorld();
+ batch.onBeforeRender({} as T.WebGLRenderer,new T.Scene(),cam,batch.geometry,material,root);
+ const ranges=[{index:0,start:0,count:indices.length,z:0}];batch.customSort!.call(batch,ranges,cam);
+ expect(ranges.map(({start,count})=>[start,count])).toEqual([[1536,3]]);
+ batch.dispose();geo.dispose();material.dispose();
+});
+
 it('batches visible far instances in world space and restores tiles receiving shadows',()=>{
  const root=new T.Group(),geometry=new T.BoxGeometry(1,3,1),material=new T.MeshStandardMaterial();material.name='Trunk';
  const sources:T.InstancedMesh[]=[];
@@ -59,11 +81,51 @@ it('merges rigid body sections only when their UV storage agrees',()=>{
   const mesh=new T.Mesh(geometry,material);chassis.add(mesh);return mesh;
  });
  root.updateMatrixWorld(true);
- const switchPose=rigidCarParts(root,new Set());switchPose(false,false);
+ const switchPose=rigidCarParts(root,new Set());switchPose(false);
  expect(parts.every(part=>!part.visible)).toBe(true);
  const batches=root.children.filter((node):node is T.Mesh=>node instanceof T.Mesh);
  expect(batches).toHaveLength(2);
  expect(new Set(batches.map(o=>o.geometry.getAttribute('uv').array.constructor))).toEqual(new Set([Float32Array,Uint16Array]));
- switchPose(true,false);expect(parts.every(part=>part.visible)).toBe(true);
+ switchPose(true);expect(parts.every(part=>part.visible)).toBe(true);
  batches.forEach(o=>o.geometry.dispose());parts.forEach(o=>o.geometry.dispose());material.dispose();
+});
+
+
+it('updates the combined shadow when pit repairs restore a panel or a detached triangle',()=>{
+ const root=new T.Group(),chassis=new T.Group();
+ chassis.name='Chassis';root.add(chassis);
+ const panel=new T.Mesh(new T.BoxGeometry(),new T.MeshBasicMaterial());
+ panel.castShadow=true;chassis.add(panel);root.updateMatrixWorld(true);
+ const select=rigidCarParts(root,new Set([panel]));select(false);
+ const shadow=root.getObjectByName('Rigid car shadow') as T.Mesh;
+ const source=panel.geometry.getAttribute('position');
+ source.setY(0,.31);source.needsUpdate=true;
+ panel.geometry.index!.setX(1,0);panel.geometry.index!.needsUpdate=true;
+ root.updateMatrixWorld(true);
+ expect(shadow.visible).toBe(true);
+ expect(panel.castShadow).toBe(false);
+ expect(shadow.geometry.getAttribute('position').getY(0)).toBeCloseTo(.31);
+ expect(shadow.geometry.index!.getX(1)).toBe(0);
+ panel.geometry.dispose();panel.material.dispose();shadow.geometry.dispose();(shadow.material as T.Material).dispose();
+});
+
+it('keeps each distant engineer’s team colour when the visible stations change',()=>{
+ const root=new T.Group(),geometry=new T.BoxGeometry(),material=new T.MeshStandardMaterial();
+ material.name='PitWallEngineer';
+ const kits=[0xaf1828,0x008781,0x144abb].map(rgb=>new T.Color(rgb));
+ kits.forEach((color,index)=>{
+  const station=new T.InstancedMesh(geometry,material,1);
+  station.name='operator_far';station.position.x=index*20;
+  station.setMatrixAt(0,new T.Matrix4());station.setColorAt(0,color);root.add(station);
+ });
+ root.updateMatrixWorld(true);
+ const update=batchDistantInstances(root),batch=root.getObjectByName('Distant PitWallEngineer') as T.InstancedMesh;
+ const camera=new T.OrthographicCamera(-3,3,3,-3,.1,30),actual=new T.Color();
+ for(const index of [0,2,1]){
+  camera.position.set(20*index,0,10);camera.updateMatrixWorld();update(camera);
+  expect(batch.count).toBe(1);batch.getColorAt(0,actual);
+  expect(actual.getHex()).toBe(kits[index].getHex());
+ }
+ root.traverse(o=>{if(o instanceof T.InstancedMesh)o.dispose();});
+ geometry.dispose();material.dispose();
 });

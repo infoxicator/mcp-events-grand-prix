@@ -215,7 +215,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
   const drySurfaces=new Set<T.MeshStandardMaterial>();
   const farCrowns=new Map<string,T.BufferGeometry>(),lodSources:T.Mesh[]=[];
   gltf.scene.traverse(o=>{
-   if(!(o instanceof T.Mesh)||!(o.name.startsWith('LOD_Canopy')||o.name.startsWith('LOD_DistantCanopy')||o.name.startsWith('LOD_StandFinish')||o.name.startsWith('LOD_Grandstand')||o.name.startsWith('LOD_Staff')||/^LOD_(TecPro|MarshalPost|Motorhome)/.test(o.name)))return;
+   if(!(o instanceof T.Mesh)||!(o.name.startsWith('LOD_Canopy')||o.name.startsWith('LOD_DistantCanopy')||o.name==='LOD_PitWallEngineer'||o.name.startsWith('LOD_DistantGarageUniform')||o.name.startsWith('LOD_StandFinish')||o.name.startsWith('LOD_Grandstand')||o.name.startsWith('LOD_Staff')||/^LOD_(TecPro|MarshalPost|Motorhome)/.test(o.name)))return;
    const geometry=o.geometry.clone(),position=geometry.getAttribute('position');original.geometries.add(geometry);
    if(position.normalized){
     // Apply the MCP export's placement in metres without clipping it back to [-1,1].
@@ -233,22 +233,23 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
    const pose=node&&/^Grandstand pose (\d+)/.exec(gltf.parser.json.meshes[node.mesh].name);
    return pose?'LOD_GrandstandPose'+pose[1]:'';
   }
-  const serviceLevels=new Map<T.BufferGeometry,string>();
+  const serviceLevels=new Map<T.BufferGeometry,string>(),garageLevels=new Map<T.BufferGeometry,string>();
   const buckets=new Map<string,{mesh:T.Mesh;matrix:T.Matrix4}[]>(),sources:T.Mesh[]=[];
   gltf.scene.traverse(o=>{if(o instanceof T.Mesh&&(o instanceof T.InstancedMesh||o.name.startsWith('Instance_'))){sources.push(o);const count=o instanceof T.InstancedMesh?o.count:1;
-   const name=(o.material as T.Material).name,tile=name==='Spectator0'?24:name.startsWith('StandFinish')?27:name==='Bracken'?36:180;
-   if(name==='ServiceFinishes'){
+   const name=(o.material as T.Material).name,tile=name==='Spectator0'?24:name==='GarageUniform'||name==='PitCrewUniform'||name==='PitWallEngineer'?56:name.startsWith('StandFinish')?27:name==='Bracken'?36:180;
+   if(name==='ServiceFinishes'||name==='GarageUniform'){
     // EXT_mesh_gpu_instancing names the node after its Blender parent.
     // The glTF mesh definition retains the authored casting name.
     const node=gltf.parser.associations.get(o)?.nodes;
     const mesh=node===undefined?undefined:gltf.parser.json.nodes[node]?.mesh;
     const casting=mesh===undefined?'':gltf.parser.json.meshes[mesh].name.split('.')[0];
     const level='LOD_'+casting;
-    if(farCrowns.has(level))serviceLevels.set(o.geometry,level);
+    if(name==='GarageUniform')garageLevels.set(o.geometry,'LOD_StaffGarageUniform'+(casting==='Garage headset'?'Headset':''));
+    else if(farCrowns.has(level))serviceLevels.set(o.geometry,level);
    }
    const singleBatch=/^(SpareNoseRack|TyreBlanketRack|Photographer|GrandstandFlag|SafetyBoard)$/.test(name);
    // The distant mesh follows this exact pose, including its hands and knees.
-   const sharedLevel=name==='Spectator0'?spectatorLevel(o):'';
+   const sharedLevel=name==='Spectator0'?spectatorLevel(o):name==='PitWallEngineer'?'LOD_PitWallEngineer':'';
    const geometryKey=farCrowns.has(sharedLevel)?sharedLevel:o.geometry.uuid;
    const prefix=geometryKey+':'+(o.material as T.Material).uuid+':';
    for(let i=0;i<count;i++){
@@ -266,6 +267,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
   const garages=(Object.keys(constructors) as Constructor[]).map(team=>({
    position:track.pointAt(pitBox(track,team),-26.3),color:new T.Color(constructors[team][0]),
   }));
+  const serviceNavy=new T.Color(.031,.09,.14);
   function garageColor(matrix:T.Matrix4){
    const x=matrix.elements[12],z=matrix.elements[14];
    let nearest=garages[0],best=Infinity;
@@ -273,13 +275,13 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
     const distance=(garage.position.x-x)**2+(garage.position.z-z)**2;
     if(distance<best){nearest=garage;best=distance;}
    }
-   return nearest.color;
+   return best>22*22?serviceNavy:nearest.color;
   }
   for(const objects of buckets.values()){
    const first=objects[0].mesh,materialName=(first.material as T.Material).name,spectator=materialName==='Spectator0';
-   const staff=materialName.endsWith('Uniform');
+   const staff=materialName.endsWith('Uniform'),engineer=materialName==='PitWallEngineer';
    const service=serviceLevels.get(first.geometry);
-   const key=service??(staff?'LOD_Staff'+materialName:spectator?spectatorLevel(first):materialName);
+   const key=service??garageLevels.get(first.geometry)??(staff?'LOD_Staff'+materialName:spectator?spectatorLevel(first):engineer?'LOD_PitWallEngineer':materialName);
    const farGeometry=farCrowns.get(key);
    if(farGeometry){
     const centre=new T.Vector3();
@@ -289,7 +291,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
     centre.divideScalar(objects.length);
     const offset=new T.Matrix4().makeTranslation(-centre.x,-centre.y,-centre.z);
     const far=new T.InstancedMesh(farGeometry,first.material,objects.length),lod=new T.LOD();
-    const horizonGeometry=farCrowns.get(spectator?key.replace('Pose','Horizon'):'LOD_Distant'+materialName);
+    const horizonGeometry=farCrowns.get(spectator?key.replace('Pose','Horizon'):staff?key.replace('LOD_Staff','LOD_Distant'):'LOD_Distant'+materialName);
     const horizon=horizonGeometry?new T.InstancedMesh(horizonGeometry,first.material,objects.length):null;
     const smallGeometry=batchCrowds&&spectator?farCrowns.get(key.replace('Pose','Small')):null;
     const small=smallGeometry?new T.InstancedMesh(smallGeometry,first.material,objects.length):null;
@@ -297,7 +299,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
     const nearLevel=new T.Group();
     const poses=new Map<T.Mesh,number[]>();
     objects.forEach((o,i)=>{
-     if(materialName==='GarageUniform')far.setColorAt(i,garageColor(o.matrix));
+     if(materialName==='GarageUniform'||engineer){const color=garageColor(o.matrix);far.setColorAt(i,color);horizon?.setColorAt(i,color);}
      const matrix=o.matrix.premultiply(offset);
      far.setMatrixAt(i,matrix);horizon?.setMatrixAt(i,matrix);small?.setMatrixAt(i,matrix);
      const pose=poses.get(o.mesh);
@@ -318,13 +320,14 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
     lod.addLevel(nearLevel.children.length===1?nearLevel.children[0]:nearLevel,0);
     const stand=materialName.startsWith('StandFinish');
     lod.userData.stand=stand;
+    lod.userData.pitStaff=engineer||materialName==='GarageUniform';
     const tileStagger=Math.sin(centre.x*.87+centre.z*.43)*9;
     const stagger=spectator?Math.sin(centre.x*.37+centre.z*.71+Number(key.slice(-2))*2.4)*12:tileStagger;
-    lod.addLevel(far,service?95:staff?40:spectator?(embedded?45:75)+stagger:stand?125+stagger:100,.15);
+    lod.addLevel(far,service?95:staff||engineer?40:spectator?(embedded?45:75)+stagger:stand?125+stagger:100,.15);
     lod.userData.spectator=spectator;
     if(horizon){horizon.name=first.name+'_horizon';horizon.computeBoundingSphere();lod.addLevel(horizon,spectator?154+tileStagger:290,.12);}
     if(small){small.name=first.name+'_small';small.computeBoundingSphere();lod.addLevel(small,195+tileStagger,.12);}
-    lod.addLevel(new T.Group(),staff?360:spectator?550:stand?6500:950,.1);lod.autoUpdate=!manualDetail;circuitLods.push(lod);
+    lod.addLevel(new T.Group(),staff||engineer?360:spectator?550:stand?6500:950,.1);lod.autoUpdate=!manualDetail;circuitLods.push(lod);
     if(spectator){
      const x=Math.floor(centre.x/96),z=Math.floor(centre.z/96),key=x+'/'+z;
      let cell=crowdCells.get(key);
@@ -374,7 +377,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
     if(m.name==='Water')lakeBounds.expandByObject(o);
     if(configured.has(m))continue;
     configured.add(m);
-    m.side=/^(VegasRail|VegasStandGlass|RoofSheet|Canopy|Fence|BarrierPrint|Sign$|Brake[0-9]|ParkHorizon|Marquee|GarageFascia|WorkshopBack|DistantRidge|Impact|Balustrade|Armco$)/.test(m.name)?T.DoubleSide:T.FrontSide;
+    m.side=/^(VegasRail|VegasStandGlass|RoofSheet|Canopy|Fence|BarrierPrint|Brake[0-9]|ParkHorizon|Marquee|GarageFascia|WorkshopBack|DistantRidge|Impact|Balustrade|Armco$)/.test(m.name)?T.DoubleSide:T.FrontSide;
     people.bind(m);signals.bind(m);
     if(silverstone&&m.name==='WorkshopBack')m.color.multiplyScalar(.81);
     if(m.name==='AccessPath')m.depthWrite=false;
@@ -1258,6 +1261,9 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
       const level=levels[i],scale=i===end?drawDistance:i===1&&main&&(lod.userData.spectator||lod.userData.stand)?1:detail;
       const rangeScale=lod.userData.spectator&&i<end?scale*poseScale:scale;
       let cutoff=i===end&&lod.userData.spectator?Math.min(level.distance*scale,crowdLimit+42):level.distance*rangeScale;
+      // A distant seated operator occupies about a metre above the desk.
+      // Protect the close head and hand detail as soon as the lens resolves it.
+      if(lod.userData.pitStaff&&i===1&&cullCrowds)cutoff=Math.min(cutoff,projectionScale/32);
       // The compact rig differs by at most 0.375 screen pixels in 192
       // silhouette comparisons at a twelve-pixel adult height. Use projected
       // height here so a long lens keeps its detail at any camera distance.

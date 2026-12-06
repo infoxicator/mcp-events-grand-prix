@@ -29,8 +29,8 @@ export class StandaloneSunShadow extends SunLightShadow {
 export function standaloneShadowQuality(tier:number,mode:CameraMode,onboard:boolean){
  const aerial=mode==='helicopter'||mode==='flythrough';
  const wide=aerial||mode==='maggotts'||mode==='wing'||mode==='fanzone';
- const cascades:1|2=tier>=2&&!wide&&mode!=='pits'?1:2;
- const range=tier<2?(aerial?390:onboard?120:215):cascades===2?(wide?360:100):onboard?(tier===2?76:60):190;
+ const cascades:1|2=tier>=2&&!wide?1:2;
+ const range=tier<2?(aerial?390:onboard?120:215):cascades===2?(wide?360:100):onboard?(tier===2?76:60):mode==='pits'?65:190;
  return {cascades,size:SHADOW_MAP_SIZE[tier],range};
 }
 

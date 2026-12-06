@@ -64,7 +64,7 @@ vi.mock('../src/race/constructor-trim',async importOriginal=>{
 vi.mock('../src/race/field-model',()=>({createField:()=>({
  root:new T.Group(),signage:new T.Group(),inkMap:new T.Texture(),loaded:Promise.resolve(),ready:true,update:gpu.fieldUpdates,dispose(){},
 })}));
-vi.mock('../src/race/pit-crew',()=>({pitCrew:()=>({ready:true,loaded:Promise.resolve(),update:gpu.crewUpdates,dispose(){},warmNextFabric(){},setMirrorHidden(){}})}));
+vi.mock('../src/race/pit-crew',()=>({pitCrew:()=>({ready:true,loaded:Promise.resolve(),update:gpu.crewUpdates,dispose(){},warmMeshes(){return [];},warmNextFabric(){},setMirrorHidden(){}})}));
 vi.mock('../src/race/liveries',async importOriginal=>{
  const actual=await importOriginal<typeof import('../src/race/liveries')>();
  return {...actual,liveryAtlas:()=>new T.Texture(),helmetLivery:()=>new T.Texture()};

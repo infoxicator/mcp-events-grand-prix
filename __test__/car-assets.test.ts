@@ -1,8 +1,9 @@
 import {loadCar} from './load-car';
+import {safetyWheelStations} from '../src/race/safety-car-model';
 import {describe,it,expect} from 'vitest';
 import {gunzipSync} from 'node:zlib';
 import {readFileSync} from 'node:fs';
-import {Mesh,Raycaster,Vector3} from 'three';
+import {Box3,Mesh,Raycaster,Vector3} from 'three';
 
 it('carries the masked inner cowling finish on the painted shell at both LODs',async()=>{
  for(const level of ['high','low']){
@@ -44,6 +45,21 @@ it('closes the helmet crown across the number at both distances',async()=>{
 });
 function glb(name:string){const data=readFileSync(new URL(`../src/race/assets/jgp26-${name}.glb`,import.meta.url));expect(data.toString('ascii',0,4)).toBe('glTF');expect(data.readUInt32LE(4)).toBe(2);return JSON.parse(data.toString('utf8',20,20+data.readUInt32LE(12)));}
 describe('Blender assets',()=>{
+ it('mounts the safety car wheels on the spray emitters and exposes both beacon banks',async()=>{
+  const {scene}=await loadCar(gunzipSync(readFileSync(new URL('../src/race/assets/safety-gt.glb.gz',import.meta.url))));
+  const names=['WheelFL','WheelFR','WheelRL','WheelRR'];
+  for(const [i,{x,z}] of safetyWheelStations.entries()){
+   const wheel=scene.getObjectByName(names[i])!;
+   expect(new Box3().setFromObject(wheel,true).min.y).toBeCloseTo(0,4);
+   const hub=wheel.getWorldPosition(new Vector3());
+   expect(hub.x).toBeCloseTo(x,4);expect(hub.z).toBeCloseTo(z,4);expect(hub.y).toBeCloseTo(.35,4);
+  }
+  let draws=0;scene.traverse(o=>{if(o instanceof Mesh)draws++;});
+  expect(draws+1).toBeLessThanOrEqual(25); // Include the runtime contact patch.
+  const left=scene.getObjectByName('BeaconL'),right=scene.getObjectByName('BeaconR');
+  expect(left).toBeInstanceOf(Mesh);expect(right).toBeInstanceOf(Mesh);
+  expect((left as Mesh).material).toBe((right as Mesh).material);
+ });
  it('contains independent animation rigs, two liveries’ numbers and embedded resources',()=>{for(const level of ['high','low']){const g=glb(level),names=g.nodes.map((n:any)=>n.name);for(const name of ['Chassis','Steering','DRS','Helmet','FrontL','FrontR','RearL','RearR','NumberA','NumberB','HelmetNumberA','HelmetNumberB','Hands','HandL','HandR','ForearmL','ForearmR',...['L','R'].flatMap(side=>Array.from({length:5},(_,i)=>`Finger${side}${i}`))])expect(names).toContain(name);expect(g.buffers.every((b:any)=>!b.uri)).toBe(true);for(const name of ['Carbon','WheelDish','BrakeDisc','GloveFabric','GloveSuede','GloveStitch','Sleeve'])expect(g.materials.map((m:any)=>m.name)).toContain(name);expect(JSON.stringify(g)).not.toMatch(/UniCredit|Pirelli|Ferrari|Peroni|Richard Mille/);}});
  it('has a useful reduced LOD and 3.6 metre wheelbase',()=>{const hi=glb('high'),lo=glb('low');const triangles=(g:any)=>g.meshes.flatMap((m:any)=>m.primitives).reduce((sum:number,p:any)=>sum+g.accessors[p.indices].count/3,0);expect(triangles(lo)).toBeLessThan(triangles(hi)*.45);expect(triangles(hi)).toBeLessThan(245000);const front=hi.nodes.find((n:any)=>n.name==='FrontL'),rear=hi.nodes.find((n:any)=>n.name==='RearL');expect(front.translation[2]-rear.translation[2]).toBeCloseTo(3.6,4);});
 });

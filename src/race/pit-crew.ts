@@ -4,7 +4,7 @@ import {pitHoses} from './pit-hoses';
 import {pitDisplay} from './pit-display';
 import * as T from 'three';
 import {embeddedGLB} from './embedded-glb';
-import {distantServiceSuits,serviceSuit,suitFabric} from './service-suit';
+import {batchedServiceSuits,serviceSuit,suitFabric} from './service-suit';
 import suitURL from './assets/service-suit.glb.gz?url';
 import farSuitURL from './assets/service-suit-far.glb.gz?url';
 import library from './assets/pit-equipment.glb.gz?url';
@@ -47,12 +47,15 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
  const fabricUploads:T.Texture[]=[];
 
  const crews=new Map<T.Group,ReturnType<typeof serviceSuit>[]>();
- const distantCrews=new Map<T.Group,ReturnType<typeof distantServiceSuits>>();
+ const distantGear=new Map<T.Group,ReturnType<typeof batchDistantGear>>();
+ const suitBatches=new Map<T.Group,ReturnType<typeof batchedServiceSuits>>();
+ const releases=new Map<Constructor,{start:number;car:PitTelemetry;driver?:string;idleSlot:number}>();
+ const compactTools=new WeakSet<T.Group>();
  const heldPoses=new WeakMap<T.Group,{slot:number;time:number;team:Constructor;phase:PitTelemetry['pit'];driver:string|undefined}>();
  let farSuit:T.BufferGeometry|undefined;
  const gearLods=new Map<string,{far:T.BufferGeometry;full:T.BufferGeometry}>();
  let build:((team:Constructor)=>T.Group)|undefined;
- const suitLod=import.meta.env.MCP_APP!=='true'&&track.id==='silverstone';
+ const suitLod=import.meta.env.MCP_APP!=='true';
  const loaded=Promise.allSettled([embeddedGLB(library,true,loadingAssets.signal),embeddedGLB(suitURL,true,loadingAssets.signal),
   ...(suitLod?[embeddedGLB(farSuitURL,true,loadingAssets.signal)]:[]),
  ]).then(results=>{
@@ -179,8 +182,15 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
     if(o.name==='PitVisor'){material.vertexColors=true;material.color.set('#ffffff');material.metalness=.61;material.roughness=.08;}
     const batch=new T.InstancedMesh(o.geometry,o.name==='ReleaseLens'?new T.MeshBasicMaterial({toneMapped:false}):material,48);batch.name=team+' pit '+o.name;
     batch.setColorAt(0,new T.Color(0xffffff));batch.count=0;batch.boundingSphere=new T.Sphere(V(2,1,0),10);
-    batch.instanceMatrix.setUsage(T.DynamicDrawUsage);
+    batch.matrixAutoUpdate=false;batch.instanceMatrix.setUsage(T.DynamicDrawUsage);
     batch.castShadow=['Helmet','Boot','JackFoot','JackHandle','SpareWheel','ServiceNose'].includes(o.name);
+    if(batch.castShadow&&!material.alphaTest&&!material.alphaToCoverage){
+     // WebGLShadowMap inherits the beauty colour map before each caster draw.
+     // Opaque tools use only their geometry for depth, even on painted parts.
+     batch.onBeforeShadow=(_renderer,_object,_camera,_shadowCamera,_geometry,depth)=>{
+      if(depth instanceof T.MeshDepthMaterial)depth.map=null;
+     };
+    }
     batch.receiveShadow=true;
     if(o.name==='ReleaseLens')material.dispose();
     if(o.name==='SoleContact'){
@@ -200,17 +210,21 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
    const people=Array.from({length:20},(_,i)=>serviceSuit(source,fabrics.get(team)!,.96+.08*((i*13)%20)/19,suitLod));
    crews.set(group,people);for(const actor of people)group.add(actor.mesh);
    if(farSuit){
-    const distant=distantServiceSuits(farSuit,people,fabrics.get(team)!.color);
-    distantCrews.set(group,distant);group.add(distant.mesh);
+    const distant=batchedServiceSuits(farSuit,people,fabrics.get(team)!);
+    suitBatches.set(group,distant);group.add(distant.mesh);
+    const gear=batchDistantGear(kit);group.add(gear.mesh);distantGear.set(group,gear);
    }
    const lines=pitHoses();group.add(lines.mesh);hoses.set(group,lines);
    kits.set(group,kit);return group;
   }
-  freeGroups.push(build('Ferrari'),build('Mercedes'));
+  // Adjacent stops often enter view together. Allocate their skeletons and
+  // instance buffers while the loading overlay is up.
+  const reserve:Constructor[]=farSuit?['Ferrari','Mercedes','McLaren','Williams','Alpine','Haas']:['Ferrari','Mercedes'];
+  for(const team of reserve)freeGroups.push(build(team));
   ready=true;
  }).catch(e=>{error=String(e);console.error('Blender pit equipment failed',e)});
- const m=new T.Matrix4(),tint=new T.Color(),oldTyre:Partial<Record<Constructor,string>>={};
- const lastStop:Partial<Record<Constructor,{offset:number;yaw:number}>>={};
+ const m=new T.Matrix4(),boxInverse=new T.Matrix4(),tint=new T.Color(),oldTyre:Partial<Record<Constructor,string>>={};
+ const lastStop:Partial<Record<Constructor,{offset:number;yaw:number;repair:boolean}>>={};
  const vectors=Array.from({length:176},()=>new T.Vector3());
  const rotations=Array.from({length:32},()=>new T.Quaternion());
  const valveTint=new T.Color();
@@ -220,7 +234,7 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
  let vectorIndex=0,rotationIndex=0;
  function scratch(x=0,y=0,z=0){const v=vectors[vectorIndex]??=new T.Vector3();vectorIndex++;return v.set(x,y,z);}
  function rotation(){const q=rotations[rotationIndex]??=new T.Quaternion();rotationIndex++;return q;}
- const euler=new T.Euler(),sides=[-1,1],reserveStations=[3.75,-3.65];
+ const euler=new T.Euler(),sides=[-1,1],reserveStations=[.78,-3.13];
  // Bone matrices copy their inputs. Release each actor's temporary span before posing the next.
  const gripPoints=[new T.Vector3(),new T.Vector3()];
  function handsAt(left:T.Vector3,right:T.Vector3){gripPoints[0]=left;gripPoints[1]=right;return gripPoints;}
@@ -230,41 +244,155 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
   jack:{glove:'#e8b25d',boot:'#d3c8ad'},
   steady:{glove:'#929ca1',boot:'#929ca1'},
  };
- const poseFrame={entry:false,exit:false,gap:0,progress:0,time:0};
+ const poseFrame={entry:false,gap:0,time:0,standby:0};
  const actorBounds=new T.Sphere();
- let actorFrustum:T.Frustum|undefined,actorMatrix:T.Matrix4,batchedActors:ReturnType<typeof distantServiceSuits>|undefined;
+ let actorFrustum:T.Frustum|undefined,actorMatrix:T.Matrix4,batchedActors:ReturnType<typeof batchedServiceSuits>|undefined;
  function mount(hips:T.Vector3,torso:T.Quaternion,x:number,y:number,z:number){return scratch(x,y,z).applyQuaternion(torso).add(hips);}
- function offset(side:number,progress:number,x:number){return T.MathUtils.lerp(6.1+side*.55,x,progress);}
+ // The gear shares one indexed surface across bays. Its vertex slot selects
+ // a rigid pose and role colour, so a glove costs no separate driver draw.
+ let toolSurface:T.BufferGeometry|undefined;
+ function gearPrototype(name:string,source:T.BufferGeometry){
+  // The near and far libraries use different glTF normal encodings. Give
+  // the shared vertex buffer one layout, dropping the unused kit UVs.
+  const result=new T.BufferGeometry(),normal=source.getAttribute('normal'),color=source.getAttribute('color');
+  const normals=new T.Int8BufferAttribute(normal.count*3,3,true),colors=new T.Uint8BufferAttribute(normal.count*3,3,true);
+  for(let i=0;i<normal.count;i++){
+   normals.setXYZ(i,normal.getX(i),normal.getY(i),normal.getZ(i));
+   if(name==='Helmet'||!color)colors.setXYZ(i,1,1,1);
+   else colors.setXYZ(i,color.getX(i),color.getY(i),color.getZ(i));
+  }
+  result.setAttribute('position',source.getAttribute('position'));result.setAttribute('normal',normals);
+  result.setAttribute('color',colors);result.setIndex(source.index);
+  return result;
+ }
+ function batchDistantGear(kit:Map<string,T.InstancedMesh>){
+  const counts:Record<string,number>={Boot:40,Glove:20,GloveLeft:20,Helmet:20,JackCradle:3,JackFoot:2,JackHandle:3,
+   JackLiftArm:3,RearJackFoot:1,ReleaseController:1,ReleaseHousing:1,ServiceNose:1,SocketGun:4,SpareWheel:8,CompoundBand:8};
+  const ranges=new Map<string,{start:number;used:number;last:number;firstIndex:number;indicesPerSlot:number}>();
+  const pieces:T.BufferGeometry[]=[];let slots=0,firstIndex=0;
+  for(const [name,count] of Object.entries(counts)){
+   const source=gearLods.get(name)?.far??kit.get(name)!.geometry;
+   const indicesPerSlot=source.index!.count;
+   ranges.set(name,{start:slots,used:0,last:0,firstIndex,indicesPerSlot});
+   firstIndex+=indicesPerSlot*count;
+   if(!toolSurface){
+    const shape=gearPrototype(name,source);
+    for(let i=0;i<count;i++){
+     const piece=new T.BufferGeometry();piece.setIndex(shape.index);
+     for(const [attr,value] of Object.entries(shape.attributes))piece.setAttribute(attr,value);
+     piece.setAttribute('toolSlot',new T.Uint8BufferAttribute(new Uint8Array(shape.getAttribute('position').count).fill(slots+i),1));
+     pieces.push(piece);
+    }
+   }
+   slots+=count;
+  }
+  toolSurface??=mergeGeometries(pieces);
+  const data=new Float32Array(slots*20),poses=new T.DataTexture(data,5,slots,T.RGBAFormat,T.FloatType);
+  poses.needsUpdate=true;
+  const material=new T.MeshLambertMaterial({vertexColors:true,side:T.DoubleSide});
+  material.onBeforeCompile=shader=>{
+   shader.uniforms.toolPoses={value:poses};
+   shader.vertexShader='uniform highp sampler2D toolPoses; attribute float toolSlot;\n'+shader.vertexShader
+    .replace('#include <color_vertex>',`#include <color_vertex>
+     int slot=int(toolSlot);
+     mat4 pose=mat4(texelFetch(toolPoses,ivec2(0,slot),0),texelFetch(toolPoses,ivec2(1,slot),0),
+      texelFetch(toolPoses,ivec2(2,slot),0),texelFetch(toolPoses,ivec2(3,slot),0));
+     vColor.rgb*=texelFetch(toolPoses,ivec2(4,slot),0).rgb;`)
+    .replace('#include <beginnormal_vertex>','#include <beginnormal_vertex>\nobjectNormal=mat3(pose)*objectNormal;')
+    .replace('#include <begin_vertex>','#include <begin_vertex>\ntransformed=(pose*vec4(transformed,1.)).xyz;');
+  };
+  // The vertex attributes and authored triangles are common to every bay.
+  // Each crew submits just its occupied slots, in the original part order.
+  const surface=new T.BufferGeometry(),allIndices=toolSurface.index!.array;
+  for(const [name,attribute] of Object.entries(toolSurface.attributes))surface.setAttribute(name,attribute);
+  const indices=new T.BufferAttribute(allIndices.slice(),1).setUsage(T.DynamicDrawUsage);
+  surface.setIndex(indices);surface.setDrawRange(0,0);
+  const mesh=new T.Mesh(surface,material);mesh.name='Distant pit equipment';
+  mesh.frustumCulled=false;mesh.receiveShadow=true;mesh.visible=false;
+  return {mesh,dispose(){poses.dispose();},put(name:string,matrix:T.Matrix4,color:T.Color){
+   const range=ranges.get(name);if(!range)return false;
+   const offset=(range.start+range.used++)*20;
+   matrix.toArray(data,offset);color.toArray(data,offset+16);
+   return true;
+  },finish(){
+   let offset=0,dirtyFrom=-1;
+   for(const range of ranges.values()){
+    if(range.used!==range.last&&dirtyFrom<0)dirtyFrom=offset;
+    const count=range.used*range.indicesPerSlot;
+    if(dirtyFrom>=0&&count)indices.array.set(allIndices.subarray(range.firstIndex,range.firstIndex+count),offset);
+    offset+=count;range.last=range.used;range.used=0;
+   }
+   if(dirtyFrom>=0){
+    surface.setDrawRange(0,offset);
+    if(offset>dirtyFrom){
+     indices.addUpdateRange(dirtyFrom,offset-dirtyFrom);indices.needsUpdate=true;
+    }
+   }
+   poses.needsUpdate=true;
+  }};
+ }
+
+ const fineGear=new Set(['HelmetHardware','PitVisor','SoleContact','KneePad']);
+ let compactHardware=false;
+ let gearBatch:ReturnType<typeof batchDistantGear>|undefined;
  function put(kit:Map<string,T.InstancedMesh>,name:string,p:T.Vector3,q=identity,scale=unit,color:string|T.Color='#ffffff'){
-  const b=kit.get(name)!,i=b.count++;b.setMatrixAt(i,m.compose(p,q,scale));b.setColorAt(i,tint.set(color));
+  const b=kit.get(name)!;
+  if(batchedActors?.active&&fineGear.has(name))return;
+  if(compactHardware&&(name==='HelmetHardware'||name==='KneePad'))return;
+  m.compose(p,q,scale);tint.set(color);
+  if(gearBatch&&(batchedActors?.active||name!=='Helmet'&&name!=='SocketGun'&&name!=='JackHandle'&&name!=='SpareWheel'&&name!=='CompoundBand')){
+   if(name==='Helmet')tint.copy((b.material as T.MeshStandardMaterial).color);
+   if(name==='JackHandle'||name==='SocketGun'||name==='SpareWheel')tint.setRGB(1,1,1);
+   if(gearBatch.put(name,m,tint))return;
+  }
+  const i=b.count++,matrix=b.instanceMatrix.array,offset=i*16;
+  // A wheel can be fixed at the hub for many poses. Updating unchanged
+  // buffers still makes the GL driver synchronise with the preceding frame.
+  for(let k=0;k<16;k++)if(matrix[offset+k]!==Math.fround(m.elements[k])){
+   b.setMatrixAt(i,m);b.userData.poseDirty=true;break;
+  }
+  const colors=b.instanceColor!.array,j=i*3;
+  if(colors[j]!==Math.fround(tint.r)||colors[j+1]!==Math.fround(tint.g)||colors[j+2]!==Math.fround(tint.b)){
+   b.setColorAt(i,tint);b.userData.tintDirty=true;
+  }
  }
  // Resolve a two-bone chain, then orient the entire fabric skin in that
  // bend plane. Bone lengths stay fixed even when the hand target is distant.
  const solvedJoint=V(),solvedLower=V();
- function chain(actor:ReturnType<typeof serviceSuit>,side:number,base:T.Vector3,end:T.Vector3,pole:T.Vector3,name:'Arm'|'Leg',a:number,b:number){
+ function chain(actor:ReturnType<typeof serviceSuit>,side:number,base:T.Vector3,end:T.Vector3,pole:T.Vector3,name:'Arm'|'Leg',a:number,b:number,minJointY=-Infinity){
   const ray=scratch().copy(end).sub(base),distance=Math.max(.001,ray.length());ray.divideScalar(distance);
   const d=T.MathUtils.clamp(distance,Math.abs(a-b)+.001,a+b-.001);
   const h=(a*a-b*b+d*d)/(2*d),normal=pole.addScaledVector(ray,-pole.dot(ray)).normalize();
-  const joint=scratch().copy(base).addScaledVector(ray,h).addScaledVector(normal,Math.sqrt(Math.max(0,a*a-h*h)));
+  const radius=Math.sqrt(Math.max(0,a*a-h*h));
+  const joint=scratch().copy(base).addScaledVector(ray,h);
+  if(joint.y+radius*normal.y<minJointY&&radius>.001){
+   // Rotate the bend plane about the hip-to-ankle axis until the knee pad
+   // touches the floor. Both bone lengths and the planted ankle stay fixed.
+   const rise=scratch().copy(up).addScaledVector(ray,-ray.y).normalize();
+   const across=scratch().crossVectors(ray,rise);
+   const c=T.MathUtils.clamp((minJointY-joint.y)/(radius*Math.max(.001,rise.y)),-1,1);
+   const sign=across.dot(normal)<0?-1:1;
+   normal.copy(rise).multiplyScalar(c).addScaledVector(across,sign*Math.sqrt(1-c*c));
+  }
+  joint.addScaledVector(normal,radius);
   const tip=scratch().copy(base).addScaledVector(ray,d),upper=scratch().copy(joint).sub(base).normalize(),lower=scratch().copy(tip).sub(joint).normalize();
   const angle=Math.acos(T.MathUtils.clamp(upper.dot(lower),-1,1));
   actor.limb(name,side,base,joint,upper,lower,angle);solvedJoint.copy(joint);solvedLower.copy(lower);return tip;
  }
- function person(actor:ReturnType<typeof serviceSuit>,kit:Map<string,T.InstancedMesh>,hips:T.Vector3,yaw:number,lean:number,hands:T.Vector3[],role:'gun'|'carrier'|'jack'|'steady',phase:number,step:number,stride:number,stance:T.Vector3,handRotations?:T.Quaternion[]){
+ function person(actor:ReturnType<typeof serviceSuit>,kit:Map<string,T.InstancedMesh>,hips:T.Vector3,yaw:number,lean:number,hands:T.Vector3[],role:'gun'|'carrier'|'jack'|'steady',phase:number,step:number,stride:number,stance:T.Vector3,handRotations?:T.Quaternion[],strideZ=0,stanceYaw=yaw){
   if(actorFrustum){
    actorBounds.center.copy(hips).applyMatrix4(actorMatrix);
-   // Include the planted boots, hands and the nearby ground shadow.
-   actorBounds.radius=2.4+Math.max(hips.distanceTo(stance),hips.distanceTo(hands[0]),hips.distanceTo(hands[1]));
+   // The box-local hips bound the 0.86 m leg, helmet and two working hands.
+   actorBounds.radius=Math.max(1.13,hips.distanceTo(hands[0])+.14,hips.distanceTo(hands[1])+.14);
    if(!actorFrustum.intersectsSphere(actorBounds)){actor.mesh.visible=false;return;}
   }
   actor.mesh.visible=!batchedActors;
   const vectorStart=vectorIndex,rotationStart=rotationIndex;
-  const {entry,exit,gap,progress,time}=poseFrame;
-  const walking=entry?1-ramp(progress,.35,.94):exit?1-ramp(progress,.78,1):0;
-  yaw+=Math.atan2(Math.sin((entry?-Math.PI/2:Math.PI/2)-yaw),Math.cos((entry?-Math.PI/2:Math.PI/2)-yaw))*walking;
+  const {entry,gap,time,standby}=poseFrame;
   const dir=rotation().setFromAxisAngle(up,yaw);
+  const footDir=stanceYaw===yaw?dir:rotation().setFromAxisAngle(up,stanceYaw);
   const breath=Math.sin(time*2.8+phase);
-  const twist=.10*Math.sin(phase)+.12*stride;
+  const twist=.055*Math.sin(phase)+.10*stride*Math.sin(Math.PI*step);
   const size=actor.size;hips.y*=size;
   const pelvis=rotation().setFromEuler(euler.set(lean*.58,yaw,.018*stride,'YXZ'));
   const torso=rotation().setFromEuler(euler.set(lean+.011*breath,yaw+twist,.035*stride,'YXZ'));
@@ -282,8 +410,10 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
   if(role==='carrier')aim.y+=.12;
   if(role==='jack')aim.add(scratch(0,-.30,.85).applyQuaternion(dir));
   aim.sub(eye);
+  if(standby)aim.lerp(scratch(-hips.x*.18,.03,1),standby);
   if(entry)aim.lerp(scratch(-hips.x,-.7,gap-hips.z).normalize(),1-ramp(gap,-8,-1));
-  const headYaw=Math.atan2(aim.x,aim.z),headPitch=Math.atan2(-aim.y,Math.hypot(aim.x,aim.z));
+  const targetYaw=Math.atan2(aim.x,aim.z)-yaw;
+  const headYaw=yaw+T.MathUtils.clamp(Math.atan2(Math.sin(targetYaw),Math.cos(targetYaw)),-1.05,1.05),headPitch=Math.atan2(-aim.y,Math.hypot(aim.x,aim.z));
   const head=rotation().setFromEuler(euler.set(T.MathUtils.clamp(headPitch*.65,.10,.79),headYaw+.023*breath,.035*Math.sin(phase),'YXZ'));
   if(phase===25)head.copy(dir);
   actor.core(hips,pelvis,chest,torso,neck,head);
@@ -292,38 +422,47 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
   for(let i=0;i<2;i++){
    const side=sides[i];
    const kneeling=role==='gun',trail=side<0;
-   const forward=kneeling?(trail?-.41:.37):role==='jack'?.33*side:.16*side;
-   const width=role==='carrier'?.25:role==='jack'?.23:kneeling?.19:.17;
-   const foot=scratch(side*width,0,forward).applyQuaternion(dir).add(stance);
-   const cycle=foot.x/.52+i*.5,frac=cycle-Math.floor(cycle),swing=ramp(frac,.37,.97);
-   const walking=ramp(progress,0,.12)*(1-ramp(progress,.88,1));
-   foot.x+=walking*(swing-frac)*.52;
+   const forward=kneeling?(trail?-.41:.37)*(1-.80*standby):role==='jack'?.09*side:.16*side;
+   const width=role==='carrier'?.25:role==='jack'?.19:kneeling?.19:.17;
+   const foot=scratch(side*width,0,forward).applyQuaternion(footDir).add(stance);
    // On the transfer step one foot accepts the load before the other moves.
    const lead=Math.sin(phase*4.7)>0?0:1;
    const stagger=.035*Math.sin(phase*2.9);
    const stepping=i===lead?ramp(step,.045+stagger,.52+stagger):ramp(step,.53+stagger,.96+stagger);
-   foot.x+=stride*stepping;
-   foot.y=.060+walking*.09*Math.sin(Math.PI*swing)+.075*Math.sin(Math.PI*stepping);
+   foot.x+=stride*stepping;foot.z+=strideZ*stepping;
+   if(standby){
+    const resting=scratch(side*width,0,side*.045).applyQuaternion(dir).add(hips);
+    foot.lerp(resting,standby);
+   }
+   if(stance.x>0&&Math.abs(stance.z)<3.45){
+    if(role==='gun'||role==='carrier')foot.x=Math.max(2.04,foot.x);
+    else if(role==='steady'&&Math.abs(stance.z)<1)foot.x=Math.min(1.25,foot.x);
+   }
+   foot.y=.060+.075*Math.sin(Math.PI*stepping);
    // A long withdrawal step must still land under the pelvis. Shorten its
    // horizontal reach while keeping the sole on the apron.
    const hip=mount(hips,torso,side*.097*size,0,0),dx=foot.x-hip.x,dz=foot.z-hip.z;
    const reach=Math.sqrt(Math.max(0,(.858*size)**2-(foot.y-hip.y)**2));
    const planar=Math.hypot(dx,dz);
    if(planar>reach){foot.x=hip.x+dx*reach/planar;foot.z=hip.z+dz*reach/planar;}
-   const recess=Math.abs(foot.x)>1.89||Math.abs(foot.z)>3.5?-.019:0;foot.y+=recess;
-   const knee=kneeling&&trail?scratch(side*.22,-1,.25):scratch(side*.21,.04,1);
-   chain(actor,side,hip,foot,knee.applyQuaternion(dir),'Leg',.43*size,.43*size);
-   if(kneeling&&trail&&solvedJoint.y<.21)put(kit,'SoleContact',scratch(solvedJoint.x,.007+recess,solvedJoint.z),dir,scratch(.74,1,.66));
+   // The shutter threshold is raised above the apron. Roll the ankle with
+   // the boot about the planted toe before solving the shin.
+   const apron=Math.abs(foot.x)>1.89||Math.abs(foot.z)>3.5?-.019:0;
+   const floor=apron+(.145-apron)*ramp(foot.x,1.37,1.43)-.093*ramp(foot.x,1.87,1.95);
+   foot.y+=floor;
+   const toe=kneeling&&trail?.57*(1-standby):0;
+   const boot=rotation().copy(footDir).multiply(rotation().setFromAxisAngle(scratch(1,0,0),toe));
+   const toePivot=scratch(0,-.005,.183).multiplyScalar(size);
+   const sole=scratch().copy(foot).add(scratch(0,-.055,0)).add(scratch().copy(toePivot).applyQuaternion(footDir)).sub(toePivot.applyQuaternion(boot));
+   const ankle=scratch(0,.070,-.012).multiplyScalar(size).applyQuaternion(boot).add(sole);
+   const knee=kneeling&&trail?scratch(side*.22,-.22,.95):scratch(side*.21,.04,1);
+   chain(actor,side,hip,ankle,knee.applyQuaternion(dir),'Leg',.43*size,.43*size,floor+.080*size);
+   if(kneeling&&trail&&solvedJoint.y<.21+floor)put(kit,'SoleContact',scratch(solvedJoint.x,.007+floor,solvedJoint.z),dir,scratch(.74,1,.66));
    if(kneeling||role==='carrier')put(kit,'KneePad',solvedJoint,dir,actor.scale);
-   const toe=kneeling&&trail?.64*progress:0;
-   const boot=rotation().copy(dir).multiply(rotation().setFromAxisAngle(scratch(1,0,0),toe));
-   // Anchor the boot at its toe as the gunner rolls onto it.
-   const toePivot=scratch(0,-.005,.193);
-   const sole=scratch().copy(foot).add(scratch(0,-.055,0)).add(scratch().copy(toePivot).applyQuaternion(dir)).sub(toePivot.applyQuaternion(boot));
-   put(kit,'Boot',sole,boot,unit,roleGear[role].boot);
-   const contact=Math.max(.12,1-(foot.y-recess-.060)*9);
+   put(kit,'Boot',sole,boot,actor.scale,roleGear[role].boot);
+   const contact=Math.max(.12,1-(foot.y-floor-.060)*9);
    const patch=scratch(0,0,.135*Math.sin(toe)).applyQuaternion(dir).add(foot);
-   patch.y=.006+recess;
+   patch.y=.006+floor;
    put(kit,'SoleContact',patch,dir,scratch(.90*contact,1,contact*(1-.76*Math.sin(toe))));
    const wrist=chain(actor,side,mount(hips,torso,side*.166*size,.425*size,0).add(chestOffset),hands[i],scratch(side*.80,-.85,-.23).applyQuaternion(dir),'Arm',.31*size,.27*size);
    const grip=handRotations?.[i]??rotation().setFromUnitVectors(up,solvedLower).multiply(dir);
@@ -333,6 +472,10 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
   vectorIndex=vectorStart;rotationIndex=rotationStart;
  }
  function tyre(kit:Map<string,T.InstancedMesh>,p:T.Vector3,q:T.Quaternion,width:number,compound:string|undefined){
+  if(actorFrustum){
+   actorBounds.center.copy(p).applyMatrix4(actorMatrix);actorBounds.radius=.45;
+   if(!actorFrustum.intersectsSphere(actorBounds))return;
+  }
   const scale=scratch(width/.332,1,1);put(kit,'SpareWheel',p,q,scale,compound==='wet'?'#0000ff':compound==='intermediate'?'#0000a0':'#000000');put(kit,'CompoundBand',p,q,scale,colour(compound));
  }
  const palmRotations=[new T.Quaternion(),new T.Quaternion()];
@@ -343,13 +486,35 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
   return scratch(side*(width*.5-.03),0,0).applyQuaternion(wheel).add(centre).addScaledVector(radial,.347)
    .sub(scratch(0,.018*size,.050*size).applyQuaternion(glove));
  }
- function update(team:Constructor,car:(PitTelemetry&{steering?:number})|undefined,time:number,camera:T.Vector3,driver?:string,actorPixels=Infinity,frustum?:T.Frustum,poseTime?:number){
+ function update(team:Constructor,car:(PitTelemetry&{steering?:number})|undefined,time:number,camera:T.Vector3,driver?:string,actorPixels=Infinity,frustum?:T.Frustum,poseTime?:number,holdInView=false){
   if(disposed||!ready)return;
   vectorIndex=0;rotationIndex=0;
-  if(import.meta.env.MCP_APP==='true')displays.get(team)?.setCameraRange(camera);
+  displays.get(team)?.setCameraRange(camera);
   if(!car&&!groups.has(team))return;
   displays.get(team)?.update(car,driver);
-  if(!car){delete oldTyre[team];const g=groups.get(team);if(g){g.visible=false;heldPoses.delete(g);groups.delete(team);freeGroups.push(g);}delete lastStop[team];return;}
+  let release=releases.get(team);
+  const idle=!car;
+  if(!car){
+   const group=groups.get(team)!;
+   if(!holdInView||!release||time<release.start){
+    group.visible=false;heldPoses.delete(group);groups.delete(team);freeGroups.push(group);
+    releases.delete(team);delete oldTyre[team];delete lastStop[team];return;
+   }
+   car=release.car;driver=release.driver;
+  }
+  if(canRelease(car)){
+   if(!release||time<release.start||release.driver!==driver){
+    release={start:time,car:{...car,pit:'exit'},driver,idleSlot:-1};
+    releases.set(team,release);
+   }
+   if(idle){
+    // Settle at animation rate, then sample only the breathing and gaze.
+    const slot=Math.floor((poseTime===undefined?time:poseTime/1000)*(time-release.start<1?30:8));
+    if(slot===release.idleSlot)return;
+    release.idleSlot=slot;
+   }
+  }else{releases.delete(team);release=undefined;}
+  const standby=release?ramp(time-release.start,0,.94):0;
   let group=groups.get(team);
   if(!group){
    group=freeGroups.pop()??build?.(team);if(!group)return;
@@ -358,51 +523,57 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
    const helmet=kits.get(group)!.get('Helmet')!.material as T.MeshPhysicalMaterial;
    helmet.color.set(constructors[team][0]);helmet.userData.stripe.value.set(constructors[team][1]);
    for(const actor of crews.get(group)!)actor.mesh.material=fabrics.get(team)!;
-   distantCrews.get(group)?.mesh.material.color.copy(fabrics.get(team)!.color);
+   suitBatches.get(group)?.setFabric(fabrics.get(team)!);
   }
   const stopped=car.pit==='stopped',entry=car.pit==='entry',exit=car.pit==='exit';
   if(!stopped&&!exit)delete lastStop[team];
   if(!stopped&&!entry&&!exit){group.visible=false;return;}
   if(stopped){
-   const pose=lastStop[team]??={offset:BOX_OFFSET,yaw:0};
+   const pose=lastStop[team]??={offset:BOX_OFFSET,yaw:0,repair:false};
    pose.offset=Math.abs((car.offset??BOX_OFFSET)-BOX_OFFSET)<1?(car.offset??BOX_OFFSET):BOX_OFFSET;
-   pose.yaw=car.heading??0;
+   pose.yaw=car.heading??0;pose.repair=(car.totalStop??2.6)>2.7;
   }
   const parked=lastStop[team],bay=bays.get(team)!,box=bay.box,wasVisible=group.visible;
   const gap=track.wrap(car.distance-box+track.LENGTH/2)-track.LENGTH/2;
-  group.visible=(entry&&gap>=-135&&gap<=2)||stopped||(exit&&gap>=-2&&gap<36);
+  // garageVisits already clips the approach and departure to the active bay.
+  group.visible=(entry&&gap<=2)||stopped||(exit&&gap>=-2);
   if(!group.visible)return;
   if(entry||(!oldTyre[team]&&stopped))oldTyre[team]=(stopped?car.previousCompound:undefined)??car.compound??oldTyre[team];
   const kit=kits.get(group)!,people=crews.get(group)!;
-  batchedActors=undefined;
-  const distantCrew=distantCrews.get(group);
+  batchedActors=undefined;compactHardware=false;
+  const distantCrew=suitBatches.get(group);
   if(distantCrew){
    const previous=distantCrew.active;
-   const distant=actorPixels<(previous?48:42);
-   if(distant!==previous){
-    distantCrew.active=distant;
-    for(const [name,geometry] of gearLods)kit.get(name)!.geometry=distant?geometry.far:geometry.full;
-    for(const name of ['HelmetHardware','PitVisor','SoleContact'])kit.get(name)!.visible=!distant;
+   const distant=actorPixels<(previous?54:48);
+   // Keep the featured fabric and IK while smaller tools fall below the
+   // pixel size at which their bevels, tread and visor fittings resolve.
+   const wasCompact=compactTools.has(group);
+   compactHardware=actorPixels<(wasCompact?120:105);
+   if(compactHardware!==wasCompact){
+    if(compactHardware)compactTools.add(group);else compactTools.delete(group);
+    for(const [name,geometry] of gearLods)kit.get(name)!.geometry=compactHardware?geometry.far:geometry.full;
    }
-   if(distant&&poseTime!==undefined){
+   distantCrew.active=distant;
+   if(poseTime!==undefined){
     // Alternate the pose slots of neighbouring 28 m bays. Keep the tools,
     // wheel and bones on the same sample and refresh state transitions immediately.
-    const slot=Math.floor((poseTime+Math.round(box/28)*1000/60)*30/1000);
+    const slot=Math.floor((poseTime+Math.round(box/28)*1000/60)*(distant?(actorPixels<18?12:24):60)/1000);
     const held=heldPoses.get(group);
-    if(wasVisible&&previous&&held?.slot===slot&&held.team===team&&held.driver===driver&&held.phase===car.pit&&time>=held.time)return;
+    if(wasVisible&&previous===distant&&wasCompact===compactHardware&&held?.slot===slot&&held.team===team&&held.driver===driver&&held.phase===car.pit&&time>=held.time)return;
     if(held)Object.assign(held,{slot,time,team,phase:car.pit,driver});
     else heldPoses.set(group,{slot,time,team,phase:car.pit,driver});
    }else heldPoses.delete(group);
-   distantCrew.reset();
-   if(distant)batchedActors=distantCrew;
+   distantCrew.reset(distant);batchedActors=distantCrew;
   }
+  const farGear=distantGear.get(group);
+  gearBatch=compactHardware?farGear:undefined;
+  if(farGear)farGear.mesh.visible=!!gearBatch;
   const seconds=stopped?serviceClock(car):entry?-1:3;
-  const progress=entry?ramp(gap,-135,-54):exit?1-ramp(gap,4,36):1;
   const {point,forward,grade}=bay,lateral=parked?.offset??BOX_OFFSET;
   group.position.set(point.x-forward.z*lateral,bay.height+.050,point.z+forward.x*lateral);
   group.rotation.set(grade,Math.atan2(forward.x,forward.z)+(parked?.yaw??0),0,'YXZ');
   for(const b of kit.values())b.count=0;
-  poseFrame.entry=entry;poseFrame.exit=exit;poseFrame.gap=gap;poseFrame.progress=progress;poseFrame.time=time;
+  poseFrame.standby=standby;poseFrame.entry=entry;poseFrame.gap=gap;poseFrame.time=time;
   put(kit,'SoleContact',scratch(0,.007,-.35),identity,scratch(6.6,1,10.6));
   let personIndex=0;
   jackLift(car,lift);
@@ -412,16 +583,17 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
   const body=rotation().setFromAxisAngle(scratch(1,0,0),bodyPitch);
   const wheelBase=hero?identity:body;
   group.updateWorldMatrix(true,false);
-  actorFrustum=frustum;actorMatrix=group.matrixWorld;
+  actorFrustum=frustum;actorMatrix=group.matrixWorld;boxInverse.copy(actorMatrix).invert();
   const lines=hoses.get(group)!;
+  lines.mesh.visible=actorPixels>=24;
   // Both clamps stay on the surveyed boom when the stopped car is off-centre.
-  const lamp=group.worldToLocal(scratch().copy(bay.outlets[0]).lerp(bay.outlets[1],.5));
+  const lamp=scratch().copy(bay.outlets[0]).lerp(bay.outlets[1],.5).applyMatrix4(boxInverse);
   lamp.y-=.33;
   const pod=rotation().setFromAxisAngle(up,-(parked?.yaw??0));
   put(kit,'ReleaseHousing',lamp,pod);
   const go=canRelease(car);
   const reversePod=rotation().copy(pod).multiply(rotation().setFromAxisAngle(up,Math.PI));
-  for(let i=0;i<4;i++){
+  for(let i=0;!idle&&i<4;i++){
    const lit=i===0?stopped&&!go:i===1?entry:i===2?go:exit;
    put(kit,'ReleaseLens',scratch(-.24+i*.16,.033,0).applyQuaternion(pod).add(lamp),pod,unit,lit?lampColours[i]:'#282c30');
    put(kit,'ReleaseLens',scratch(-.24+i*.16,.033,0).applyQuaternion(pod).add(lamp),reversePod,unit,lit?lampColours[i]:'#282c30');
@@ -438,35 +610,37 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
    const {x,y,z}=hub;
    const steer=hero&&stopped&&front?(car.steering??0):0;
    const wheelQ=rotation().copy(wheelBase).multiply(rotation().setFromAxisAngle(up,steer));
-   const clear=exit?1:ramp(seconds,2.0,2.42),idle=1-progress;
+   const clear=exit?1:ramp(seconds,2.0,2.42);
    const yaw=-side*Math.PI/2,gunDir=rotation().copy(wheelQ).multiply(rotation().setFromAxisAngle(up,yaw));
-   const back=1-stage.gun,ready=ramp(gap,-38,-3);
+   const back=1-stage.gun,ready=entry?ramp(gap,-38,-3):1;
    // Align the socket with the centrelock and lift it clear of the tyre transfer.
    const lockDepth=hero?(front?.144:.194):(front?.160:.210);
-   const gun=scratch(side*(lockDepth+.23*back+.29*clear),0,0).applyQuaternion(wheelQ).add(hub);
-   gun.x=offset(side,progress,gun.x);gun.y+=.50*back+.095*clear;gun.z-=.10*back;
-   const gunQ=rotation().copy(gunDir).multiply(rotation().setFromEuler(euler.set(.18*back,0,.045*stage.gun*Math.sin(seconds*79+i),'XYZ')));
+   const gun=scratch(side*(lockDepth+.23*back+.27*back*(1-clear)+.29*clear),0,0).applyQuaternion(wheelQ).add(hub);
+   gun.y+=.50*back+.095*clear-.13*standby;gun.z-=.10*back;
+   gun.x+=side*.11*standby;
+   const gunQ=rotation().copy(gunDir).multiply(rotation().setFromEuler(euler.set(.18*back+.76*standby,0,.045*stage.gun*Math.sin(seconds*79+i),'XYZ')));
    gun.addScaledVector(scratch(0,0,1).applyQuaternion(gunQ),-socketLength);
    put(kit,'SocketGun',gun,gunQ,unit,cornerLocked(seconds,i)?'#53ff70':'#f92b18');
-   const outlet=group.worldToLocal(scratch().copy(bay.outlets[i]));
-   lines.connect(i,outlet,scratch(0,-.145,.018).applyQuaternion(gunQ).add(gun),side,time);
-   const gunHome=scratch(offset(side,progress,side*1.87),0,z-.10);
+   const outlet=scratch().copy(bay.outlets[i]).applyMatrix4(boxInverse);
+   if(lines.mesh.visible)lines.connect(i,outlet,scratch(0,-.145,.018).applyQuaternion(gunQ).add(gun),side,time);
+   const gunHome=scratch(side*1.92,0,z-.10);
    const gunHands=handsAt(scratch(-.039,-.078,.018).applyQuaternion(gunQ).add(gun),scratch(.040,-.013,.109).applyQuaternion(gunQ).add(gun));
    // A short free-hand signal follows the final torque pulse at each corner.
    const signal=ramp(seconds,1.99+i*.039,2.19+i*.043);
-   gunHands[1].lerp(scratch(gunHome.x+side*.24,1.10,z+.12),signal);
-   person(people[personIndex++],kit,scratch(gunHome.x+side*(.18*back+.24*clear),.54+.19*idle+.13*clear-.050*ready,z-.12),
-    yaw,.77+.12*stage.gun-.22*clear,gunHands,'gun',i+1,clear,side*.19,gunHome);
+   gunHands[1].lerp(scratch(gunHome.x+side*.24,1.10,z+.12),signal*(1-standby));
+   person(people[personIndex++],kit,scratch(gunHome.x+side*(.18*back+.24*clear),.56+.13*clear-.050*ready+.245*standby,z-.12),
+    yaw,.77+.12*stage.gun-.22*clear-.47*standby,gunHands,'gun',i+1,clear,side*.19,gunHome);
 
    // Pull straight off the stub axle before turning away; the replacement
    // swings into alignment first and is then pushed squarely onto the hub.
    const pull=ramp(stage.remove,0,.54),carry=ramp(stage.remove,.26,1);
    const align=ramp(stage.fit,0,.68),seat=ramp(stage.fit,.57,1);
    const old=scratch(side*(.46*pull+.48*carry),0,0).applyQuaternion(wheelQ).add(hub);
-   old.x=offset(side,progress,old.x);old.y+=.27*carry+.04*Math.sin(carry*Math.PI);old.z-=.87*carry;
+   old.y+=.27*carry+.04*Math.sin(carry*Math.PI)-.075*standby;old.z-=.74*carry+.44*standby;
+   old.x+=side*(side>0?.01:-.15)*standby;
    const fresh=scratch(side*(.48*(1-seat)+.47*(1-align)),0,0).applyQuaternion(wheelQ).add(hub);
-   fresh.x=offset(side,progress,fresh.x);fresh.y+=.31*(1-align);fresh.z+=1.19*(1-align);
-   const oldQ=rotation().setFromEuler(euler.set(.16*carry,side*.31*carry,.09*side*carry,'XYZ')).premultiply(wheelQ);
+   fresh.y+=.31*(1-align);fresh.z+=.83*(1-align);
+   const oldQ=rotation().setFromEuler(euler.set(.16*carry*(1-standby),side*.31*carry*(1-standby),.09*side*carry*(1-standby),'XYZ')).premultiply(wheelQ);
    const newQ=rotation().setFromEuler(euler.set(-.14*(1-align),-side*.29*(1-align),-.09*side*(1-align),'XYZ')).premultiply(wheelQ);
    const tyreWidth=front?.305:.405;
    if(stage.off||stage.remove>=1)tyre(kit,old,oldQ,tyreWidth,oldTyre[team]);
@@ -474,12 +648,14 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
    for(const k of sides){
     const removing=k<0,held=removing?old:fresh,q=removing?oldQ:newQ;
     const shift=removing?carry:1-align,transfer=removing?carry:align;
-    const release=removing?0:ramp(seconds,1.73+i*.015,2.16);
-    const spread=removing?.61:.88;
-    const home=scratch(offset(side,progress,side*(1.33+.32*(removing?0:1))),0,z+k*(.86+spread*shift));
+    const handFree=removing?0:ramp(seconds,1.73+i*.015,2.16);
+    const spread=.34;
+    const home=scratch(side*(1.38+.28*(removing?0:1)),0,z+k*(.86+(removing?0:spread)));
     const brace=removing?ramp(seconds,.17+i*.021,.47+i*.021)*(1-carry):align*(1-seat);
-    const hips=scratch(offset(side,progress,side*(1.33+.40*shift+.31*release-.075*brace)),.61+.25*shift+.18*release+.10*idle-.065*brace,z+k*(.78+(spread+.11)*shift+.20*release));
-    hips.z+=k*.058*Math.sin(transfer*Math.PI);
+    const hips=scratch(side*(1.38+.40*shift+.31*handFree-.075*brace),.61+.25*shift+.18*handFree-.065*brace,z+k*(.78+(spread+.11)*shift+.20*handFree));
+    hips.y=T.MathUtils.lerp(hips.y,.90+(side>0?.05:0),standby);
+    if(side>0)hips.x=T.MathUtils.lerp(hips.x,2.08,standby);
+    hips.z+=k*(.058*Math.sin(transfer*Math.PI)+(removing?0:.14*align*(1-seat)));
     const look=Math.atan2(held.x-hips.x,held.z-hips.z);
     const right=scratch(Math.cos(look),0,-Math.sin(look));
     const actor=people[personIndex++];
@@ -488,10 +664,21 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
     for(let n=0;n<2;n++){
      const h=contacts[n];
      const rest=scratch().copy(hips).addScaledVector(right,n===0?-.19:.19).add(scratch(-side*.21,.15,-k*.19));
-     h.lerp(rest,release);
-     palmRotations[n].slerp(rotation().setFromAxisAngle(up,look),release);
+     h.lerp(rest,handFree);
+     palmRotations[n].slerp(rotation().setFromAxisAngle(up,look),handFree);
     }
-    person(actor,kit,hips,look,.84-.22*shift-.46*release,contacts,'carrier',i*1.9+k,transfer,side*(removing?.38:-.32),home,palmRotations);
+    if(removing&&standby){
+     // One hand supports the top shoulder of the upright take-off. Free the
+     // opposite arm rather than reaching across the diameter at thigh height.
+     const near=right.x*side>0?0:1;
+     const support=tyreGrip(side,tyreWidth,held,q,1,-.16,palmRotations[near],actor.size);
+     contacts[near].lerp(support,standby);
+     contacts[1-near].lerp(scratch().copy(hips).addScaledVector(right,near===0?.20:-.20).add(scratch(0,-.065,0)),standby);
+    }
+    // The feet face the working lane while the upper body follows the tyre.
+    // Advance each boot on its own transfer step, including the fore-aft travel.
+    person(actor,kit,hips,look,T.MathUtils.lerp(.84-.22*shift-.46*handFree,.08,standby),contacts,'carrier',i*1.9+k,transfer,
+     side*(removing?.38:-.32),home,palmRotations,k*(removing?spread:-spread),Math.atan2(-side*.4,-k*.9));
    }
    vectorIndex=vectorStart;rotationIndex=rotationStart;
   }
@@ -500,23 +687,22 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
    const hold=ramp(seconds,-.06,.22)*(1-ramp(seconds,2.08,2.38));
    const t=car.pitTime??0;
    const repair=stopped&&(car.totalStop??2.6)>2.6?ramp(t,.4,1.6)*(1-ramp(t,(car.totalStop??2.6)-.9,(car.totalStop??2.6)-.55)):0;
-   const home=scratch(offset(side,progress,side*1.16),0,-.46+2.64*repair);
-   const hips=scratch().copy(home).add(scratch(-side*.10*hold,.80-.085*hold,0));
-   const x=offset(side,progress,side*(1.01-.55*hold)),y=.87+.025*hold-.48*repair+.035*repair*Math.sin(t*7+side);
-   const hands=handsAt(scratch(x,y,home.z-.20),scratch(x,y,home.z+.12));
-   person(people[personIndex++],kit,hips,-side*Math.PI/2,.34+.72*hold,hands,'steady',side+7,0,0,home);
+   const home=scratch(side*1.20,0,-.25);
+   const hips=scratch().copy(home).add(scratch(-side*.10*hold,.80-.085*hold+.10*standby,0));
+   const x=side*(1.04-.50*hold),y=.87+.025*hold-.48*repair+.035*repair*Math.sin(t*7+side);
+   const hands=handsAt(scratch(x+side*.15*standby,y-.08*standby,home.z-.20),scratch(x+side*.15*standby,y-.08*standby,home.z+.12));
+   person(people[personIndex++],kit,hips,-side*Math.PI/2,.34+.72*hold-.29*standby,hands,'steady',side+7,0,0,home);
   }
   for(const side of sides){
    const sweep=frontJackPose(seconds,jackPose);
    const front=side>0,rearClear=ramp(seconds,2.33,2.55);
-   const pull=front?sweep.withdraw:(entry?1:1-ramp(seconds,-.1,.20));
-   const approach=(1-progress)*5.9;
-   const x=approach+(front?sweep.x:pull*1.07),yaw=front?Math.PI:0;
+   const pull=front?sweep.withdraw:(entry?1:Math.max(rearClear,1-ramp(seconds,-.1,.20)));
+   const x=front?-sweep.x:pull*1.48,yaw=front?Math.PI:0;
    const station=2.885+(front?sweep.z:pull*.20+.42*rearClear);
    const origin=scratch(x,0,side*station),face=rotation().setFromAxisAngle(up,yaw);
    const angle=stopped?.24*ramp(seconds,.02,.27)*(1-ramp(seconds,2.12,2.37)):0;
-   const handleFace=rotation().copy(face).multiply(rotation().setFromAxisAngle(up,front?sweep.handleYaw:0));
-   const jack=rotation().copy(handleFace).multiply(rotation().setFromAxisAngle(scratch(1,0,0),-angle));
+   const handleFace=rotation().copy(face).multiply(rotation().setFromAxisAngle(up,front?-sweep.handleYaw:0));
+   const jack=rotation().copy(handleFace).multiply(rotation().setFromAxisAngle(scratch(1,0,0),-angle+.48*standby));
    const axle=scratch(0,jackPivotY,-.13).applyQuaternion(face).add(origin);
    put(kit,'SoleContact',scratch(origin.x,.006,origin.z),face,scratch(1.76,1,1.95));
    put(kit,front?'JackFoot':'RearJackFoot',origin,face);
@@ -534,58 +720,78 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
    const valveAngle=-.66*valve;
    const valveGrip=scratch(.12,.82-.06*Math.cos(valveAngle)-.05*Math.sin(valveAngle),-.69-.06*Math.sin(valveAngle)+.05*Math.cos(valveAngle));
    const hands=handsAt(scratch(-.17,.794,-.67).applyQuaternion(jack).add(axle),scratch(.17,.794,-.67).lerp(valveGrip,valve).applyQuaternion(jack).add(axle));
-   const pivot=front?sweep.pivot:0;
-   const stance=scratch(front?approach+.76*pull:x-pull*.34,0,origin.z+side*(1.21-.47*pivot));
-   const bodyX=front?approach+1.06*pivot+.65*pull:x;
-   person(people[personIndex++],kit,scratch(bodyX,.75+.09*pull,stance.z+side*.08),yaw+(front?sweep.handleYaw:0),.45+.16*ramp(seconds,.04,.27)-.15*pull,hands,'jack',side,front?pivot:pull,front?.85:.34,stance);
+   // Follow the turning handle with both boots underneath the operator.
+   const stance=scratch(0,0,-.32).applyQuaternion(handleFace).add(hands[0]).lerp(
+    scratch(0,0,-.32).applyQuaternion(handleFace).add(hands[1]),.5);
+   stance.y=0;
+   person(people[personIndex++],kit,scratch(stance.x,.78+.10*standby,stance.z),yaw+(front?-sweep.handleYaw:0),
+    .39+.14*ramp(seconds,.04,.27)-.12*pull-.32*standby,hands,'jack',side,0,0,stance);
   }
   // Two adjusters follow the front-wing repair, with a spotter and reserve jack behind the box.
-  const repair=stopped&&((car.totalStop??2.6)>2.7),reach=repair?ramp(car.pitTime??0,.45,1.5):0;
-  const repairDuration=Math.max(.1,(car.totalStop??2.6)-2.6);
-  const exchange=repair?T.MathUtils.clamp(((car.pitTime??0)-.65)/repairDuration,0,1):0;
-  const carrying=repair&&exchange>.05&&exchange<.96;
-  const noseX=carrying?3.4*(1-ramp(exchange,.05,.73)):0,noseZ=3.40-.47*ramp(exchange,.65,.96);
-  if(carrying)put(kit,'ServiceNose',scratch(noseX,.23*(1-ramp(exchange,.65,.96)),noseZ),identity,unit,constructors[team][0]);
+  const repair=parked?.repair??false;
+  const repairTime=car.pitTime??0;
+  const reach=stopped&&repair?ramp(repairTime,.45,1.25)*(1-ramp(repairTime,(car.totalStop??2.6)-.85,(car.totalStop??2.6)-.42)):0;
+  const fit=ramp(repairTime,.60,Math.max(1.4,(car.totalStop??2.6)-1));
+  const noseZ=3.42-.49*fit;
+  if(stopped&&repair&&fit>0&&fit<1)put(kit,'ServiceNose',scratch(0,.23*(1-fit),noseZ),identity,unit,constructors[team][0]);
   for(const side of sides){
-   const home=scratch(offset(side,progress,side*1.61),0,2.51);
-   if(carrying){home.x=noseX+side*1.24;home.z=noseZ-.12;}
-   const hip=scratch().copy(home).add(scratch(0,.68-.13*reach,0));
-   person(people[personIndex++],kit,hip,-side*Math.PI/2,.54+.28*reach,handsAt(scratch(home.x-side*(.38+.22*reach),.53-.19*reach,home.z-.14),scratch(home.x-side*(.38+.22*reach),.53-.19*reach,home.z+.14)),'steady',side+21,0,0,home);
+   const actor=people[personIndex++];
+   if(!repair){actor.mesh.visible=false;continue;}
+   const clear=exit?1:ramp(repairTime,(car.totalStop??2.6)-.90,(car.totalStop??2.6)-.43);
+   const home=scratch(side*(1.09+.28*clear),0,3.11+.15*clear);
+   const hip=scratch().copy(home).add(scratch(side*(.55*clear-.08*reach),.68-.13*reach+.21*standby,0));
+   person(actor,kit,hip,-side*Math.PI/2,.54+.28*reach-.45*standby,handsAt(scratch(hip.x-side*(.38+.22*reach),.53-.19*reach+.29*standby,home.z-.14),scratch(hip.x-side*(.38+.22*reach),.53-.19*reach+.29*standby,home.z+.14)),'steady',side+21,clear,side*.55,home);
   }
   for(let j=0;j<reserveStations.length;j++){
    const z=reserveStations[j];
-   const home=scratch(offset(1,progress,2.8+.55*j),0,z),hip=scratch().copy(home).add(scratch(0,.84,0));
+   const home=scratch(j===0?2.66:2.83,0,z),hip=scratch().copy(home).add(scratch(0,.91,0));
    if(j===0){
     const controller=scratch(home.x+.13,.99,z+.28);
     put(kit,'ReleaseController',controller);
-    person(people[personIndex++],kit,hip,0,.12,handsAt(scratch(home.x-.19,1.03,z+.22),controller),'steady',25,0,0,home);
+    person(people[personIndex++],kit,hip,0,.045,handsAt(scratch(home.x-.19,1.03,z+.22),controller),'steady',25,0,0,home);
    }else{
-    const origin=scratch(home.x-.75,0,z),face=rotation().setFromAxisAngle(up,-Math.PI/2);
+    const origin=scratch(home.x,0,z-.88),face=rotation().setFromAxisAngle(up,Math.PI);
     const axle=scratch(0,jackPivotY,-.13).applyQuaternion(face).add(origin);
     put(kit,'SoleContact',scratch(origin.x,.006,origin.z),face,scratch(1.76,1,1.95));
     put(kit,'JackFoot',origin,face);put(kit,'JackHandle',axle,face,unit,valveTint.setRGB(0,1,1));
     put(kit,'JackLiftArm',axle,face);put(kit,'JackCradle',scratch(0,jackArmRise,jackReach).applyQuaternion(face).add(axle),face);
-    person(people[personIndex++],kit,hip,-Math.PI/2,.19,handsAt(scratch(-.17,.8,-.67).applyQuaternion(face).add(axle),scratch(.17,.8,-.67).applyQuaternion(face).add(axle)),'steady',26,0,0,home);
+    person(people[personIndex++],kit,hip,Math.PI,.07,handsAt(scratch(-.17,.8,-.67).applyQuaternion(face).add(axle),scratch(.17,.8,-.67).applyQuaternion(face).add(axle)),'steady',26,0,0,home);
    }
   }
   for(const batch of kit.values()){
-   if(!batch.count||!batch.visible)continue;
-   if(batchedActors){
+   batch.visible=batch.count>0;
+   if(!batch.visible)continue;
+   if(batch.userData.poseDirty){
     batch.instanceMatrix.clearUpdateRanges();batch.instanceMatrix.addUpdateRange(0,batch.count*16);
-    batch.instanceColor?.clearUpdateRanges();batch.instanceColor?.addUpdateRange(0,batch.count*3);
-   }else{batch.instanceMatrix.clearUpdateRanges();batch.instanceColor?.clearUpdateRanges();}
-   batch.instanceMatrix.needsUpdate=true;if(batch.instanceColor)batch.instanceColor.needsUpdate=true;
+    batch.instanceMatrix.needsUpdate=true;batch.userData.poseDirty=false;
+   }
+   if(batch.userData.tintDirty){
+    batch.instanceColor!.clearUpdateRanges();batch.instanceColor!.addUpdateRange(0,batch.count*3);
+    batch.instanceColor!.needsUpdate=true;batch.userData.tintDirty=false;
+   }
   }
-  batchedActors?.finish();
+  batchedActors?.finish();gearBatch?.finish();
  }
- return {update,loaded,warmNextFabric(renderer:T.WebGLRenderer){
+ return {update,loaded,warmMeshes(){
+  const meshes:T.Mesh[]=[];
+  for(const [i,group] of freeGroups.entries()){
+   const batch=suitBatches.get(group);
+   if(batch){batch.reset(i!==0);meshes.push(batch.mesh);}
+   if(i===0)meshes.push(...kits.get(group)!.values());
+   else{const gear=distantGear.get(group);if(gear)meshes.push(gear.mesh);}
+  }
+  return meshes;
+ },warmNextFabric(renderer:T.WebGLRenderer){
   const texture=fabricUploads.pop();if(texture)renderer.initTexture(texture);
   return fabricUploads.length>0;
- },setMirrorHidden(hidden:boolean){root.visible=!hidden;},get distantSuit(){return distantCrews.values().next().value?.mesh;},get ready(){return ready},get error(){return error},dispose(){
+ },setMirrorHidden(hidden:boolean){root.visible=!hidden;},get distantSuit(){return suitBatches.values().next().value?.mesh;},get ready(){return ready},get error(){return error},dispose(){
   if(disposed)return;
   disposed=true;ready=false;loadingAssets.abort();build=undefined;batchedActors=undefined;freeGroups.length=0;fabricUploads.length=0;fabrics.clear();
   for(const display of displays.values())display.dispose();
   root.removeFromParent();resources.collect(root).dispose();root.clear();
-  groups.clear();kits.clear();crews.clear();distantCrews.clear();gearLods.clear();hoses.clear();displays.clear();
+  for(const batch of suitBatches.values())batch.dispose();
+  for(const gear of distantGear.values())gear.dispose();
+  distantGear.clear();toolSurface=undefined;gearBatch=undefined;
+  groups.clear();releases.clear();kits.clear();crews.clear();suitBatches.clear();gearLods.clear();hoses.clear();displays.clear();
  }};
 }

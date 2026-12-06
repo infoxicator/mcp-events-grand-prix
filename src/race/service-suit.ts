@@ -100,13 +100,14 @@ export function serviceSuit(source:T.SkinnedMesh,material:T.Material,size:number
   }};
 }
 
-/** Distant rigs share one draw and upload their box-local bone matrices together. */
-export function distantServiceSuits(geometry:T.BufferGeometry,actors:ReturnType<typeof serviceSuit>[],colour:T.Color){
+/** A bay shares one pose texture for the full suit, its shadow and the distant suit. */
+export function batchedServiceSuits(geometry:T.BufferGeometry,actors:ReturnType<typeof serviceSuit>[],fabric:T.MeshStandardMaterial){
  const boneCount=actors[0].mesh.skeleton.bones.length;
  const matrices=new Float32Array(actors.length*boneCount*16);
  const poses=new T.DataTexture(matrices,boneCount*4,actors.length,T.RGBAFormat,T.FloatType);
- const material=new T.MeshStandardMaterial({color:colour,roughness:.95,vertexColors:geometry.hasAttribute('color')});
- material.onBeforeCompile=shader=>{
+ const full=actors[0].mesh.geometry;
+ const material=new T.MeshStandardMaterial({color:fabric.color,roughness:.95,vertexColors:geometry.hasAttribute('color')});
+ const skin:T.Material['onBeforeCompile']=shader=>{
   shader.uniforms.servicePoses={value:poses};
   shader.vertexShader=shader.vertexShader
    .replace('#include <skinning_pars_vertex>',`
@@ -121,20 +122,44 @@ export function distantServiceSuits(geometry:T.BufferGeometry,actors:ReturnType<
       texelFetch(servicePoses,ivec2(x+3,gl_InstanceID),0));
     }`)
    .replace('#include <skinbase_vertex>',`
-    mat4 serviceSkin=skinWeight.x*serviceBone(skinIndex.x)+skinWeight.y*serviceBone(skinIndex.y)
-     +skinWeight.z*serviceBone(skinIndex.z)+skinWeight.w*serviceBone(skinIndex.w);`)
+    mat4 serviceSkin=skinWeight.x*serviceBone(skinIndex.x);
+    if(skinWeight.y>0.)serviceSkin+=skinWeight.y*serviceBone(skinIndex.y);
+    if(skinWeight.z>0.)serviceSkin+=skinWeight.z*serviceBone(skinIndex.z);
+    if(skinWeight.w>0.)serviceSkin+=skinWeight.w*serviceBone(skinIndex.w);`)
    .replace('#include <skinnormal_vertex>','objectNormal=mat3(serviceSkin)*objectNormal;')
    .replace('#include <skinning_vertex>','transformed=(serviceSkin*vec4(transformed,1.)).xyz;');
  };
+ material.onBeforeCompile=skin;
  material.customProgramCacheKey=()=>'distant-service-skin';
+ const depth=new T.MeshDepthMaterial({depthPacking:T.RGBADepthPacking});
+ depth.onBeforeCompile=skin;depth.customProgramCacheKey=()=>'service-depth-skin';
+ function colouredSuit(source:T.MeshStandardMaterial){
+  const result=source.clone();
+  result.onBeforeCompile=(shader,renderer)=>{source.onBeforeCompile(shader,renderer);skin(shader,renderer);};
+  result.customProgramCacheKey=()=>'instanced-constructor-service-patch';
+  return result;
+ }
+ let close=colouredSuit(fabric);
+ // Pooled crews rotate between constructors. Keep the compiled material and
+ // its patch binding alive until the bay is disposed.
+ const teamMaterials=new Map([[fabric,close]]);
  material.addEventListener('dispose',()=>poses.dispose());
  const mesh=new T.InstancedMesh(geometry,material,actors.length);
- mesh.name='Distant pit suits';mesh.frustumCulled=false;mesh.receiveShadow=true;
+ mesh.customDepthMaterial=depth;mesh.frustumCulled=false;mesh.receiveShadow=true;
  // Allocate the complete morph texture before compacting visible actors.
  for(const [index,actor] of actors.entries())mesh.setMorphAt(index,actor.mesh);
  poses.needsUpdate=true;mesh.morphTexture!.needsUpdate=true;
  mesh.count=0;mesh.visible=false;
- return {mesh,active:false,reset(){mesh.count=0;mesh.visible=false;},add(actor:ReturnType<typeof serviceSuit>){
+ return {mesh,active:false,setFabric(source:T.MeshStandardMaterial){
+  if(source===fabric)return;
+  let next=teamMaterials.get(source);
+  if(!next){next=colouredSuit(source);teamMaterials.set(source,next);}
+  close=next;material.color.copy(source.color);fabric=source;
+ },reset(distant:boolean){
+  this.active=distant;mesh.count=0;mesh.visible=false;mesh.castShadow=!distant;
+  mesh.name=distant?'Distant pit suits':'Service suits';
+  mesh.geometry=distant?geometry:full;mesh.material=distant?material:close;
+ },dispose(){for(const kit of teamMaterials.values())kit.dispose();material.dispose();depth.dispose();},add(actor:ReturnType<typeof serviceSuit>){
   const index=mesh.count++;
   let offset=index*boneCount*16;
   // Service suits bind flat bones, with identity inverse binds, under each box.

@@ -956,8 +956,7 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
   const liftHeight=(lift.front+lift.rear)*.5;
   if(contact){contact.visible=!studio&&highQuality;contact.material.uniforms.strength.value=.80*(1.-T.MathUtils.clamp(liftHeight/.12,0,1));}
   setInspection(studio);
-  const damage=c.damage,damaged=!!damage&&(damage[0]>0||damage[1]>0||damage[2]>0||damage[3]>0);
-  for(const update of rigidUpdates)update(studio,damaged);
+  for(const update of rigidUpdates)update(studio);
   const flashing=!studio&&(surfaceWater.value>.08||c.instruction?.ers==='harvest'||(c.ersPowerKw??0)<0||(c.ers??90)<1||(c.pit&&c.pit!=='none')||(c.acceleration??0)<-10);
   for(const light of rainLights)light.emissiveIntensity=flashing?(now%250<115?4.6:.06):light.name==='TailOptic'?.90:.26;
   // Three selects the LOD during the draw, after the camera has moved. A cut to
