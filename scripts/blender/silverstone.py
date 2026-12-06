@@ -21,6 +21,7 @@ def bake_finishes(mat):
     """Share a small venue atlas between the roof, glazing, garage and paths."""
     atlas = bpy.data.images.new('Silverstone venue finishes', ATLAS_SIZE, ATLAS_SIZE, alpha=True)
     pixels = []
+    grit = random.Random(612)
     palettes = [(.59,.64,.67),(.35,.39,.43),(.33,.41,.46),(.45,.46,.48),(.41,.40,.37),(.46,.43,.36)]
     for y in range(ATLAS_SIZE):
         row = y//CELL_HEIGHT
@@ -52,9 +53,9 @@ def bake_finishes(mat):
                 tone *= (.68+.30*v)*(1-.16*max(0,1-abs(v-.84)*24))+.035*grain
             else:
                 edge = min(v,1-v)
-                alpha = min(1,edge*(5.7+.85*math.sin(u*math.tau*2)))
+                alpha = min(1,edge*(4.5+.7*math.sin(u*math.tau*2)))
                 alpha *= alpha*(3-2*alpha)
-                tone *= .93+.045*grain+.10*min(1,edge*6)
+                tone = .77+.12*min(1,edge*6)+.15*grit.random()
             pixels.extend((*[channel*tone for channel in palettes[row]],alpha))
     atlas.pixels.foreach_set(pixels)
     atlas.pack()
@@ -528,7 +529,7 @@ def landmarks(pt, sample, mat, face, box, rod, blob, spectator, ground, instance
         for side in (-1,1):
             B(side*(stair_half+.09),14.5+(j+.5)*4.35/9,(bottom+top)/2+.07,.22,4.35/9,top-bottom+.14,'OxfordSlate')
     # The landing leaves the stairs square before the path turns toward the pavilion.
-    access_path([xz(P(0,18.57,0)),xz(P(0,21.65,0)),xz(P(-4.8,22.3,0)),
+    access_path([xz(P(0,18.57,0)),xz(P(-.30,20.1,0)),xz(P(-1.40,21.55,0)),xz(P(-3.0,22.20,0)),xz(P(-4.8,22.3,0)),
                  (-250,776),(-262,770),(-273,768),(-292,771),(-316,779),(-337,787)],5.4)
     for st,o in [(-24,17),(-17,18.5),(13,18),(21,17.5),(25,17)]:
         x,_,z=P(st,o,0)
@@ -577,7 +578,7 @@ def landmarks(pt, sample, mat, face, box, rod, blob, spectator, ground, instance
     R((-8.05,0,9.13),(8.05,0,9.13),.15,'OxfordSlate')
     B(-5.5,-1,8.5,1.42,1.3,3.6,'Brick')
     for h in (9.94,10.22):B(-5.5,-1,h,1.62,1.49,.15,'Brick')
-    banner(F,0,4.43,4.82,11,1.12,'TavernSign')
+    banner(F,0,4.43,4.48,12.8,1.36,'TavernSign')
     # A wrought-iron bracket and two short chains carry the inn's hanging sign.
     turn=math.radians(37)
     def bracket(u,v,h):
@@ -585,9 +586,9 @@ def landmarks(pt, sample, mat, face, box, rod, blob, spectator, ground, instance
     R(bracket(-2.48,0,4.70),bracket(1.22,0,4.70),.074,'OxfordSlate')
     R(bracket(-2.48,0,3.82),bracket(0,0,4.70),.058,'OxfordSlate')
     for u in [-.86,.86]:R(bracket(u,0,4.70),bracket(u,0,4.36),.038,'Dark')
-    box(P(*bracket(0,0,3.78)),(2.27,1.16,.15),'OakTimber',angle+turn)
+    box(P(*bracket(0,0,3.69)),(2.62,1.34,.15),'OakTimber',angle+turn)
     for side in [-1,1]:
-        F([bracket(side*u,side*.080,h) for u,h in [(-1.09,3.23),(1.09,3.23),(1.09,4.33),(-1.09,4.33)]],'InnBoard',[(0,0),(1,0),(1,1),(0,1)])
+        F([bracket(side*u,side*.080,h) for u,h in [(-1.27,3.06),(1.27,3.06),(1.27,4.32),(-1.27,4.32)]],'InnBoard',[(0,0),(1,0),(1,1),(0,1)])
     for s in [-5,0,5]:
         B(s,8,.78,2.5,1.0,.13,'RAFKhaki')
         for o in [7.2,8.8]:B(s,o,.46,2.5,.4,.11,'RAFKhaki')
@@ -606,9 +607,10 @@ def landmarks(pt, sample, mat, face, box, rod, blob, spectator, ground, instance
         face([P(st*1.20,4.28,3.24),P(st*1.20,6.72,3.24),P(0,6.72,4.43),P(0,4.28,4.43)],'OxfordSlate',top=True)
         R((st*1.2,6.74,3.23),(0,6.74,4.44),.11,'Portland')
     B(0,6.63,3.28,3.68,.20,.18,'OakTimber')
-    for st in [-2.1,2.1]:
-        B(st,4.67,2.72,.24,.29,.40,'LoungeLight')
-        B(st,4.67,2.95,.34,.37,.11,'OxfordSlate')
+    for st in [-2.70,2.70]:
+        B(st,4.39,2.72,.26,.22,.43,'OxfordSlate')
+        B(st,4.52,2.72,.15,.09,.27,'CoachBrass')
+        B(st,4.46,2.96,.32,.29,.09,'OxfordSlate')
     # Window boxes and the two clay chimney pots complete the garden elevation.
     for st in [-4.5,-1.5,1.5,4.5]:
         B(st,4.60,1.39,1.51,.48,.29,'Brick')
@@ -627,7 +629,8 @@ def landmarks(pt, sample, mat, face, box, rod, blob, spectator, ground, instance
         B(st,6,.31,1.35,6.5,.62,'Brick')
         for o in [3.8,5.2,6.6,8]:blob(P(st,o,.94),(.72,.73,1.0),'Canopy1',seed=int(o))
     for st in [-5,0,5]:
-        for j,o in enumerate([7.22,8.78]):spectator(P(st+.34,o,.46),.97,angle+(-1)**j*1.55,'Spectator0',j)
+        for j,(o,facing) in enumerate([(7.16,-1),(8.84,1)]):
+            spectator(P(st+.34,o,.515),.97,angle+facing*math.pi/2,'Spectator0',j)
     # Families pitch in groups around a winding gravel footpath. Each camp
     # has a different outlook and its own communal table, trees or flag.
     for site,offset,groups in [(3030,-72,5),(3340,-120,8)]:

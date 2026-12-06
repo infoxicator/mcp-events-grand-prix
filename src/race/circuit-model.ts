@@ -167,7 +167,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
  let circuitRoot:T.Group|undefined;
  let sourceResources:MeshResources|undefined;
  const mirrorObjects:T.Mesh[]=[];
- const metalPairs=new Map<string,{near?:T.Mesh;far?:T.Mesh;distant:boolean}>();
+ const metalPairs=new Map<string,{near?:T.Mesh;far?:T.Mesh;distant:boolean;errorMetres?:number}>();
  const mirrorSurface=/^(Asphalt|RepairCourse|White|Red|Concrete|Armco|Grass|CityGround|UpperRibbon|Sphere)$/;
  let batches:T.BatchedMesh[]=[];
  let distantInstances:ReturnType<typeof batchDistantInstances>|undefined;
@@ -262,10 +262,10 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
      }
      const coarse=reduceGeometry(geometry,.085/scale,sections.length>1);
      if(!coarse)continue;
-     const far=new T.Mesh(coarse,near.material);far.name='Distant '+near.name;
+     const far=new T.Mesh(coarse.geometry,near.material);far.name='Distant '+near.name;
      far.matrix.copy(near.matrix);far.matrixAutoUpdate=false;
-     parent.add(far);far.updateMatrixWorld(true);original.geometries.add(coarse);
-     metalPairs.set(near.uuid,{near,far,distant:false});
+     parent.add(far);far.updateMatrixWorld(true);original.geometries.add(coarse.geometry);
+     metalPairs.set(near.uuid,{near,far,distant:false,errorMetres:coarse.absoluteError*scale});
     }
     if(sections.length>1)source.removeFromParent();
    }
@@ -285,7 +285,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
    geometry.applyMatrix4(o.matrixWorld);
    // The horizon level starts beyond the individual-seat transition. A four
    // centimetre tolerance retains the seat colours, rails and roof outline.
-   const horizon=key.startsWith('LOD_DistantStandFinish')?reduceGeometry?.(geometry,.04):undefined;
+   const horizon=key.startsWith('LOD_DistantStandFinish')?reduceGeometry?.(geometry,.04)?.geometry:undefined;
    if(horizon)original.geometries.add(horizon);
    farCrowns.set(key,horizon??geometry);lodSources.push(o);
   });
@@ -471,7 +471,22 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
     m.side=/^(VegasRail|VegasStandGlass|RoofSheet|Canopy|Fence|BarrierPrint|Brake[0-9]|ParkHorizon|Marquee|GarageFascia|WorkshopBack|DistantRidge|Impact|Balustrade|Armco$)/.test(m.name)?T.DoubleSide:T.FrontSide;
     people.bind(m);signals.bind(m);
     if(silverstone&&m.name==='WorkshopBack')m.color.multiplyScalar(.81);
-    if(m.name==='AccessPath')m.depthWrite=false;
+    if(m.name==='AccessPath'){
+     m.depthWrite=false;
+     const gravel=[...original.materials].find(material=>material.name==='PathGravel') as T.MeshStandardMaterial|undefined;
+     if(gravel?.map){
+      // The atlas controls the soft grass edge. Keep the stones in world
+      // metres so the inside and outside of a bend have the same grain.
+      m.color.set('#afa68f');
+      m.onBeforeCompile=shader=>{
+       shader.uniforms.pathGravel={value:gravel.map};
+       shader.vertexShader='varying vec2 pathMetres;\n'+shader.vertexShader.replace('#include <project_vertex>',
+        '#include <project_vertex>\npathMetres=(modelMatrix*vec4(transformed,1.)).xz;');
+       shader.fragmentShader='varying vec2 pathMetres; uniform sampler2D pathGravel;\n'+shader.fragmentShader.replace('#include <map_fragment>',
+        'diffuseColor.a*=texture2D(map,vMapUv).a; diffuseColor.rgb*=texture2D(pathGravel,pathMetres/2.5).rgb;');
+      };
+     }
+    }
     if(m.name==='PitHatch'){
      m.transparent=true;m.alphaTest=0;m.depthWrite=false;
      m.polygonOffset=true;m.polygonOffsetFactor=-1;m.polygonOffsetUnits=-1;
@@ -720,7 +735,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
      };m.customProgramCacheKey=()=>program+'-venue-'+(name.startsWith('Canopy')?'canopy':name);
     }
     if(m.map){m.map.anisotropy=anisotropy;m.map.wrapS=m.map.wrapT=T.RepeatWrapping;}
-    if(m.map&&/^(Brake\d+|BarrierPrint|StripBridge|Sign$|StandPrint|StandFinish|GarageFascia)/.test(m.name)){
+    if(m.map&&/^(Brake\d+|BarrierPrint|StripBridge|Sign$|StandPrint|StandFinish|GarageFascia|TavernSign|InnBoard)/.test(m.name)){
      m.map.anisotropy=printAnisotropy;
      const prior=m.onBeforeCompile,key=m.customProgramCacheKey();
      m.onBeforeCompile=function(shader,renderer){
@@ -1401,7 +1416,10 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
      // The folded beam and tube profiles differ by at most 9 cm. Preserve
      // the close model until that difference falls below half a pixel.
      const radius=pair.near.userData.cullRadius;
-     const range=projectionScale*.20*(pair.distant?.92:1)+radius;
+     // A straight beam may reach the target triangle count with much less
+     // error than the allowed 8.5 cm. Use the error for this section.
+     const tolerance=pair.errorMetres===undefined?.20:Math.max(.02,pair.errorMetres*(.20/.085));
+     const range=projectionScale*tolerance*(pair.distant?.92:1)+radius;
      pair.distant=pair.near.userData.cullCenter.distanceToSquared(camera.position)>range*range;
      pair.far.visible=pair.distant;pair.near.visible=!pair.distant;
     }

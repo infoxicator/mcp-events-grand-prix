@@ -31,7 +31,7 @@ const ink={
  'front-bank-ink':[520,144,bank(false)],'steering-bank-ink':[500,120,bank(true)],
  'front-foil-ink':[103,104,`<g transform="translate(4,88) rotate(-40)">${text(0,0,25,'Ray-Ban','font-style="italic"')}</g>`],
  'front-flap-print':[128,64,`<circle cx="32" cy="32" r="19" fill="#168fc3"/>${text(20,39,19,'hp','font-style="italic"')}${text(96,37,14,'V-Power','text-anchor="middle" font-style="italic"')}`],
- 'nose-side-badge':[43,24,`<g transform="scale(.92,.76)">${shell}</g>`],
+ 'nose-side-badge':[192,24,`<g transform="scale(.92,.76)">${shell}</g>${text(119,18,17,'RICHARD MILLE','text-anchor="middle"')}`],
  'rear-fence-ink':[320,164,`<g transform="translate(7,5) scale(1.35)">${shell}</g>${text(68,48,43,'V-Power','font-style="italic"')}${text(70,105,39,'PERONI')}${text(100,140,25,'0.0%')}`],
  'nose-print':[256,672,`<g text-anchor="middle" stroke="#641222" stroke-width="5" stroke-linejoin="round" paint-order="stroke">${[['IBM',72,69],['BingX',168,64],['YAHOO!',264,57],['PIRELLI',360,55],['brembo',456,53],['Ray-Ban',552,52]].map(([n,y,k])=>text(128,y,k,n,'font-style="italic"')).join('')}<path d="M98 583h60v43l-30 26-30-26z" fill="#edbd35" stroke="white" stroke-width="4"/>${text(128,622,25,'SF','style="fill:#151519"')}</g>`]
 };

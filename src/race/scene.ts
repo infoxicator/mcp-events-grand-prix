@@ -58,13 +58,13 @@ export function prepareEmbeddedRace(night:boolean){
  // Start shared downloads while the selected race session connects.
  void Promise.allSettled([prepareRaceCars(),reflectionData(night?stripReflectionURL:daylightURL,undefined,true)]);
 }
-// Light and project the moving field from the same world-space vertex. The
+// Light and project the venue and cars from the same world-space vertex. The
 // normal matrix handles nonuniform scales on suspension and driver rigs.
-function reuseWorldPosition(...roots:T.Object3D[]){
+function reuseWorldPosition(root:T.Object3D){
  const seen=new Set<T.Material>();
  const project=T.ShaderChunk.project_vertex.replace('mvPosition = modelViewMatrix * mvPosition;',
   'vec4 raceWorldPosition = modelMatrix * mvPosition;\nmvPosition = viewMatrix * raceWorldPosition;');
- for(const root of roots)root.traverse(object=>{
+ root.traverse(object=>{
   if(!(object instanceof T.Mesh))return;
   for(const material of Array.isArray(object.material)?object.material:[object.material]){
    if(!(material instanceof T.MeshStandardMaterial)||seen.has(material))continue;
@@ -142,6 +142,16 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
  const context=!embedded?canvas.getContext('webgl2',{alpha:false,antialias:false,depth:false,stencil:false,
   desynchronized:true,powerPreference:'high-performance'}):undefined;
  const renderer=new T.WebGLRenderer({canvas,context:context??undefined,antialias:false,powerPreference:'high-performance',depth:embedded});renderer.setPixelRatio(renderRatio());renderer.outputColorSpace=T.SRGBColorSpace;renderer.toneMapping=T.ACESFilmicToneMapping;renderer.toneMappingExposure=night?.96:.92;renderer.info.autoReset=false;renderer.shadowMap.enabled=true;renderer.shadowMap.type=T.PCFShadowMap;
+ if(!embedded&&!highQuality){
+  // The camera and shadow callbacks have now selected their instance ranges.
+  // An empty draw still binds a program and uploads uniforms inside Three.
+  const submit=renderer.renderBufferDirect;
+  renderer.renderBufferDirect=function(camera,scene,geometry,material,object,group){
+   if(object instanceof T.InstancedMesh&&object.count===0)return;
+   if(object instanceof T.BatchedMesh&&(object as T.BatchedMesh&{_multiDrawCount?:number})._multiDrawCount===0)return;
+   submit.call(this,camera,scene,geometry,material,object,group);
+  };
+ }
  renderer.debug.checkShaderErrors=import.meta.env.DEV||params.has('shaderDebug');
  renderer.domElement.style.visibility='hidden';container.append(renderer.domElement);renderer.domElement.setAttribute('aria-label',`Live 3D ${track.name} ${night?'night ':''}circuit`);
  const sunTint=night?'#c9dfff':british?'#fff5e8':'#ffe6c7';
@@ -459,7 +469,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    loading.textContent='3D ASSET UNAVAILABLE';return;
   }
   if(!highQuality&&british){
-   reuseWorldPosition(cars.a.root,cars.b.root,field.root);
+   reuseWorldPosition(scene);
    prepareSunLighting(scene);
   }
   assetsLoaded=true;

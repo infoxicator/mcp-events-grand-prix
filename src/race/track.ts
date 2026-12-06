@@ -134,7 +134,13 @@ const SPEED_TRAP=id==='silverstone'?4580:id==='las-vegas'?5052-140:station(619-2
 const DRS_ZONES=id==='silverstone'?[{detection:560,start:962,end:1590},{detection:3380,start:3922,end:4660}]:id==='las-vegas'?[{detection:246+10,start:551+20,end:1426-60},{detection:3086+710,start:5052-870,end:5052-60}]:[{detection:station(2577-95),start:station(2598+170),end:station(3636-60)},{detection:station(5256+20),start:12,end:station(619-60)}];
 function inZone(d:number,start:number,end:number){d=wrap(d);return start<end?d>=start&&d<end:d>=start||d<end;}
 const isDrsZone=(d:number)=>DRS_ZONES.some(z=>inZone(d,z.start,z.end));
-function cornerName(d:number){return CORNERS.reduce((a,b)=>Math.abs(wrap(b.d-d+LENGTH/2)-LENGTH/2)<Math.abs(wrap(a.d-d+LENGTH/2)-LENGTH/2)?b:a).name;}
+// Leave room for the exit and braking zones on either side of the pit straight.
+const straightStart=CORNERS[CORNERS.length-1].d+(id==='monza'?180:id==='silverstone'?85:50);
+const straightEnd=CORNERS[0].d-(id==='monza'?150:65);
+function cornerName(d:number){
+ if(inZone(d,straightStart,straightEnd))return 'Main Straight';
+ return CORNERS.reduce((a,b)=>Math.abs(wrap(b.d-d+LENGTH/2)-LENGTH/2)<Math.abs(wrap(a.d-d+LENGTH/2)-LENGTH/2)?b:a).name;
+}
 const PIT_ENTRY=LENGTH-420,PIT_EXIT=id==='las-vegas'?480:id==='silverstone'?240:300,PIT_STOP=LENGTH-180,PIT_LIMIT=80/3.6,PIT_STOP_SECONDS=2.6;
 const PIT_WALL_START=PIT_ENTRY+108;
 const pitOpenings=[[PIT_EXIT-90,PIT_EXIT-12],[PIT_ENTRY+12,PIT_ENTRY+90]] as const;

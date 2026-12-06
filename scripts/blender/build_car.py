@@ -138,7 +138,6 @@ reference_lettering={
  'VECTOR': 'brembo',
  'SOLAR': 'MAHLE',
  'KINETIC': 'ZYN',
- 'AEROLINK': 'RICHARD MILLE',
  'V-PULSE': 'V-Power',
  'PERIGEE': 'PERONI',
  'VOLT': 'Ray-Ban',
@@ -412,7 +411,6 @@ for s in [-1,1]:
  rot=(0,s*math.pi/2,0)
  ellipsoid('Solar emblem',(s*.812,.445,-.72),(.003,.062,.069),gold)
  text('VOLT', (s*.80,.366,-1.12),.083,silver,rot)
- text('AEROLINK',(s*.318,.46,.78),.071,silver,rot)
  # Longitudinal ink on the painted shoulder lies alongside the cockpit rim.
  from mathutils import Matrix
  right=Vector((0,0,-s));up=Vector((s,0,0));normal=Vector((0,1,0))
@@ -478,8 +476,8 @@ for side in [-1,1]:
  for z in [.30,.395]:
   rod('Flush mirror screw',(side*.657,.731,z),(side*.657,.732,z),.0026,metal,vertices=8)
  rod('Bib stay',(side*.134,.25,1.04),(side*.255,.100,.79),.006,carbon,vertices=8)
- for z,y in [(2.54,.227),(2.37,.246)]:
-  mesh('Endplate outer diveplane',[(side*.810,y,z+.084),(side*.855,y+.014,z+.060),(side*.842,y+.039,z-.090),(side*.810,y+.032,z-.109)],[(0,1,2,3)],carbon)
+ for z,y in [(2.54,.148),(2.37,.153)]:
+  mesh('Endplate outer diveplane',[(side*.809,y,z+.084),(side*.855,y+.008,z+.060),(side*.842,y+.020,z-.090),(side*.809,y+.016,z-.109)],[(0,1,2,3)],carbon)
 
 # Mainplane and two slotted flaps on either side of the nose.
 aero=mat('AeroLaminate','191e25',.52,.05)
@@ -576,7 +574,7 @@ for s in [-1,1]:
    a=row*20+k;b=row*20+(k+1)%20;ff.append((a,b,b+20,a+20))
  mesh('Nose wing mounting blade',vv,ff,aero)
  # The large bank mark faces the grandstand on the vertical end fence.
- print_grid('Front fence ink',bank_ink,lambda u,v:(s*.815,0.317388-0.008405*u-0.161908*v,2.108631+0.536651*u-0.002351*v),1,1,reverse=s>0)
+ print_grid('Front fence ink',bank_ink,lambda u,v:(s*.815,.300+.027*u-.112*v,2.18+.49*u),1,1,reverse=s>0)
  # Thin outer foot follows the lower return into the forward tip.
  shelf=[];faces=[]
  for i,(z,edge,base,tip) in enumerate(sections):
@@ -617,7 +615,11 @@ for s in [-1,1]:
   direction=-back+right*((px/1440-.5+sx)*scale)+up*((.375-py/1440+sy)*scale)
   hit,point,normal,_=mainplane.ray_cast(eye,direction.normalized())
   if not hit:raise RuntimeError('Mainplane signature outside laminate')
-  point.y+=.0018
+  # Leave clear sight past the upright from the wheel camera. Project the
+  # inset signature back onto the curved foil at its new span station.
+  hit,point,normal,_=mainplane.ray_cast(Vector((point.x*.74,.60,point.z+.020)),Vector((0,-1,0)))
+  if not hit:raise RuntimeError('Inset signature outside mainplane')
+  point.y+=.0022
   return (-s*point.x,point.y,point.z)
  print_grid('Front signature',foil_ink,foil_sample,6,6,reverse=s>0)
 # Transfer the two small flap marks from frame 010 onto their curved foil faces.
@@ -1612,7 +1614,16 @@ for side in (-1,1):
   hit,pt,normal,_=skin.ray_cast(Vector((side*.4,y,z)),Vector((-side,0,0)))
   if not hit:raise RuntimeError('Lower nose badge is outside the panel')
   return pt+normal*.0016
- print_grid('Lower nose side badge',nose_badge,badge_point,4,3,reverse=side>0)
+ badge=print_grid('Lower nose side badge',nose_badge,badge_point,4,3,reverse=side>0)
+ for loop in badge.data.uv_layers['Printed ink'].data:loop.uv.x*=43/192
+ def flank_point(u,v):
+  z=.654+.252*u
+  y=nose_paint_height(z)-.009-.040*v
+  hit,point,normal,_=skin.ray_cast(Vector((side*1.4,y,z)),Vector((-side,0,0)))
+  if not hit:raise RuntimeError('Flank signature outside monocoque')
+  return point+normal*.002
+ flank=print_grid('Monocoque flank signature',nose_badge,flank_point,12,3,reverse=side>0)
+ for loop in flank.data.uv_layers['Printed ink'].data:loop.uv.x=(46+146*loop.uv.x)/192
 nose_ink=ink_material('BodyInk','nose-print.png')
 for row,(z0,z1,width) in enumerate([(1.964,2.034,.170),(2.083,2.147,.168),
                                       (2.191,2.239,.146),(2.278,2.348,.149),
@@ -1706,15 +1717,6 @@ for parent in [numberA,numberB]:
    if hits:
     x=max(hits,key=lambda h:side*h[1].x)[1].x
     vertex.co=inv@Vector((x+side*.0028,pt.y,pt.z))
-# Project chassis lettering from the side so the broad nose shoulder never
-# hides the first letters. Fill the energy disc with a forward-swept sunburst.
-for mark in list(body.children):
- if mark.type=='MESH' and mark.name.startswith('Mark AEROLINK'):
-  side=1 if mark.location.x>0 else -1;inverse=mark.matrix_world.inverted()
-  for v in mark.data.vertices:
-   pos=mark.matrix_world@v.co
-   ok,point,_,_=skin.ray_cast(Vector((side*1.4,pos.y,pos.z)),Vector((-side,0,0)))
-   if ok:v.co=inverse@Vector((point.x+side*.0023,pos.y,pos.z))
 # Service covers are pressed into the exterior. Cast their seam and the
 # quarter-turn fastener seats onto the finished skin so highlights follow
 # the nose curvature and the stepped edge of the removable engine cowling.

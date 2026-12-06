@@ -91,15 +91,16 @@ it('merges rigid body sections only when their UV storage agrees',()=>{
 });
 
 
-it('uses the compact chassis depth mesh only when the renderer requests it',()=>{
+it.each([false,true])('uses the compact chassis depth mesh and restores its topology after damage (reduced %s)',reduced=>{
  const root=new T.Group(),chassis=new T.Group(),owned=new Set<T.BufferGeometry>();
  chassis.name='Chassis';root.add(chassis);
  const material=new T.MeshBasicMaterial(),geometry=new T.SphereGeometry(.45,96,64);
  const panel=new T.Mesh(geometry,material);panel.castShadow=true;chassis.add(panel);root.updateMatrixWorld(true);
- const select=rigidCarParts(root,new Set([panel]),owned);
+ const select=rigidCarParts(root,new Set([panel]),owned,reduced?index=>index.slice(0,12):undefined);
  const shadow=root.getObjectByName('Rigid car shadow') as T.Mesh;
  select(false);const original=shadow.geometry;
  select(false,true);
+ if(reduced)expect(shadow.geometry.drawRange.count).toBe(12);
  expect(shadow.geometry.index!.count).toBeLessThan(original.index!.count);
  expect(shadow.geometry.boundingSphere!.radius).toBeCloseTo(.45,2);
  const compact=shadow.geometry,position=geometry.getAttribute('position');
@@ -110,6 +111,7 @@ it('uses the compact chassis depth mesh only when the renderer requests it',()=>
  for(let i=0;i<sourceIndex.count;i+=3)sourceIndex.setX(i+1,sourceIndex.getX(i));
  sourceIndex.needsUpdate=true;root.updateMatrixWorld(true);
  expect(compact.getAttribute('position').getY(0)).toBeCloseTo(before+.12);
+ if(reduced)expect(compact.drawRange.count).toBe(compact.index!.count);
  expect(compact.index!.getX(1)).toBe(compact.index!.getX(0));
  sourceIndex.array.set(restIndex);sourceIndex.needsUpdate=true;root.updateMatrixWorld(true);
  expect(compact.index!.array).toEqual(restCompact);

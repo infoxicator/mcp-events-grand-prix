@@ -1,10 +1,21 @@
 import {it,expect} from 'vitest';
 import {getTrack} from '../src/race/track';
+import {grid,gridSlot} from '../src/race/grid';
 import {createRace,stepRace,drsAllowed,DT} from '../src/race/physics';
 import {mockDriver,mockEngineer} from '../src/race/brains';
 import {RaceRoom} from '../server/race-room';
 import {sparkContact} from '../src/race/sparks';
 const vegas=getTrack('las-vegas');
+it.each(['monza','silverstone','las-vegas'] as const)('%s labels the whole grid and control line on either side of lap wrap',id=>{
+ const track=getTrack(id);
+ for(const d of [...grid.map(entry=>gridSlot(entry).distance),0,20]){
+  expect(track.cornerName(d)).toBe('Main Straight');
+  expect(track.cornerName(track.LENGTH+d)).toBe('Main Straight');
+ }
+ for(const corner of [track.CORNERS[0],track.CORNERS[track.CORNERS.length-1]]){
+  expect(track.cornerName(corner.d)).toBe(corner.name);
+ }
+});
 it('projects the real Vegas geometry without scaling, within 1% of 6201m, with 17 turns and ordered sectors',()=>{
  expect(Math.abs(vegas.LENGTH/6201-1)).toBeLessThan(.01);expect(vegas.pointAt(0)).toEqual(vegas.pointAt(vegas.LENGTH));expect(vegas.CORNERS).toHaveLength(17);expect(vegas.SECTORS).toEqual([...vegas.SECTORS].sort((a,b)=>a-b));expect(vegas.night).toBe(true);
  let length=0;for(let d=2;d<vegas.LENGTH;d+=2){const a=vegas.pointAt(d-2),b=vegas.pointAt(d);length+=Math.hypot(b.x-a.x,b.z-a.z);expect(Number.isFinite(vegas.racingCurvature(d))).toBe(true);}expect(length/vegas.LENGTH).toBeGreaterThan(.99);

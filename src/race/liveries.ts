@@ -190,6 +190,13 @@ function drawAtlas(entries:readonly GridEntry[],resolution:number){
 export function applyLivery(material:T.MeshStandardMaterial,atlas:T.Texture,instanced:boolean,row=0,endplate=false,fieldFlap=false){
  const rows=atlas.userData.rows??grid.length,shaderRow=rows===1?0:row;
  const ferrariPlate=!instanced&&grid[row]?.team==='Ferrari';
+ const heroMercedes=!instanced&&grid[row]?.team==='Mercedes';
+ // The hero's printable upright is inboard of the separate W17 foot and
+ // diveplanes. Field cars carry their print on the wider combined tip mesh.
+ const frontFace=heroMercedes
+  ? material.name==='FrontFenceLaminate'?'abs(wrapPoint.x)>.78':'false'
+  :'abs(wrapPoint.x)>.90';
+ const frontPanel=`(${frontFace} && wrapPoint.z>2.025 && wrapPoint.z<2.82 && wrapPoint.y<.39)`;
  const existing=material.onBeforeCompile,oldKey=material.customProgramCacheKey();
  material.onBeforeCompile=(shader,renderer)=>{
   existing.call(material,shader,renderer);
@@ -222,7 +229,7 @@ export function applyLivery(material:T.MeshStandardMaterial,atlas:T.Texture,inst
   void main()`);
   shader.fragmentShader=shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
    ${endplate?`if((wrapPoint.z < -2.16 && wrapPoint.y > .68 && abs(wrapPoint.x) > .62) ||
-                   (wrapPoint.z > 2.025 && wrapPoint.z < 2.82 && wrapPoint.y < .39 && abs(wrapPoint.x) > .90)){`:''}
+                   ${frontPanel}){`:''}
    vec2 uvPaint=clamp(vec2((wrapPoint.z+2.85)/5.82,wrapPoint.y/1.16),vec2(.002),vec2(.998));
    float column=step(0.,wrapPoint.x);
    vec2 tc=paintUV(column,uvPaint);
@@ -235,19 +242,18 @@ export function applyLivery(material:T.MeshStandardMaterial,atlas:T.Texture,inst
    vec2 printedUV=paintUV(2.+printSide,uvPaint);
    vec3 printInk=pigment(texture2D(liverySheet,printedUV));
    vec3 finishInk=mix(baseInk,printInk,smoothstep(.33,.70,abs(face.x)));
-   if(abs(wrapPoint.x)>.90 && wrapPoint.z>2.025 && wrapPoint.z<2.82 && wrapPoint.y<.39){
+   if(${frontPanel}){
     float frontZ=wrapPoint.x<0.?wrapPoint.z:4.86-wrapPoint.z;
     // Follow the sloping endplate between its flap joints; the printable
     // land gets lower towards the rounded leading edge.
     float centre=.235-.075*smoothstep(2.22,2.66,wrapPoint.z);
     frontZ=clamp(${ferrariPlate?'2.43+(frontZ-2.43)*1.42':'frontZ'},1.92,2.88);
-    float printHeight=clamp(${ferrariPlate?'.945+(wrapPoint.y-centre)*2.55':'.736+(wrapPoint.y-.105)*1.64'},.75,1.12);
+    float printHeight=clamp(${heroMercedes?'.895+(wrapPoint.y-.245)*1.70':ferrariPlate?'.945+(wrapPoint.y-centre)*2.55':'.736+(wrapPoint.y-.105)*1.64'},.75,1.12);
     vec2 frontUV=paintUV(3.,vec2((frontZ+2.85)/5.82,printHeight/1.16));
     finishInk=texture2D(liverySheet,frontUV).rgb;
    }
    ${endplate?`float blade=step(.62,abs(wrapPoint.x))*step(wrapPoint.z,-2.16)*step(.68,wrapPoint.y)*smoothstep(.72,.94,abs(face.x));
-   blade=max(blade,${ferrariPlate?'smoothstep(.956,.965,abs(wrapPoint.x))':'step(.90,abs(wrapPoint.x))'}*step(2.025,wrapPoint.z)*step(wrapPoint.z,2.82)
-     *step(wrapPoint.y,.39)*${ferrariPlate?'smoothstep(.79,.95,abs(face.x))':'smoothstep(.55,.85,abs(face.x))'});
+   if(${frontPanel})blade=max(blade,${heroMercedes?'smoothstep(.55,.85,sign(wrapPoint.x)*face.x)':ferrariPlate?'smoothstep(.956,.965,abs(wrapPoint.x))*smoothstep(.79,.95,abs(face.x))':'smoothstep(.55,.85,abs(face.x))'});
    diffuseColor.rgb=mix(diffuseColor.rgb,finishInk,blade);}`:`{
     vec2 topUV=paintUV(2.,vec2(uvPaint.x,(.953+wrapPoint.x*.54)/1.16));
     // Keep implicit mip derivatives defined across the entire nose.
@@ -273,5 +279,5 @@ export function applyLivery(material:T.MeshStandardMaterial,atlas:T.Texture,inst
    #include <opaque_fragment>`);
   if(!endplate)shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=mix(.56,.365,lacquer);').replace('#include <metalnessmap_fragment>','#include <metalnessmap_fragment>\nmetalnessFactor=mix(.065,.35,smoothstep(.70,1.,lacquer));');
  };
- material.customProgramCacheKey=()=>oldKey+'-side-paint-'+rows+'-'+(instanced?'grid':row)+(endplate?'wing':fieldFlap?'flap':'body');
+ material.customProgramCacheKey=()=>oldKey+'-side-paint-'+rows+'-'+(instanced?'grid':row)+(endplate?'wing':fieldFlap?'flap':'body')+frontFace;
 }

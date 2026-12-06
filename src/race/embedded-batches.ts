@@ -291,7 +291,8 @@ export function batchCircuit(root:T.Group,potentialCasters?:ReadonlySet<T.Mesh>,
 
 // The rigid shadow contains no UVs, textures or normal seams. Under the
 // automatic shadow budget, collapse coincident and sub-texel chassis details.
-function compactDepthGeometry(source:T.BufferGeometry){
+type ShadowReduction=(index:Uint32Array,position:Float32Array)=>Uint32Array;
+function compactDepthGeometry(source:T.BufferGeometry,reduce?:ShadowReduction){
  const point=source.getAttribute('position'),index=source.index;
  if(!index||index.count<6000)return null;
  const remap=new Uint32Array(point.count),cells=new Map<number,number>();
@@ -313,7 +314,18 @@ function compactDepthGeometry(source:T.BufferGeometry){
  compact.setAttribute('position',new T.Float32BufferAttribute(vertices,3));compact.setIndex(triangles);
  compact.computeBoundingSphere();
  const compactPosition=compact.getAttribute('position'),compactIndex=compact.index!;
+ const reduced=reduce?.(new Uint32Array(compactIndex.array),compactPosition.array as Float32Array);
+ let originalIndices:typeof compactIndex.array|undefined;
+ if(reduced&&reduced.length<compactIndex.count){
+  originalIndices=compactIndex.array.slice();
+  compactIndex.array.set(reduced);compact.setDrawRange(0,reduced.length);
+ }
  return {geometry:compact,refresh(moved:boolean,detached:boolean){
+  // Contact and repairs need the original face-to-panel mapping.
+  if(originalIndices){
+   compactIndex.array.set(originalIndices);compactIndex.needsUpdate=true;
+   originalIndices=undefined;compact.setDrawRange(0,compactIndex.count);
+  }
   if(moved){
    for(let i=0;i<representatives.length;i++){
     const vertex=representatives[i];compactPosition.setXYZ(i,point.getX(vertex),point.getY(vertex),point.getZ(vertex));
@@ -329,7 +341,7 @@ function compactDepthGeometry(source:T.BufferGeometry){
 
 // Rigid shell parts share a chassis transform. Preserve independent parts and
 // propagate panel deformation to the race shadow proxy.
-export function rigidCarParts(model:T.Group,changing:Set<T.Mesh>,ownedGeometry?:Set<T.BufferGeometry>){
+export function rigidCarParts(model:T.Group,changing:Set<T.Mesh>,ownedGeometry?:Set<T.BufferGeometry>,reduceShadow?:ShadowReduction){
  const candidates:T.Mesh[]=[],opaque=new Map<string,T.Mesh[]>();
  const inverse=model.matrixWorld.clone().invert();
  model.traverse(o=>{
@@ -372,7 +384,7 @@ export function rigidCarParts(model:T.Group,changing:Set<T.Mesh>,ownedGeometry?:
  }
  const combined=shadowGeometry.length?mergeGeometries(shadowGeometry):null;
  for(const g of shadowGeometry)g.dispose();
- const compact=combined&&ownedGeometry?compactDepthGeometry(combined):null;
+ const compact=combined&&ownedGeometry?compactDepthGeometry(combined,reduceShadow):null;
  if(compact&&combined){ownedGeometry!.add(combined);ownedGeometry!.add(compact.geometry);}
  const shadow=combined?new T.Mesh(combined,new T.MeshBasicMaterial({side:T.DoubleSide})):null;
  if(shadow&&combined){
@@ -464,7 +476,9 @@ export function batchCarHardware(model:T.Group,plainFinishes:ReadonlySet<T.Mater
    material.onBeforeCompile=ref.material.onBeforeCompile;
    const key=ref.material.customProgramCacheKey();material.customProgramCacheKey=()=>key;
   }
-  const palette=new Float32Array(capacity*16);
+  // WebGL accepts a prefix of a uniform array. Only upload the matrices
+  // that a vertex in this batch can actually index.
+  const palette=new Float32Array(pieces.length*16);
   const compile=material.onBeforeCompile,program=material.customProgramCacheKey();
   material.onBeforeCompile=function(shader,renderer){
    compile.call(this,shader,renderer);
@@ -472,7 +486,7 @@ export function batchCarHardware(model:T.Group,plainFinishes:ReadonlySet<T.Mater
    shader.vertexShader='attribute float rigidSlot;uniform mat4 rigidPose['+capacity+'];\n'+shader.vertexShader
     .replace('#include <defaultnormal_vertex>',`mat4 partPose=rigidPose[int(rigidSlot)];
      mat3 basis=mat3(partPose);
-     objectNormal=basis*(objectNormal/vec3(dot(basis[0],basis[0]),dot(basis[1],basis[1]),dot(basis[2],basis[2])));
+     objectNormal=basis*(objectNormal*vec3(partPose[0].w,partPose[1].w,partPose[2].w));
      #ifdef USE_TANGENT
       objectTangent=basis*objectTangent;
      #endif
@@ -540,7 +554,13 @@ export function batchCarHardware(model:T.Group,plainFinishes:ReadonlySet<T.Mater
     if(!visible)continue;
     matrix.identity();
     for(let i=parents.length-1;i>=0;i--)matrix.multiply(parents[i].matrix);
-    matrix.toArray(palette,id*16);
+    const offset=id*16,e=matrix.elements;
+    matrix.toArray(palette,offset);
+    // xyz uses the affine transform. Its spare row holds the three normal
+    // scale factors, shared by all vertices of this rigid part.
+    for(let column=0;column<12;column+=4){
+     palette[offset+column+3]=1/(e[column]**2+e[column+1]**2+e[column+2]**2);
+    }
     if(changed>=0)indices.array.set(source.subarray(start,end),count);
     count+=end-start;
    }
@@ -654,7 +674,7 @@ export function batchDistantInstances(root:T.Group,batchCrowds=false,crowdShadow
    for(const [cell,tiles] of cells){
     if(camera&&!cell.visible)continue;
     for(const {source,level,layers,bounds,chunks} of tiles){
-     const useBatch=camera&&!source.castShadow&&!source.receiveShadow;
+     const useBatch=camera&&!source.castShadow&&(!source.receiveShadow||batch.receiveShadow);
      source.layers.mask=useBatch?8:layers;
      if(!useBatch||!source.visible||!level.visible||!frustum.intersectsBox(bounds))continue;
      // A single chunk already passed the same bounds test at tile level.

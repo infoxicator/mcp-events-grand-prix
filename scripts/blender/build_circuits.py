@@ -1558,6 +1558,15 @@ def build(cid):
   for st in range(1480,1558,3):
    strip(st,st+3,-64,-29,'Concrete',.09,step=3)
    strip(st,st+3,-29,-28.7,'Concrete',.09,step=3,ys=-.08)
+  # A banded promenade runs past the screen. Transverse inlays and low
+  # seat walls give the spectator plaza a scale visible from the Sphere.
+  for off in (-60,-35):
+   strip(1481,1557,off,off+.7,'Travertine',.145,step=3)
+  for st in range(1484,1556,9):
+   strip(st,st+.60,-60,-34.3,'Travertine',.15,step=.60)
+   for off in (-61.5,-33):
+    atbox(st+3,off,.49,(1.05,.80,4.8),'CopperRoof')
+    atbox(st+3,off,.94,(1.38,.15,5.1),'Travertine')
   frontage=random.Random(947)
   for side in [-1,1]:
    for block in range(3040,5200,62):
@@ -1831,7 +1840,13 @@ def build(cid):
      a=j*math.pi/20;b=(j+1)*math.pi/20
      for radius in [19,20.8]:rod(archpoint(a,radius),archpoint(b,radius),.22,'TowerIron',7)
      rod(archpoint(a,19),archpoint(b,20.8),.13,'TowerIron',5)
-  rod((x,g+120,z),(x,g+165,z),.3,'TowerIron')
+  # Close the summit between the four legs and taper into the antenna.
+  box((x,g+119.7,z),(3.5,1.5,3.5),'TowerIron')
+  for lo,hi,base,tip in [(118,131,1.65,1.14),(131,151,1.14,.80),(151,165,.80,.48)]:
+   for k in range(8):
+    a=k*math.tau/8;b=(k+1)*math.tau/8
+    face([(x+r*math.cos(t),g+h,z+r*math.sin(t)) for t,r,h in
+          [(a,base,lo),(a,tip,hi),(b,tip,hi),(b,base,lo)]],'TowerIron')
   x,z=project(-115.1681,36.1176);g=ground(x,z)
   mat('RollerRim',(.49,.63,.84),.28,.46,emission=1.1)
   mat('RollerSpoke',(.33,.37,.41),.43,.6)

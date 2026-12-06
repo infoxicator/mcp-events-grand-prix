@@ -411,7 +411,7 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
   setFinish(finish);
  }
  const bodyGroups=new Set(['Chassis','Floor','ConformalDecals','NumberA','NumberB','DRS']);
- const detail=batchHardware&&!reviewPose?import('./distant-geometry').then(async m=>(await m.distanceGeometry())?m.shellDetail:undefined):undefined;
+ const detail=batchHardware&&!reviewPose?import('./distant-geometry').then(async m=>(await m.distanceGeometry())?m:undefined):undefined;
  const loaded=Promise.all([detail,assets(!!reviewPose),constructorKit(),team==='a'&&reviewPose?loadWireShell():undefined,reviewPose?gzipBytes(posesURL).then(b=>JSON.parse(new TextDecoder().decode(b)) as InspectionPoses):undefined]).then(([detail,models,kit,inspection,poseData])=>{if(dead)return;shell=inspection;poses=poseData;tyreContacts=trimMesh(kit,'Contact','#ffffff');root.add(tyreContacts);models.forEach((template,index)=>{
   const model=cloneSkeleton(template) as T.Group;const materials=new Map<T.Material,T.Material>();
   const hand=model.getObjectByName('HandR');
@@ -880,9 +880,9 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
    });
   }
   if(!reviewPose){
-   rigidUpdates.push(rigidCarParts(model,changing,owned.geometries));
+   rigidUpdates.push(rigidCarParts(model,changing,owned.geometries,track.id==='silverstone'?detail?.simplifyShadowIndices:undefined));
    if(batchHardware)hardware.push(batchCarHardware(model,plainFinishes));
-   if(detail)shellDetails[index]=detail(model,owned.geometries);
+   if(detail)shellDetails[index]=detail.shellDetail(model,owned.geometries,track.id==='silverstone');
    model.traverse(o=>{
     if(!(o instanceof T.Mesh))return;
     if(track.id==='silverstone'&&import.meta.env.MCP_APP!=='true'&&o.frustumCulled&&!changing.has(o)&&o.name!=='Rigid car shadow'&&o.name!=='Race hardware'&&

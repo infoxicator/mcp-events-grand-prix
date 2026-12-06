@@ -3,7 +3,27 @@ import {safetyWheelStations} from '../src/race/safety-car-model';
 import {describe,it,expect} from 'vitest';
 import {gunzipSync} from 'node:zlib';
 import {readFileSync} from 'node:fs';
-import {Box3,Mesh,Raycaster,Vector3} from 'three';
+import {Box3,BufferGeometry,Float32BufferAttribute,Group,Mesh,PerspectiveCamera,Raycaster,Vector3} from 'three';
+import {shellDetail} from '../src/race/distant-geometry';
+
+it('keeps triangles crossing the cockpit frustum and restores the complete shell for shadows and damage',()=>{
+ const model=new Group(),chassis=new Group(),full=new BufferGeometry();
+ chassis.name='Chassis';model.add(chassis);
+ full.setAttribute('position',new Float32BufferAttribute([
+  -.1,0,2, .1,0,2, 0,.1,2, -.1,0,-2, .1,0,-2, 0,.1,-2,
+ ],3));
+ const triplets=[0,1,2,3,4,5,0,3,4];
+ full.setIndex(Array.from({length:9000},(_,i)=>triplets[i%9]));
+ const shell=new Mesh(full);chassis.add(shell);model.updateMatrixWorld(true);
+ const select=shellDetail(model,new Set(),true),camera=new PerspectiveCamera(60,1,.05,100);
+ for(const sign of [1,-1]){
+  camera.lookAt(0,0,sign);camera.updateMatrixWorld();select(camera,372,true);
+  expect(shell.geometry.drawRange.count).toBe(6000);
+  expect(Array.from(shell.geometry.index!.array.slice(0,6))).toEqual(sign===1?[0,1,2,0,3,4]:[3,4,5,0,3,4]);
+ }
+ shell.castShadow=true;select(camera,372,true);expect(shell.geometry).toBe(full);
+ shell.castShadow=false;full.index!.needsUpdate=true;select(camera,372,true);expect(shell.geometry).toBe(full);
+});
 
 it('carries the masked inner cowling finish on the painted shell at both LODs',async()=>{
  for(const level of ['high','low']){

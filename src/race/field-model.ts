@@ -124,7 +124,7 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
  // Signed airbox and wing families, shared by the base mesh, trim and shadow at either LOD.
  const shapes:Record<(typeof grid)[number]['team'],number>={Mercedes:.82,'Aston Martin':.68,Williams:.90,Alpine:1,Ferrari:0,Haas:-.68,Audi:-1,Cadillac:-.9,McLaren:.18,'Red Bull Racing':-.18,'Racing Bulls':0};
  const strengths=opponents.map(e=>shapes[e.team]),modules=new Map<string,T.InstancedMesh>();
- const distantParts:{mesh:T.InstancedMesh;full:T.BufferGeometry;compact:T.BufferGeometry}[]=[];
+ const distantParts:{mesh:T.InstancedMesh;full:T.BufferGeometry;compact:T.BufferGeometry;error:number}[]=[];
  const distantGeometry=compactField?import('./distant-geometry').then(m=>m.distanceGeometry()):undefined;
  const loaded=Promise.allSettled([embeddedGLB(fieldURL,true,loadingAssets.signal),embeddedGLB(nearURL,true,loadingAssets.signal),constructorKit(),distantGeometry] as const).then(([low,high,library,reduction])=>{
   const sources=new MeshResources();
@@ -340,7 +340,7 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
    });
    if(!near&&reduction.status==='fulfilled'&&reduction.value){
     const compact=reduction.value(obj.geometry,.018);
-    if(compact)distantParts.push({mesh:batch,full:obj.geometry,compact});
+    if(compact)distantParts.push({mesh:batch,full:obj.geometry,compact:compact.geometry,error:Math.max(.004,compact.absoluteError)});
    }
    tier.palettes.push(palette);root.add(batch);tier.batches.push(batch);
   });sources.dispose(new MeshResources().collect(root));ready=true;
@@ -446,11 +446,11 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
     tier.forms.setX(slot,strengths[i]);tier.dirty=true;}
   }
   // Switch the whole instanced field batch only when the nearest car's
-  // 18 mm geometric error projects below half a pixel in this lens.
+  // geometric error for that part projects below half a pixel in this lens.
   if(distantParts.length){
    const height=mirror?96:viewHeight;
-   const compact=height>0&&nearestFarDepth>height*camera.zoom*.018/Math.tan(camera.fov*Math.PI/360);
-   for(const part of distantParts)part.mesh.geometry=compact?part.compact:part.full;
+   const scale=height*camera.zoom/Math.tan(camera.fov*Math.PI/360);
+   for(const part of distantParts)part.mesh.geometry=height>0&&nearestFarDepth>scale*part.error?part.compact:part.full;
   }
   // The wheel exposure shader is fully transparent below 14 m/s. Trim
   // stationary trailing slots, including the whole batch in a stopped bay.
