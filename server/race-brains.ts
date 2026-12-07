@@ -1,3 +1,4 @@
+import {racingCopy} from '../src/race/branding';
 import {observeStrategy,sectorGaps,strategyRivals} from '../src/race/strategy-observation';
 import {pitCommitmentPoint} from '../src/race/strategy-calls';
 import {engineerProvider} from './engineer-provider';
@@ -80,7 +81,7 @@ export function createRaceDriver(config:ProviderConfig,transport?:TypeSafeClient
    const sectorWet=sectorWetnessOf(s.control,c.sector);
    const distanceToPitCommitment=Math.round(track.wrap(pitCommitmentPoint(track.PIT_ENTRY)-c.distance));
    const {answers}=await client.systemOne({model:config.model,state:{
-    game:`F1 at ${CIRCUITS[s.circuit??'monza'].name}. Follow engineer strategy. Choose racing line, pace bias, braking aggression, ERS, DRS and cockpit feedback from road geometry, grip, tyre state, and nearby traffic. a=calm Ferrari; b=aggressive Mercedes.`,
+    game:racingCopy(`F1 at ${CIRCUITS[s.circuit??'monza'].name}. Follow engineer strategy. Choose racing line, pace bias, braking aggression, ERS, DRS and cockpit feedback from road geometry, grip, tyre state, and nearby traffic. a=calm Ferrari; b=aggressive Mercedes.`),
     team,tick:s.tick,lap:c.lap+1,totalLaps:s.laps,sector:c.sector+1,
     metres:Math.round(c.distance),speedKmh:Math.round(c.speed*3.6),
     gapMetres:Math.round(r.distance-c.distance),rivalOffset:Math.round(r.offset*10)/10,closingSpeed:Math.round((c.speed-r.speed)*10)/10,
@@ -141,7 +142,7 @@ export function createRaceEngineer(env:Record<string,string|undefined>,transport
    const observation=observeStrategy(s,team,history);
    onTelemetry?.(observation,'live');
    const {energy,fuelSave,yieldCar,...call}=instructionSchema.parse(await provider.complete(
-    'You are the F1 race strategist. Plan from standings, gaps, sector trends, compound life, fuel margin above the 1.0 kg FIA sample, mandatory two-dry-compound rule, pit rejoin traffic, weather sector wetness and laps remaining. The driver controls the car and may leave room or abandon a move. Hold position under safety car or yellow, weigh cheap SC stops and damage repair time, and compare wetness and wet grip across sectors in rain. Output JSON with pace (push, balanced, or manage), ers (deploy, balanced, or harvest), box (boolean), tyre (soft, medium, hard, intermediate, or wet), tactic (attack, defend, or hold), and line (short radio). Optional fields: energy ({priority: attack|defend, zone?: attack|defend|any, budgetKJ, laps: 1..3, releaseAttackIfBehindGtS?}), fuelSave ({sector: 1..3, laps: 1..3}), yieldCar (boolean). Existing unexpired energy orders share their original budget.',
+    racingCopy('You are the F1 race strategist. Plan from standings, gaps, sector trends, compound life, fuel margin above the 1.0 kg FIA sample, mandatory two-dry-compound rule, pit rejoin traffic, weather sector wetness and laps remaining. The driver controls the car and may leave room or abandon a move. Hold position under safety car or yellow, weigh cheap SC stops and damage repair time, and compare wetness and wet grip across sectors in rain. Output JSON with pace (push, balanced, or manage), ers (deploy, balanced, or harvest), box (boolean), tyre (soft, medium, hard, intermediate, or wet), tactic (attack, defend, or hold), and line (short radio). Optional fields: energy ({priority: attack|defend, zone?: attack|defend|any, budgetKJ, laps: 1..3, releaseAttackIfBehindGtS?}), fuelSave ({sector: 1..3, laps: 1..3}), yieldCar (boolean). Existing unexpired energy orders share their original budget.'),
     observation,signal,.4,
    ));
    const car=s.cars[team],budgetKJ=Math.min(energy?.budgetKJ??0,Math.floor(observation.energy.chargeKJ));

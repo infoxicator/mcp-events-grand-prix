@@ -89,7 +89,7 @@ export function advanceField(race:Race,track:Track,dt:number,queue?:ReturnType<t
   }
   const pitEntry=car.weatherPit??scheduled;
   const stopPlanned=car.weatherPit!==undefined||plannedStopLap>0;
-  const box=pitEntry-track.PIT_ENTRY+pitBox(track,entry.team);
+  const box=pitEntry-track.PIT_ENTRY+pitBox(track,entry.constructorId);
   const exit=pitEntry+track.wrap(track.PIT_EXIT-track.PIT_ENTRY);
   const pitting=stopPlanned&&pitEntry>0&&car.distance>=pitEntry&&car.distance<exit;
   if(car.weatherPit!==undefined&&car.distance>=exit)delete car.weatherPit;

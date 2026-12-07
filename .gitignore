@@ -22,3 +22,5 @@ __pycache__/
 
 # Cached OpenF1 replay downloads
 .replay-cache/
+
+dist-directory/

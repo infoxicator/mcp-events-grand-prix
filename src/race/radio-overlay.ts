@@ -1,3 +1,4 @@
+import {unbranded} from './branding';
 import {playerEntry} from './grid';
 import type {RadioSpeech} from './race-audio';
 import {createRadioWave} from './radio-wave';
@@ -129,6 +130,7 @@ export function radioOverlay(card:HTMLElement,announcement:HTMLElement,speak:Spe
   }
   card.style.setProperty('--radio-team-colour',PERSONAS[order.team].colour);
   card.dataset.team=order.team;
+  card.toggleAttribute('data-fictional-team',unbranded);
   card.innerHTML=`<article class="radio-transmission">
    <header><canvas class="radio-wave" width="192" height="72" aria-hidden="true"></canvas>
    <h2>${surname}</h2><b class="radio-label">Radio</b>

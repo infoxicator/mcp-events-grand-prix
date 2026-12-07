@@ -1,3 +1,4 @@
+import {teamName} from './branding';
 import type {AiControl,AiControlStyle} from './ai-controls';
 import type {RaceLogUpdate} from './event-log';
 import type {Hazard,RaceControl} from './race-control';
@@ -39,4 +40,4 @@ export interface HostedRoom {room:string;token:string;links:RoomLinks|null;origi
 export interface DriverQuestionAccepted {type:'strategy-question-accepted';room:string;team:Team;event_id:string;text:string;expiresAt:number;requestId?:string}
 export type ClientMessage={type:'event-log';subscribe:boolean}|{type:'race-control';hazard:Hazard}|{type:'audio';claim:boolean}|{type:'join';team:Team|null;token:string;role?:PeerRole}|{type:'control';input:HumanControlInput}|{type:'driver-mode';mode:DriverControlMode}|{type:'engineer-mode';mode:EngineerControlMode}|{type:'ping';sent?:number}|{type:'decide'}|{type:'intent';sequence:number}|{type:'start';startKey?:string;withoutEngineer?:boolean}|{type:'reset'}|{type:'matchup';matchup:Matchup}|{type:'circuit';circuit:CircuitId}|{type:'laps';laps:3|5|10}|{type:'replay'}|{type:'radio';instruction:Instruction}|{type:'strategy-question';text:string;delivery?:'chat';requestId?:string};
 export type ServerMessage=RaceLogUpdate|{type:'audio';granted:boolean}|RaceState|{type:'joined';team:Team|null;canReset:boolean;reason?:string;role?:PeerRole}|{type:'decision';decision:Decision}|{type:'pong';sent?:number}|{type:'replay';frames:Race[]}|DriverQuestionAccepted|{type:'error';message:string;code?:'strategy-question';requestId?:string};
-export const PERSONAS={a:{name:'Ferrari',number:'44',colour:'#ed3446',subtitle:'Precision under pressure',engineer:'THE STRATEGIST'},b:{name:'Mercedes',number:'63',colour:'#30b9ad',subtitle:'Born to send it',engineer:'THE TACTICIAN'}};
+export const PERSONAS={a:{name:teamName('Ferrari'),number:'44',colour:'#ed3446',subtitle:'Precision under pressure',engineer:'THE STRATEGIST'},b:{name:teamName('Mercedes'),number:'63',colour:'#30b9ad',subtitle:'Born to send it',engineer:'THE TACTICIAN'}};

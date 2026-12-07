@@ -1,7 +1,34 @@
 import {expect,test} from '@playwright/test';
 
+test('Worker discovers and opens an interactive historical replay without a room',async({request,baseURL})=>{
+ const rpc=async(method:string,params?:object)=>(await request.post('/mcp',{
+  headers:{Accept:'application/json, text/event-stream'},
+  data:{jsonrpc:'2.0',id:crypto.randomUUID(),method,params},
+ })).json();
+ const call=(name:string,args:object={})=>rpc('tools/call',{name,arguments:args});
+ const filtered=await call('list_grand_prix_replays',{year:2024,query:'Silverstone'});
+ expect(filtered.result.structuredContent.races).toMatchObject([{id:'9558',name:'British Grand Prix'}]);
+ const {result:{tools}}=await rpc('tools/list');
+ const {ui:{resourceUri}}=tools.find((tool:{name:string})=>tool.name==='open_grand_prix_replay')._meta;
+ expect(resourceUri).toBe('ui://jev-grand-prix/pit-wall-v47.html');
+ const resource=await rpc('resources/read',{uri:resourceUri});
+ expect(resource.result.contents).toMatchObject([{uri:resourceUri,text:expect.stringContaining('/mcp/assets/')}]);
+ const {result:opened}=await call('open_grand_prix_replay',{race:'Silverstone 2024',lap:30,driver:44});
+ const url=baseURL+'/?replay=9558&view=3d&driver=44&lap=30';
+ expect(opened.structuredContent).toEqual({mode:'historical-replay',benchmark:false,race:expect.objectContaining({id:'9558'}),view:'3d',driver:44,lap:30,url});
+ expect(opened._meta).toMatchObject({origin:baseURL,replay:{race:'9558',view:'3d',driver:44,lap:30,url}});
+ for(const path of ['/replays/index.json','/replays/9558.json','/replays/9558-positions.json']){
+  const response=await request.get(path,{headers:{Origin:'http://127.0.0.1:8800'}});
+  expect(response.ok()).toBe(true);
+  expect(response.headers()).toMatchObject({'access-control-allow-origin':'*','cross-origin-resource-policy':'cross-origin'});
+ }
+ const archive=await request.get('/api/replays/2021-abu-dhabi-race/positions',{headers:{Origin:'http://127.0.0.1:8800'}});
+ expect(archive.status()).toBe(400);
+ expect(archive.headers()['access-control-allow-origin']).toBe('*');
+});
+
 for(const sep of [false,true]){
- test(`historical benchmark delivers and scores a ${sep?'SEP':'ChatGPT'} strategy event`,async({request,page,baseURL})=>{
+ test(`historical benchmark delivers and scores a ${sep?'SEP':'ChatGPT'} strategy event`,async({request,page})=>{
   const token='e'.repeat(64),version='2026-07-28',eventName='grand_prix.strategy_required';
   const rpc=async(method:string,params:Record<string,unknown>)=>{
    const response=await request.post(sep?'/mcp/sep-events':'/mcp',{
@@ -22,12 +49,21 @@ for(const sep of [false,true]){
    expect.objectContaining({id:'9590',year:2024,name:'Italian Grand Prix'}),
    expect.objectContaining({id:'9558',year:2024,name:'British Grand Prix'}),
   ]));
-  const opening=await call('open_grand_prix_replay',{race:'9590',driver:16});
+  const opening=await call('open_grand_prix_replay',{race:'9590',driver:16,mode:'benchmark'});
   const access=opening.result.structuredContent;
-  expect(access).toMatchObject({driver:{number:16,code:'LEC'},mode:'historical-replay',checkpoints:expect.any(Number)});
-  const controller=new URL(access.url);
+  expect(access).toMatchObject({driver:{number:16,code:'LEC'},mode:'historical-replay',benchmark:true,view:'telemetry',checkpoints:expect.any(Number)});
+  const replay=opening.result._meta.replay;
+  expect(replay).toMatchObject({race:'9590',benchmarkRoom:access.room,benchmarkKey:expect.stringMatching(/^[a-f0-9]{64}$/)});
+  expect(new URL(access.url).hash).toBe('');
+  expect(JSON.stringify(opening.result.content)).not.toContain(replay.benchmarkKey);
   const api='/api/replay-benchmarks/'+access.room;
-  const viewerHeaders={Authorization:'Bearer '+new URLSearchParams(controller.hash.slice(1)).get('key'),Origin:baseURL!};
+  const Origin='http://127.0.0.1:8800';
+  const viewerHeaders={Authorization:'Bearer '+replay.benchmarkKey,Origin};
+  for(const [action,method] of [['status','GET'],['next','POST']]){
+   const preflight=await request.fetch(api+'/'+action,{method:'OPTIONS',headers:{Origin,'Access-Control-Request-Method':method,'Access-Control-Request-Headers':'authorization'}});
+   expect(preflight.status()).toBe(204);
+   expect(preflight.headers()).toMatchObject({'access-control-allow-origin':'*','access-control-allow-headers':'Content-Type, Authorization','access-control-allow-methods':'GET, POST, OPTIONS'});
+  }
   expect((await request.get(api+'/status')).status()).toBe(403);
   expect((await request.post(api+'/next',{headers:viewerHeaders})).status()).toBe(409);
   const endpoint=(sep?'/sep-callback/':'/webhook/mcp-events/')+crypto.randomUUID();
@@ -37,7 +73,7 @@ for(const sep of [false,true]){
   const subscribed=await rpc('events/subscribe',subscription);
   expect(subscribed.result.id).toMatch(/^sub_/);
 
-  await page.goto(access.url);
+  await page.goto(replay.url);
   await page.getByRole('button',{name:'Start benchmark'}).click();
   await expect(page.locator('#replay-benchmark-status')).toContainText('Decision 1');
   const deliveries=async()=>{

@@ -1,3 +1,4 @@
+import {racingCopy} from '../src/race/branding';
 import {asClientMessage,canJoinLive,sameCredential} from './room-protocol';
 import type {LivePhase} from '../src/race/live';
 import {observeStrategy,projectFuelAtFlag,sectorGaps} from '../src/race/strategy-observation';
@@ -429,7 +430,7 @@ export class RaceRoom {
   const observation=observeStrategy(this.race,team,[...this.gapHistory[team]]);
   const reasons=[reason];
   if(tyreBand&&!reasons.includes('Tyre wear'))reasons.push('Tyre wear');
-  if(fuelTight)reasons.push(this.race.laps>=10?'Fuel margin below FIA 1.0 kg sample':'Projected fuel shortfall');
+  if(fuelTight)reasons.push(this.race.laps>=10?racingCopy('Fuel margin below FIA 1.0 kg sample'):'Projected fuel shortfall');
   if(car.damage&&!reasons.includes('Car damage'))reasons.push('Car damage');
   if(pitWindow&&!dryCompoundRuleSatisfied(this.race,car)&&this.race.laps-car.lap<=4)reasons.push('Mandatory two-compound rule');
   this.engineerWindow[team]=window;

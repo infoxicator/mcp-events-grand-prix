@@ -153,7 +153,8 @@ export function archiveRequest(path:string){
  return {id:match[1],kind:match[2]};
 }
 
-const archiveHeaders={'Cache-Control':'public, max-age=86400'};
+const archiveCors={'Access-Control-Allow-Origin':'*'};
+const archiveHeaders={...archiveCors,'Cache-Control':'public, max-age=86400'};
 export async function serveArchive(request:URL,route:NonNullable<ReturnType<typeof archiveRequest>>){
  try{
   const {id,kind}=route,url=sessionURL(id);
@@ -167,7 +168,7 @@ export async function serveArchive(request:URL,route:NonNullable<ReturnType<type
   const slice=Number(request.searchParams.get('slice'));
   const driver=request.searchParams.get('driver');
   if(!request.searchParams.has('slice')||!Number.isInteger(slice)||slice<0||slice>=360||
-    (kind==='telemetry'&&(!driver||!/^\d{1,5}$/.test(driver))))return Response.json({error:'Invalid telemetry window.'},{status:400});
+    (kind==='telemetry'&&(!driver||!/^\d{1,5}$/.test(driver))))return Response.json({error:'Invalid telemetry window.'},{status:400,headers:archiveCors});
   const search=new URLSearchParams({from_ns:String(slice*ARCHIVE_WINDOW_NS),to_ns:String((slice+1)*ARCHIVE_WINDOW_NS)});
   if(kind==='telemetry'){
    search.set('drivers',driver!);
@@ -178,6 +179,6 @@ export async function serveArchive(request:URL,route:NonNullable<ReturnType<type
   return new Response(response.body,{headers:{...archiveHeaders,'Content-Type':'application/json'}});
  }catch(error){
   console.warn('Historical race archive request failed',route.id,route.kind,error instanceof Error?error.message:String(error));
-  return Response.json({error:'The race archive is unavailable. Try loading this race again.'},{status:502});
+  return Response.json({error:'The race archive is unavailable. Try loading this race again.'},{status:502,headers:archiveCors});
  }
 }

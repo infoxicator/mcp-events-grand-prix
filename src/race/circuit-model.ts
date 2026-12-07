@@ -20,8 +20,7 @@ import {Reflector} from 'three/addons/objects/Reflector.js';
 import {DRACOLoader} from 'three/addons/loaders/DRACOLoader.js';
 import decoderJS from 'three/examples/jsm/libs/draco/gltf/draco_wasm_wrapper.js?url&inline';
 import decoderWasm from 'three/examples/jsm/libs/draco/gltf/draco_decoder.wasm?url&inline';
-import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {embeddedGLB,gzipBytes} from './embedded-glb';
+import {embeddedGLB,gzipBytes,modelLoader} from './embedded-glb';
 import monzaMcp from './assets/circuits/monza-mcp.glb.gz?url';
 import vegasMcp from './assets/circuits/las-vegas-mcp.glb.gz?url';
 import monzaURL from './assets/circuits/monza.glb.gz?url';
@@ -193,7 +192,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
  const draco=import.meta.env.MCP_APP==='true'?null:new DRACOLoader().setDecoderPath({js:decoderJS,wasm:decoderWasm}).setWorkerLimit(2);
  const source=embedded?takeCircuit(track.id,loadingAssets.signal):gzipBytes(venue.web,loadingAssets.signal).then(bytes=>{
   loadingAssets.signal.throwIfAborted();
-  return new GLTFLoader().setDRACOLoader(draco!).parseAsync(bytes,'');
+  return modelLoader().setDRACOLoader(draco!).parseAsync(bytes,'');
  });
  function disposeCircuitRoot(){
   if(!circuitRoot)return;

@@ -1,3 +1,4 @@
+import {racingCopy} from '../src/race/branding';
 import {damageLevel} from '../src/race/crashes';
 import {CIRCUITS} from '../src/race/track';
 import {raceControlTelemetry,sectorWetnessOf} from '../src/race/race-control';
@@ -31,7 +32,7 @@ export function lunaRequest(s:Race,team:Team,style:AiControlStyle='tactical'){
  const c=s.cars[team],r=nearbyRival(s,team),fallback=mockDriver(s,team),track=getTrack(s.circuit);
  const sectorWet=sectorWetnessOf(s.control,c.sector);
  return {model:LUNA_MODEL,input:[{role:'user' as const,content:[
-  {type:'input_text' as const,text:`F1 at ${CIRCUITS[s.circuit??'monza'].name}. Follow engineer strategy; local control handles corners and smooths intent. Team ${team}: ${team==='a'?'calm Ferrari':'aggressive Mercedes'}. Pick independent driving choices.`},
+  {type:'input_text' as const,text:racingCopy(`F1 at ${CIRCUITS[s.circuit??'monza'].name}. Follow engineer strategy; local control handles corners and smooths intent. Team ${team}: ${team==='a'?'calm Ferrari':'aggressive Mercedes'}. Pick independent driving choices.`)},
   {type:'input_json' as const,data:{team,tick:s.tick,lap:c.lap+1,totalLaps:s.laps,sector:c.sector+1,metres:Math.round(c.distance),speedKmh:Math.round(c.speed*3.6),gapMetres:Math.round(r.distance-c.distance),rivalOffset:Math.round(r.offset*10)/10,offset:Math.round(c.offset*10)/10,racingLineOffset:Math.round(track.racingLineOffset(c.distance)*10)/10,nearbyTraffic:nearbyTrafficState(s,team),compound:c.compound,wear:Number(c.wear.toFixed(2)),tyreTempC:Math.round(c.temperature),lockup:Boolean(c.lockup),fuelKg:Math.round(c.fuel*100)/100,damagePercent:Math.round(damageLevel(c.damage)*100),battery:Math.round(c.ers),drsEligible:c.eligible.some(Boolean),inDrsZone:drsAllowed(c,track),pitPhase:c.pit,grip:Math.round(grip(c,sectorWet)*100)/100,raceControl:raceControlTelemetry(s),rain:s.control?.rain,sectorWetness:Math.round(sectorWet*100)/100,instruction:{...c.instruction}}},
  ]}],questions:[
   question('line','Racing line. Pass beside traffic, never through it.',{left:'Offset -3m',hold:'Racing line',right:'Offset +3m'}),

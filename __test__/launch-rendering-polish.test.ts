@@ -633,16 +633,19 @@ describe('historical replay rendering',()=>{
  });
 
  it('holds a valid archive point until the next complete pair of coordinates',async()=>{
-  vi.stubGlobal('fetch',vi.fn(async (url:string)=>{
+  const fetcher=vi.fn(async (url:string)=>{
    if(url.endsWith('/track'))return Response.json(outline);
    if(url.includes('positions?'))return Response.json({drivers:{
     1:{ts_ns:[0,1e9,2e9],x:[10,0,50],y:[20,0,null]},
     2:{ts_ns:[0,1e9],x:[10,20],y:[20,40]},
    }});
    return Response.json({drivers:{}});
-  }));
-  const replay=await archiveMotion(timing(),new AbortController().signal,()=>{});
+  });
+  vi.stubGlobal('fetch',fetcher);
+  const origin='https://grand-prix.example';
+  const replay=await archiveMotion(timing(),new AbortController().signal,()=>{},origin);
   replay.prepare(500,1);await settle();
+  expect(fetcher.mock.calls.map(([url])=>new URL(url).origin)).toEqual([origin,origin,origin]);
   expect(replay.point(1,500)).toEqual([10,20,0]);
   expect(replay.point(2,500)).toEqual([15,30,0]);
   replay.dispose();expect(replay.point(1,500)).toBeNull();

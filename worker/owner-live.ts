@@ -1,3 +1,4 @@
+import {seriesTitle,teamName} from '../src/race/branding';
 import type {Env} from './index';
 import {verifyAccessOwner} from './access';
 import {liveAvailable,livePairingAvailable} from './live-providers';
@@ -39,11 +40,11 @@ export async function handlePairing(req: Request, env: Env, onRoomActive?: (room
 function page(title: string, body: string, status = 200, script?:string) {
  const nonce=script?crypto.randomUUID():undefined;
  return new Response(`<!doctype html><html lang="en"><head><meta charset="utf-8">
-<meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · MCP Grand Prix</title>
+<meta name="viewport" content="width=device-width,initial-scale=1"><title>${title} · ${seriesTitle}</title>
 <style>body{color-scheme:dark;margin:8vh auto;padding:0 20px;max-width:36rem;background:#0a0d12;color:#f5f7fa;font:1rem/1.55 system-ui}
 h1{line-height:1.15}form{display:grid;justify-items:start;gap:1rem}select,button,input{font:inherit;padding:.45rem .65rem}input{width:100%;box-sizing:border-box}a{color:#ffc4ca}header a{color:#f5f7fa;text-decoration:none;font-weight:700}header a::before{content:"";display:inline-block;width:.65em;height:.65em;margin-right:.45em;background:#ed3446;transform:skewX(-20deg)}
 button{background:#c7192b;color:white;border:0;border-radius:.25rem;cursor:pointer}</style></head>
-<body><header><a href="/">MCP Grand Prix</a></header><main><h1>${title}</h1>${body}</main>${script?`<script nonce="${nonce}">${script}</script>`:""}</body></html>`,{
+<body><header><a href="/">${seriesTitle}</a></header><main><h1>${title}</h1>${body}</main>${script?`<script nonce="${nonce}">${script}</script>`:""}</body></html>`,{
   status,headers:{...privateHeaders,'Referrer-Policy':'same-origin','Content-Type':'text/html; charset=utf-8',
    'X-Content-Type-Options':'nosniff','Content-Security-Policy':`default-src 'none'; style-src 'unsafe-inline'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'${nonce?`; script-src 'nonce-${nonce}'`:''}`},
  });
@@ -97,7 +98,7 @@ export async function handleOwnerLive(req: Request, env: Env, fetchKeys: typeof 
 <label>Circuit <select name="circuit"><option value="monza">Monza</option><option value="las-vegas"${wantsVegas?' selected':''}>Las Vegas</option><option value="silverstone"${url.searchParams.get('circuit')==='silverstone'?' selected':''}>Silverstone</option></select></label>
 <label id="owner-matchup"${wantsChat?' hidden':''}>Driver matchup <select name="matchup"><option value="jev-vs-jev">Jev vs Jev</option>${luna}</select></label>
 <label>Strategist <select id="owner-strategist" name="strategist">${provider?'<option value="provider">Race server strategist</option>':''}${chat?`<option value="chatgpt"${wantsChat?' selected':''}>ChatGPT Work</option>`:''}</select></label>
-${chat?'<p>ChatGPT guides Ferrari in a solo race. After confirming, subscribe in the paired Work chat and click Start race in the widget.</p>':''}
+${chat?`<p>ChatGPT guides ${teamName('Ferrari')} in a solo race. After confirming, subscribe in the paired Work chat and click Start race in the widget.</p>`:''}
 <button name="confirm" value="start">Confirm and start live race</button></form>`,200,chat&&provider?`
 const strategist=document.getElementById('owner-strategist');
 strategist.onchange=()=>{document.getElementById('owner-matchup').hidden=strategist.value==='chatgpt';};`:undefined);

@@ -1,3 +1,4 @@
+import {seriesTitle,unbranded} from './branding';
 import {webTopbar} from './web-topbar';
 import '@fontsource/space-grotesk/400.css';
 import '@fontsource/space-grotesk/600.css';
@@ -24,30 +25,47 @@ async function json<T>(path:string,init?:RequestInit):Promise<T>{
  const response=await fetch(path,init);
  if(!response.ok){
   const body=await response.json().catch(()=>null);
-  throw new Error(body?.error??'Could not load the historical replay.');
+  throw new Error(body?.error??(unbranded?'Could not load the practice replay.':'Could not load the historical replay.'));
  }
  return response.json();
 }
 
-export function mountReplay(params:URLSearchParams){
+interface ReplayOptions {
+ origin?:string;
+ embedded?:boolean;
+ openLink?:(url:string)=>void|Promise<void>;
+ benchmarkKey?:string;
+ initialDriver?:number;
+ initialLap?:number;
+ onRaceChange?:(race:ReplayRace)=>void;
+ onViewChange?:(view:'3d'|'telemetry')=>void;
+}
+
+export function mountReplay(params:URLSearchParams,options:ReplayOptions={}){
+ const {origin='',embedded=false,openLink,onRaceChange,onViewChange}=options;
+ const initialDriver=options.initialDriver??Number(params.get('driver'));
+ const initialLap=options.initialLap??Number(params.get('lap'));
+ const get=<T>(path:string,init?:RequestInit)=>json<T>(origin+path,init);
  const app=document.getElementById('app')!;
- app.className='history-app';
+ app.classList.add('history-app');
+ app.classList.toggle('history-embedded',embedded);
  const benchmark=params.get('benchmark');
  const showBenchmark=params.has('benchmark');
- const key=new URLSearchParams(location.hash.slice(1)).get('key');
+ const key=options.benchmarkKey??(embedded?null:new URLSearchParams(location.hash.slice(1)).get('key'));
  const auth={Authorization:'Bearer '+(key??'')};
  const path=(action:string)=>'/api/replay-benchmarks/'+encodeURIComponent(benchmark??'')+'/'+action;
- let view=params.get('view')==='3d'?'3d':params.get('view')==='telemetry'||benchmark?'telemetry':'3d';
- document.title='Historical race replay · MCP Grand Prix';
+ let view:'3d'|'telemetry'=params.get('view')==='3d'?'3d':params.get('view')==='telemetry'||benchmark?'telemetry':'3d';
+ const replayTitle=unbranded?'Practice race replay':'Historical race replay';
+ if(!embedded)document.title=replayTitle+' · '+seriesTitle;
  app.innerHTML=`
-  ${webTopbar('replay')}
+  ${embedded?'':webTopbar('replay')}
   <main class="history-main">
-   <div class="history-heading">
+   <div class="history-heading"${embedded?' hidden':''}>
     <div class="history-heading-meta">
      <p id="replay-circuit" hidden></p>
      <label class="history-race-picker" for="replay-race"><span aria-hidden="true">Change race</span><select id="replay-race" aria-label="Race" disabled></select></label>
     </div>
-    <h1 id="replay-title">Historical race replay</h1>
+    <h1 id="replay-title">${replayTitle}</h1>
    </div>
    <p id="replay-message" role="status">Loading race catalogue…</p>
    <div id="replay-content" hidden>
@@ -89,9 +107,9 @@ export function mountReplay(params:URLSearchParams){
      <div class="history-benchmark-header"><div><h2>Model strategy benchmark</h2><p id="replay-benchmark-description">Compare pit calls with the recorded race.</p></div>
       <button type="button" id="replay-next" class="history-primary" hidden>Start benchmark</button>
      </div>
-     <details id="replay-setup"><summary>Connect a model</summary><p>Paste into a chat with MCP Grand Prix connected, then open the returned link.</p>
+     ${embedded?'':`<details id="replay-setup"><summary>Connect a model</summary><p>Paste into a chat with ${seriesTitle} connected, then open the returned link.</p>
       <div class="history-prompt"><input id="replay-prompt" type="text" aria-label="Model benchmark prompt" readonly><button type="button" id="replay-copy">Copy prompt</button></div>
-     </details>
+     </details>`}
      <div id="replay-benchmark-run" hidden>
       <p id="replay-benchmark-status" role="status"></p>
       <div id="replay-benchmark-results" hidden><dl class="history-score" id="replay-score"><div><dt>Replies</dt><dd id="replay-score-answered"></dd></div><div><dt>Pit timing matches</dt><dd id="replay-score-matched"></dd></div><div><dt>Recorded stops called</dt><dd id="replay-score-stops"></dd></div></dl>
@@ -100,7 +118,7 @@ export function mountReplay(params:URLSearchParams){
       </div>
      </div>
     </section>
-    <footer>Historical data from <a href="https://f1archive.org/" target="_blank" rel="noreferrer">F1Archive</a> and <a href="https://openf1.org/" target="_blank" rel="noreferrer">OpenF1</a></footer>
+    <footer>${unbranded?'Original simulated practice run.':`Historical data from <a href="https://f1archive.org/" target="_blank" rel="noreferrer">F1Archive</a> and <a href="https://openf1.org/" target="_blank" rel="noreferrer">OpenF1</a>`}</footer>
    </div>
   </main>`;
  if(benchmark){
@@ -121,15 +139,20 @@ export function mountReplay(params:URLSearchParams){
  const lifetime=new AbortController(),{signal}=lifetime;
  let benchPoll:AbortController|undefined;
  const downloads=new Map<string,number>();
- const prompt=element<HTMLInputElement>('prompt'),copy=element<HTMLButtonElement>('copy');
- let resultCount=-1,disposed=false,benchRevision=0;
- const resize=new ResizeObserver(()=>map?.draw(time,selected));
+ const prompt=app.querySelector<HTMLInputElement>('#replay-prompt'),copy=app.querySelector<HTMLButtonElement>('#replay-copy');
+ let resultCount=-1,disposed=false,suspended=false,benchRevision=0;
+ const resize=new ResizeObserver(()=>{if(!suspended)map?.draw(time,selected);});
  resize.observe(element('canvas'));
+ if(openLink)for(const link of app.querySelectorAll<HTMLAnchorElement>('a')){
+  link.addEventListener('click',event=>{event.preventDefault();void openLink(link.href);},{signal});
+ }
 
- function updateURL(){
+ function updateURL(raceChanged=false){
+  if(embedded)return;
   const url=new URL(location.href);
   url.searchParams.set('replay',raceSelect.value);
   url.searchParams.set('view',view);
+  if(raceChanged){url.searchParams.delete('driver');url.searchParams.delete('lap');}
   history.replaceState(null,'',url);
  }
  function message(text:string){label('message',text);element('message').hidden=!text;}
@@ -149,7 +172,7 @@ export function mountReplay(params:URLSearchParams){
   element('canvas').replaceChildren(canvas);
   if(view==='telemetry'){
    map=createReplayMap(canvas,timing,positions);
-   map.draw(time,selected);
+   if(!suspended)map.draw(time,selected);
    return;
   }
   element('canvas').setAttribute('aria-busy','true');
@@ -163,7 +186,7 @@ export function mountReplay(params:URLSearchParams){
    draw();
   }).catch(()=>{
    if(revision!==mapVersion||disposed)return;
-   view='telemetry';updateURL();mountCanvas();
+   view='telemetry';updateURL();onViewChange?.(view);mountCanvas();
    message('3D is unavailable on this device. Showing the 2D race map.');
   });
  }
@@ -174,6 +197,10 @@ export function mountReplay(params:URLSearchParams){
   if(!timing||benchmark)return;
   time=Math.min(timing.duration,Math.max(0,value));
   draw(true);
+ }
+ function lapStart(race:ReplayTiming,lap:number){
+  const starts=race.drivers.flatMap(driver=>driver.laps.filter(row=>row[1]===lap).map(row=>row[0]));
+  return starts.length?Math.min(...starts):undefined;
  }
  function play(active:boolean){
   playing=active;lastFrame=0;
@@ -203,7 +230,7 @@ export function mountReplay(params:URLSearchParams){
  }
  const put=(node:HTMLElement,value:string)=>{if(node.textContent!==value)node.textContent=value;};
  function draw(updateTable=false){
-  if(!timing||!positions)return;
+  if(!timing||!positions||suspended)return;
   positions.prepare(time,selected);
   const status=positions.loading(time)||(element('canvas').hasAttribute('aria-busy')?'Preparing 3D track…':'');
   label('map-status',status);element('map-status').hidden=!status;
@@ -256,10 +283,12 @@ export function mountReplay(params:URLSearchParams){
     const entry=document.createElement('li');entry.textContent='No race control messages yet.';report.append(entry);
    }
   }
-  const nextPrompt=`Open a historical race strategy benchmark with open_grand_prix_replay for race ${timing.id}, driver ${selected}. Subscribe to grand_prix.strategy_required using the returned event_filter and give me the viewer link.`;
-  if(prompt.value!==nextPrompt){prompt.value=nextPrompt;copy.textContent='Copy prompt';}
+  if(prompt&&copy){
+   const nextPrompt=`Open race ${timing.id} with open_grand_prix_replay in benchmark mode for driver ${selected}. Subscribe to grand_prix.strategy_required using the returned event_filter.`;
+   if(prompt.value!==nextPrompt){prompt.value=nextPrompt;copy.textContent='Copy prompt';}
+  }
  }
- async function load(id:string){
+ async function load(id:string,initial=false){
   const version=++loadVersion;
   loadAbort?.abort();positions?.dispose();positions=undefined;
   mapVersion++;map?.dispose();map=undefined;
@@ -270,13 +299,14 @@ export function mountReplay(params:URLSearchParams){
   try{
    const archived=isArchiveReplay(id);
    const [race,bundled]=await Promise.all([
-    json<ReplayTiming>(archived?'/api/replays/'+encodeURIComponent(id)+'/timing':'/replays/'+encodeURIComponent(id)+'.json',{signal:abort.signal}),
-    archived?undefined:json<ReplayPositions>('/replays/'+encodeURIComponent(id)+'-positions.json',{signal:abort.signal}),
+    get<ReplayTiming>(archived?'/api/replays/'+encodeURIComponent(id)+'/timing':'/replays/'+encodeURIComponent(id)+'.json',{signal:abort.signal}),
+    archived?undefined:get<ReplayPositions>('/replays/'+encodeURIComponent(id)+'-positions.json',{signal:abort.signal}),
    ]);
-   const data=bundled?bundledMotion(bundled):await archiveMotion(race,abort.signal,()=>draw(true));
+   const data=bundled?bundledMotion(bundled):await archiveMotion(race,abort.signal,()=>draw(true),origin);
    if(version!==loadVersion||disposed){data.dispose();return;}
-   timing=race;positions=data;time=bench?.time??0;
-   selected=bench?.driver??race.drivers.find(driver=>driver.finish===1)?.number??race.drivers[0].number;
+   timing=race;positions=data;time=bench?.time??(initial&&initialLap>1?lapStart(race,Math.min(initialLap,race.laps))??0:0);
+   const requested=initial?race.drivers.find(driver=>driver.number===initialDriver):undefined;
+   selected=bench?.driver??requested?.number??race.drivers.find(driver=>driver.finish===1)?.number??race.drivers[0].number;
    raceSelect.value=id;
    label('title',replayRaceName(race));
    label('circuit',race.circuit.toUpperCase()+'  /  '+race.date);
@@ -289,7 +319,9 @@ export function mountReplay(params:URLSearchParams){
    delete element('reports').dataset.index;
    makeRows(race);
    message('');element('content').hidden=false;
-   updateURL();mountCanvas();draw(true);
+   app.querySelector<HTMLElement>('.history-heading')!.hidden=false;
+   updateURL(!initial);mountCanvas();draw(true);
+   onRaceChange?.(race);
    if(bench){
     const modelDriver=race.drivers.find(driver=>driver.number===bench!.driver)!;
     label('benchmark-description','Pit calls for '+modelDriver.name+' vs. the recorded race.');
@@ -338,11 +370,11 @@ export function mountReplay(params:URLSearchParams){
   draw(true);
  }
  async function refreshBenchmark(){
-  if(benchBusy||benchPoll||disposed)return;
+  if(benchBusy||benchPoll||disposed||suspended)return;
   const poll=benchPoll=new AbortController();
   const revision=++benchRevision;
   try{
-   const state=await json<ReplayBenchmarkState>(path('status'),{headers:auth,signal:poll.signal});
+   const state=await get<ReplayBenchmarkState>(path('status'),{headers:auth,signal:poll.signal});
    if(!disposed&&revision===benchRevision){benchError='';renderBenchmark(state);}
   }catch(error){
    if(disposed||revision!==benchRevision)return;
@@ -355,8 +387,8 @@ export function mountReplay(params:URLSearchParams){
 
  raceSelect.addEventListener('change',()=>{if(raceSelect.value)void load(raceSelect.value);},{signal});
  driverSelect.addEventListener('change',()=>select(Number(driverSelect.value)),{signal});
- button2d.addEventListener('click',()=>{if(view==='telemetry')return;view='telemetry';message('');updateURL();mountCanvas();draw();},{signal});
- button3d.addEventListener('click',()=>{if(view==='3d')return;view='3d';message('');updateURL();mountCanvas();},{signal});
+ button2d.addEventListener('click',()=>{if(view==='telemetry')return;view='telemetry';message('');updateURL();onViewChange?.(view);mountCanvas();draw();},{signal});
+ button3d.addEventListener('click',()=>{if(view==='3d')return;view='3d';message('');updateURL();onViewChange?.(view);mountCanvas();},{signal});
  slider.addEventListener('input',()=>setTime(Number(slider.value)),{signal});
  element('reset').addEventListener('click',()=>{play(false);setTime(0);},{signal});
  element('back').addEventListener('click',()=>setTime(time-30_000),{signal});
@@ -368,9 +400,8 @@ export function mountReplay(params:URLSearchParams){
  },{signal});
  lapSelect.addEventListener('change',()=>{
   if(!timing)return;
-  const lap=Number(lapSelect.value);
-  const starts=timing.drivers.flatMap(driver=>driver.laps.filter(row=>row[1]===lap).map(row=>row[0]));
-  if(starts.length)setTime(Math.min(...starts));
+  const start=lapStart(timing,Number(lapSelect.value));
+  if(start!==undefined)setTime(start);
  },{signal});
  next.addEventListener('click',async()=>{
   if(disposed||benchBusy||next.disabled||!bench?.connected||bench.window||bench.done)return;
@@ -378,7 +409,7 @@ export function mountReplay(params:URLSearchParams){
   benchPoll?.abort();benchPoll=undefined;
   next.textContent='Advancing…';
   try{
-   const state=await json<ReplayBenchmarkState>(path('next'),{method:'POST',headers:auth,signal});
+   const state=await get<ReplayBenchmarkState>(path('next'),{method:'POST',headers:auth,signal});
    if(!disposed){benchBusy=false;renderBenchmark(state);}
   }catch(error){
    if(disposed)return;
@@ -391,16 +422,16 @@ export function mountReplay(params:URLSearchParams){
  element('export').addEventListener('click',()=>{
   if(!bench||!timing)return;
   const URLObject=URL.createObjectURL(new Blob([JSON.stringify({raceName:replayRaceName(timing),...bench},null,2)],{type:'application/json'}));
-  const link=document.createElement('a');link.href=URLObject;link.download='grand-prix-'+timing.id+'-benchmark.json';link.click();
+  const link=document.createElement('a');link.href=URLObject;link.download=(unbranded?'mcp-gp-':'grand-prix-')+timing.id+'-benchmark.json';link.click();
   downloads.set(URLObject,window.setTimeout(()=>{URL.revokeObjectURL(URLObject);downloads.delete(URLObject);},1000));
  },{signal});
- copy.addEventListener('click',()=>void copyField(copy,prompt,'Copied','Prompt selected · press Ctrl+C or Command+C',()=>!disposed),{signal});
+ if(copy&&prompt)copy.addEventListener('click',()=>void copyField(copy,prompt,'Copied','Prompt selected · press Ctrl+C or Command+C',()=>!disposed),{signal});
  async function start(){
   try{
-   const [bundled,archive]=await Promise.all([json<ReplayRace[]>('/replays/index.json',{signal}),json<ReplayRace[]>('/replays/archive.json',{signal}).catch(()=>[])]);
+   const [bundled,archive]=await Promise.all([get<ReplayRace[]>('/replays/index.json',{signal}),get<ReplayRace[]>('/replays/archive.json',{signal}).catch(()=>[])]);
    const catalog=replayCatalog(bundled,archive);
    if(disposed)return;
-   if(!catalog.length)throw new Error('There are no historical races in the catalogue.');
+   if(!catalog.length)throw new Error(unbranded?'There are no practice races in the catalogue.':'There are no historical races in the catalogue.');
    const seasons=new Map<number,HTMLOptGroupElement>();
    for(const race of catalog){
     const group=seasons.get(race.year)??document.createElement('optgroup');
@@ -408,11 +439,13 @@ export function mountReplay(params:URLSearchParams){
    }
    raceSelect.replaceChildren(...seasons.values());
    if(benchmark){
-    bench=await json<ReplayBenchmarkState>(path('status'),{headers:auth,signal});
+    bench=await get<ReplayBenchmarkState>(path('status'),{headers:auth,signal});
     if(disposed)return;
-    element('controls').hidden=true;element('setup').hidden=true;element('benchmark-run').hidden=false;
-    await load(bench.race);
-    if(!disposed)benchTimer=window.setInterval(()=>void refreshBenchmark(),1000);
+    element('controls').hidden=true;
+    if(!embedded)element('setup').hidden=true;
+    element('benchmark-run').hidden=false;
+    await load(bench.race,true);
+    if(!disposed)syncBenchmarkTimer();
    }else{
     raceSelect.disabled=false;
     const id=params.get('replay');
@@ -420,18 +453,37 @@ export function mountReplay(params:URLSearchParams){
      const placeholder=option('Choose a race','');
      placeholder.disabled=true;
      raceSelect.prepend(placeholder);raceSelect.value='';
+     app.querySelector<HTMLElement>('.history-heading')!.hidden=false;
      message('This race is unavailable. Choose a race from the catalogue.');
      return;
     }
-    await load(id||catalog[0].id);
+    await load(id||catalog[0].id,true);
    }
   }catch(error){if(!disposed)message((error as Error).message);}
  }
+ function syncBenchmarkTimer(){
+  clearInterval(benchTimer);benchTimer=undefined;
+  if(bench&&!suspended&&!disposed)benchTimer=window.setInterval(()=>void refreshBenchmark(),1000);
+ }
+ function setSuspended(hidden:boolean){
+  if(disposed||suspended===hidden)return;
+  suspended=hidden;
+  if(hidden){
+   play(false);
+   if(benchPoll){benchRevision++;benchPoll.abort();benchPoll=undefined;}
+  }else{
+   draw(true);
+   if(bench)void refreshBenchmark();
+  }
+  syncBenchmarkTimer();
+ }
  void start();
- return ()=>{
+ const dispose=()=>{
+  if(disposed)return;
   disposed=true;lifetime.abort();benchPoll?.abort();mapVersion++;loadAbort?.abort();play(false);map?.dispose();positions?.dispose();resize.disconnect();
   if(benchTimer)clearInterval(benchTimer);
   for(const [url,timer] of downloads){clearTimeout(timer);URL.revokeObjectURL(url);}
-  downloads.clear();app.replaceChildren();
+  downloads.clear();app.replaceChildren();app.classList.remove('history-app','history-embedded');
  };
+ return Object.assign(dispose,{dispose,setSuspended});
 }

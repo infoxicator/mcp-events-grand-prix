@@ -1,3 +1,5 @@
+import {rubberImage} from './clean-model';
+import {unbranded} from './branding';
 import {exposedRim} from './wheel-exposure';
 import {kerbHeight} from './suspension';
 import {MeshResources} from './mesh-resources';
@@ -82,7 +84,7 @@ function serviceWheels(material:T.Material){
 }
 export function createField(track:Track,heightAt:(distance:number)=>number,paintSheet:T.Texture,surfaceWater={value:0},compactField=false){
  const loadingAssets=new AbortController();
- const root=new T.Group(),pose=new T.Object3D(),inkMap=new T.TextureLoader().load(tyrePrintURL);
+ const root=new T.Group(),pose=new T.Object3D(),inkMap=new T.TextureLoader().load(unbranded?rubberImage:tyrePrintURL);
  inkMap.colorSpace=T.SRGBColorSpace;inkMap.anisotropy=import.meta.env.MCP_APP==='true'?4:8;
  const tailGeometry=new T.BoxGeometry(.125,.090,.024);tailGeometry.translate(0,.392,-2.67);
  const tails=new T.InstancedMesh(tailGeometry,new T.MeshBasicMaterial({color:new T.Color(4.2,.025,.008)}),opponents.length);
@@ -119,11 +121,11 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
  const order=new Int16Array(opponents.length);
  const visibleInCamera=new Uint8Array(opponents.length);
  const rows=opponents.map(entry=>grid.indexOf(entry));
- const profiles=opponents.map(e=>'Field'+e.team.replaceAll(' ',''));
+ const profiles=opponents.map(e=>'Field'+e.constructorId.replaceAll(' ',''));
  const farModules=profiles.map(name=>name.replace('Field','Far'));
  // Signed airbox and wing families, shared by the base mesh, trim and shadow at either LOD.
- const shapes:Record<(typeof grid)[number]['team'],number>={Mercedes:.82,'Aston Martin':.68,Williams:.90,Alpine:1,Ferrari:0,Haas:-.68,Audi:-1,Cadillac:-.9,McLaren:.18,'Red Bull Racing':-.18,'Racing Bulls':0};
- const strengths=opponents.map(e=>shapes[e.team]),modules=new Map<string,T.InstancedMesh>();
+ const shapes:Record<(typeof grid)[number]['constructorId'],number>={Mercedes:.82,'Aston Martin':.68,Williams:.90,Alpine:1,Ferrari:0,Haas:-.68,Audi:-1,Cadillac:-.9,McLaren:.18,'Red Bull Racing':-.18,'Racing Bulls':0};
+ const strengths=opponents.map(e=>shapes[e.constructorId]),modules=new Map<string,T.InstancedMesh>();
  const distantParts:{mesh:T.InstancedMesh;full:T.BufferGeometry;compact:T.BufferGeometry;error:number}[]=[];
  const distantGeometry=compactField?import('./distant-geometry').then(m=>m.distanceGeometry()):undefined;
  const loaded=Promise.allSettled([embeddedGLB(fieldURL,true,loadingAssets.signal),embeddedGLB(nearURL,true,loadingAssets.signal),constructorKit(),distantGeometry] as const).then(([low,high,library,reduction])=>{
@@ -335,7 +337,7 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
    batch.onAfterShadow=()=>{batch.count=tier.count;};
    const palette=opponents.map(entry=>{
     const [primary,accent]=paints(entry);
-    const tint=near&&trim&&import.meta.env.MCP_APP!=='true'?new T.Color(primary):obj.name==='HelmetTint'?new T.Color().setHSL(entry.number*.137%1,.53,.52,T.SRGBColorSpace):color.set(entry.team==='Mercedes'&&paint?'#637278':entry.team==='Mercedes'&&obj.name==='Accent'?'#263439':obj.name==='Accent'?accent:paint?primary:'#ffffff');
+    const tint=near&&trim&&import.meta.env.MCP_APP!=='true'?new T.Color(primary):obj.name==='HelmetTint'?new T.Color().setHSL(entry.number*.137%1,.53,.52,T.SRGBColorSpace):color.set(entry.constructorId==='Mercedes'&&paint?'#637278':entry.constructorId==='Mercedes'&&obj.name==='Accent'?'#263439':obj.name==='Accent'?accent:paint?primary:'#ffffff');
     return tint.clone();
    });
    if(!near&&reduction.status==='fulfilled'&&reduction.value){
@@ -429,7 +431,7 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
     if(row.getX(module.count)!==rows[i]){row.setX(module.count,rows[i]);row.needsUpdate=true;}
     module.geometry.getAttribute('fieldFlapAngle').setX(module.count,!stopped&&c.speed>46&&track.isDrsZone(c.distance)?-.43:0);
     module.setMatrixAt(module.count++,pose.matrix);
-    if(opponents[i].team==='Cadillac'||opponents[i].team==='Racing Bulls'){
+    if(opponents[i].constructorId==='Cadillac'||opponents[i].constructorId==='Racing Bulls'){
      const faces=modules.get('BrightWheelFaces')!;faces.geometry.getAttribute('removedWheels').setX(faces.count,off);
      faces.geometry.getAttribute('wheelMotion').setXY(faces.count,(c.distance/.36)%(2*Math.PI),c.speed);
      faces.setMatrixAt(faces.count++,pose.matrix);

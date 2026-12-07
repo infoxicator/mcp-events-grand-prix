@@ -1,3 +1,6 @@
+import './server/load-env';
+import {unbranded} from './src/race/branding';
+import {brandingBuild,webOutput} from './scripts/branding-build';
 import {circuitClusters} from './scripts/circuit-clusters';
 import {CIRCUITS,getTrack,type CircuitId} from './src/race/track';
 import {defineConfig} from 'vite';
@@ -13,7 +16,7 @@ export default defineConfig({
  base:'./',
  // A host can cache the widget and its JavaScript beyond a Worker deployment.
  // Keep the original fingerprinted files referenced by those cached builds.
- publicDir:'compat/mcp',plugins:[circuitClusters()],
+ publicDir:unbranded?false:'compat/mcp',plugins:[circuitClusters(unbranded),brandingBuild()],
  define:{'import.meta.env.MCP_APP':JSON.stringify('true'),__MCP_RACING_LINES__:JSON.stringify(racingLines)},
- build:{outDir:'dist/mcp',emptyOutDir:true,rollupOptions:{input:'mcp-app.html'}},
+ build:{outDir:webOutput+'/mcp',emptyOutDir:true,rollupOptions:{input:'mcp-app.html'}},
 });

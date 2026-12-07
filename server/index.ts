@@ -1,3 +1,6 @@
+import './load-env';
+import {practiceAsset,isRelayScenario} from '../src/race/relay-scenarios';
+import {brandHtml,brandingMode,seriesTitle,unbranded} from '../src/race/branding';
 import {RaceServiceError} from './service-error';
 import {BodyTooLarge,readNodeJson} from './http-body';
 import {asClientMessage,canJoinLive,parseDriverKey,sameCredential,ROOM_PEER_LIMIT,SOCKET_MESSAGE_LIMIT,SOCKET_MESSAGES_PER_SECOND,
@@ -6,7 +9,7 @@ import {benchmarkNames,runLiveStrategy,strategyModels,type BenchmarkName} from '
 import {isCircuit,type CircuitId} from '../src/race/track';
 import {CHAT_STRATEGY_LAPS,CHAT_STRATEGY_MAX_LAPS,newLiveKey,ROOM_EXPIRED_CLOSE_CODE,FINISHED_GRACE_MS,strategyTimeBudgetMs} from '../src/race/live';
 import {createServer} from 'node:http';
-import {ReplayBenchmark,isReplayAuthorization,type ReplayStrategyEvent,type StartReplayInput} from './replay-benchmark';
+import {ReplayBenchmark,isReplayAuthorization,replayControlHeaders,type ReplayStrategyEvent,type StartReplayInput} from './replay-benchmark';
 import {isArchiveReplay,replayCatalog,type ReplayRace,type ReplayTiming} from '../src/race/replay';
 import {archivedTiming,archiveRequest,serveArchive} from './replay-archive';
 import {strategyEventDefinition} from './strategy-events';
@@ -15,7 +18,6 @@ import {WEBHOOK_STRATEGY_RESPONSE_MS} from '../src/race/strategy-events';
 import {readFile} from 'node:fs/promises';
 import {resolve,extname} from 'node:path';
 import {performance} from 'node:perf_hooks';
-import {config as loadEnv} from 'dotenv';
 import {WebSocketServer,WebSocket} from 'ws';
 import {NodeStreamableHTTPServerTransport,toNodeHandler,toWebRequest} from '@modelcontextprotocol/node';
 import {createMcpHandler,isLegacyRequest} from '@modelcontextprotocol/server';
@@ -23,10 +25,10 @@ import {isMatchup,type Matchup} from '../src/race/matchup';
 import {RaceRoom} from './race-room';
 import {createRaceMcp,strategySeatResult,type RaceGateway,type StrategyDriver} from './race-mcp';
 import {roomControlHeaders,STRATEGY_CONTROL_BODY_LIMIT,parseStrategyControl} from './strategy-room-http';
-loadEnv({path:'.env.local',quiet:true});
 if(Number(process.versions.node.split('.')[0])<22)throw new Error('Node.js 22+ is required.');
 const configuredSpeed=Number(process.env.RACE_SPEED??4);
 const port=Number(process.env.PORT??5277),origin=`http://127.0.0.1:${port}`,speed=Number.isFinite(configuredSpeed)?Math.max(.25,Math.min(24,configuredSpeed)):4,production=process.argv.includes('--production');
+const directoryRelease=process.env.CHATGPT_DIRECTORY==='1';
 const initialMatchup=process.env.RACE_MATCHUP??'jev-vs-jev';if(!isMatchup(initialMatchup))throw new Error('RACE_MATCHUP must be jev-vs-jev or jev-vs-luna');
 const initialCircuit=process.env.RACE_CIRCUIT??'monza';if(!isCircuit(initialCircuit))throw new Error('RACE_CIRCUIT must be monza, las-vegas or silverstone');
 const rooms=new Map<string,RaceRoom>();
@@ -95,12 +97,14 @@ function create(mock=false,matchup:Matchup=initialMatchup as Matchup,circuit:Cir
 const defaultRoom=create();
 defaultRoom.expiresAt=8_640_000_000_000_000;
 const replays=new Map<string,ReplayBenchmark>();
-const replayAsset=async <T>(name:string)=>JSON.parse(await readFile(resolve(production?'dist':'public','replays',name+'.json'),'utf8')) as T;
+const assetRoot=directoryRelease?'dist-directory':'dist';
+const replayAsset=async <T>(name:string)=>unbranded?practiceAsset(name) as T:JSON.parse(await readFile(resolve(production?assetRoot:'public','replays',name+'.json'),'utf8')) as T;
 const replayRequest=(id:string,path:string,body:unknown,headers?:HeadersInit)=>replays.get(id)?.handle(
  new Request(origin+'/internal-'+path,{method:'POST',headers,body:JSON.stringify(body)}),
 );
 async function startReplay(input:StartReplayInput){
  if(replays.size>=ROOM_LIMIT)throw new RaceServiceError('Replay benchmark limit reached.');
+ if(unbranded&&!isRelayScenario(input.race))throw new RaceServiceError('Choose a practice race from the catalog.');
  const race=await (isArchiveReplay(input.race)?archivedTiming(input.race):replayAsset<ReplayTiming>(input.race)).catch(()=>null);
  if(replays.size>=ROOM_LIMIT)throw new RaceServiceError('Replay benchmark limit reached.');
  if(!race)throw new RaceServiceError('This historical race is unavailable.');
@@ -110,7 +114,8 @@ async function startReplay(input:StartReplayInput){
  return replay.access(origin);
 }
 const gateway:RaceGateway={
- replayCatalog:async()=>replayCatalog(await replayAsset<ReplayRace[]>('index'),await replayAsset<ReplayRace[]>('archive').catch(()=>[])),
+ directoryRelease,
+ replayCatalog:async()=>replayCatalog(await replayAsset<ReplayRace[]>('index'),directoryRelease?[]:await replayAsset<ReplayRace[]>('archive').catch(()=>[])),
  startReplay,
  watchLive:async invite=>{const r=rooms.get(invite.room);return r&&r.live&&sameCredential(invite.key,r.viewerKey)&&r.expiresAt>Date.now()?r.state():null;},
  startChatPractice:async (circuit,lapsInput=CHAT_STRATEGY_LAPS,driver:StrategyDriver='autopilot')=>{
@@ -158,7 +163,7 @@ const gateway:RaceGateway={
   if(!r||!r.live||r.expiresAt<=Date.now())return {error:'Race not found or expired.'};
   return r.submitStrategyEvent(input);
  },
- html:()=>readFile(resolve('dist/mcp/mcp-app.html'),'utf8'),
+ html:()=>readFile(resolve(assetRoot,'mcp/mcp-app.html'),'utf8'),
 };
 const modernMcp=createMcpHandler(()=>createRaceMcp(origin,gateway),{legacy:'reject'});
 const handleModernMcp=toNodeHandler({
@@ -226,8 +231,8 @@ async function handleHttp(req:import('node:http').IncomingMessage,res:import('no
   catch{if(!res.headersSent)json({error:'MCP request failed'},500);}
   return;
  }
- if(path==='/health'){json({ok:true,game:'MCP Grand Prix',mode:defaultRoom.mode,matchup:defaultRoom.matchup,circuit:defaultRoom.race.circuit,players:defaultRoom.players,physicsHz:120,snapshotHz:30,speed,rooms:rooms.size,tick:defaultRoom.race.tick,connected:defaultRoom.connected(),drivers:Object.fromEntries(['a','b'].map(t=>{const team=t as 'a'|'b',d=defaultRoom.decisions[team];return [t,{...defaultRoom.driverStats[team],source:d?.source??null,api:d?.api,warning:d?.warning}];})),paidCalls:[...rooms.values()].reduce((n,r)=>n+r.paidCalls,0)});return;}
- if(path==='/api/config'){json({hosted:true,game:'grand-prix'});return;}
+ if(path==='/health'){json({ok:true,game:seriesTitle,mode:defaultRoom.mode,matchup:defaultRoom.matchup,circuit:defaultRoom.race.circuit,players:defaultRoom.players,physicsHz:120,snapshotHz:30,speed,rooms:rooms.size,tick:defaultRoom.race.tick,connected:defaultRoom.connected(),drivers:Object.fromEntries(['a','b'].map(t=>{const team=t as 'a'|'b',d=defaultRoom.decisions[team];return [t,{...defaultRoom.driverStats[team],source:d?.source??null,api:d?.api,warning:d?.warning}];})),paidCalls:[...rooms.values()].reduce((n,r)=>n+r.paidCalls,0)});return;}
+ if(path==='/api/config'){json({hosted:true,game:unbranded?'mcp-gp':'grand-prix'});return;}
  if(path==='/api/strategy/models'&&req.method==='GET'){json(strategyModels(process.env));return;}
  if(path==='/api/strategy/live'&&req.method==='POST'){
   if(!sameOrigin(req)){
@@ -251,6 +256,7 @@ async function handleHttp(req:import('node:http').IncomingMessage,res:import('no
  }
  const archived=archiveRequest(path);
  if(archived&&req.method==='GET'){
+  if(unbranded){res.setHeader('Access-Control-Allow-Origin','*');json({error:'Replay unavailable'},404);return;}
   const response=await serveArchive(url,archived);
   res.writeHead(response.status,Object.fromEntries(response.headers));
   res.end(Buffer.from(await response.arrayBuffer()));
@@ -259,7 +265,9 @@ async function handleHttp(req:import('node:http').IncomingMessage,res:import('no
  const replayMatch=path.match(/^\/api\/replay-benchmarks\/([a-f0-9-]{36})\/(status|next)$/);
  if(replayMatch){
   const [,id,action]=replayMatch,authorization=req.headers.authorization??null;
-  if(!isReplayAuthorization(authorization)||(action==='next'?(req.method!=='POST'||!sameOrigin(req)):req.method!=='GET')){
+  for(const [k,v] of Object.entries(replayControlHeaders))res.setHeader(k,v);
+  if(req.method==='OPTIONS'){res.writeHead(204);res.end();return;}
+  if(!isReplayAuthorization(authorization)||(action==='next'?req.method!=='POST':req.method!=='GET')){
    json({error:'Replay controller required.'},403);return;
   }
   const response=await replayRequest(id,'replay-'+action,undefined,{Authorization:authorization!});
@@ -343,12 +351,16 @@ async function handleHttp(req:import('node:http').IncomingMessage,res:import('no
  if(match){const r=rooms.get(match[1]);if(!r||r.live||r.expiresAt<=Date.now()){json({error:'Race expired'},404);return;}if(match[2]==='links'){if(!sameCredential(req.headers.authorization,`Bearer ${r.tokens.owner}`)){json({error:'Owner credential required'},403);return;}json(r.links());}else json(match[2]==='status'?r.state():r.info(req.headers.authorization));return;}
  if(path.startsWith('/api/')){json({error:'Not found'},404);return;}
  const mcpAsset=path.startsWith('/mcp/assets/');
- if(mcpAsset){
+ if(mcpAsset||path.startsWith('/replays/')){
   res.setHeader('Access-Control-Allow-Origin','*');
   res.setHeader('Cross-Origin-Resource-Policy','cross-origin');
  }
+ if(unbranded&&path.startsWith('/replays/')){
+  const match=/^\/replays\/([a-z0-9-]+)\.json$/.exec(path),asset=match&&practiceAsset(match[1]);
+  json(asset??{error:'Practice replay unavailable'},asset?200:404);return;
+ }
  if(vite&&!mcpAsset){vite.middlewares(req,res,()=>{res.writeHead(404);res.end();});return;}
- try{const file=resolve('dist','.'+decodeURIComponent(path)),root=resolve('dist');if(file!==root&&!file.startsWith(root+'/'))throw new Error();const p=extname(file)?file:resolve(root,'index.html');res.setHeader('Content-Type',({'.html':'text/html','.js':'text/javascript','.css':'text/css','.woff2':'font/woff2','.png':'image/png','.webp':'image/webp','.woff':'font/woff','.wasm':'application/wasm','.json':'application/json','.mp3':'audio/mpeg'} as Record<string,string>)[extname(p)]??'application/octet-stream');res.end(await readFile(p));}catch{res.writeHead(404);res.end('Not found');}
+ try{const file=resolve(assetRoot,'.'+decodeURIComponent(path)),root=resolve(assetRoot);if(file!==root&&!file.startsWith(root+'/'))throw new Error();const p=extname(file)?file:resolve(root,'index.html');res.setHeader('Content-Type',({'.html':'text/html','.js':'text/javascript','.css':'text/css','.woff2':'font/woff2','.png':'image/png','.webp':'image/webp','.woff':'font/woff','.wasm':'application/wasm','.json':'application/json','.mp3':'audio/mpeg'} as Record<string,string>)[extname(p)]??'application/octet-stream');res.end(unbranded&&extname(p)==='.html'?brandHtml(await readFile(p,'utf8'),directoryRelease,brandingMode):await readFile(p));}catch{res.writeHead(404);res.end('Not found');}
 }
 const server=createServer({requestTimeout:15_000,headersTimeout:10_000},(req,res)=>{
  void handleHttp(req,res).catch(()=>{
@@ -463,7 +475,7 @@ const timer=setInterval(()=>{
   }
  }
 },8);
-server.listen(port,'127.0.0.1',()=>console.log(`MCP GRAND PRIX · ${defaultRoom.race.circuit.toUpperCase()} · ${defaultRoom.matchup.toUpperCase()} · ${defaultRoom.mode.toUpperCase()} · ${speed}× race clock\n${origin}/?team=a\n${origin}/?spectate\n${origin}/?team=b\nMCP: ${origin}/mcp`));
+server.listen(port,'127.0.0.1',()=>console.log(`${seriesTitle.toUpperCase()} · ${defaultRoom.race.circuit.toUpperCase()} · ${defaultRoom.matchup.toUpperCase()} · ${defaultRoom.mode.toUpperCase()} · ${speed}× race clock\n${origin}/?team=a\n${origin}/?spectate\n${origin}/?team=b\nMCP: ${origin}/mcp`));
 async function shutdown(){
  clearInterval(timer);
  clearInterval(housekeeping);

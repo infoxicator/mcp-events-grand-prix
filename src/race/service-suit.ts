@@ -1,3 +1,4 @@
+import {unbranded,teamName} from './branding';
 import * as T from 'three';
 import {constructors} from './grid';
 import type {Constructor} from './pit-service';
@@ -10,12 +11,12 @@ export function suitFabric(source:T.MeshStandardMaterial,team:Constructor){
  const ctx=label.getContext('2d')!;ctx.textAlign='center';
  ctx.fillStyle='#162025';ctx.fillRect(4,3,504,218);
  ctx.fillStyle=constructors[team][1];ctx.fillRect(4,4,504,13);
- ctx.fillStyle='#fffaf1';ctx.font='italic bold 91px Arial';ctx.fillText(sponsors[team],256,123,484);
- ctx.font='bold 48px Arial';ctx.fillText(team.toUpperCase(),256,191,478);
+ ctx.fillStyle='#fffaf1';ctx.font='italic bold 91px Arial';ctx.fillText(unbranded?'PIT CREW':sponsors[team],256,123,484);
+ ctx.font='bold 48px Arial';ctx.fillText(teamName(team).toUpperCase(),256,191,478);
  ctx.fillStyle='#131d21';ctx.fillRect(0,256,512,64);ctx.fillStyle='#c8c8bf';ctx.fillRect(210,270,92,36);
  ctx.fillStyle=constructors[team][1];ctx.fillRect(0,336,512,19);ctx.fillRect(0,365,512,8);
  ctx.fillStyle='#ededda';ctx.fillRect(0,400,220,110);ctx.fillStyle='#1b2b38';
- ctx.font='italic bold 53px Arial';ctx.fillText('FIA',110,465);ctx.font='bold 19px Arial';ctx.fillText('8856-2018',110,491);
+ ctx.font='italic bold 53px Arial';ctx.fillText(unbranded?'CREW':'FIA',110,465);ctx.font='bold 19px Arial';ctx.fillText(unbranded?'SERVICE':'8856-2018',110,491);
  const patch=new T.CanvasTexture(label);patch.colorSpace=T.SRGBColorSpace;patch.anisotropy=4;
  const fabric=source.clone();fabric.addEventListener('dispose',()=>patch.dispose());fabric.color.set(ferrari?'#bc392f':mercedes?'#313a3d':constructors[team][0]);fabric.roughness=.95;
  fabric.onBeforeCompile=shader=>{

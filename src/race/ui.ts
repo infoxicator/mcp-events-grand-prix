@@ -1,3 +1,4 @@
+import {unbranded,seriesTitle} from './branding';
 import {AI_CONTROL_LABELS} from './ai-controls';
 import {moveMapDot,setAttributeIfChanged,setTextIfChanged} from './hud-dom';
 import {raceSessionLabel} from './live';
@@ -14,14 +15,14 @@ import {blendRace} from './presentation-motion';
 import {createWebRoom,escapeHtml,httpLink,pendingRaceCommand,watchURL,webURL} from './web-links';
 import {PERSONAS,TEAMS,type ChatStrategyRadio,type Compound,type ErsMode,type HostedRoom,type Instruction,type Radio,type Team,type Race,type RaceState} from './types';
 import {pitCommitmentPoint} from './strategy-calls';
-import {getTrack,type CircuitId} from './track';
+import {CIRCUITS,getTrack,type CircuitId} from './track';
 import {bindJoinInvitation,joinInvitationDisclosure,renderInvitations} from './web-invitations';
 import {connectionNeedsAttention,webTopbar} from './web-topbar';
 import {radioOverlay} from './radio-overlay';
 import {mountDriverRadio,type SendDriverQuestion} from './driver-radio';
 import {mountEventLog} from './event-log-view';
 import {nextSafetyCarLap,raceControlTelemetry,rainLabel,rainLevels,type Hazard,type RainLevel} from './race-control';
-const stripe=(entry:GridEntry)=>paints(entry)[entry.team==='Mercedes'?1:0];
+const stripe=(entry:GridEntry)=>paints(entry)[entry.constructorId==='Mercedes'?1:0];
 const timing=(seconds:number)=>!seconds?'—:—.———':`${Math.floor(seconds/60)}:${(seconds%60).toFixed(3).padStart(6,'0')}`;
 const rcSvg=(body:string)=>`<svg class="rc-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 const rcIcons={
@@ -104,7 +105,7 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
  ${standalone?webTopbar('watch','<span class="mode-topbar-status" id="connection" role="status" hidden></span>'):`<header class="topbar" hidden>${raceStatus}</header>`}
  <main class="${standalone?'standalone-broadcast':'embedded-broadcast'}">
  <section class="race-feed"><div class="feed-top">
-  <div class="broadcast-identity"><h1 class="eyebrow"><span id="country-flag" aria-label="Italy">🇮🇹</span> <span id="grand-prix-name">ITALIAN GRAND PRIX</span></h1><div class="track-meta"><span id="circuit-details">5.793 KM • 11 CORNERS • 3 LAPS</span><small id="circuit-weather">DRY 28°C</small></div></div>
+  <div class="broadcast-identity"><h1 class="eyebrow"><span id="country-flag" aria-label="Italy">🇮🇹</span> <span id="grand-prix-name">${CIRCUITS.monza.grandPrix}</span></h1><div class="track-meta"><span id="circuit-details">5.793 KM • 11 CORNERS • 3 LAPS</span><small id="circuit-weather">DRY 28°C</small></div></div>
   <div class="feed-actions">
    <div class="feed-primary" role="group" aria-label="Broadcast controls"></div>
    ${webMenu?'<button id="race-menu-toggle" aria-haspopup="dialog" aria-controls="race-menu">Race menu</button>':''}
@@ -113,7 +114,7 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
  </div>
  <div id="viewport" class="viewport"><div class="vignette"></div><div class="hud-grid"><div class="hud-side"><div class="broadcast-bug">MCP <span>GP</span><small id="circuit-bug">MONZA / ITALY</small></div>
  <div class="race-conditions" id="race-conditions" role="status" hidden></div>
- <div id="battle" class="battle" hidden><span id="battle-label">Battle</span><b>Ferrari <i>vs</i> Mercedes</b><strong id="battle-gap"></strong></div></div><div class="tower-stack"><div class="timing-tower"><div class="tower-header"><button id="grid-toggle" aria-expanded="false" aria-controls="timing-rows">Show full grid</button><b id="lap-counter">LAP 1 / 3</b></div><div id="timing-rows"></div><div class="tower-footer"><span id="race-phase">WAITING FOR TEAMS</span><span id="clock">00:00</span></div></div><div id="event-flash" class="event-flash" hidden></div></div></div>
+ <div id="battle" class="battle" hidden><span id="battle-label">Battle</span><b>${PERSONAS.a.name} <i>vs</i> ${PERSONAS.b.name}</b><strong id="battle-gap"></strong></div></div><div class="tower-stack"><div class="timing-tower"><div class="tower-header"><button id="grid-toggle" aria-expanded="false" aria-controls="timing-rows">Show full grid</button><b id="lap-counter">LAP 1 / 3</b></div><div id="timing-rows"></div><div class="tower-footer"><span id="race-phase">WAITING FOR TEAMS</span><span id="clock">00:00</span></div></div><div id="event-flash" class="event-flash" hidden></div></div></div>
  <div class="corner-chip"><span>TRACK POSITION</span><b id="corner">Rettifilo</b></div>
  <div class="feed-side">
   <section id="chatgpt-radio" class="radio-overlay" aria-label="ChatGPT radio" hidden></section>
@@ -195,7 +196,7 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
   ${isEngineer?'<div class="web-setup-actions"><a href="#engineer-console" id="engineer-menu-link">Engineer controls</a></div>':''}
   <p class="race-provider-status" id="mode" hidden></p>
  </dialog>`:''}
- ${showIntro?'<dialog id="title-card" class="title-card" aria-labelledby="title-heading"><h2 id="title-heading">MCP <span>GRAND</span> <em>PRIX</em></h2><div class="title-footer"><button id="start-title">Continue to race</button></div></dialog>':''}`;
+ ${showIntro?`<dialog id="title-card" class="title-card" aria-labelledby="title-heading"><h2 id="title-heading">${unbranded?'MCP <em>GP</em>':'MCP <span>GRAND</span> <em>PRIX</em>'}</h2><div class="title-footer"><button id="start-title">Continue to race</button></div></dialog>`:''}`;
 
  el('app').classList.toggle('team-view',!!team);document.body.dataset.view=team??'spectator';
  const tcam=mountTcamTelemetry(el('viewport'));
@@ -325,7 +326,7 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
  const viewBox=`${Math.min(...xs)-pad} ${Math.min(...zs)-pad} ${Math.max(...xs)-Math.min(...xs)+pad*2} ${Math.max(...zs)-Math.min(...zs)+pad*2}`;
  el('map-track').parentElement!.setAttribute('viewBox',viewBox);
  el('feed-map-track').setAttribute('viewBox',viewBox);
- text('grand-prix-name',track.grandPrix);text('country-flag',track.id==='silverstone'?'🇬🇧':track.night?'🇺🇸':'🇮🇹');el('country-flag').setAttribute('aria-label',track.id==='silverstone'?'United Kingdom':track.night?'United States':'Italy');text('circuit-details',`${(track.OFFICIAL_LENGTH/1000).toFixed(3)} KM • ${track.corners} CORNERS • ${c.state?.race.laps??3} LAPS`);text('circuit-weather',`${track.night?'NIGHT':'DRY'} ${track.temperature}°C`);text('circuit-bug',`${track.name.toUpperCase()} / ${track.country}`);text('map-name',track.name.toUpperCase());document.body.dataset.circuit=track.id;for(const lens of ['sphere','strip'])el(lens+'-camera').hidden=track.id!=='las-vegas';for(const lens of ['wing','maggotts','fanzone'])el(lens+'-camera').hidden=track.id!=='silverstone';document.title=`MCP Grand Prix · ${track.name}`;}updateCircuit();
+ text('grand-prix-name',track.grandPrix);text('country-flag',track.id==='silverstone'?'🇬🇧':track.night?'🇺🇸':'🇮🇹');el('country-flag').setAttribute('aria-label',track.id==='silverstone'?'United Kingdom':track.night?'United States':'Italy');text('circuit-details',`${(track.OFFICIAL_LENGTH/1000).toFixed(3)} KM • ${track.corners} CORNERS • ${c.state?.race.laps??3} LAPS`);text('circuit-weather',`${track.night?'NIGHT':'DRY'} ${track.temperature}°C`);text('circuit-bug',`${track.name.toUpperCase()} / ${track.country}`);text('map-name',track.name.toUpperCase());document.body.dataset.circuit=track.id;for(const lens of ['sphere','strip'])el(lens+'-camera').hidden=track.id!=='las-vegas';for(const lens of ['wing','maggotts','fanzone'])el(lens+'-camera').hidden=track.id!=='silverstone';document.title=`${seriesTitle} · ${track.name}`;}updateCircuit();
  let fullGrid=false;
  el('grid-toggle').onclick=()=>{fullGrid=!fullGrid;el('grid-toggle').setAttribute('aria-expanded',String(fullGrid));text('grid-toggle',fullGrid?'Show key cars':'Show full grid');el('timing-rows').classList.toggle('expanded',fullGrid);};
  const markers=opponents.map(entry=>{
@@ -670,7 +671,7 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
   }else tcam.hide();
   if(!waiting.hidden){
    const heading=inLobby?'Race lobby':'Waiting for teams';
-   let message=inLobby?(s.solo?'Waiting for Ferrari.':'Waiting for teams to join.'):(s.solo?'Ferrari is offline.':'A team is offline.');
+   let message=inLobby?(s.solo?`Waiting for ${PERSONAS.a.name}.`:'Waiting for teams to join.'):(s.solo?`${PERSONAS.a.name} is offline.`:'A team is offline.');
    if(seatsReady){
     if(!canStart)message='Waiting for the host.';
     else if(startCommand.pending)message='Waiting for the lights…';

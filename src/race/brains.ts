@@ -1,3 +1,4 @@
+import {racingCopy} from './branding';
 import {projectFuelAtFlag,sectorGaps,strategyRivals} from './strategy-observation';
 import {boostJoulesLeft} from './strategy-radio';
 import {damageLevel} from './crashes';
@@ -61,7 +62,7 @@ export function mockEngineer(s:Race,team:Team,planAtLapStart=false, history:Retu
  const fuelWarning=fuelReserve?fuelReserve+.3:.9;
  if(!lastLegalTyreStop&&lapsLeft>0&&s.laps>4&&projectFuelAtFlag(s,team)<fuelWarning){
   const sector=lapsLeft===1&&c.sector===2?2:1;
-  const reason=fuelReserve?'Fuel tight for the FIA sample.':'Fuel tight to the flag.';
+  const reason=fuelReserve?racingCopy('Fuel tight for the FIA sample.'):'Fuel tight to the flag.';
   return {pace:'manage',ers:'harvest',box:false,tyre:c.compound,tactic:'hold',fuelSave:{sector,expiresLap:Math.min(s.laps,c.lap+2)},
    line:`${reason} Lift and coast in sector ${sector+1}.`};
  }

@@ -1,3 +1,5 @@
+import {isRelayScenario,relayCatalog,practiceAsset} from '../src/race/relay-scenarios';
+import {resolveBranding,teamName,brandHtml} from '../src/race/branding';
 import {RaceServiceError} from '../server/service-error';
 import {asClientMessage,canJoinLive,parseDriverKey,sameCredential,ROOM_PEER_LIMIT,SOCKET_MESSAGE_LIMIT,SOCKET_MESSAGES_PER_SECOND,
  SOCKET_JOIN_TIMEOUT_MS,SOCKET_HEARTBEAT_MS,SOCKET_HEARTBEAT_CLOSE_CODE,MCP_BODY_LIMIT,DRIVER_KEY_BODY_LIMIT} from '../server/room-protocol';
@@ -8,7 +10,7 @@ import {registerSepEvents,sepRequestAuthorized,sepEventHeaderError,sepEventsEnab
 import {resolveSepCallback,sepCallbackTransport} from './sep-webhook';
 import {DurableObject} from 'cloudflare:workers';
 import {createMcpHandler,isLegacyRequest,WebStandardStreamableHTTPServerTransport} from '@modelcontextprotocol/server';
-import {ReplayBenchmark,isReplayAuthorization,startReplayInput,type ReplayBenchmarkAccess,type ReplayStrategyEvent,type SavedReplay} from '../server/replay-benchmark';
+import {ReplayBenchmark,isReplayAuthorization,replayControlHeaders,startReplayInput,type ReplayBenchmarkAccess,type ReplayStrategyEvent,type SavedReplay} from '../server/replay-benchmark';
 import {isArchiveReplay,isReplayId,replayCatalog,type ReplayRace,type ReplayTiming} from '../src/race/replay';
 import {archiveRequest,archivedTiming,serveArchive} from '../server/replay-archive';
 import {RaceRoom,type Peer} from '../server/race-room';
@@ -22,6 +24,7 @@ import {handleOwnerLive,handlePairing,roomStub,type LiveControls} from './owner-
 import {liveAvailable,livePairingAvailable,raceProviders,type LiveBindings} from './live-providers';
 import {roomControlHeaders,STRATEGY_CONTROL_BODY_LIMIT,parseStrategyControl} from '../server/strategy-room-http';
 import {json,privateHeaders,readSmallBody} from './http';
+import {isAiDriver} from '../src/race/driver-key';
 
 const EXPIRED_ROOM_CACHE_TTL_MS=10*60_000;
 const EXPIRED_ROOM_CACHE_MAX=2000;
@@ -32,6 +35,8 @@ export interface Env extends LiveBindings, SepEventsBindings {
  ROOMS: DurableObjectNamespace<GameRoom>;
  ROOM_CREATION: RateLimit;
  MCP_ROOM_CREATION?: RateLimit;
+ CHATGPT_DIRECTORY?: string;
+ BRANDING_MODE?: string;
 }
 
 async function create(env:Env,origin:string,matchup:Matchup='jev-vs-jev',circuit:CircuitId='monza',clock=4,solo=false,drive=false,laps=3,watchMode=false):Promise<{links:RoomLinks}>{
@@ -70,8 +75,11 @@ export function createWorker(fetchKeys:typeof fetch=fetch): ExportedHandler<Env>
  };
  return {async fetch(req,env){
   const url=new URL(req.url), {pathname:path,origin,searchParams}=url;
-  if(path==='/health')return json({ok:true,game:'MCP Grand Prix',runtime:'cloudflare-workers',mode:'mock',physicsHz:120,snapshotHz:30,paidCalls:0});
+  const directoryRelease=env.CHATGPT_DIRECTORY==='1';
+  const branding=resolveBranding(env.CHATGPT_DIRECTORY,env.BRANDING_MODE),clean=branding==='unbranded';
+  if(path==='/health')return json({ok:true,game:clean?'MCP GP':'MCP Grand Prix',runtime:'cloudflare-workers',mode:'mock',physicsHz:120,snapshotHz:30,paidCalls:0});
   if(path==='/api/config')return json({hosted:true});
+  if(directoryRelease&&(path===OWNER_LIVE_PATH||path===LIVE_PAIR_PATH||path===`${LIVE_PAIR_PATH}/claim`))return json({error:'Not found'},404);
   if(path===OWNER_LIVE_PATH)return handleOwnerLive(req,env,fetchKeys);
   if(path===LIVE_PAIR_PATH||path===`${LIVE_PAIR_PATH}/claim`)return handlePairing(req,env,id=>expiredRooms.delete(id));
 
@@ -141,7 +149,9 @@ export function createWorker(fetchKeys:typeof fetch=fetch): ExportedHandler<Env>
    const sepQuery=sep?'?sep=1':'';
    const factory=()=>createRaceMcp(origin,{
     sepEvents:sep,
+    directoryRelease,branding,
     replayCatalog:async()=>{
+     if(clean)return relayCatalog;
      const asset=async(name:string)=>{
       const response=await env.ASSETS.fetch(new Request(origin+'/replays/'+name+'.json'));
       return response.ok?response.json<ReplayRace[]>():[];
@@ -150,6 +160,7 @@ export function createWorker(fetchKeys:typeof fetch=fetch): ExportedHandler<Env>
      return replayCatalog(bundled,archive);
     },
     startReplay:async input=>{
+     if(clean&&!isRelayScenario(input.race))throw new RaceServiceError('Choose a race from the available replay catalog.');
      if(!(await allowMcpCreate()).success)throw new RaceServiceError('Room creation limit reached. Try again shortly.');
      const room=crypto.randomUUID();
      const created=await roomStub(env,room).fetch(new Request(`${origin}/internal-replay-create?room=${room}${sep?'&sep=1':''}`,{
@@ -158,8 +169,8 @@ export function createWorker(fetchKeys:typeof fetch=fetch): ExportedHandler<Env>
      if(!created.ok)throw new RaceServiceError(created.status===404?'This historical race is unavailable.':'Could not open the historical replay.');
      return created.json<ReplayBenchmarkAccess>();
     },
-    liveAvailable:livePairingAvailable(env),
-    liveOptions:{provider:liveAvailable(env),chatgpt:liveAvailable(env,'jev-vs-jev','chatgpt'),luna:liveAvailable(env,'jev-vs-luna')},
+    liveAvailable:!directoryRelease&&livePairingAvailable(env),
+    liveOptions:directoryRelease?undefined:{provider:liveAvailable(env),chatgpt:liveAvailable(env,'jev-vs-jev','chatgpt'),luna:liveAvailable(env,'jev-vs-luna')},
     startChatPractice:async (circuit,laps,driver='autopilot')=>{
      if(!(await allowMcpCreate()).success)throw new RaceServiceError('Room creation limit reached. Try again shortly.');
      const room=crypto.randomUUID();
@@ -231,19 +242,33 @@ export function createWorker(fetchKeys:typeof fetch=fetch): ExportedHandler<Env>
    return new Response(response.body,{status:response.status,headers});
   }
 
+  const replayAssetHeaders={'Access-Control-Allow-Origin':'*','Cross-Origin-Resource-Policy':'cross-origin'};
+  if(clean&&path==='/replays/archive.json')return Response.json([],{headers:{...privateHeaders,...replayAssetHeaders}});
+  if(clean&&path.startsWith('/replays/')){
+   if(path==='/replays/index.json')return Response.json(relayCatalog,{headers:replayAssetHeaders});
+   const match=/^\/replays\/(\d+)(?:-positions)?\.json$/.exec(path);
+   if(!match||!isRelayScenario(match[1]))return Response.json({error:'Practice replay unavailable'},{status:404,headers:replayAssetHeaders});
+  }
   const archived=archiveRequest(path);
-  if(archived&&req.method==='GET')return serveArchive(url,archived);
+  if(archived&&req.method==='GET')return clean?Response.json({error:'Replay unavailable'},{status:404,headers:{...privateHeaders,'Access-Control-Allow-Origin':'*'}}):serveArchive(url,archived);
   const replayMatch=path.match(/^\/api\/replay-benchmarks\/([^/]+)\/(status|next)$/);
   if(replayMatch&&isRoomId(replayMatch[1])){
    const [,room,action]=replayMatch;
-   if(!isReplayAuthorization(req.headers.get('Authorization')))return json({error:'Replay controller required.'},403);
-   if(action==='next'?(req.method!=='POST'||req.headers.get('Origin')!==origin):req.method!=='GET')return json({error:'Invalid replay request.'},403);
-   return roomStub(env,room).fetch(new Request(`${origin}/internal-replay-${action}`,{method:req.method,headers:{Authorization:req.headers.get('Authorization')!}}));
+   if(req.method==='OPTIONS')return new Response(null,{status:204,headers:replayControlHeaders});
+   const authorization=req.headers.get('Authorization');
+   if(!isReplayAuthorization(authorization)||(action==='next'?req.method!=='POST':req.method!=='GET')){
+    return Response.json({error:'Replay controller required.'},{status:403,headers:{...privateHeaders,...replayControlHeaders}});
+   }
+   const response=await roomStub(env,room).fetch(new Request(`${origin}/internal-replay-${action}`,{method:req.method,headers:{Authorization:authorization!}}));
+   const headers=new Headers(response.headers);
+   for(const [k,v] of Object.entries(replayControlHeaders))headers.set(k,v);
+   return new Response(response.body,{status:response.status,headers});
   }
 
   const match=path.match(/^\/api\/rooms\/([^/]+)\/(info|links|status|ws|driver-key|strategy-configure|strategy-stop)$/);
   if(match&&isRoomId(match[1])){
    const [,roomId,endpoint]=match;
+   if(directoryRelease&&endpoint==='driver-key')return Response.json({error:'Custom drivers are unavailable.'},{status:404,headers:roomControlHeaders});
    if(endpoint==='driver-key'||endpoint==='strategy-configure'||endpoint==='strategy-stop'){
     if(req.method==='OPTIONS')return new Response(null,{status:204,headers:roomControlHeaders});
     if(req.method!=='POST')return Response.json({error:'Use POST'},{status:405,headers:roomControlHeaders});
@@ -277,7 +302,21 @@ export function createWorker(fetchKeys:typeof fetch=fetch): ExportedHandler<Env>
    if(response.ok)headers.set('Cache-Control',stale?'public, max-age=300':'public, max-age=31536000, immutable');
    return new Response(response.body,{status:response.status,headers});
   }
-  return env.ASSETS.fetch(req);
+  if(path.startsWith('/replays/')){
+   const response=await env.ASSETS.fetch(req);
+   if(clean&&(!response.ok||!response.headers.get('Content-Type')?.includes('application/json'))){
+    return Response.json(practiceAsset(path.slice('/replays/'.length,-5)),{headers:replayAssetHeaders});
+   }
+   const headers=new Headers(response.headers);
+   for(const [k,v] of Object.entries(replayAssetHeaders))headers.set(k,v);
+   return new Response(response.body,{status:response.status,headers});
+  }
+  const asset=await env.ASSETS.fetch(req);
+  if(clean&&asset.headers.get('Content-Type')?.includes('text/html')){
+   const headers=new Headers(asset.headers);headers.delete('Content-Length');
+   return new Response(brandHtml(await asset.text(),directoryRelease,branding),{status:asset.status,headers});
+  }
+  return asset;
  }};
 }
 
@@ -337,7 +376,7 @@ export class GameRoom extends DurableObject<Env> {
   void ctx.blockConcurrencyWhile(async()=>{
    const replay=await ctx.storage.get<SavedReplay>('replay');
    if(replay){
-    if(replay.expiresAt>Date.now()){
+    if(replay.expiresAt>Date.now()&&(resolveBranding(this.env.CHATGPT_DIRECTORY,this.env.BRANDING_MODE)==='branded'||isRelayScenario(replay.race))){
      const timing=await ctx.storage.get<ReplayTiming>('replay-timing')??await this.loadReplay(replay.race,replay.origin??'https://replay-assets.local');
      if(timing)this.replay=new ReplayBenchmark(replay,timing,this.replayTransport());
     }
@@ -922,9 +961,11 @@ export class GameRoom extends DurableObject<Env> {
 
  private async loadReplay(id:string,origin:string){
   if(!isReplayId(id))return null;
+  const clean=resolveBranding(this.env.CHATGPT_DIRECTORY,this.env.BRANDING_MODE)==='unbranded';
+  if(clean&&!isRelayScenario(id))return null;
   if(isArchiveReplay(id))return archivedTiming(id).catch(()=>null);
   const response=await this.env.ASSETS.fetch(new Request(`${origin}/replays/${id}.json`));
-  return response.ok&&response.headers.get('Content-Type')?.includes('application/json')?response.json<ReplayTiming>():null;
+  return response.ok&&response.headers.get('Content-Type')?.includes('application/json')?response.json<ReplayTiming>():clean?practiceAsset(id) as ReplayTiming:null;
  }
 
  private replayTransport(){
@@ -1015,7 +1056,7 @@ export class GameRoom extends DurableObject<Env> {
     if(!matchingStrategyEndpoint||!current.strategyPractice||current.live!=='running'||!this.guestInviteKey||!sameCredential(key,this.guestInviteKey))return json({error:'Invalid strategy invitation'},403);
     const seat=this.strategySeats.b;
     if(!(seat?.sep||seat?.subscriptionKey)){
-     if(current.strategyFor('b')||seat?.webhookVerification)return json({error:'Mercedes already uses a different connection'},409);
+     if(current.strategyFor('b')||seat?.webhookVerification)return json({error:teamName('Mercedes')+' already uses a different connection'},409);
      this.strategySeats.b=this.newStrategySeat(this.strategySeats.a?.sep);
     }
     const nextDriver=isStrategyDriver(driver)?driver:'autopilot';
@@ -1089,12 +1130,13 @@ export class GameRoom extends DurableObject<Env> {
     return json({ok:true});
    }
    const {circuit,laps,driver,multiplayer}=input;
+   if(this.env.CHATGPT_DIRECTORY==='1'&&isAiDriver(driver))return json({error:'Choose autopilot or manual driving.'},400);
    if(!room.configureStrategyLobby(circuit,laps,driver))return json({error:'Strategy lobby unavailable.'},409);
    this.liveDeadline=Math.max(this.liveDeadline,Date.now()+strategyTimeBudgetMs(laps));
    room.expiresAt=this.liveDeadline+FINISHED_GRACE_MS;
    const result=strategySeatResult(url.origin,{
     ...this.controls(),...this.strategySeatAccess('a'),circuit,
-   },'a',multiplayer,seat.sep);
+   },'a',multiplayer,seat.sep,resolveBranding(this.env.CHATGPT_DIRECTORY,this.env.BRANDING_MODE));
    await this.scheduleAlarm();
    await this.save();
    return json(result);

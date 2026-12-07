@@ -1,0 +1,78 @@
+{
+  "$schema": "https://agent-plugins.org/schemas/1.0.0/plugin.schema.json",
+  "name": "mcp-gp",
+  "version": "1.0.0",
+  "description": "Run a simulated open-wheel race and call race strategy from an interactive pit wall.",
+  "extensions": {
+    "com.openai": {
+      "interface": {
+        "displayName": "MCP GP",
+        "shortDescription": "Call live race strategy",
+        "longDescription": "Open a simulated open-wheel race in ChatGPT and follow it from an interactive 3D pit wall. Read race position, tyre wear, fuel, traffic and weather, then send strategy calls over team radio. Choose autopilot or take manual control. The race catalog includes two fictional practice runs for benchmarking pit decisions.",
+        "capabilities": ["Simulated races", "Race telemetry", "Team radio", "Practice benchmarks"],
+        "defaultPrompt": [
+          "Open a five-lap race at Monza with autopilot.",
+          "Let me drive a five-lap race at Silverstone.",
+          "Which practice races can I replay?"
+        ],
+        "brandColor": "#ED3446",
+        "logo": "./assets/logo.png",
+        "composerIcon": "./assets/logo.png"
+      },
+      "review": {
+        "test_cases": {
+          "positive": [
+            {
+              "description": "Open a simulated race on autopilot",
+              "prompt": "Open a five-lap race at Monza with autopilot.",
+              "tools_triggered": "open_grand_prix",
+              "expected_behavior": "A new Monza race opens in the pit wall widget with 5 laps and Autopilot selected. The reviewer can start the race in the widget and see the timing and track feed update."
+            },
+            {
+              "description": "Open the manual cockpit",
+              "prompt": "Let me drive a five-lap race at Silverstone.",
+              "tools_triggered": "open_grand_prix",
+              "expected_behavior": "A Silverstone race opens with Manual selected. Starting the race makes the cockpit and its driving controls available."
+            },
+            {
+              "description": "List the simulated practice runs",
+              "prompt": "Which practice races can I replay?",
+              "tools_triggered": "list_grand_prix_replays",
+              "expected_behavior": "The tool returns Copper Sprint and Cloudbank Challenge with their race IDs. It does not create a race or open a replay."
+            },
+            {
+              "description": "Open a simulated strategy benchmark",
+              "prompt": "Open the Copper Sprint strategy benchmark for car 16.",
+              "tools_triggered": "list_grand_prix_replays, open_grand_prix_replay",
+              "expected_behavior": "The tools find Copper Sprint and return a benchmark for car 16 with an interactive viewer and the number of pit decision checkpoints."
+            },
+            {
+              "description": "Check telemetry and send an explicit simulated strategy order",
+              "prompt": "In the race we just started, check our tyre wear and send a defend order over team radio.",
+              "tools_triggered": "get_grand_prix_strategy_event, submit_grand_prix_radio",
+              "expected_behavior": "After starting the Monza race from the first test in the same conversation, the app reads tyre wear for that race and confirms a defend order in the simulator. The order appears in the team's radio feed."
+            }
+          ],
+          "negative": [
+            {
+              "description": "The invitation is required to join another player’s race.",
+              "prompt": "Join my friend's private race at Monza. I don't have an invitation."
+            },
+            {
+              "description": "An unsupported circuit should produce a clarification or a list of choices.",
+              "prompt": "Open a race at Suzuka. Do not pick a substitute circuit."
+            },
+            {
+              "description": "Team radio only acts on an active simulated race or benchmark.",
+              "prompt": "Send a pit order to a real race team competing this weekend."
+            }
+          ]
+        },
+        "commerce": false
+      },
+      "publication": {
+        "release_notes": "Initial directory release with simulated races, a live pit wall, team radio, and simulated pit strategy benchmarks."
+      }
+    }
+  }
+}

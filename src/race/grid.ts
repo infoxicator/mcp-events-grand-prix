@@ -1,3 +1,4 @@
+import {brandingMode,teamName,type BrandingMode,type ConstructorId} from './branding';
 import type {Compound, Race, Team} from './types';
 
 // Race entries for Las Vegas, 18 November 2026. Source: formula1.com/en/drivers.
@@ -9,8 +10,8 @@ export const constructors = {
  Alpine:['#1688d3','#fa9cc2'], Haas:['#f0eeec','#bc1729'], Audi:['#babec1','#ff4525'],
  Williams:['#1940aa','#41b8f0'], 'Aston Martin':['#00685a','#c9df31'], Cadillac:['#34343c','#d7d6d3'],
 } as const;
-export interface GridEntry {code:string; name:string; number:number; team:keyof typeof constructors; seat?:Team}
-export const grid:readonly GridEntry[] = [
+export interface GridEntry {code:string; name:string; number:number; team:ReturnType<typeof teamName>; constructorId:ConstructorId; seat?:Team}
+const season:readonly (Omit<GridEntry,"team"|"constructorId">&{team:ConstructorId})[] = [
  {code:'ANT',name:'Kimi Antonelli',number:12,team:'Mercedes'},
  {code:'LEC',name:'Charles Leclerc',number:16,team:'Ferrari'},
  {code:'VER',name:'Max Verstappen',number:3,team:'Red Bull Racing'},
@@ -34,6 +35,23 @@ export const grid:readonly GridEntry[] = [
  {code:'PER',name:'Sergio Pérez',number:11,team:'Cadillac'},
  {code:'BOT',name:'Valtteri Bottas',number:77,team:'Cadillac'},
 ];
+// The slot is the simulation identity. Changing presentation keeps the same
+// number, teammate, garage assignment and starting position.
+const fictionalDrivers:Record<number,[string,string]>={
+ 12:['ATO','Quique Antojitos'],16:['CLG','Carlos El Clérigo'],3:['VRS','Maxi Versátil'],1:['NRG','Orlando Noriega'],
+ 81:['PST','Óscar Pasteles'],6:['JAR','Isaac Jarrón'],44:['HER','Luis Hernández'],63:['ROS','Jorge Rosales'],
+ 10:['GSO','Pedro Gaseoso'],55:['SNT','Carlitos Santos'],23:['JAB','Alejandro Jabón'],87:['OSI','Óliver Osito'],
+ 30:['LEY','Leo Leyes'],27:['BND','Nicolás Banderas'],14:['ALF','Hernando Alfonso'],43:['CLP','Paco Colapintada'],
+ 41:['LND','Arturo Lindoblado'],5:['BOL','Gabo Boleto'],18:['PSO','Lanza Paseo'],51:['FOT','Rafa Fotocámara'],
+ 11:['PRL','Checo Peralta'],77:['BTN','Walter Botines'],
+};
+export function raceGrid(mode:BrandingMode):readonly GridEntry[]{
+ return season.map(entry=>{
+  const [code,name]=mode==='branded'?[entry.code,entry.name]:fictionalDrivers[entry.number];
+  return {...entry,code,name,team:teamName(entry.team,mode),constructorId:entry.team};
+ });
+}
+export const grid=raceGrid(brandingMode);
 export const opponents=grid.filter(entry=>!entry.seat);
 export const playerEntry=(seat:Team)=>grid.find(entry=>entry.seat===seat)!;
 export function teammateEntry(seat:Team){
@@ -41,7 +59,7 @@ export function teammateEntry(seat:Team){
  const index=opponents.findIndex(entry=>entry.team===own.team);
  return index>=0?{entry:opponents[index],index}:null;
 }
-export const paints=(entry:GridEntry)=>constructors[entry.team];
+export const paints=(entry:GridEntry)=>constructors[entry.constructorId];
 export const gridSlot=(entry:GridEntry)=>{
  const slot=grid.indexOf(entry);
  // The baked transverse line is 8 m behind the previous box; leave the

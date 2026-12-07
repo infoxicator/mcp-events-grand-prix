@@ -1,3 +1,4 @@
+import {teamName} from './branding';
 export const OWNER_LIVE_PATH = '/owner/live';
 export const LIVE_PAIR_PATH = '/api/live-pair';
 export const PAIR_TTL_MS = 5 * 60_000;
@@ -31,7 +32,7 @@ export function parseStrategySeatInvitation(value:string):LiveInvitation|null{
  const text=value.trim().replace(/^`([^`]+)`$/,'$1');
  if(!text.startsWith('gp-invite:')&&!text.startsWith('jev-strategy:'))return null;
  const [,room,key,extra]=text.split(':');
- if(!isRoomId(room)||!isLiveKey(key)||extra!==undefined)throw new Error('Use a complete Mercedes strategy invitation.');
+ if(!isRoomId(room)||!isLiveKey(key)||extra!==undefined)throw new Error(`Use a complete ${teamName('Mercedes')} strategy invitation.`);
  return {room,key};
 }
 export const ownerRaceURL = (origin: string, room: string) => `${origin}${OWNER_LIVE_PATH}?pair=${room}`;
@@ -65,7 +66,7 @@ export const liveLabel: Record<LivePhase,string> = {
 
 export function raceSessionLabel(phase:LivePhase,strategyPractice?:boolean,guest=false){
  if(!strategyPractice)return liveLabel[phase];
- if(phase==='running')return guest?'ChatGPT strategy · Ferrari & Mercedes':'ChatGPT strategy · Solo Ferrari';
+ if(phase==='running')return guest?`ChatGPT strategy · ${teamName('Ferrari')} & ${teamName('Mercedes')}`:`ChatGPT strategy · Solo ${teamName('Ferrari')}`;
  if(phase==='stopped')return 'ChatGPT strategy race stopped';
  return liveLabel[phase];
 }

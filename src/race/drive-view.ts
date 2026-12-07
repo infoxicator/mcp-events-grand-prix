@@ -1,3 +1,4 @@
+import {seriesTitle} from './branding';
 import {createWebRoom,escapeHtml,httpLink,pendingRaceCommand,roomURL,webURL} from './web-links';
 import {moveMapDot,setTextIfChanged,setAttributeIfChanged} from './hud-dom';
 import {AI_CONTROL_LABELS,isAiControlStyle,type AiControlStyle} from './ai-controls';
@@ -166,7 +167,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  <div class="drive-mode" id="drive-root" data-seat="${seat}"${embedded ? ' data-embedded="true"' : ''}${engineerControls ? ' data-engineer-controls="true"' : ''}${room.live ? ' data-live="true"' : ''}>
   <div class="drive-viewport" id="drive-viewport">
    <div class="drive-loading" id="drive-loading">
-    <div class="drive-eyebrow">MCP GRAND PRIX · DRIVE</div>
+    <div class="drive-eyebrow">${seriesTitle.toUpperCase()} · DRIVE</div>
     <p id="drive-loading-text" role="status">Connecting to race room &amp; loading 3D circuit…</p>
     <a id="drive-loading-home" href="${home}" data-app-home hidden>${embedded?'Back to the pit wall':'Back to Race setup'}</a>
    </div>
@@ -175,7 +176,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   <div class="drive-hud" id="drive-hud" hidden>
    <div class="drive-topbar">
     <div class="drive-brand-nav">
-     <a class="drive-home-link" href="${home}" data-app-home title="Back to MCP Grand Prix">MCP <b>GP</b></a>
+     <a class="drive-home-link" href="${home}" data-app-home title="Back to ${seriesTitle}">MCP <b>GP</b></a>
      ${embedded?'<span class="drive-conn-pill" id="drive-conn-pill">CONNECTING</span>':''}
      <div class="drive-corner-pill">
       <span id="drive-circuit-tag">MONZA</span>
@@ -681,7 +682,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   for (let i = 0; i < opponents.length; i++) {
    const dot = document.createElementNS('http://www.w3.org/2000/svg', 'circle');
    dot.setAttribute('r', '26');
-   dot.setAttribute('fill', constructors[opponents[i].team][0]);
+   dot.setAttribute('fill', constructors[opponents[i].constructorId][0]);
    fieldG.append(dot);
   }
  }
@@ -1524,7 +1525,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
    if(!row)return;
    const isPlayer = row.entry.seat === seat;
    const gapSec = idx === 0 ? 'LEAD' : `+${(Math.max(0, leaderDist - row.car.distance) / Math.max(30, row.car.speed)).toFixed(1)}s`;
-   const col = constructors[row.entry.team]?.[0] ?? '#ed3446';
+   const col = constructors[row.entry.constructorId]?.[0] ?? '#ed3446';
    const comp = (row.car.compound ?? 'medium') as Compound;
    cell.row.classList.toggle('is-player',isPlayer);
    setTextIfChanged(cell.pos,String(idx+1));

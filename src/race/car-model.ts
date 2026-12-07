@@ -1,3 +1,4 @@
+import {unbranded} from './branding';
 import {exposedRim} from './wheel-exposure';
 import {batchCarHardware,rigidCarParts} from './embedded-batches';
 import {MeshResources} from './mesh-resources';
@@ -141,7 +142,7 @@ function drawTelemetry(ctx:CanvasRenderingContext2D,c:CarTelemetry,studio:boolea
   ctx.fillStyle=color;ctx.font='700 '+size+'px '+(numeric?'Oxanium':'"Space Grotesk"')+', sans-serif';ctx.fillText(text,x,y);
  }
  rect(0,0,512,256,'#03090e');
- if(studio){label('JGP   /   SYSTEM READY',36,113,35,'#afdadc');label('STANDBY',36,166,24,'#72a4ad');return;}
+ if(studio){label(unbranded?'MCP GP   /   SYSTEM READY':'JGP   /   SYSTEM READY',36,113,35,'#afdadc');label('STANDBY',36,166,24,'#72a4ad');return;}
  const pit=c.pit&&c.pit!=='none',charge=Math.round(c.ers??0),sector=((c.sector??0)+2)%3;
  const split=c.splits?.[sector],best=c.bestSectors?.[sector],delta=split&&best?split-best:undefined;
  label('L'+((c.lap??0)+1),12,28,24,'#bccbd3');label('BB '+(c.brakeBias??56)+'%',105,28,24,'#bccbd3');
@@ -237,7 +238,7 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
  const originals=new Map<T.Mesh,T.Material|T.Material[]>(),wireLines:T.LineSegments[]=[];
  const tyreWear={value:0};
  const shutterArc={value:0},shutterRotation={value:new Float32Array(14)};
- const {carbonMap,weaveNormal,grainMap,fabricMap}=getSharedMaps(),tyreUniforms:{spin:{value:number};load:{value:number};grooves:{value:number};wheel:number}[]=[],aoMap=getAoMap();let ready=false,dead=false,finish:Finish='colour',error:string|null=null;
+ const {carbonMap,weaveNormal,grainMap,fabricMap}=getSharedMaps(),tyreUniforms:{spin:{value:number};load:{value:number};grooves:{value:number};wheel:number}[]=[],aoMap=unbranded?null:getAoMap();let ready=false,dead=false,finish:Finish='colour',error:string|null=null;
  type FinishMaterials={wireWheel:T.MeshStandardMaterial;wireCover:T.MeshStandardMaterial;wheelGrid:T.LineBasicMaterial;wirePrint:T.MeshBasicMaterial;clay:T.MeshStandardMaterial;wire:T.MeshStandardMaterial;lineMaterial:T.LineBasicMaterial;shellSurface:T.MeshStandardMaterial;shellGrid:T.LineBasicMaterial;floorSurface:T.MeshStandardMaterial;floorLines:T.LineBasicMaterial;fenceSurface:T.MeshStandardMaterial};
  let finishMats:FinishMaterials|undefined;
  function getFinishMaterials():FinishMaterials{
@@ -500,7 +501,7 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
    if(p.name==='Upper flap laminate'){p.color.multiplyScalar(1.248);p.specularIntensity=.21;}
    if(p.name==='Nose lower laminate'){p.color.multiplyScalar(1.778);p.specularIntensity=.22;p.envMapIntensity=.49;}
    if(p.name==='Carbon'||p.name==='FloorFence'){p.color.set('#3d4145');p.roughness=.55;p.metalness=.085;p.clearcoat=.055;p.specularIntensity=.46;p.envMapIntensity=.78;}
-   if(p.name==='VisorInk'&&team==='b'){
+   if(!unbranded&&p.name==='VisorInk'&&team==='b'){
     if(!wheelBrand){const plate=document.createElement('canvas');plate.width=1024;plate.height=240;const ink=plate.getContext('2d')!;
      ink.font='italic bold 130px Arial';ink.textAlign='center';ink.fillStyle='#dce4e5';ink.fillText('AMG PETRONAS',512,166,965);
      wheelBrand=new T.CanvasTexture(plate);wheelBrand.colorSpace=T.SRGBColorSpace;wheelBrand.anisotropy=import.meta.env.MCP_APP==='true'?4:8;}
@@ -783,8 +784,9 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
     originals.set(diffuser,laminate);
    }
   }
-  for(const name of team==='a'?['NumberB','HelmetNumberB']:['NumberA','NumberB','HelmetNumberA']){const unused=model.getObjectByName(name);if(unused)unused.visible=false;}
+  for(const name of team==='a'?(unbranded?['NumberA','NumberB','HelmetNumberB']:['NumberB','HelmetNumberB']):['NumberA','NumberB','HelmetNumberA']){const unused=model.getObjectByName(name);if(unused)unused.visible=false;}
   // The Ferrari export carries its own closed wheel covers and projected print.
+  let shoulder:T.Mesh|undefined,aero:T.Mesh|undefined;
   if(team==='b'){
    for(const wheel of wheelStations){
     const pivot=model.getObjectByName(wheel.name)!;
@@ -796,12 +798,14 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
     spokes.receiveShadow=true;pivot.add(spokes);originals.set(spokes,spokes.material);
    }
    const oldMarks=model.getObjectByName('Chassis_MarkWhite');if(oldMarks)oldMarks.visible=false;
-   const shoulder=trimMesh(kit,'BodyMercedes','#00998f');
+   shoulder=trimMesh(kit,'BodyMercedes','#00998f');
    shoulder.receiveShadow=true;model.getObjectByName('Chassis')!.add(shoulder);originals.set(shoulder,shoulder.material);
-   const aero=trimMesh(kit,'W17Aero','#394148');
+   aero=trimMesh(kit,'W17Aero','#394148');
    const laminate=aero.material as T.MeshStandardMaterial;
    laminate.roughness=.39;laminate.metalness=.13;
    aero.castShadow=true;aero.receiveShadow=true;model.getObjectByName('Chassis')!.add(aero);originals.set(aero,aero.material);
+  }
+  if(team==='b'||unbranded){
    model.updateMatrixWorld(true);
    const wrapMaterials=new Map<T.Material,T.MeshStandardMaterial>(),bodyPoint=new T.Vector3();
    model.getObjectByName('ConformalDecals')!.visible=false;

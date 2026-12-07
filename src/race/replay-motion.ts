@@ -36,9 +36,9 @@ async function get<T>(url:string,signal:AbortSignal){
  return response.json() as Promise<T>;
 }
 
-export async function archiveMotion(race:ReplayTiming,signal:AbortSignal,redraw:()=>void):Promise<ReplayMotion>{
+export async function archiveMotion(race:ReplayTiming,signal:AbortSignal,redraw:()=>void,origin=''):Promise<ReplayMotion>{
  const start=race.archiveStartNs!;
- const base='/api/replays/'+encodeURIComponent(race.id)+'/';
+ const base=origin+'/api/replays/'+encodeURIComponent(race.id)+'/';
  const controller=new AbortController(),active=AbortSignal.any([signal,controller.signal]);
  const track=await get<ReplayPoint[]>(base+'track',active).catch(()=>[]);
  const positions=new Map<number,Entry<Window<PositionSeries>>>();

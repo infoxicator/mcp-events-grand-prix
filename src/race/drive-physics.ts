@@ -1,3 +1,4 @@
+import {racingCopy} from './branding';
 import {contactNames} from './grid';
 import {
  DT,
@@ -725,7 +726,7 @@ export function stepDriveSession(session: DriveSession, inputs: PlayerInputs) {
   if (!assists.launchAssist && lightsOn >= 2 && raw.throttle > 0.96 && raw.brake < 0.1 && !tel.jumpStart) {
    tel.jumpStart = true;
    c.penalty += 5;
-   event(s, 'limits', seat, 'JUMP START · +5s FIA PENALTY');
+   event(s, 'limits', seat, racingCopy('JUMP START · +5s FIA PENALTY'));
    pushDriveAlert(session, 'JUMP START · +5s PENALTY', 'red', 3.5);
   }
 

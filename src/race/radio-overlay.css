@@ -58,3 +58,5 @@
 }
 @keyframes radio-out{from{opacity:1}25%{opacity:.68}50%{opacity:.37}75%{opacity:.08}to{opacity:0}}
 @media(prefers-reduced-motion:reduce){.radio-transmission,.radio-leaving .radio-transmission{animation:none}}
+
+.radio-overlay[data-fictional-team] .radio-team{display:none}
