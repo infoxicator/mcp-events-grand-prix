@@ -51,7 +51,7 @@ export function circuitSignals(scene:T.Scene,track:Track,heightAt:(station:numbe
  route.closePath();
  let traceIndex=0,lastWall=-Infinity,last='',lastSecond=-1;
  const exitLamps:Partial<Record<'PitExitStop'|'PitExitGo'|'PitExitBlue',T.MeshStandardMaterial>>={};
- const ranks=[playerEntry('a'),playerEntry('b'),...opponents].map(({code,team},index)=>({
+ const ranks=[playerEntry('a'),playerEntry('b'),...opponents].map(({code,constructorId:team},index)=>({
   code,index,distance:0,color:constructors[team][team==='Mercedes'||team==='Red Bull Racing'?1:0],
  }));
  const displayedRanks=new Int16Array(10).fill(-1);let displayedCount=-1;
@@ -99,8 +99,8 @@ export function circuitSignals(scene:T.Scene,track:Track,heightAt:(station:numbe
    ctx.stroke();
   }
   ctx.fillStyle='#e8e9de';ctx.font='bold 17px monospace';
-  ctx.fillText('HAM  '+(a.compound??'medium').toUpperCase(),264,174);
-  ctx.fillText('RUS  '+(b.compound??'medium').toUpperCase(),264,197);
+  ctx.fillText(playerEntry('a').code+'  '+(a.compound??'medium').toUpperCase(),264,174);
+  ctx.fillText(playerEntry('b').code+'  '+(b.compound??'medium').toUpperCase(),264,197);
   ctx.fillStyle='#9ac7de';ctx.fillText('RAIN  '+(r.control?.rain??'dry').toUpperCase(),264,224);
   ctx.fillText('WET   '+Math.round((r.control?.wetness??0)*100)+'%',264,249);
   monitors.map.needsUpdate=true;

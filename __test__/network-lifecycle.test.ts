@@ -413,7 +413,7 @@ describe('worker DO protection', () => {
    expect(tool.inputSchema.required ?? []).toEqual([]);
    expect(tool.inputSchema.properties.circuit.description).toContain('silverstone');
    expect(tool.description).toContain('Silverstone');
-   expect(tool._meta.ui.resourceUri).toBe('ui://jev-grand-prix/pit-wall-v46.html');
+   expect(tool._meta.ui.resourceUri).toBe('ui://jev-grand-prix/pit-wall-v47.html');
   }
  });
 

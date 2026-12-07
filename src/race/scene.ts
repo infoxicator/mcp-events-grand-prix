@@ -1,3 +1,4 @@
+import {teamName,unbranded} from './branding';
 import {createRedArrows} from './red-arrows';
 import {britishSky} from './british-sky';
 import {MeshResources} from './mesh-resources';
@@ -1070,7 +1071,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
     if(!stoppedFallback&&v.car.pit==='stopped')stoppedFallback=v;
    }
    featured??=stoppedFallback;
-   covering=featured?.entry.team;
+   covering=featured?.entry.constructorId;
   }
   const mode=warmMode??(selectedMode==='broadcast'?(featured?'pits':director.update(now,!!(recentImpact(race.cars.a,race.time)||recentImpact(race.cars.b,race.time)))):selectedMode);
   const previousMode=activeMode,cameraCut=mode!==previousMode;
@@ -1089,7 +1090,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   const leader=race.cars.a.distance>=race.cars.b.distance?'a':'b';
   const focus=playerCam?(mode.endsWith('-b')?'b':'a'):mode==='detail'?(params.get('subject')==='b'?'b':'a'):mode==='pits'&&featured?.entry.seat?featured.entry.seat:leader;
   if(hiddenCar){cars[hiddenCar].root.visible=false;cars[hiddenCar==='a'?'b':'a'].root.visible=true;}
-  const c=race.cars[focus],p=mode==='pits'&&featured?carPosition({distance:pitBox(track,featured.entry.team),offset:BOX_OFFSET},focusPos):(focus==='a'?carPosA:carPosB),elapsed=now/1000;
+  const c=race.cars[focus],p=mode==='pits'&&featured?carPosition({distance:pitBox(track,featured.entry.constructorId),offset:BOX_OFFSET},focusPos):(focus==='a'?carPosA:carPosB),elapsed=now/1000;
   // Resolve the shadow of fingers wrapped around the rim. Keep the larger
   // shadow footprint for external views of the field and trackside scenery.
   const extent=mode.startsWith('cockpit')?8:mode==='pits'?10:onboard||mode==='detail'?(embedded?17:22):embedded?45:65;
@@ -1111,10 +1112,10 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    const travel=(station-row)/(next-row);
    let first=mode==='pits'?featured:undefined;
    if(!first)for(const v of visits.values())if(v.gap>=-32&&v.gap<=20){first=v;break;}
-   const firstBox=first?pitBox(track,first.entry.team):null;
+   const firstBox=first?pitBox(track,first.entry.constructorId):null;
    let secondBox=firstBox,nearest=Infinity;
    for(const candidate of visits.values())if(candidate.gap>=-32&&candidate.gap<=20&&candidate!==first&&firstBox!==null){
-    const box=pitBox(track,candidate.entry.team),gap=Math.abs(box-firstBox);
+    const box=pitBox(track,candidate.entry.constructorId),gap=Math.abs(box-firstBox);
     if(gap<nearest){nearest=gap;secondBox=box;}
    }
    let moved=false;
@@ -1154,7 +1155,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
     mount.localToWorld(target.set(0,.88,-16));
     camera.up.set(0,1,0).applyQuaternion(mount.getWorldQuaternion(mountRotation));camera.lookAt(target);
     camera.up.set(0,1,0);
-    camera.fov=68;cameraLabel=`REAR VIEW / ${id==='a'?'FERRARI':'MERCEDES'}`;
+    camera.fov=68;cameraLabel=`REAR VIEW / ${teamName(id==='a'?'Ferrari':'Mercedes').toUpperCase()}`;
    }else{
     // Read the line the driver will see in half a second, in the car's frame.
     const here=pointAt(v.distance,0,roadHere),ahead=pointAt(v.distance+Math.max(7,v.speed*.55),0,roadAhead);
@@ -1169,7 +1170,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
     camera.up.set(0,1,0).applyQuaternion(mount.getWorldQuaternion(mountRotation));camera.lookAt(target);
     camera.up.set(0,1,0);
     if(!tc)camera.rotateZ(driverHead.roll);
-    camera.fov=fov+(reducedMotion.matches?0:3.2*T.MathUtils.smoothstep(v.speed,18,92));cameraLabel=`${tc?'T-CAM':'ONBOARD'} / ${id==='a'?'FERRARI':'MERCEDES'}`;
+    camera.fov=fov+(reducedMotion.matches?0:3.2*T.MathUtils.smoothstep(v.speed,18,92));cameraLabel=`${tc?'T-CAM':'ONBOARD'} / ${teamName(id==='a'?'Ferrari':'Mercedes').toUpperCase()}`;
    }
   }else if(mode.startsWith('chase-')||mode.startsWith('nose-')){
    const id=mode.endsWith('-a')?'a':'b',v=race.cars[id],nose=mode.startsWith('nose-');
@@ -1190,10 +1191,10 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    }
    camera.up.set(0,1,0);camera.lookAt(target);
    camera.fov=nose?68:56+T.MathUtils.clamp(v.speed/100,0,1)*13;
-   cameraLabel=`${nose?'NOSE CAM':'CHASE CAM'} / ${id==='a'?'FERRARI':'MERCEDES'}`;
+   cameraLabel=`${nose?'NOSE CAM':'CHASE CAM'} / ${teamName(id==='a'?'Ferrari':'Mercedes').toUpperCase()}`;
   }else if(mode==='wing'&&british){
    const q=pointAt(-136,58),sp=circuit.britanniaCentre;
-   camera.position.set(q.x,29,q.z);camera.lookAt(target.set(sp.x-12,18,sp.z+116));camera.fov=49;cameraLabel='THE WING / HAMILTON STRAIGHT';
+   camera.position.set(q.x,29,q.z);camera.lookAt(target.set(sp.x-12,18,sp.z+116));camera.fov=49;cameraLabel=unbranded?'THE WING / PIT STRAIGHT':'THE WING / HAMILTON STRAIGHT';
   }else if(mode==='fanzone'&&british){
    const q=pointAt(160,-37),aim=pointAt(155,-70);
    camera.position.set(q.x,circuit.heightAt(160)+5.50,q.z);camera.lookAt(target.set(aim.x,circuit.heightAt(155)+2.7,aim.z));camera.fov=54;cameraLabel='PADDOCK / THE CHEQUERED FLAG ARMS';
@@ -1214,17 +1215,17 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    cameraLabel='TRACKSIDE / FIXED';
   }else if(mode==='pits'){
    if(featured){
-    const car=featured.car,box=pitBox(track,featured.entry.team);
+    const car=featured.car,box=pitBox(track,featured.entry.constructorId);
     const q=pointAt(box+(british?3.8:5.9),BOX_OFFSET+(british?5.4:4.4));
     const a=pointAt(box,car.pit==='stopped'?(car.offset??BOX_OFFSET):BOX_OFFSET),floor=circuit.heightAt(box);
     camera.position.set(q.x,floor+(british?3.05:2.75),q.z);
     camera.lookAt(target.set(a.x,floor+(british?.75:.65),a.z));
     camera.fov=british?49:52;cameraLabel='PIT BOX / '+featured.entry.team.toUpperCase();
     let neighbour:GarageVisit|undefined;
-    if(car.pit==='stopped')for(const v of visits.values())if(v.entry.team!==featured.entry.team&&v.car.pit==='stopped'&&Math.abs(pitBox(track,v.entry.team)-box)<=28.01){neighbour=v;break;}
+    if(car.pit==='stopped')for(const v of visits.values())if(v.entry.constructorId!==featured.entry.constructorId&&v.car.pit==='stopped'&&Math.abs(pitBox(track,v.entry.constructorId)-box)<=28.01){neighbour=v;break;}
     if(car.pit==='stopped'&&neighbour){
      // Look over Silverstone's pit-wall stands into both working areas.
-     const middle=(box+pitBox(track,neighbour.entry.team))*.5;
+     const middle=(box+pitBox(track,neighbour.entry.constructorId))*.5;
      const distance=Math.max(24,22/(Math.tan(camera.fov*Math.PI/360)*camera.aspect));
      const lens=pointAt(middle+3,BOX_OFFSET+distance),aim=pointAt(middle,BOX_OFFSET);
      camera.position.set(lens.x,circuit.heightAt(middle)+distance*(british?.48:.31),lens.z);
@@ -1255,7 +1256,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   crewFrustum.setFromProjectionMatrix(crewProjection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
   const crewProjectionHeight=!embedded
    ?1.7*renderer.domElement.height/(2*Math.tan(camera.fov*Math.PI/360)):0;
-  const featuredBox=crewProjectionHeight&&mode==='pits'&&featured?pitBox(track,featured.entry.team):undefined;
+  const featuredBox=crewProjectionHeight&&mode==='pits'&&featured?pitBox(track,featured.entry.constructorId):undefined;
   if(crew)for(const team of garages){
    const visit=visits.get(team),bounds=crewBounds.get(team)!;
    const distanceSquared=camera.position.distanceToSquared(bounds.center);

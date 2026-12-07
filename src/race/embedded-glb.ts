@@ -1,6 +1,8 @@
+import {cleanModel,rubberImage,neutralImage} from './clean-model';
+import {unbranded} from './branding';
 import {MeshResources} from './mesh-resources';
 import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
-import {Texture,TextureLoader} from 'three';
+import {DataTexture,Texture,TextureLoader} from 'three';
 /** Decode data URIs without fetch(data:), which may be blocked by the host CSP. */
 export async function assetBytes(url:string,signal?:AbortSignal):Promise<ArrayBuffer>{
  signal?.throwIfAborted();
@@ -30,13 +32,29 @@ async function decodeBufferImage(bufferView:ArrayBuffer,mime:string,fallbackLoad
  const uri=`data:${mime};base64,${base64(new Uint8Array(bufferView))}`;
  return new Promise<Texture>((resolve,reject)=>fallbackLoader.load(uri,resolve,undefined,reject));
 }
+export function modelLoader(){
+ const loader=new GLTFLoader();
+ if(unbranded)loader.register(parser=>{
+  cleanModel(parser.json);
+  return {name:'CleanRaceSurfaces',loadTexture(index){
+   const image=parser.json.images?.[parser.json.textures[index].source];
+   if(image?.uri!==neutralImage&&image?.uri!==rubberImage)return null;
+   // Avoid fetching even a data URI inside a CSP-restricted widget.
+   const rgba=image.uri===rubberImage?[28,29,32,255]:[135,148,155,255];
+   const texture=new DataTexture(new Uint8Array(rgba),1,1);
+   texture.needsUpdate=true;
+   return Promise.resolve(texture);
+  }};
+ });
+ return loader;
+}
 export async function embeddedGLB(url:string,gzip=false,signal?:AbortSignal){
  const bytes=await (gzip?gzipBytes(url,signal):assetBytes(url,signal));
  signal?.throwIfAborted();
  const decoded=new MeshResources();
  const embedded=import.meta.env.MCP_APP==='true';
  let failed=false;
- const loader=new GLTFLoader();
+ const loader=modelLoader();
  if(embedded)loader.register(parser=>{
   const fallbackLoader=new TextureLoader(parser.options.manager);
   const p=parser as unknown as {

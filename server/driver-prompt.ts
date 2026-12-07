@@ -1,3 +1,4 @@
+import {racingCopy} from '../src/race/branding';
 import {AI_LANES,AI_PEDALS,RAW_BRAKE,RAW_STEER,RAW_THROTTLE,type AiControl,type AiControlStyle} from '../src/race/ai-controls';
 import {opponents,playerEntry} from '../src/race/grid';
 import {drsAllowed,grip,pathCurvature} from '../src/race/physics';
@@ -91,8 +92,8 @@ export function experimentalDriverRequest(s:Race,team:Team,style:Exclude<AiContr
  const round=(value:number)=>Math.round(value*100)/100;
  return {
   instructions:hybrid
-   ? 'Drive the F1 car by choosing a lane and pedal mode. Steering follows the chosen lane without dodging rivals. Negative lane offsets are left. Obey the engineer.'
-   : 'Drive the F1 car with steering, throttle and brake. Negative steering, heading, offset and curvature are left; positive is right. Heading is relative to the road. Brake ahead of corners, steer toward the racing line and keep clear of traffic. Obey the engineer.',
+   ? racingCopy('Drive the F1 car by choosing a lane and pedal mode. Steering follows the chosen lane without dodging rivals. Negative lane offsets are left. Obey the engineer.')
+   : racingCopy('Drive the F1 car with steering, throttle and brake. Negative steering, heading, offset and curvature are left; positive is right. Heading is relative to the road. Brake ahead of corners, steer toward the racing line and keep clear of traffic. Obey the engineer.'),
   telemetry:{
    team,speedKmh:Math.round(car.speed*3.6),headingDeg:round(car.heading*180/Math.PI),
    offsetM:round(offset),racingLineOffsetM:round(line),offsetErrorFromLineM:round(offset-line),

@@ -1,9 +1,10 @@
+import {unbranded} from './branding';
 import * as T from 'three';
 import type {Track} from './track';
 import type {RenderRace} from './scene';
 
-const titles=['BRITISH GRAND PRIX','WINSTON','MIND THE GAP','BOX THIS LAP','TYPICAL BRITISH SUMMER','CHEQUERED FLAG'];
-const captions=['MCP GP    /    SILVERSTONE','THE WING    /    TRACK WATCH','HAMILTON STRAIGHT    /    CLOSE RACING','KEEP CALM    /    PIT WALL','SILVERSTONE    /    WEATHER WATCH','BRITISH GRAND PRIX    /    FINISH'];
+const titles=[unbranded?'BRITISH GP':'BRITISH GRAND PRIX','WINSTON','MIND THE GAP','BOX THIS LAP','TYPICAL BRITISH SUMMER','CHEQUERED FLAG'];
+const captions=['MCP GP    /    SILVERSTONE','THE WING    /    TRACK WATCH',unbranded?'PIT STRAIGHT    /    CLOSE RACING':'HAMILTON STRAIGHT    /    CLOSE RACING','KEEP CALM    /    PIT WALL','SILVERSTONE    /    WEATHER WATCH',unbranded?'BRITISH GP    /    FINISH':'BRITISH GRAND PRIX    /    FINISH'];
 
 // Letterpress-style artwork drawn once. Each panel retains a transparent ground
 // so folds, steam and the moving LED illumination pass behind the ink.
@@ -57,7 +58,7 @@ function artwork(){
     path('M 247 8 L 263 8 L 273 68 L 258 77 Z M 133 37 L 140 31 L 237 54 L 236 59 Z M 378 36 L 384 41 L 294 58 Z','#ce3546');
    }
   }
-  if(i===2){
+  if(i===2&&!unbranded){
    c.lineWidth=32;c.strokeStyle='#ee344b';c.beginPath();c.arc(231,157,78,0,Math.PI*2);c.stroke();
    c.fillStyle='#23467c';c.fillRect(110,137,242,44);c.fillStyle=cream;c.font='bold 27px Arial';c.textAlign='center';c.fillText('SILVERSTONE',231,168);
   }

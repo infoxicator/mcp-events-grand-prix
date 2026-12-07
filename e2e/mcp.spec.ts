@@ -37,6 +37,105 @@ async function openRadioTestHost(page:Page,baseURL:string,rejectFirst=false){
  return page.frameLocator('#app-frame').frameLocator('iframe');
 }
 
+test('MCP embeds the historical replay with playback, telemetry, and content-sized resizing',async({page,baseURL})=>{
+ const errors:string[]=[],circuitLoads:string[]=[];
+ page.on('pageerror',error=>errors.push(error.message));
+ page.on('request',request=>{if(/\/mcp\/assets\/[^/]+-mcp\.glb-/.test(request.url()))circuitLoads.push(request.url());});
+ await page.setViewportSize({width:980,height:1100});
+ const host=new URL(baseURL!);
+ host.port=String(Number(host.port)+1);
+ host.search=new URLSearchParams({tool:'open_grand_prix_replay',race:'2024 Italian Grand Prix',view:'telemetry',driver:'4',lap:'16'}).toString();
+ const frame=page.locator('#app-frame');
+ const app=page.frameLocator('#app-frame').frameLocator('iframe');
+ await page.goto(host.href);
+ await expect(app.getByRole('heading',{name:'2024 Italian Grand Prix'})).toBeVisible();
+ await expect(app.locator('#mcp-status')).toHaveText('Historical replay');
+ await expect(app.locator('#mcp-menu')).not.toHaveAttribute('open','');
+ await expect(app.locator('.mode-topbar')).toHaveCount(0);
+ await expect(app.getByRole('heading',{name:'Timing tower'})).toBeVisible();
+ await expect(app.locator('#replay-standings tr')).toHaveCount(20);
+ await expect(app.getByRole('combobox',{name:'Driver telemetry'})).toHaveValue('4');
+ await expect(app.locator('#replay-lap')).toHaveText('Lap 16 / 53');
+ await expect(app.locator('#replay-driver-speed')).toHaveText(/\d+ km\/h/);
+ const resized=()=>expect.poll(async()=>{
+  const height=(await frame.boundingBox())!.height;
+  const content=(await app.locator('.mcp-shell').boundingBox())!.height;
+  return Math.abs(height-content);
+ }).toBeLessThanOrEqual(2);
+ await resized();
+ expect((await frame.boundingBox())!.height).toBeLessThan(850);
+ await app.getByLabel('Lap',{exact:true}).selectOption('22');
+ await expect(app.locator('#replay-lap')).toHaveText('Lap 22 / 53');
+ await app.getByLabel('Playback speed').selectOption('64');
+ await app.getByRole('button',{name:'Play',exact:true}).click();
+ const elapsed=await app.locator('#replay-elapsed').textContent();
+ await expect(app.locator('#replay-elapsed')).not.toHaveText(elapsed!);
+ await app.getByRole('button',{name:'Pause',exact:true}).click();
+ await app.getByRole('button',{name:'3D track'}).click();
+ const scene=app.getByRole('img',{name:'3D view of recorded race positions'});
+ await expect.poll(()=>scene.evaluate(canvas=>(canvas as HTMLCanvasElement).width)).toBeGreaterThan(300);
+ const gl=await scene.evaluateHandle(canvas=>(canvas as HTMLCanvasElement).getContext('webgl2')!);
+ try{
+  await app.getByRole('button',{name:'2D telemetry'}).click();
+  await expect.poll(()=>gl.evaluate(context=>context.isContextLost())).toBe(true);
+ }finally{await gl.dispose();}
+ await expect(app.getByRole('img',{name:'2D track map of recorded race positions'})).toBeVisible();
+ await page.setViewportSize({width:480,height:1100});
+ await resized();
+ await app.getByLabel('Race',{exact:true}).selectOption('9558');
+ await expect(app.getByRole('heading',{name:'2024 British Grand Prix'})).toBeVisible();
+ await expect(app.getByRole('combobox',{name:'Driver telemetry'})).toHaveValue('44');
+ await app.locator('#mcp-menu-toggle').click();
+ const menu=app.getByRole('dialog',{name:'Replay menu'});
+ await expect(menu.getByRole('button',{name:'Open in browser ↗'})).toBeVisible();
+ await expect(menu.getByRole('button',{name:'Expand'})).toBeVisible();
+ await expect(menu.getByRole('button',{name:/Invite a rival|Stop race/})).toHaveCount(0);
+ await menu.getByRole('button',{name:'Expand'}).click();
+ await expect(page.locator('body')).toHaveClass('fullscreen');
+ await menu.getByRole('button',{name:'Exit fullscreen'}).click();
+ await expect(page.locator('body')).not.toHaveClass('fullscreen');
+ const popup=page.waitForEvent('popup');
+ await menu.getByRole('button',{name:'Open in browser ↗'}).click();
+ const browserReplay=await popup;
+ await expect(browserReplay).toHaveURL(new RegExp(baseURL+'/\\?replay=9558&view=telemetry$'));
+ await browserReplay.close();
+ expect(circuitLoads).toEqual([]);
+ expect(errors).toEqual([]);
+});
+
+test('MCP shares the benchmark subscription and starts a decision from the sandbox',async({page,baseURL})=>{
+ const errors:string[]=[];
+ page.on('pageerror',error=>errors.push(error.message));
+ const host=new URL(baseURL!);
+ host.port=String(Number(host.port)+1);
+ host.search=new URLSearchParams({tool:'open_grand_prix_replay',race:'9590',mode:'benchmark','test-messages':'1'}).toString();
+ await page.route(new URL('/config',host).href,async route=>{
+  const response=await route.fetch();
+  await route.fulfill({response,json:{...await response.json(),testStrategy:true}});
+ });
+ await page.goto(host.href);
+ const app=page.frameLocator('#app-frame').frameLocator('iframe');
+ await expect(app.locator('#mcp-status')).toHaveText('Strategy benchmark · Charles Leclerc');
+ await expect(app.getByText('Connect a model',{exact:true})).toHaveCount(0);
+ const benchmark=app.getByRole('region',{name:'Model benchmark'});
+ const start=benchmark.getByRole('button',{name:'Start benchmark'});
+ await expect(start).toBeDisabled();
+ const readContext=()=>page.locator('body').getAttribute('data-strategy-context');
+ await expect.poll(readContext).not.toBeNull();
+ const {event_filter}=JSON.parse((await readContext())!);
+ const rpc=async(method:string,params:object)=>(await page.request.post(new URL('/mcp',baseURL!).href,{
+  headers:{Accept:'application/json, text/event-stream'},
+  data:{jsonrpc:'2.0',id:crypto.randomUUID(),method,params},
+ })).json();
+ const url='https://connectors.api.openai.com/webhook/mcp-events/playwright-node';
+ const subscribed=await rpc('events/subscribe',{name:'grand_prix.strategy_required',arguments:event_filter,
+  delivery:{mode:'webhook',url,secret:'whsec_'+Buffer.alloc(32,7).toString('base64')}});
+ expect(subscribed).toMatchObject({result:{id:expect.any(String)}});
+ await start.click();
+ await expect(benchmark.getByRole('status')).toContainText('Decision 1 of');
+ expect(errors).toEqual([]);
+});
+
 for(const driver of ['autopilot','human']){
  test(`MCP reports a usable height from setup through the ${driver} race`,async({page,baseURL})=>{
   const host=new URL(baseURL!);
@@ -503,7 +602,7 @@ test('MCP lists the current resource and resolves older widget URIs',async({requ
   const {tools}=await client.listTools();
   const open=tools.find(tool=>tool.name==='open_grand_prix')!;
   const uri=getToolUiResourceUri(open)!;
-  expect(uri).toBe('ui://jev-grand-prix/pit-wall-v46.html');
+  expect(uri).toBe('ui://jev-grand-prix/pit-wall-v47.html');
   expect(open._meta?.['openai/outputTemplate']).toBe(uri);
   const {contents:[content]}=await client.readResource({uri});
   expect(content.mimeType).toBe(RESOURCE_MIME_TYPE);
@@ -515,7 +614,7 @@ test('MCP lists the current resource and resolves older widget URIs',async({requ
   const module=await request.get(script!,{headers:{Origin:'http://127.0.0.1:5389'}});
   expect(module.headers()['access-control-allow-origin']).toBe('*');
   expect(module.headers()['content-type']).toContain('javascript');
-  for(const alias of ['pit-wall.html','pit-wall-v2.html','pit-wall-v40.html','pit-wall-v41.html','pit-wall-v42.html','pit-wall-v43.html','pit-wall-v44.html','pit-wall-v45.html']){
+  for(const alias of ['pit-wall.html','pit-wall-v2.html','pit-wall-v40.html','pit-wall-v41.html','pit-wall-v42.html','pit-wall-v43.html','pit-wall-v44.html','pit-wall-v45.html','pit-wall-v46.html']){
    const cached=await client.readResource({uri:'ui://jev-grand-prix/'+alias});
    expect(cached.contents[0]).toMatchObject({text:html});
   }
@@ -538,7 +637,22 @@ for(const circuit of ['monza','las-vegas'])test(`two MCP strategy seats and a br
   await hostA.goto(new URL('/?multiplayer=1&circuit='+circuit,host).href);
   const menu=a.getByRole('dialog',{name:'Race setup'});
   const field=menu.getByRole('textbox',{name:'Team B invitation',exact:true});
+  const toggle=menu.getByRole('checkbox',{name:'Invite a rival (Team B)'});
+  const panel=menu.getByRole('region',{name:'Team B invitation'});
+  await expect(panel).toContainText('Waiting for Team B');
+  await toggle.uncheck();
+  await expect(panel).toBeHidden();
+  await toggle.check();
   await expect(field).toBeVisible();
+  const [toggleRow,inviteRow,engineerRow]=await Promise.all([
+   menu.locator('label[for=mcp-multiplayer]').boundingBox(),
+   panel.boundingBox(),
+   menu.getByRole('region',{name:'ChatGPT Race Engineer'}).boundingBox(),
+  ]);
+  expect(inviteRow!.x).toBe(toggleRow!.x);
+  expect(inviteRow!.width).toBe(toggleRow!.width);
+  expect(inviteRow!.y).toBeCloseTo(toggleRow!.y+toggleRow!.height);
+  expect(engineerRow!.y).toBeGreaterThanOrEqual(inviteRow!.y+inviteRow!.height);
   await expect(a.locator('#mcp-multiplayer-bar')).toHaveCount(0);
   const invite=await field.inputValue();
   expect(invite).toMatch(/^gp-invite:/);

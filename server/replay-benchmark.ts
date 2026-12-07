@@ -15,6 +15,11 @@ const REPLAY_KIND='historical-replay';
 
 export const startReplayInput=z.object({race:z.string().refine(isReplayId).describe('Historical race ID from list_grand_prix_replays'),driver:z.number().int().positive().optional()});
 export type StartReplayInput=z.infer<typeof startReplayInput>;
+export const replayControlHeaders={
+ 'Access-Control-Allow-Origin':'*',
+ 'Access-Control-Allow-Headers':'Content-Type, Authorization',
+ 'Access-Control-Allow-Methods':'GET, POST, OPTIONS',
+};
 
 interface Window {
  index:number;
@@ -54,6 +59,7 @@ export interface ReplayBenchmarkAccess {
  room:string;
  race:ReplayRace;
  driver:{number:number;code:string;name:string};
+ key:string;
  url:string;
  event_filter:{room:string;team:'a'}|{room:string;subscription_key:string};
  checkpoints:number;
@@ -112,7 +118,7 @@ export class ReplayBenchmark {
   const url=new URL('/',origin);
   url.search=new URLSearchParams({replay:id,benchmark:room}).toString();
   url.hash=new URLSearchParams({key}).toString();
-  return {room,race:{id,name,circuit,year,laps,date},driver:{number,code,name:driverName},url:url.href,
+  return {room,race:{id,name,circuit,year,laps,date},driver:{number,code,name:driverName},key,url:url.href,
    event_filter:sep?{room,team:'a'}:{room,subscription_key:subscriptionKey},checkpoints:this.decisions.length};
  }
 

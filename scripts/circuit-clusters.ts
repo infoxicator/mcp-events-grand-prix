@@ -1,3 +1,4 @@
+import {stripModelArtwork} from './clean-glb';
 import {packCircuitAtlases} from './circuit-atlases';
 import {readFile} from 'node:fs/promises';
 import {gzipSync,gunzipSync} from 'node:zlib';
@@ -5,7 +6,7 @@ import type {Plugin} from 'vite';
 
 // Store bounds for consecutive index ranges. Vertex data, surveyed placements,
 // triangle ordering and every material are identical to the authored export.
-export function circuitClusters():Plugin{
+export function circuitClusters(clean=false):Plugin{
  return {name:'mcp-circuit-clusters',enforce:'pre',async load(id){
   if(!/[/](monza|las-vegas|silverstone)-mcp\.glb\.gz\?url$/.test(id))return;
   const path=id.slice(0,-4),glb=gunzipSync(await readFile(path));
@@ -34,6 +35,7 @@ export function circuitClusters():Plugin{
    if(!node.name?.endsWith('_placement')||node.children?.length!==1||Object.keys(node).length!==2)return i;
    const [child]=node.children;delete node.children;return child;
   });
+  if(clean)stripModelArtwork(doc,bin);
   const packed=await packCircuitAtlases(doc,bin);
   const json=Buffer.from(JSON.stringify(doc)),padded=Math.ceil(json.length/4)*4,head=Buffer.alloc(20+padded,32);
   glb.copy(head,0,0,20);head.writeUInt32LE(head.length+8+packed.length,8);head.writeUInt32LE(padded,12);json.copy(head,20);

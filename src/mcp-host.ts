@@ -1,9 +1,10 @@
+import {seriesTitle} from './race/branding';
 import { Client, StreamableHTTPClientTransport } from '@modelcontextprotocol/client';
 import { AppBridge, PostMessageTransport, getToolUiResourceUri, RESOURCE_MIME_TYPE } from '@modelcontextprotocol/ext-apps/app-bridge';
 import {httpLink} from './race/web-links';
 const status=document.getElementById('host-status')!,diagnostic=document.getElementById('diagnostic')!,frame=document.getElementById('app-frame') as HTMLIFrameElement,close=document.getElementById('host-close') as HTMLButtonElement;
 const params=new URLSearchParams(location.search);
-const client=new Client({name:'MCP Grand Prix local MCP host',version:'1.0.0'});
+const client=new Client({name:seriesTitle+' local MCP host',version:'1.0.0'});
 let bridge:AppBridge|undefined;
 let resize:ResizeObserver|undefined;
 const lifetime=new AbortController(),{signal}=lifetime;
@@ -30,7 +31,8 @@ try{
   await client.connect(new StreamableHTTPClientTransport(new URL(config.endpoint)));
   signal.throwIfAborted();
   const {tools}=await client.listTools();
-  const tool=tools.find(t=>t.name==='open_grand_prix');
+  const replay=params.get('tool')==='open_grand_prix_replay';
+  const tool=tools.find(t=>t.name===(replay?'open_grand_prix_replay':'open_grand_prix'));
   if(!tool)throw new Error('No race tool is available.');
   const uri=getToolUiResourceUri(tool);if(!uri)throw new Error('Missing MCP UI resource link');
   const resource=await client.readResource({uri}),content=resource.contents[0];
@@ -55,7 +57,7 @@ try{
    addEventListener('message',listener);
   });
   frame.hidden=false;frame.src=sandboxURL.href;await ready;
-  bridge=new AppBridge(client,{name:'MCP Grand Prix MCP host',version:'1.0.0'},{openLinks:{},...(testMessages?{message:{text:{}}}:{}),serverTools:client.getServerCapabilities()?.tools,serverResources:client.getServerCapabilities()?.resources,updateModelContext:{text:{}}},{hostContext:{theme:'dark',platform:'web',displayMode:'inline',availableDisplayModes:['inline','fullscreen'],containerDimensions:dimensions(),safeAreaInsets:{top:0,right:0,bottom:0,left:0}}});
+  bridge=new AppBridge(client,{name:seriesTitle+' MCP host',version:'1.0.0'},{openLinks:{},...(testMessages?{message:{text:{}}}:{}),serverTools:client.getServerCapabilities()?.tools,serverResources:client.getServerCapabilities()?.resources,updateModelContext:{text:{}}},{hostContext:{toolInfo:{tool},theme:'dark',platform:'web',displayMode:'inline',availableDisplayModes:['inline','fullscreen'],containerDimensions:dimensions(),safeAreaInsets:{top:0,right:0,bottom:0,left:0}}});
   await bridge.connect(new PostMessageTransport(frame.contentWindow!,frame.contentWindow!));
   let initTimeout:ReturnType<typeof setTimeout>;
   const initialized=new Promise<void>((resolve,reject)=>{
@@ -78,14 +80,34 @@ try{
    document.body.dataset.lastStrategyMessage=JSON.stringify(message);
    return {isError:count===1&&params.get('reject-first')==='1'};
   };
-  bridge.onrequestdisplaymode=async({mode})=>{const display=mode==='fullscreen'?'fullscreen':'inline';document.body.classList.toggle('fullscreen',display==='fullscreen');bridge!.sendHostContextChange({displayMode:display});return {mode:display};};
+  let replayHeight:number|undefined;
+  const sizeReplay=()=>{
+   const inline=replay&&!document.body.classList.contains('fullscreen')&&replayHeight!==undefined;
+   frame.style.flex=inline?'none':'';
+   frame.style.height=inline?`${replayHeight}px`:'';
+  };
+  if(replay)bridge.onsizechange=({height})=>{
+   if(height!==undefined){replayHeight=height;sizeReplay();}
+  };
+  bridge.onrequestdisplaymode=async({mode})=>{
+   const display=mode==='fullscreen'?'fullscreen':'inline';
+   document.body.classList.toggle('fullscreen',display==='fullscreen');
+   if(replay)sizeReplay();
+   bridge!.sendHostContextChange({displayMode:display});
+   return {mode:display};
+  };
   bridge.onerror=error=>{status.textContent='App connection interrupted';showDiagnostic(error);};
   await Promise.all([bridge.sendSandboxResourceReady({html:content.text,csp:ui?.csp}),initialized]).finally(()=>clearTimeout(initTimeout));
   signal.throwIfAborted();
   resize=new ResizeObserver(()=>bridge?.sendHostContextChange({containerDimensions:dimensions()}));
   resize.observe(frame);
-  // The local host opens the strategy lobby without starting the race.
-  const args={
+  const args=replay?{
+   ...(params.has('race')?{race:params.get('race')}:{}),
+   ...(params.has('mode')?{mode:params.get('mode')}:{}),
+   ...(params.has('driver')?{driver:Number(params.get('driver'))}:{}),
+   ...(params.has('lap')?{lap:Number(params.get('lap'))}:{}),
+   ...(params.has('view')?{view:params.get('view')}:{}),
+  }:{
    ...(params.has('circuit')?{circuit:params.get('circuit')}:{}),
    ...(params.has('laps')?{laps:Number(params.get('laps'))}:{}),
    ...(params.has('driver')?{driver:params.get('driver')}:{}),

@@ -1,15 +1,29 @@
 # MCP Grand Prix
 
-Real-time Formula 1 strategy and racing powered by **MCP Apps** and **native MCP Events**. Monza and Silverstone by day. Las Vegas by night. Built for Ruben Casas ([@Infoxicador](https://x.com/Infoxicador)).
+An unofficial racing demo for **MCP Apps** and **native MCP Events**, independent of Formula 1 and its teams. Monza and Silverstone by day. Las Vegas by night. Built for Ruben Casas ([@Infoxicador](https://x.com/Infoxicador)).
 
 - **Live app:** [https://f1.mcp-events.workers.dev](https://f1.mcp-events.workers.dev)
 - **MCP endpoint:** `https://f1.mcp-events.workers.dev/mcp`
+- **ChatGPT Directory release:** [Alpic deployment and submission files](deploy/directory/README.md)
 
 Team A races Lewis Hamilton’s **#44 Ferrari**. Team B races George Russell’s **#63 Mercedes**. The other 20 drivers from the 2026 F1 grid start alongside them and compete for the same 22-car classification. Open **Full grid** in the timing tower to follow every driver.
 
 ![Monza Day live race broadcast with timing tower, camera switcher, minimap, and telemetry strip](docs/screenshots/hero-monza-broadcast.png)
 
 ---
+
+## Developer branding
+
+The default local game and standard deployment use the original grid, sponsor artwork and historical replays. **MCP GP** uses a fictional 22-driver grid, sponsor-free cars and two original simulated replay benchmarks.
+
+| Target | Developer setting |
+| --- | --- |
+| Local browser and Node server | `VITE_BRANDING_MODE=unbranded npm run dev`. Restart with `VITE_BRANDING_MODE=branded npm run dev` to restore the demo. |
+| Local MCP widget | Rebuild with `VITE_BRANDING_MODE=unbranded npm run build` before starting the matching Node server. The widget reads the built assets. |
+| Standard standalone build | `VITE_BRANDING_MODE=unbranded npm run build`, then `BRANDING_MODE=unbranded npm start` or `npx wrangler deploy --var BRANDING_MODE:unbranded`. For branded mode, rebuild and deploy with the default settings. |
+| ChatGPT Directory | `npm run build:directory` produces `dist-directory/`. Use `CHATGPT_DIRECTORY=1 npm start` for local preview. Deploy with `npx wrangler deploy --env directory`, which builds and binds that output. Point Alpic’s `RACE_MCP_UPSTREAM` at that Worker’s HTTPS `/mcp`. |
+
+`CHATGPT_DIRECTORY=1` locks the fictional series even with a conflicting branding setting. Modes are selected at startup and cannot be switched in the widget or through a link.
 
 ## How it works
 
@@ -152,8 +166,8 @@ Endpoint: `POST /mcp` (Streamable HTTP + native MCP Events JSON-RPC).
 - **Events:** `events/list`, `events/subscribe`, `events/unsubscribe` (`grand_prix.strategy_required`, webhook delivery with HMAC verification)
 - **Tools:**
   - `open_grand_prix` — Open the widget to create a strategy race (`circuit`, `laps`, `driver`, `multiplayer`) or pass an `invite` to join Team B or watch live
-  - `list_grand_prix_replays` — List the available historical races and their IDs
-  - `open_grand_prix_replay` — Open a historical benchmark for a race ID and optional driver number
+  - `list_grand_prix_replays` — Find historical races and their IDs using `year` or `query`
+  - `open_grand_prix_replay` — Open historical playback in chat or choose `mode: "benchmark"` for pit-strategy decisions
   - `get_grand_prix_strategy_event` — Read telemetry for a pending `event_id` or pull fresh live mid-race telemetry
   - `submit_grand_prix_radio` — Submit a composable radio order or reply to a driver question
 
@@ -223,7 +237,7 @@ The Worker owner page at `/owner/live` accepts a pairing link from integrations 
 
 The race picker includes 193 archived Grand Prix races from 2018 through November 2026, grouped by season. The 2024 Italian and British Grands Prix are bundled. Other races load from [F1Archive](https://f1archive.org/docs) on demand. Coverage varies by race, especially for GPS in older sessions. Select a driver in the timing tower for speed, gear, throttle, brake, and lap time. Use **2D telemetry** to switch off the 3D track. Playback supports lap jumps, scrubbing, and speeds from 1× to 64×.
 
-To benchmark a model, connect it to the MCP server and call `list_grand_prix_replays`. Pass `year` to narrow the list. Open a session with `open_grand_prix_replay`, for example `{"race":"9558","driver":44}` for Lewis Hamilton at Silverstone. If you omit `driver`, the session uses the winner. Subscribe to `grand_prix.strategy_required` with the returned `event_filter`, then open the viewer link and choose **Start benchmark**. The same flow uses ChatGPT Work on `/mcp` or the configured bearer token on the Worker's `/mcp/sep-events`.
+To watch a replay in chat, call `open_grand_prix_replay` with a race name, circuit and year, or ID. Use `list_grand_prix_replays` with `year` or `query` to find matching IDs. For a benchmark, set `mode` to `benchmark`, for example `{"race":"Silverstone 2024","mode":"benchmark","driver":44}` for Lewis Hamilton. If you omit `driver`, the session uses the winner. Subscribe to `grand_prix.strategy_required` with the returned `event_filter`, then choose **Start benchmark** in the app. The same flow uses ChatGPT Work on `/mcp` or the configured bearer token on the Worker's `/mcp/sep-events`.
 
 Advance one checkpoint at a time. The event supplies timing and conditions at that point. The model can call `get_grand_prix_strategy_event` with the event ID for fuller telemetry. It calls `submit_grand_prix_radio` with the event ID and `action: "box"` plus a tyre compound, or `action: "extend"` to stay out. After the call or the two-minute response window, the viewer reveals what happened on that lap and records timing agreement, compound agreement, and response time. The cars follow the historical recording. Download the results to compare independent model runs.
 
@@ -262,4 +276,4 @@ Production deploys to Cloudflare Workers (`f1` via [`wrangler.jsonc`](wrangler.j
 - **Monza (`5,793.163 m`):** Real centreline from [`bacinger/f1-circuits`, `circuits/it-1922.geojson`](https://github.com/bacinger/f1-circuits/blob/master/circuits/it-1922.geojson) (MIT licence, [`data/LICENSE-f1-circuits.txt`](data/LICENSE-f1-circuits.txt)), with sectors and DRS zones referenced from the FIA circuit map.
 - **Las Vegas (`6,227.823 m`):** 17-turn night street circuit with animated Sphere, floodlights, Strip hotels, Bellagio fountains, and underfloor sparks ([`data/LAS-VEGAS-REFERENCES.md`](data/LAS-VEGAS-REFERENCES.md)).
 - **Silverstone (`5,884.036 m`)** follows the British Grand Prix layout through 18 turns. The Wing overlooks the Hamilton Straight pit lane, with a live Britannia screen, heritage airfield and Red Arrows flypast. Launch with `npm run demo:silverstone`. [Circuit sources](data/CIRCUITS-V2-SOURCES.md)
-- **3D Models & Textures:** Original Blender 5.2.2 LTS GLB cars (`npm run model:build`) and spatially chunked circuits (`npm run circuit:build`) with baked Cycles AO, GPU-instanced trees/spectators, and CC0 Poly Haven asphalt/sky textures ([`src/race/assets/ATTRIBUTION.md`](src/race/assets/ATTRIBUTION.md), [`data/CIRCUITS-V2-SOURCES.md`](data/CIRCUITS-V2-SOURCES.md)). All sponsor marks are fictional.
+- **3D Models & Textures:** Original Blender 5.2.2 LTS GLB car geometry (`npm run model:build`) and spatially chunked circuits (`npm run circuit:build`) with baked Cycles AO, GPU-instanced trees and spectators, and CC0 Poly Haven asphalt and sky textures. Cars display real sponsor marks. See [asset attribution](src/race/assets/ATTRIBUTION.md) and [circuit sources](data/CIRCUITS-V2-SOURCES.md).

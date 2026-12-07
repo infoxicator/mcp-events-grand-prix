@@ -1,7 +1,7 @@
-:root{color-scheme:dark}
-*{box-sizing:border-box}
-body{margin:0;background:#0b1115}
+.history-app,.history-app *{box-sizing:border-box}
+body:has(.history-app:not(.history-embedded)){margin:0;background:#0b1115;color-scheme:dark}
 .history-app{--ink:#edf3fb;--muted:#a9b3c2;--line:#2b3441;--panel:#151a23;--accent:#7be7c5;min-height:100vh;color:var(--ink);font:400 15px 'Space Grotesk',sans-serif;background:#0a0d12}
+.history-app.history-embedded{min-height:0}
 .history-app [hidden]{display:none!important}
 .history-main a{color:inherit;text-decoration:none}
 .history-app button,.history-app select,.history-app input{font:inherit}
@@ -14,6 +14,7 @@ body{margin:0;background:#0b1115}
 .history-heading{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"meta picker" "title picker";align-items:end;gap:5px 12px;margin-bottom:16px}
 .history-heading-meta{display:contents}
 .history-heading h1{grid-area:title;font-size:clamp(27px,4vw,47px);letter-spacing:-.052em;line-height:1.03;margin:0}
+.history-embedded .history-heading h1{font-size:clamp(23px,3.5vw,34px)}
 .history-heading p{margin:0 0 6px;color:var(--accent);font:400 11px 'Space Mono',monospace;letter-spacing:.11em}
 .history-heading-meta p{grid-area:meta;margin:0}
 .history-race-picker{grid-area:picker;position:relative;display:inline-flex;align-items:center;gap:8px;min-height:34px;padding:5px 10px;border:1px solid var(--line);border-radius:5px;background:#202630;color:var(--ink);font-size:12px;font-weight:600}
@@ -110,4 +111,14 @@ body{margin:0;background:#0b1115}
 @media(max-width:520px) {
  .history-canvas { flex: none; min-height: 0; height: clamp(165px, 28dvh, 240px); }
  .history-benchmark-header { flex-wrap: wrap; }
+}
+.history-embedded .history-canvas{height:auto;min-height:clamp(215px,33vw,340px);flex:1}
+.history-embedded :is(.history-track,.history-timing){min-height:340px}
+.history-embedded :is(.history-driver,.history-control){align-self:start}
+.history-embedded .history-control ul{max-height:145px;overflow:auto}
+.history-embedded .history-readings div{padding:7px}
+.history-embedded .history-readings dd{font-size:12px}
+@media(max-width:780px){
+ .history-embedded .history-track{min-height:0}
+ .history-embedded .history-timing{min-height:290px}
 }

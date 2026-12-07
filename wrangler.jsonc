@@ -9,7 +9,7 @@
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
-    "run_worker_first": ["/api/*", "/mcp", "/mcp/sep-events", "/owner/*", "/health", "/internal*"]
+    "run_worker_first": ["/api/*", "/mcp", "/mcp/sep-events", "/owner/*", "/health", "/internal*", "/", "/index.html", "/mcp/mcp-app.html", "/replays/*"]
   },
   "durable_objects": {
     "bindings": [
@@ -48,6 +48,27 @@
   "observability": {
     "enabled": true,
     "head_sampling_rate": 0.1
+  },
+  "env": {
+    "directory": {
+      "name": "mcp-gp-directory",
+      "vars": {"CHATGPT_DIRECTORY": "1", "BRANDING_MODE": "unbranded"},
+      "build": {"command": "npm run build:directory"},
+      "assets": {
+        "directory": "./dist-directory",
+        "binding": "ASSETS",
+        "run_worker_first": ["/api/*", "/mcp", "/mcp/sep-events", "/owner/*", "/health", "/internal*", "/", "/index.html", "/mcp/mcp-app.html", "/replays/*"]
+      },
+      "durable_objects": {
+        "bindings": [{"name": "ROOMS", "class_name": "GameRoom"}]
+      },
+      "migrations": [{"tag": "v1", "new_sqlite_classes": ["GameRoom"]}],
+      "ratelimits": [
+        {"name": "ROOM_CREATION", "namespace_id": "1794564603", "simple": {"limit": 5, "period": 60}},
+        {"name": "MCP_ROOM_CREATION", "namespace_id": "1794564604", "simple": {"limit": 60, "period": 60}}
+      ],
+      "observability": {"enabled": false}
+    }
   },
   "compatibility_flags": [
     "nodejs_compat",

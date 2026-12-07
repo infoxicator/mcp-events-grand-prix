@@ -3,16 +3,18 @@ import type {Race,Team} from './types';
 import type {Track} from './track';
 
 export interface PitTelemetry{distance:number;pit?:string;pitTime?:number;totalStop?:number;offset?:number;heading?:number;compound?:string;previousCompound?:string;instruction?:{tyre?:string}}
-export type Constructor=GridEntry['team'];
+export type Constructor=GridEntry['constructorId'];
 // Indices of the 28 m garage modules authored in build_circuits.py.
 export const garageBay:Record<Constructor,number>={
  McLaren:3,'Red Bull Racing':4,Alpine:5,Mercedes:6,Ferrari:7,Williams:8,
  Haas:9,'Racing Bulls':10,Audi:11,'Aston Martin':12,Cadillac:13,
 };
+const garageByTeam=new Map<string,number>(Object.entries(garageBay));
+for(const entry of grid)garageByTeam.set(entry.team,garageBay[entry.constructorId]);
 export const BOX_OFFSET=-23;
-export function pitBox(track:Pick<Track,'PIT_STOP'>,team:Team|Constructor){
- const name=team==='a'||team==='b'?playerEntry(team).team:team;
- return track.PIT_STOP-200+28*garageBay[name];
+export function pitBox(track:Pick<Track,'PIT_STOP'>,team:Team|GridEntry['team']){
+ const name=team==='a'||team==='b'?playerEntry(team).constructorId:team;
+ return track.PIT_STOP-200+28*garageByTeam.get(name)!;
 }
 export function boxGap(track:Track,d:number,box:number){
  return track.wrap(d-box+track.LENGTH/2)-track.LENGTH/2;
@@ -22,7 +24,7 @@ export function pitRoute(track:Track,d:number,box:number){
  return track.pitOffset(d)-5*ramp(gap,-24,-8)*(1-ramp(gap,3,20));
 }
 const partner=new Map(grid.map(entry=>{
- const mate=grid.find(e=>e!==entry&&e.team===entry.team)!;
+ const mate=grid.find(e=>e!==entry&&e.constructorId===entry.constructorId)!;
  return [entry,{mate,index:opponents.indexOf(mate),priority:grid.indexOf(entry)<grid.indexOf(mate)}] as const;
 }));
 // Work in the physical pit lane. Teammates may be on different race laps.
@@ -42,19 +44,19 @@ export function garageVisits(track:Track,cars:Record<Team,PitTelemetry>,field:re
  visits.clear();
  function add(entry:GridEntry,car:PitTelemetry){
   if(!car.pit||car.pit==='none')return;
-  const gap=boxGap(track,car.distance,pitBox(track,entry.team));
+  const gap=boxGap(track,car.distance,pitBox(track,entry.constructorId));
   if(gap < -135||gap>36)return;
   // A snapshot from an older race may still contain its index-based field stop.
   // Keep the team and its equipment at the assigned garage in that case.
   if(car.pit==='stopped'&&Math.abs(gap)>1)return;
-  const previous=visits.get(entry.team);
+  const previous=visits.get(entry.constructorId);
   // The departing car keeps its release signal until its tail clears.
   const priority=(c:PitTelemetry,g:number)=>c.pit==='stopped'?3:c.pit==='exit'&&g<7?2:c.pit==='entry'?1:0;
   if(previous){
    const rank=priority(car,gap)-priority(previous.car,previous.gap);
    if(rank<0||(rank===0&&previous.gap>=gap))return;
   }
-  visits.set(entry.team,{entry,car,gap});
+  visits.set(entry.constructorId,{entry,car,gap});
  }
  add(playerEntry('a'),cars.a);add(playerEntry('b'),cars.b);
  for(const [i,c] of field.entries())if(opponents[i]&&c.pit&&c.pit!=='none'){

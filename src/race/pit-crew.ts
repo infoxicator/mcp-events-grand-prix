@@ -1,3 +1,4 @@
+import {unbranded,teamName} from './branding';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {MeshResources} from './mesh-resources';
 import {pitHoses} from './pit-hoses';
@@ -77,8 +78,8 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
     }
    }
   }
-  const signs=[...['FIA RACE CONTROL','MEDICAL CENTRE','PIRELLI'].map((name,bay)=>({name,box:track.PIT_STOP-200+28*bay,stripe:'#849099'})),
-   ...(Object.keys(garageBay) as Constructor[]).map(name=>({name,box:pitBox(track,name),stripe:constructors[name][0]}))];
+  const signs=[...[unbranded?'RACE CONTROL':'FIA RACE CONTROL','MEDICAL CENTRE',unbranded?'TYRE SERVICE':'PIRELLI'].map((name,bay)=>({name,box:track.PIT_STOP-200+28*bay,stripe:'#849099'})),
+   ...(Object.keys(garageBay) as Constructor[]).map(name=>({name:teamName(name),box:pitBox(track,name),stripe:constructors[name][0]}))];
   const canvas=document.createElement('canvas');canvas.width=1024;canvas.height=64*signs.length;
   const ctx=canvas.getContext('2d')!,panels:T.BufferGeometry[]=[];
   for(const [row,{name,box,stripe}] of signs.entries()){
@@ -105,7 +106,7 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
   for(const panel of panels)panel.dispose();
   for(const name of Object.keys(garageBay) as Constructor[]){
    const d=pitBox(track,name),t=track.tangentAt(d);
-   displays.set(name,pitDisplay(scene,track.pointAt(d,-20.84),circuitHeight(track.id,d)+2.9,Math.atan2(t.x,t.z)-Math.PI/2,name));
+   displays.set(name,pitDisplay(scene,track.pointAt(d,-20.84),circuitHeight(track.id,d)+2.9,Math.atan2(t.x,t.z)-Math.PI/2,teamName(name)));
   }
   for(const team of Object.keys(garageBay) as Constructor[]){
    const {fabric,patch}=suitFabric(source.material as T.MeshStandardMaterial,team);

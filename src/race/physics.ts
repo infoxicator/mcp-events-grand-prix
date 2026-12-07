@@ -1,3 +1,4 @@
+import {racingCopy} from './branding';
 import {contactNames} from './grid';
 import {boostJoulesLeft,remainingOrderJoules} from './strategy-radio';
 import {applyImpact,damageLevel,hitBarrier,resolveTraffic,type Impact} from './crashes';
@@ -390,11 +391,11 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
    if(lap>=s.laps){
     if(!dryCompoundRuleSatisfied(s,c)&&!c.compoundPenaltyApplied){
      c.penalty+=30;c.compoundPenaltyApplied=true;
-     event(s,'limits',team,'FIA TYRE RULE · +30s PENALTY (ONLY 1 DRY COMPOUND USED)');
+     event(s,'limits',team,racingCopy('FIA TYRE RULE · +30s PENALTY (ONLY 1 DRY COMPOUND USED)'));
     }
     if(s.laps>=10&&c.fuel<FIA_MIN_FUEL_KG&&!c.fuelPenaltyApplied){
      c.penalty+=30;c.fuelPenaltyApplied=true;
-     event(s,'limits',team,'FIA FUEL SAMPLE <1KG · +30s PENALTY');
+     event(s,'limits',team,racingCopy('FIA FUEL SAMPLE <1KG · +30s PENALTY'));
     }
     c.finishTime=s.time+c.penalty;event(s,'finish',team,playerEntry(team).name.toUpperCase()+' FINISHES');
    }

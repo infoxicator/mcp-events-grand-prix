@@ -1,3 +1,4 @@
+import {seriesTitle} from './branding';
 import {copyField} from '../clipboard';
 import {STRATEGY_EVENT} from './strategy-events';
 import type {RaceState,Team} from './types';
@@ -11,7 +12,7 @@ export interface EngineerRaceStart {
 }
 
 export function engineerPrompt(room:string,seat:Team){
- return `Subscribe to ${STRATEGY_EVENT} as my MCP Grand Prix race engineer for Team ${seat.toUpperCase()} (room ${room}). Use this race seat’s event_filter.`;
+ return `Subscribe to ${STRATEGY_EVENT} as my ${seriesTitle} race engineer for Team ${seat.toUpperCase()} (room ${room}). Use this race seat’s event_filter.`;
 }
 
 export function engineerHelp(pillId?:string){

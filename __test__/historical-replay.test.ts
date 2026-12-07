@@ -1,16 +1,95 @@
 import {readFileSync} from 'node:fs';
-import {describe,expect,it} from 'vitest';
+import {describe,expect,it,vi} from 'vitest';
+import {WebStandardStreamableHTTPServerTransport} from '@modelcontextprotocol/server';
 import {isReplayId,replayCatalog,replayCarTelemetry,replayDecisions,replayDriverAt,replayHistoricalCall,replayObservation,replayPoint,type ReplayPositions,type ReplayRace,type ReplayTiming} from '../src/race/replay';
 import {ReplayBenchmark} from '../server/replay-benchmark';
+import {createRaceMcp,RACE_RESOURCE} from '../server/race-mcp';
 import {STRATEGY_EVENT} from '../src/race/strategy-events';
+import {relayCatalog} from '../src/race/relay-scenarios';
 
 const load=<T>(file:string)=>JSON.parse(readFileSync(new URL('../public/replays/'+file+'.json',import.meta.url),'utf8')) as T;
 const monza=load<ReplayTiming>('9590');
 const silverstone=load<ReplayTiming>('9558');
+const catalog=replayCatalog(load<ReplayRace[]>('index'),load<ReplayRace[]>('archive'));
+
+describe('historical replay MCP tools',()=>{
+ async function withMcp(check:(rpc:(method:string,params?:object)=>Promise<any>,startReplay:ReturnType<typeof vi.fn>)=>Promise<void>,directoryRelease=false){
+  const origin='https://grand-prix.example';
+  const startReplay=vi.fn();
+  await check(async(method,params)=>{
+   const server=createRaceMcp(origin,{directoryRelease,html:async()=>'<html lang="en"></html>',replayCatalog:async()=>catalog,startReplay});
+   const transport=new WebStandardStreamableHTTPServerTransport({enableJsonResponse:true});
+   await server.connect(transport);
+   try{
+    const response=await transport.handleRequest(new Request(origin+'/mcp',{
+     method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json, text/event-stream'},
+     body:JSON.stringify({jsonrpc:'2.0',id:1,method,params}),
+    }));
+    const responseBody=await response.json();
+    expect(responseBody.error).toBeUndefined();
+    return responseBody.result;
+   }finally{await server.close();}
+  },startReplay);
+ }
+ const open=(args:object={})=>({name:'open_grand_prix_replay',arguments:args});
+ const list=(args:object={})=>({name:'list_grand_prix_replays',arguments:args});
+
+ it('resolves exact IDs and name or circuit searches without creating a benchmark',()=>withMcp(async(rpc,startReplay)=>{
+  for(const [race,id] of [['9590','9590'],['9558','9558'],['2021-ABU-DHABI-RACE','2021-abu-dhabi-race'],['2024 Italian Grand Prix','9590'],['Silverstone 2024','9558']]){
+   const result=await rpc('tools/call',open({race,driver:4,lap:16,view:'telemetry'}));
+   expect(result.structuredContent).toEqual({
+    mode:'historical-replay',benchmark:false,race:expect.objectContaining({id}),driver:4,lap:16,view:'telemetry',
+    url:`https://grand-prix.example/?replay=${id}&view=telemetry&driver=4&lap=16`,
+   });
+   expect(result._meta.replay).toMatchObject({race:id,driver:4,lap:16,view:'telemetry',url:result.structuredContent.url});
+  }
+  expect(startReplay).not.toHaveBeenCalled();
+ }));
+
+ it('opens the first catalog entry by default and suggests IDs for ambiguous searches',()=>withMcp(async rpc=>{
+  const latest=await rpc('tools/call',open());
+  expect(latest.structuredContent).toMatchObject({race:catalog[0],driver:null,lap:1,view:'3d'});
+  const ambiguous=await rpc('tools/call',open({race:'Monza'}));
+  expect(ambiguous).toMatchObject({isError:true,content:[{text:expect.stringMatching(/matches several races.*9590.*list_grand_prix_replays/s)}]});
+  const missing=await rpc('tools/call',open({race:'Atlantis'}));
+  expect(missing).toMatchObject({isError:true,content:[{text:expect.stringMatching(/No historical race.*list_grand_prix_replays/)}]});
+ }));
+
+ it('filters the catalog by season and case-insensitive search',()=>withMcp(async rpc=>{
+  const all=await rpc('tools/call',list());
+  expect(all.content[0].text).toMatch(/2018–2026.*Recent races.*Filter by year or query/);
+  expect((await rpc('tools/call',list({year:2024,query:'sILVeRsToNe'}))).structuredContent.races)
+   .toMatchObject([{id:'9558'}]);
+  expect((await rpc('tools/call',list({year:2024,query:'Italian GP'}))).structuredContent.races)
+   .toMatchObject([{id:'9590'}]);
+  expect((await rpc('tools/call',list({query:'2021-ABU-DHABI'}))).structuredContent.races)
+   .toMatchObject([{id:'2021-abu-dhabi-race'}]);
+  expect(await rpc('tools/call',list({query:'Atlantis'}))).toMatchObject({
+   content:[{text:expect.stringContaining('No historical races match')}],structuredContent:{races:[]},
+  });
+ }));
+
+ it('limits the directory replay tools to fictional practice races',()=>withMcp(async(rpc,startReplay)=>{
+  expect((await rpc('tools/call',list())).structuredContent.races).toEqual(relayCatalog);
+  expect((await rpc('tools/call',open({race:'Monza'}))).structuredContent.race.id).toBe(relayCatalog[0].id);
+  expect((await rpc('tools/call',open())).structuredContent.race.id).toBe(relayCatalog[0].id);
+  expect(await rpc('tools/call',open({race:'2021-abu-dhabi-race',mode:'benchmark'}))).toMatchObject({isError:true});
+  expect(startReplay).not.toHaveBeenCalled();
+ },true));
+
+ it('registers replay as an app tool with a readable UI resource and legacy alias',()=>withMcp(async rpc=>{
+  const {tools}=await rpc('tools/list');
+  expect(tools.find((tool:{name:string})=>tool.name==='open_grand_prix_replay')).toMatchObject({
+   _meta:{ui:{resourceUri:RACE_RESOURCE},'openai/outputTemplate':RACE_RESOURCE},
+  });
+  for(const uri of [RACE_RESOURCE,'ui://jev-grand-prix/pit-wall-v46.html']){
+   expect(await rpc('resources/read',{uri})).toMatchObject({contents:[{uri,text:expect.stringContaining('<html')}]});
+  }
+ }));
+});
 
 describe('historical race replay',()=>{
  it('combines archived seasons and bundled races with valid unique IDs',()=>{
-  const catalog=replayCatalog(load<ReplayRace[]>('index'),load<ReplayRace[]>('archive'));
   expect(catalog.length).toBeGreaterThanOrEqual(193);
   expect(new Set(catalog.map(race=>race.id)).size).toBe(catalog.length);
   expect(catalog.every(race=>isReplayId(race.id))).toBe(true);

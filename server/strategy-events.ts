@@ -1,3 +1,4 @@
+import {unbranded} from '../src/race/branding';
 import {z} from 'zod';
 import {observeStrategy} from '../src/race/strategy-observation';
 import {DRIVER_RADIO_TEXT_LIMIT,STRATEGY_EVENT,STRATEGY_RESPONSE_MS,type DriverQuestion,type StrategyEventNotice} from '../src/race/strategy-events';
@@ -26,7 +27,7 @@ export const radioInput=eventInput.extend({
  zone:z.enum(['attack','defend','any']).optional().describe('ERS deployment zone: attack (back straight), defend (main straight), or any (full lap).'),
  box:z.boolean().optional().describe('Optional composable pit call override (requires tyre when true).'),
  box_lap:z.enum(['this-lap','next-lap']).optional().describe('Queue a pit stop for next-lap instead of boxing immediately this lap.'),
- target_car:z.string().trim().min(2).max(5).optional().describe('Optional 3-letter car code to yield cleanly to (e.g., LEC) when action is yield.'),
+ target_car:z.string().trim().min(2).max(5).optional().describe(unbranded?'Optional car code from the current standings when yielding.':'Optional 3-letter car code to yield cleanly to (e.g., LEC) when action is yield.'),
  release_attack_if_behind_gt_s:z.number().positive().max(10).optional().describe('Optional conditional release: switch defensive ERS to attack if gap behind exceeds this threshold (seconds).'),
  revisit_condition:z.string().trim().min(1).max(120).optional().describe('Optional strategic note recording when to revisit this call.'),
 });

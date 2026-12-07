@@ -1,12 +1,13 @@
+import {brandingMode,type BrandingMode} from './branding';
 import * as T from 'three';
-import {grid,type GridEntry} from './grid';
+import {grid,paints,type GridEntry} from './grid';
 
 // The official season side profiles share an axle datum. Artwork is laid out in
 // chassis metres so fairings and decals use the same registration on either LOD.
 const tileW=640,tileH=152,length=5.82,height=1.16;
 const dark='#171a22',white='#f2f3f2';
 type Profile={base:string;side:string;ink:string;cover:string;wing:string};
-const profiles:Record<GridEntry['team'],Profile>={
+const profiles:Record<GridEntry['constructorId'],Profile>={
  Ferrari:{base:'#da192b',side:'CEVA',ink:white,cover:'hp',wing:'V-Power'},
  Mercedes:{base:'#8a979e',side:'PETRONAS',ink:white,cover:'TeamViewer',wing:'Snapdragon'},
  McLaren:{base:'#ff880d',side:'OKX',ink:white,cover:'Gemini',wing:'Dropbox'},
@@ -20,16 +21,15 @@ const profiles:Record<GridEntry['team'],Profile>={
  Cadillac:{base:'#292a2d',side:'TWG ◇',ink:white,cover:'CADILLAC',wing:'IFS'}
 };
 // Reuse the immutable artwork across WebGL contexts. Each scene owns its GPU texture.
-let gridArt:HTMLCanvasElement|undefined,mercedesArt:HTMLCanvasElement|undefined;
-export function liveryAtlas(entries:readonly GridEntry[]=grid,resolution=1){
- const cacheable=entries===grid&&resolution===1;
- const hero=resolution===3&&entries.length===1&&entries[0]===grid.find(e=>e.seat==='b');
- const canvas=(cacheable?gridArt:hero?mercedesArt:undefined)??drawAtlas(entries,resolution);
- if(cacheable)gridArt=canvas;
- if(hero)mercedesArt=canvas;
+const artwork=new Map<string,HTMLCanvasElement>();
+export function liveryAtlas(entries:readonly GridEntry[]=grid,resolution=1,mode:BrandingMode=brandingMode){
+ const key=entries===grid&&resolution===1?'grid':resolution===3&&entries.length===1&&entries[0]===grid.find(e=>e.seat==='b')?'hero':undefined;
+ const cacheKey=mode+'-'+key;
+ const canvas=(key&&artwork.get(cacheKey))||drawAtlas(entries,resolution,mode);
+ if(key)artwork.set(cacheKey,canvas);
  const map=new T.CanvasTexture(canvas);map.colorSpace=T.SRGBColorSpace;map.anisotropy=import.meta.env.MCP_APP==='true'?4:8;map.userData.rows=entries.length;return map;
 }
-function drawAtlas(entries:readonly GridEntry[],resolution:number){
+function drawAtlas(entries:readonly GridEntry[],resolution:number,mode:BrandingMode){
  const columns=entries.length>1?2:1,rows=Math.ceil(entries.length/columns);
  // Keep the two sharp, printed views. Colour-block masks only need a short strip.
  const w=columns===2?1024:tileW*resolution,h=columns===2?160:tileH*resolution;
@@ -41,7 +41,7 @@ function drawAtlas(entries:readonly GridEntry[],resolution:number){
 
  entries.forEach((entry,row)=>{
   for(let tile=0;tile<4;tile++){
-   const reverse=tile%2===1,printed=tile>=2,p=profiles[entry.team];
+   const reverse=tile%2===1,printed=tile>=2,p=profiles[entry.constructorId];
    const x=(2*(row%columns)+tile%2)*w,y=Math.floor(row/columns)*bandHeight+(printed?maskHeight:0);
    c.save();c.translate(x,y);c.scale(w/tileW,(printed?h:maskHeight)/tileH);c.beginPath();c.rect(0,0,tileW,tileH);c.clip();
    c.translate(2.85*tileW/length,tileH);
@@ -57,10 +57,27 @@ function drawAtlas(entries:readonly GridEntry[],resolution:number){
     c.save();c.translate(x,y);c.font=(italic?'italic ':'')+'bold 100px Arial, sans-serif';c.textAlign='center';
     c.scale((reverse?-1:1)*w/c.measureText(s).width,-h/73);c.fillStyle=fill;c.fillText(s,0,0);c.restore();
    }
+   if(mode==='unbranded'){
+    const [base,accent]=paints(entry);
+    c.fillStyle=base;c.fillRect(-3,-.1,6.1,1.5);
+    const offset=(entry.number%4)*.11;
+    patch('#202936',-2.9,.16,2.8,.16,1.2,.36,-1.4+offset,.56);
+    patch(accent,-2.1,.58,-1.6,.59,.35+offset,.85,.60+offset,.86,-1.25,.51);
+    if(printed){
+     c.fillStyle='#f4efdf';c.fillRect(-1.06,.64,.40,.20);
+     word(String(entry.number),-.86,.66,.34,.16,'#202936');
+     if(tile===2){
+      c.save();c.translate(1.46,.95);c.rotate(Math.PI/2);
+      c.fillRect(-.11,-.02,.22,.27);
+      word(String(entry.number),0,0,.16,.23,'#202936');c.restore();
+     }
+    }
+    c.restore();continue;
+   }
    c.fillStyle=p.base;c.fillRect(-3,-.1,6.1,1.5);
    patch(dark,-3,0,3,0,3,.10,.5,.16,-.36,.23,-1.5,.25,-2.8,.18);
    let numberInk=white;
-   switch(entry.team){
+   switch(entry.constructorId){
     case 'Ferrari':
      patch(white,-1.9,1.3,-.39,1.3,-.47,.78,-.94,.73,-1.23,.75,-1.45,.86);
      if(printed){disc(-1.01,.926,.134,'#1664ba');word('hp',-1.01,.857,.202,.117,white,true);c.save();c.translate(.015,.461);c.scale(.086,.089);
@@ -81,7 +98,7 @@ function drawAtlas(entries:readonly GridEntry[],resolution:number){
      patch('#242429',-2.1,.26,-1.65,.57,-.80,.57,-.27,.36,.51,.48,.18,.22);
      break;
     case 'Red Bull Racing':case 'Racing Bulls':{
-     const rb=entry.team==='Racing Bulls';
+     const rb=entry.constructorId==='Racing Bulls';
      patch(rb?'#254db1':'#102451',-2.8,0,1.45,0,1.15,.37,.52,.51,-.05,.30,-1.09,.31,-1.63,.70,-2.8,.62);
      patch(rb?'#4381cb':'#2d54a2',-2.2,.32,-1.30,.36,-.02,.58,.5,.64,-1.2,.44);
      if(printed){
@@ -121,64 +138,64 @@ function drawAtlas(entries:readonly GridEntry[],resolution:number){
      patch(reverse?'#aaa9a7':'#48474a',-2.21,.27,-1.38,.53,-.33,.63,.24,.67,-.01,.61,-1.45,.42);
      if(reverse)numberInk=dark;break;
    }
-   const wingColour=entry.team==='McLaren'?'#ec7b12':entry.team==='Alpine'?'#e89dbb':
-    entry.team==='Red Bull Racing'?'#172958':entry.team==='Williams'?'#203f8c':'#25272d';
+   const wingColour=entry.constructorId==='McLaren'?'#ec7b12':entry.constructorId==='Alpine'?'#e89dbb':
+    entry.constructorId==='Red Bull Racing'?'#172958':entry.constructorId==='Williams'?'#203f8c':'#25272d';
    patch(wingColour,-2.88,.68,-2.16,.68,-2.16,1.18,-2.88,1.18);
    if(printed){
-    const sideInk=entry.team==='Cadillac'&&reverse?dark:p.ink;
-    if(entry.team==='Ferrari')word('CEVA',-.68,.409,.65,.082,sideInk);
-    else if(entry.team==='Williams'){
+    const sideInk=entry.constructorId==='Cadillac'&&reverse?dark:p.ink;
+    if(entry.constructorId==='Ferrari')word('CEVA',-.68,.409,.65,.082,sideInk);
+    else if(entry.constructorId==='Williams'){
      word('KOMATSU',-.91,.37,.72,.092,'#dcf1ff');word('BARCLAYS',-.18,.49,.52,.064,white);
-    }else word(p.side,-.66,.395,entry.team==='McLaren'?.85:1.14,entry.team==='Mercedes'?.105:.124,sideInk,['Haas','Racing Bulls'].includes(entry.team));
-    if(entry.team==='Mercedes')word(p.cover,-1.13,.847,.53,.079,white);
-    else if(entry.team!=='Ferrari')word(p.cover,-.94,entry.team==='McLaren'||entry.team==='Williams'?.83:.697,.69,.083,entry.team==='Racing Bulls'?'#d51c31':entry.team==='Haas'?dark:sideInk);
+    }else word(p.side,-.66,.395,entry.constructorId==='McLaren'?.85:1.14,entry.constructorId==='Mercedes'?.105:.124,sideInk,['Haas','Racing Bulls'].includes(entry.constructorId));
+    if(entry.constructorId==='Mercedes')word(p.cover,-1.13,.847,.53,.079,white);
+    else if(entry.constructorId!=='Ferrari')word(p.cover,-.94,entry.constructorId==='McLaren'||entry.constructorId==='Williams'?.83:.697,.69,.083,entry.constructorId==='Racing Bulls'?'#d51c31':entry.constructorId==='Haas'?dark:sideInk);
     word(String(entry.number),-1.76,.81,.205,.122,numberInk,true);
-    word(p.wing,-2.406,.809,.315,.056,entry.team==='Alpine'||entry.team==='McLaren'?dark:white);
+    word(p.wing,-2.406,.809,.315,.056,entry.constructorId==='Alpine'||entry.constructorId==='McLaren'?dark:white);
    }
    if(tile===3){
     // Upper rear flap, unwrapped once across the span, shared by both field LODs.
     c.fillStyle=wingColour;c.fillRect(.58,.81,1.24,.335);
     // Colour returns on the flap tips remain exposed when the engine cover is screened.
-    const ends:Record<GridEntry['team'],string>={Alpine:'#efabc4','Aston Martin':'#b4c638',Audi:'#e54433',Cadillac:'#c8cac7',Ferrari:'#bc1c29',Haas:'#ad2532',McLaren:'#f28d35',Mercedes:'#08aca0','Racing Bulls':'#e9ebeb','Red Bull Racing':'#bd293c',Williams:'#479ad0'};
+    const ends:Record<GridEntry['constructorId'],string>={Alpine:'#efabc4','Aston Martin':'#b4c638',Audi:'#e54433',Cadillac:'#c8cac7',Ferrari:'#bc1c29',Haas:'#ad2532',McLaren:'#f28d35',Mercedes:'#08aca0','Racing Bulls':'#e9ebeb','Red Bull Racing':'#bd293c',Williams:'#479ad0'};
     for(const x of [.60,1.80]){
      const dir=x<1?1:-1;
-     patch(ends[entry.team],x,.81,x+dir*.18,.81,x+dir*.11,1.145,x,1.145);
+     patch(ends[entry.constructorId],x,.81,x+dir*.18,.81,x+dir*.11,1.145,x,1.145);
     }
     c.save();c.translate(1.20,.905);c.scale(-1,1);
-    word(p.wing,0,0, .95,.167,['Alpine','McLaren'].includes(entry.team)?dark:white);
+    word(p.wing,0,0, .95,.167,['Alpine','McLaren'].includes(entry.constructorId)?dark:white);
     c.restore();
     // Above the nose on this tile is the outer front-wing face, viewed broadside.
-    const plate=entry.team==='Alpine'?'#f0a6c8':entry.team==='McLaren'?'#ff8d20':entry.team==='Racing Bulls'?white:'#25282b';
-    const branding:Record<GridEntry['team'],string>={Ferrari:'UniCredit',Mercedes:'IWC',McLaren:'Workday','Red Bull Racing':'Mobil 1','Racing Bulls':'Cash App',Alpine:'BWT',Haas:'TOYOTA',Audi:'QATAR',Williams:'betway','Aston Martin':'aramco',Cadillac:'IFS'};
+    const plate=entry.constructorId==='Alpine'?'#f0a6c8':entry.constructorId==='McLaren'?'#ff8d20':entry.constructorId==='Racing Bulls'?white:'#25282b';
+    const branding:Record<GridEntry['constructorId'],string>={Ferrari:'UniCredit',Mercedes:'IWC',McLaren:'Workday','Red Bull Racing':'Mobil 1','Racing Bulls':'Cash App',Alpine:'BWT',Haas:'TOYOTA',Audi:'QATAR',Williams:'betway','Aston Martin':'aramco',Cadillac:'IFS'};
     c.fillStyle=plate;c.fillRect(1.90,.722,1,.434);
     c.save();c.translate(2.43,.895);c.scale(-1,1);
-    word(branding[entry.team],0,0,entry.team==='Mercedes'?.30:.46,entry.team==='Mercedes'?.122:.098,['McLaren','Alpine','Racing Bulls'].includes(entry.team)?dark:white);
+    word(branding[entry.constructorId],0,0,entry.constructorId==='Mercedes'?.30:.46,entry.constructorId==='Mercedes'?.122:.098,['McLaren','Alpine','Racing Bulls'].includes(entry.constructorId)?dark:white);
     c.restore();
    }
    if(tile===2){
     // The nose is viewed head-on. Reserve the unoccupied area above the long
     // nose in this side elevation for a separate, correctly oriented top print.
-    const noseInk=['Mercedes','Haas','Audi','Racing Bulls'].includes(entry.team)?'#1c2429':white;
+    const noseInk=['Mercedes','Haas','Audi','Racing Bulls'].includes(entry.constructorId)?'#1c2429':white;
     c.save();c.beginPath();c.rect(.72,.76,2.15,.385);c.clip();
     c.fillStyle=p.base;c.fillRect(.72,.76,2.15,.385);
-    if(entry.team==='Mercedes'){
+    if(entry.constructorId==='Mercedes'){
      patch('#21292e',2.82,.76,2.87,.76,2.87,1.146,2.82,1.146,2.77,.956);
      for(const sign of [-1,1])patch('#00b5a3',.73,.953+sign*.179,2.69,.953+sign*.062,2.35,.953+sign*.059,.73,.953+sign*.163);
     }
     function noseWord(s:string,z:number,width:number,size:number,colour:string){
      c.save();c.translate(z,.953);c.rotate(Math.PI/2);word(s,0,-size*.38,width,size,colour);c.restore();
     }
-    const badge=entry.team==='Ferrari'?'hp':entry.team==='Mercedes'?'AMG':entry.team==='Red Bull Racing'?'ORACLE':entry.team==='McLaren'?'DELL':entry.team;
+    const badge=entry.constructorId==='Ferrari'?'hp':entry.constructorId==='Mercedes'?'AMG':entry.constructorId==='Red Bull Racing'?'ORACLE':entry.constructorId==='McLaren'?'DELL':entry.constructorId;
     noseWord(String(entry.number),1.43,.144,.235,noseInk);
     noseWord(badge,2.06,.124,.089,noseInk);
-    if(entry.team==='Mercedes'){
+    if(entry.constructorId==='Mercedes'){
      const z=2.49,y=.953,r=.037;
      c.strokeStyle=noseInk;c.lineWidth=.005;c.beginPath();c.arc(z,y,r,0,Math.PI*2);c.stroke();
      for(let n=0;n<3;n++){const a=n*2*Math.PI/3;c.beginPath();c.moveTo(z,y);c.lineTo(z+r*Math.cos(a),y+r*Math.sin(a));c.stroke();}
     }
     c.restore();
    }
-   const finish=['Red Bull Racing','Ferrari'].includes(entry.team)?.35:['Mercedes','Aston Martin','Audi'].includes(entry.team)?1:.7;
+   const finish=['Red Bull Racing','Ferrari'].includes(entry.constructorId)?.35:['Mercedes','Aston Martin','Audi'].includes(entry.constructorId)?1:.7;
    if(finish<1){c.globalCompositeOperation='destination-out';c.globalAlpha=1-finish;c.fillRect(-3,-.1,6.1,1.5);}
    c.restore();
   }
@@ -189,8 +206,8 @@ function drawAtlas(entries:readonly GridEntry[],resolution:number){
 // Use the body-space rest coordinate. A bent panel carries its printed artwork with it.
 export function applyLivery(material:T.MeshStandardMaterial,atlas:T.Texture,instanced:boolean,row=0,endplate=false,fieldFlap=false){
  const rows=atlas.userData.rows??grid.length,shaderRow=rows===1?0:row;
- const ferrariPlate=!instanced&&grid[row]?.team==='Ferrari';
- const heroMercedes=!instanced&&grid[row]?.team==='Mercedes';
+ const ferrariPlate=!instanced&&grid[row]?.constructorId==='Ferrari';
+ const heroMercedes=!instanced&&grid[row]?.constructorId==='Mercedes';
  // The hero's printable upright is inboard of the separate W17 foot and
  // diveplanes. Field cars carry their print on the wider combined tip mesh.
  const frontFace=heroMercedes

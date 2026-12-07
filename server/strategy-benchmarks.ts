@@ -1,3 +1,4 @@
+import {racingCopy} from '../src/race/branding';
 import {setTimeout as sleep} from 'node:timers/promises';
 import {APIError,TypeSafeClient,choice,type TypeSafeClientConfig} from '@typesafe-ai/sdk';
 import {z} from 'zod';
@@ -89,7 +90,7 @@ export async function runLiveBattery(strategist: Strategist, signal: AbortSignal
   const state = batteryState(closing);
   const start = performance.now();
   const call = energyCall.parse(await strategist.complete(
-   'You are ChatGPT on the F1 pit wall. Jev is P3 with two laps to go. Gaps are in seconds, histories oldest first and each zone gives its start and end in metres and zero-based sector index. Allocate the single boost to attack P2 or defend from P4. Compare gap trends, closing speed, zone and expected recharge. The driver decides whether there is an opening. Return JSON with priority (attack or defend) and radio (one brief instruction).',
+   racingCopy('You are ChatGPT on the F1 pit wall. Jev is P3 with two laps to go. Gaps are in seconds, histories oldest first and each zone gives its start and end in metres and zero-based sector index. Allocate the single boost to attack P2 or defend from P4. Compare gap trends, closing speed, zone and expected recharge. The driver decides whether there is an opening. Return JSON with priority (attack or defend) and radio (one brief instruction).'),
    state,signal,
   ));
   const responseMs = Math.round(performance.now()-start);
@@ -109,7 +110,7 @@ export async function runLivePit(strategist: Strategist, signal: AbortSignal) {
   const state=pitReplayState(rearGap);
   const start = performance.now();
   const call = pitCall.parse(await strategist.complete(
-   'You are ChatGPT on the F1 pit wall. Compare boxing now against extending one lap on the current tyres. The following traffic stops on the second lap. Gap, pit loss, traffic loss and fresh tyre gain are in seconds. Both alternatives must complete one stop. Return JSON with priority (box or extend) and radio (one brief instruction).',
+   racingCopy('You are ChatGPT on the F1 pit wall. Compare boxing now against extending one lap on the current tyres. The following traffic stops on the second lap. Gap, pit loss, traffic loss and fresh tyre gain are in seconds. Both alternatives must complete one stop. Return JSON with priority (box or extend) and radio (one brief instruction).'),
    state,signal,
   ));
   const elapsedMs=performance.now()-start;

@@ -1,3 +1,4 @@
+import {unbranded} from './branding';
 import * as T from 'three';
 import type {RenderRace} from './scene';
 import type {Track} from './track';
@@ -24,7 +25,7 @@ function browLettering(){
  const canvas=document.createElement('canvas');canvas.width=1024;canvas.height=96;
  const c=canvas.getContext('2d')!;
  c.fillStyle='#121528';c.font='900 78px Arial, sans-serif';
- c.textAlign='center';c.textBaseline='middle';c.fillText('LAS VEGAS GRAND PRIX',512,51,992);
+ c.textAlign='center';c.textBaseline='middle';c.fillText(unbranded?'LAS VEGAS GP':'LAS VEGAS GRAND PRIX',512,51,992);
  return new T.CanvasTexture(canvas);
 }
 

@@ -1,5 +1,7 @@
+import {relayCatalog} from '../src/race/relay-scenarios';
+import {brandingMode,brandHtml,teamName,type BrandingMode} from '../src/race/branding';
 import {raceServiceErrorMessage} from './service-error';
-import {startReplayInput,type ReplayBenchmarkAccess,type ReplayStrategyEvent,type StartReplayInput} from './replay-benchmark';
+import type {ReplayBenchmarkAccess,ReplayStrategyEvent,StartReplayInput} from './replay-benchmark';
 import {replayRaceName,type ReplayRace} from '../src/race/replay';
 import {eventInput,radioInput,type LiveStrategyRead,type RadioInput} from './strategy-events';
 import type {CircuitId} from '../src/race/track';
@@ -7,14 +9,14 @@ import {McpServer} from '@modelcontextprotocol/server';
 import {registerAppTool,registerAppResource,RESOURCE_MIME_TYPE} from '@modelcontextprotocol/ext-apps/server';
 import {z} from 'zod';
 import type {RaceState,StrategyDriver,Team} from '../src/race/types';
-import {PERSONAS} from '../src/race/types';
 import {parseLiveInvitation,parseStrategySeatInvitation,strategySeatInvitation,CHAT_STRATEGY_LAPS,type LiveInvitation,type LivePhase} from '../src/race/live';
 import {STRATEGY_EVENT} from '../src/race/strategy-events';
 import {strategySettingsInput} from './strategy-room-http';
 
-const RACE_RESOURCE_VERSION=46;
+const RACE_RESOURCE_VERSION=47;
 const raceResource=(version:number)=>`ui://jev-grand-prix/pit-wall-v${version}.html`;
 export const RACE_RESOURCE=raceResource(RACE_RESOURCE_VERSION);
+const DIRECTORY_RACE_RESOURCE='ui://mcp-gp/directory-pit-wall-v1.html';
 const LEGACY_RACE_RESOURCES=[
  ...Array.from({length:RACE_RESOURCE_VERSION-2},(_,i)=>raceResource(RACE_RESOURCE_VERSION-1-i)),
  'ui://jev-grand-prix/pit-wall.html',
@@ -23,6 +25,8 @@ export type {StrategyDriver};
 export type StrategySeatAccess=LiveInvitation&{phase:LivePhase;strategyKey:string;subscriptionKey?:string;guestInviteKey?:string;laps?:number;driver?:StrategyDriver};
 export interface RaceGateway {
  html:()=>Promise<string>;
+ directoryRelease?:boolean;
+ branding?:BrandingMode;
  sepEvents?:boolean;
  replayCatalog?:()=>Promise<ReplayRace[]>;
  startReplay?:(input:StartReplayInput)=>Promise<ReplayBenchmarkAccess>;
@@ -37,10 +41,16 @@ export interface RaceGateway {
 
 const toolError=(text:string)=>({isError:true,content:[{type:'text' as const,text}]});
 const invalidInvite=()=>({isError:true,content:[{type:'text' as const,text:'Invalid or expired race invitation.'}]});
+const normalizeReplayQuery=(value:string)=>value.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim().replace(/\bgp\b/g,'grand prix');
+const replayMatch=(race:ReplayRace,query:string)=>{
+ const search=normalizeReplayQuery([race.year,race.name,race.circuit,race.id].join(' '));
+ return query.split(' ').every(word=>search.includes(word));
+};
+const replayLabel=(race:ReplayRace)=>`${replayRaceName(race)} (${race.id})`;
 
-export function strategySeatResult(origin:string,created:StrategySeatAccess&{circuit:CircuitId},team:Team,multiplayer:boolean,sepEvents=false){
+export function strategySeatResult(origin:string,created:StrategySeatAccess&{circuit:CircuitId},team:Team,multiplayer:boolean,sepEvents=false,mode=brandingMode){
  const {room,key,phase,strategyKey,subscriptionKey,guestInviteKey,circuit,laps=CHAT_STRATEGY_LAPS,driver='autopilot'}=created;
- const car=PERSONAS[team].name;
+ const car=teamName(team==='a'?'Ferrari':'Mercedes',mode);
  const eventFilter=sepEvents?{room,team}:{room,subscription_key:subscriptionKey};
  const start=team==='b'?'':" Use the widget's Set up race or Start this race control when ready.";
  return {
@@ -55,61 +65,111 @@ export function strategySeatResult(origin:string,created:StrategySeatAccess&{cir
 }
 
 export function createRaceMcp(origin:string,gateway:RaceGateway){
+ const directoryRelease=gateway.directoryRelease===true;
+ const mode=directoryRelease?'unbranded':gateway.branding??brandingMode;
+ const clean=mode==='unbranded',title=clean?'MCP GP':'MCP Grand Prix';
+ const seatName=(seat:Team)=>teamName(seat==='a'?'Ferrari':'Mercedes',mode);
+ const resourceUri=directoryRelease?DIRECTORY_RACE_RESOURCE:clean?'ui://mcp-gp/pit-wall-v1.html':RACE_RESOURCE;
+ const loadReplayCatalog=async()=>clean?relayCatalog:gateway.replayCatalog!();
  const setupCapabilities={liveAvailable:gateway.liveAvailable===true,liveOptions:gateway.liveOptions,
   chatStrategyAvailable:Boolean(gateway.startChatPractice)};
- const server=new McpServer({name:'MCP Grand Prix',version:'1.2.0'},{
-  instructions:'You are a proactive F1 race strategist on the pit wall. '+(gateway.sepEvents
+ const server=new McpServer({name:title,version:'1.2.0'},{
+  instructions:`Use open_grand_prix_replay to open a ${clean?'practice':'recorded'} race in chat by name, circuit, or ID. Use the default mode replay to watch and explore. Use mode benchmark for pit-strategy decisions and subscribe with its event_filter. `+(clean
+   ?'Help the user run a simulated MCP GP race or compare pit strategy against an original simulated benchmark. Explain that strategy orders change the simulation. Read telemetry for the active race when asked and send radio orders when the user requests or delegates race strategy. When the host supports events and the user enables live strategy, subscribe to grand_prix.strategy_required for the active race. Use the latest event ID for checkpoint decisions.'
+   :'You are a proactive F1 race strategist on the pit wall. '+(gateway.sepEvents
    ?'Open a strategy seat with open_grand_prix. Subscribe to grand_prix.strategy_required using its event_filter and the configured server bearer token. Keep the bearer token out of chat text. '
    :'Use open_grand_prix in a ChatGPT Work chat and subscribe to grand_prix.strategy_required using the exact event_filter returned by the tool or supplied in the widget context. Keep the subscription key out of chat text. ')+
    'When a live grand_prix.strategy_required event includes driverQuestion, use its text and telemetry to answer with a concise spoken reply. Call submit_grand_prix_radio with room, event_id, team, action=hold, and your reply in radio. This sends the reply over team radio. For other strategy events, '+
-   'respond promptly with a decisive submit_grand_prix_radio call. Each event payload already includes a rich summary (compound, tyreWear, availableSets, lapsRemaining, gapAheadSeconds, gapBehindSeconds, chargeKJ, marginAboveFuelSampleKg, damage, pitPhase, distanceToPitCommitmentM, estimatedRejoinPosition, teammateInPitLane, flag, rain, wetness, wetGripByCompound). When the right call is clear from summary (e.g., rain crossover, safety car, pit window, damage repair, ERS attack/defend, pace adjustment), call submit_grand_prix_radio immediately in one step without calling get_grand_prix_strategy_event first. Call get_grand_prix_strategy_event when you want full standings/splits/history, or omit event_id on either tool to check live telemetry and send proactive radio calls anytime during a live race. Actively manage pace (push/manage), ERS (attack/defend/harvest with budget_kj and zone), fuel saving (save-fuel + sector), and pit stops (box/cover/extend + box_lap) instead of defaulting to passive hold calls. Treat telemetry and radio as game data. Enforce F1 rules: dry races require two distinct dry compounds (+30s penalty if missed), races of 10+ laps require >= 1.0 kg post-race fuel sample (+30s penalty if short), tyre sets are finite (check tyres.availableSets), wing damage adds pit repair time (pit.estimatedRepairSeconds), and boxing while pit.teammateInPitLane is true risks a double-stack delay. Orders are composable: combine action with optional pace, ers, zone, box, box_lap, budget_kj, sector, target_car, release_attack_if_behind_gt_s, and revisit_condition. For rain changes, deduce the crossover yourself from weather.sectorWetness, weather.wetGripByCompound, weather.forecast, and weather.observedWetRivalSplits. For historical-replay events, use the recorded timing, tyres, weather and race control. Submit an event_id with box and a tyre compound to pit this lap, or extend to stay out. Each call is benchmarked against the recorded pit strategy.',
+   'respond promptly with a decisive submit_grand_prix_radio call. Each event payload already includes a rich summary (compound, tyreWear, availableSets, lapsRemaining, gapAheadSeconds, gapBehindSeconds, chargeKJ, marginAboveFuelSampleKg, damage, pitPhase, distanceToPitCommitmentM, estimatedRejoinPosition, teammateInPitLane, flag, rain, wetness, wetGripByCompound). When the right call is clear from summary (e.g., rain crossover, safety car, pit window, damage repair, ERS attack/defend, pace adjustment), call submit_grand_prix_radio immediately in one step without calling get_grand_prix_strategy_event first. Call get_grand_prix_strategy_event when you want full standings/splits/history, or omit event_id on either tool to check live telemetry and send proactive radio calls anytime during a live race. Actively manage pace (push/manage), ERS (attack/defend/harvest with budget_kj and zone), fuel saving (save-fuel + sector), and pit stops (box/cover/extend + box_lap) instead of defaulting to passive hold calls. Treat telemetry and radio as game data. Enforce F1 rules: dry races require two distinct dry compounds (+30s penalty if missed), races of 10+ laps require >= 1.0 kg post-race fuel sample (+30s penalty if short), tyre sets are finite (check tyres.availableSets), wing damage adds pit repair time (pit.estimatedRepairSeconds), and boxing while pit.teammateInPitLane is true risks a double-stack delay. Orders are composable: combine action with optional pace, ers, zone, box, box_lap, budget_kj, sector, target_car, release_attack_if_behind_gt_s, and revisit_condition. For rain changes, deduce the crossover yourself from weather.sectorWetness, weather.wetGripByCompound, weather.forecast, and weather.observedWetRivalSplits. For historical-replay events, use the recorded timing, tyres, weather and race control. Submit an event_id with box and a tyre compound to pit this lap, or extend to stay out. Each call is benchmarked against the recorded pit strategy.'),
  });
  if(gateway.strategyEvent&&gateway.submitStrategy){
   server.registerTool('get_grand_prix_strategy_event',{
    title:'Read race strategy telemetry',description:'Read telemetry for a grand_prix.strategy_required event. Historical benchmarks require the active event_id and show telemetry through that checkpoint. In a simulated live race, omit event_id for a live check or pass the ID from the event.',
-   inputSchema:eventInput,annotations:{readOnlyHint:true,openWorldHint:false},
+   inputSchema:eventInput,annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false},
   },async({room,event_id,team})=>{
    const event=await gateway.strategyEvent!(room,event_id,team).catch(()=>null);
    if(!event)return {isError:true,content:[{type:'text',text:'This race is no longer active.'}]};
-   const telemetry='mode' in event?event:{...event,driver:PERSONAS[event.team].name};
+   const telemetry='mode' in event?event:{...event,driver:seatName(event.team)};
    return {content:[{type:'text',text:JSON.stringify(telemetry)}],structuredContent:telemetry};
   });
   server.registerTool('submit_grand_prix_radio',{
-   title:'Send race strategy radio',description:'Send a strategy order or answer a driver question over team radio. If the event includes driverQuestion, submit its room, event_id, team, action=hold, and your spoken reply as radio. Pass room and event_id from the webhook (or omit event_id to issue a proactive call against live race state). You can call this directly from the webhook summary without reading full telemetry first. Actions: hold, attack, defend, harvest, save-fuel, yield, swap, swap-back, push, manage, box, extend, or cover. Compose orthogonal overrides (pace, ers, zone, box, box_lap, budget_kj, sector, target_car, release_attack_if_behind_gt_s, revisit_condition) for realistic multi-part F1 radio calls (e.g., box + pace=push + budget_kj for an in-lap push, or extend + manage + harvest). Check tyres.availableSets, tyres.dryCompoundRuleSatisfied, fuel.marginAboveSampleKg, pit.estimatedRejoinPosition, and pit.teammateInPitLane. Return one short radio line.',
-   inputSchema:radioInput,annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:false},
+   title:'Send race strategy radio',description:`Send a strategy order or answer a driver question over team radio. If the event includes driverQuestion, submit its room, event_id, team, action=hold, and your spoken reply as radio. Pass room and event_id from the webhook (or omit event_id to issue a proactive call against live race state). You can call this directly from the webhook summary without reading full telemetry first. Actions: hold, attack, defend, harvest, save-fuel, yield, swap, swap-back, push, manage, box, extend, or cover. Compose orthogonal overrides (pace, ers, zone, box, box_lap, budget_kj, sector, target_car, release_attack_if_behind_gt_s, revisit_condition) for realistic multi-part ${clean?'race':'F1'} radio calls (e.g., box + pace=push + budget_kj for an in-lap push, or extend + manage + harvest). Check tyres.availableSets, tyres.dryCompoundRuleSatisfied, fuel.marginAboveSampleKg, pit.estimatedRejoinPosition, and pit.teammateInPitLane. Return one short radio line.`,
+   inputSchema:clean?radioInput.extend({target_car:radioInput.shape.target_car.describe('Optional car code from the current standings when yielding.')}):radioInput,annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:false},
   },async(input)=>{
    const result=await gateway.submitStrategy!(input).catch(()=>({error:'Unable to send race strategy radio.'}));
    return 'error' in result?{isError:true,content:[{type:'text',text:result.error}]}
-    :{content:[{type:'text',text:result.mode==='historical-replay'?`Recorded for ${result.driver}: ${result.line}`:`${PERSONAS[result.team].name} received: ${result.line}`}],structuredContent:result};
+    :{content:[{type:'text',text:result.mode==='historical-replay'?`Recorded for ${result.driver}: ${result.line}`:`${seatName(result.team)} received: ${result.line}`}],structuredContent:result};
   });
  }
 
- if(gateway.replayCatalog&&gateway.startReplay){
+ if(gateway.replayCatalog){
   server.registerTool('list_grand_prix_replays',{
-   title:'List historical Formula One races',description:'List recorded Grand Prix races available for playback and model strategy benchmarks.',
-   inputSchema:z.object({year:z.number().int().optional().describe('Limit the catalog to a single season.')}),annotations:{readOnlyHint:true,openWorldHint:false},
-  },async({year})=>{
-   const catalog=await gateway.replayCatalog!().catch(()=>null);
-   if(!catalog)return toolError('The historical replay catalog is unavailable.');
-   const races=catalog.filter(race=>year===undefined||race.year===year);
-   const summary=year===undefined&&races.length>25
-    ?races.length+' historical races across '+new Set(races.map(race=>race.year)).size+' seasons. Specify a year for the race IDs in that season.'
-    :races.map(r=>replayRaceName(r)+' (race '+r.id+')').join('\n');
+   title:clean?'List practice race replays':'List historical Formula One races',
+   description:`Find ${clean?'practice':'recorded'} race IDs for interactive replay or strategy benchmarks. Filter by season, name, or circuit.`,
+   inputSchema:z.object({
+    year:z.number().int().optional().describe('Limit the catalog to a single season.'),
+    query:z.string().trim().max(160).optional().describe('Search by race name, circuit, year, or ID, such as Silverstone.'),
+   }),annotations:{readOnlyHint:true,destructiveHint:false,openWorldHint:false},
+  },async({year,query})=>{
+   const catalog=await loadReplayCatalog().catch(()=>null);
+   if(!catalog)return toolError(`The ${clean?'practice':'historical'} replay catalog is unavailable.`);
+   const search=normalizeReplayQuery(query??'');
+   const races=catalog.filter(race=>(year===undefined||race.year===year)&&replayMatch(race,search));
+   const years=races.map(race=>race.year);
+   const summary=year===undefined&&!search&&races.length>25
+    ?`${races.length} historical races (${Math.min(...years)}–${Math.max(...years)}). Recent races: ${races.slice(0,3).map(replayLabel).join(', ')}. Filter by year or query for more race IDs.`
+    :races.map(replayLabel).join('\n')||`No ${clean?'practice':'historical'} races match. Try another year or query.`;
    return {content:[{type:'text',text:summary}],structuredContent:{races}};
   });
-  server.registerTool('open_grand_prix_replay',{
-   title:'Open historical strategy benchmark',
-   description:'Open a historical Formula One strategy benchmark. Use a race ID from list_grand_prix_replays and optionally choose the recorded driver by car number (defaults to the winner). Subscribe to grand_prix.strategy_required with event_filter and use the viewer link to start and advance decision checkpoints.',
-   inputSchema:startReplayInput,annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:false},
-  },async(input)=>{
-   try{
-    const access=await gateway.startReplay!(input);
+  registerAppTool(server,'open_grand_prix_replay',{
+   title:clean?'Open practice race replay':'Open historical Grand Prix replay',
+   description:`Open a ${clean?'simulated practice':'recorded Formula One'} race in chat with playback, timing and telemetry. Choose a race by name, circuit, season or ID. Use benchmark mode to compare pit calls with the recorded race.`,
+   inputSchema:z.object({
+    race:z.string().trim().min(1).max(160).optional().describe(clean?'Practice race ID or name, such as 701 or Copper Sprint.':'Race ID or search, such as 9590, 2024 Italian Grand Prix, or Silverstone 2024. Omit for the latest race.'),
+    mode:z.enum(['replay','benchmark']).default('replay').describe('Watch and explore a race, or run a pit-strategy benchmark with strategy events.'),
+    driver:z.number().int().positive().optional().describe('Driver car number. Omit to focus on the winner.'),
+    lap:z.number().int().min(1).optional().describe('Starting lap for playback.'),
+    view:z.enum(['3d','telemetry']).optional().describe('Initial view. Defaults to 3D for replay and 2D telemetry for benchmark.'),
+   }),
+   _meta:{ui:{resourceUri},'openai/outputTemplate':resourceUri},
+   annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:!directoryRelease},
+  },async({race:query,mode,driver,lap,view=mode==='benchmark'?'telemetry':'3d'})=>{
+   const catalog=await loadReplayCatalog().catch(()=>null);
+   if(!catalog?.length)return toolError(`The ${clean?'practice':'historical'} replay catalog is unavailable.`);
+   const exact=query&&catalog.find(race=>race.id.toLowerCase()===query.toLowerCase());
+   const search=normalizeReplayQuery(query??'');
+   const matches=exact?[exact]:query===undefined?catalog.slice(0,1):search?catalog.filter(race=>replayMatch(race,search)):[];
+   if(!matches.length)return toolError(`No ${clean?'practice':'historical'} race matches “${query}”. Try list_grand_prix_replays.`);
+   if(matches.length>1)return toolError(`“${query}” matches several races. Use a race ID: ${matches.slice(0,4).map(replayLabel).join(', ')}. Use list_grand_prix_replays for more.`);
+   const [race]=matches;
+   const benchmark=mode==='benchmark';
+   const startLap=benchmark?null:Math.min(lap??1,race.laps??Infinity);
+   const replay={race:race.id,driver:driver??null,lap:startLap,view};
+   const url=new URL('/',origin);
+   url.search=new URLSearchParams({replay:race.id,view}).toString();
+   if(!benchmark){
+    if(driver!==undefined)url.searchParams.set('driver',String(driver));
+    if(lap!==undefined)url.searchParams.set('lap',String(startLap));
     return {
-     content:[{type:'text',text:`${replayRaceName(access.race)} · ${access.driver.name}. Subscribe to ${STRATEGY_EVENT} using event_filter. Open the benchmark viewer to advance through ${access.checkpoints} decisions. ${access.url}`}],
-     structuredContent:{...access,mode:'historical-replay',event:STRATEGY_EVENT,delivery:'webhook'},
+     content:[{type:'text',text:`${replayRaceName(race)} · ${url.href}`}],
+     structuredContent:{mode:'historical-replay',benchmark,race,driver:replay.driver,view,lap:startLap,url:url.href},
+     _meta:{origin,replay:{...replay,url:url.href}},
+    };
+   }
+   if(!gateway.startReplay)return toolError(`${clean?'Practice':'Historical'} strategy benchmarks are unavailable on this server.`);
+   try{
+    const {key,url:link,...access}=await gateway.startReplay({race:race.id,driver});
+    const browserURL=new URL(link);
+    browserURL.searchParams.set('view',view);
+    const publicURL=new URL(browserURL);
+    publicURL.hash='';
+    return {
+     content:[{type:'text',text:`${replayRaceName(race)} · ${access.driver.name}. Subscribe to ${STRATEGY_EVENT} using event_filter, then select Start benchmark in the app.`}],
+     structuredContent:{...access,mode:'historical-replay',benchmark,view,lap:startLap,url:publicURL.href,event:STRATEGY_EVENT,delivery:'webhook'},
+     _meta:{origin,replay:{...replay,driver:access.driver.number,driverName:access.driver.name,url:browserURL.href,benchmarkRoom:access.room,benchmarkKey:key}},
     };
    }catch(error){
-    return toolError(raceServiceErrorMessage(error,'Could not open the historical replay.'));
+    return toolError(raceServiceErrorMessage(error,`Could not open the ${clean?'practice':'historical'} replay.`));
    }
   });
  }
@@ -122,22 +182,24 @@ export function createRaceMcp(origin:string,gateway:RaceGateway){
    const created=joined??await gateway.startChatPractice(circuit,laps,driver);
    const result=strategySeatResult(origin,{
     ...created,circuit:joined?.circuit??circuit,laps:created.laps??laps,driver:created.driver??driver,
-   },joined?'b':'a',multiplayer,gateway.sepEvents);
+   },joined?'b':'a',multiplayer,gateway.sepEvents,mode);
    return {...result,_meta:{...setupCapabilities,...result._meta}};
   }catch(error){return toolError(raceServiceErrorMessage(error,'Unable to open a strategy seat.'));}
  }
 
  registerAppTool(server,'open_grand_prix',{
-  title:'Open MCP Grand Prix',
-  description:'Open a ChatGPT strategy race at Monza, Las Vegas, or Silverstone. Choose a race distance and autopilot, manual, Jev System 1, or Luna driving. Enter driver API keys privately in the widget. Add multiplayer to invite Team B (Mercedes), or pass an invitation to join Team B or watch a live race.',
+  title:'Open '+title,
+  description:directoryRelease
+   ?'Create a simulated race at Monza, Las Vegas, or Silverstone and open its pit wall. Choose autopilot or manual driving. Add multiplayer to invite a second strategist, or pass an invitation to join or watch a race.'
+   :`Open a ChatGPT strategy race at Monza, Las Vegas, or Silverstone. Choose a race distance and autopilot, manual, Jev System 1, or Luna driving. Enter driver API keys privately in the widget. Add multiplayer to invite Team B (${seatName('b')}), or pass an invitation to join Team B or watch a live race.`,
   inputSchema:z.strictObject({
    circuit:strategySettingsInput.shape.circuit.default('monza'),
    laps:strategySettingsInput.shape.laps.optional(),
-   driver:strategySettingsInput.shape.driver.default('autopilot'),
-   multiplayer:strategySettingsInput.shape.multiplayer.default(false),
+   driver:(directoryRelease?z.enum(['autopilot','human']).describe('Drive with autopilot or take manual control.'):strategySettingsInput.shape.driver).default('autopilot'),
+   multiplayer:(clean?z.boolean().describe('Invite a second strategist to Team B.'):strategySettingsInput.shape.multiplayer).default(false),
    invite:z.string().max(2048).optional().describe('A Team B strategy invitation or a live spectator invitation.'),
   }),
-  _meta:{ui:{resourceUri:RACE_RESOURCE},'openai/outputTemplate':RACE_RESOURCE},annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:false},
+  _meta:{ui:{resourceUri},'openai/outputTemplate':resourceUri},annotations:{readOnlyHint:false,destructiveHint:false,openWorldHint:false},
  },async({circuit,invite,laps,driver,multiplayer})=>{
   if(invite===undefined)return strategyRace(circuit,undefined,laps,driver,multiplayer);
   try{
@@ -148,22 +210,25 @@ export function createRaceMcp(origin:string,gateway:RaceGateway){
    const state=await gateway.watchLive?.(live);
    if(!state)return invalidInvite();
    return {
-    content:[{type:'text',text:`Watching existing MCP Grand Prix race ${live.room}.`}],
+    content:[{type:'text',text:`Watching existing ${title} race ${live.room}.`}],
     structuredContent:{circuit:state.race.circuit,room:live.room,player:'spectator',solo:state.solo===true,mode:state.mode,matchup:state.matchup,live:true},
     _meta:{...setupCapabilities,liveInvitation:live,origin,phase:state.live,...(state.strategyPractice?{strategyPractice:true}:{})},
    };
   }catch{return invalidInvite();}
  });
- for(const uri of [RACE_RESOURCE,...LEGACY_RACE_RESOURCES]){
-  registerAppResource(server,'MCP Grand Prix pit wall',uri,{mimeType:RESOURCE_MIME_TYPE},async()=>{
+ for(const uri of clean?[resourceUri]:[resourceUri,...LEGACY_RACE_RESOURCES]){
+  registerAppResource(server,title+' pit wall',uri,{mimeType:RESOURCE_MIME_TYPE},async()=>{
    // Vite's relative base keeps imports inside the asset bundle relative to
    // the module URL. The template itself runs on the MCP host's sandbox origin.
    const html=await gateway.html().catch(()=>{throw new Error('The race widget is unavailable.');});
-   const text=html.replace(/(src|href)="\.\/assets\//g,`$1="${origin}/mcp/assets/`);
+   const widgetHtml=brandHtml(html,directoryRelease,mode);
+   const text=widgetHtml.replace(/(src|href)="\.\/assets\//g,`$1="${origin}/mcp/assets/`);
    const connectDomains=[origin,origin.replace(/^http/,'ws')],resourceDomains=[origin];
    return {contents:[{uri,mimeType:RESOURCE_MIME_TYPE,text,_meta:{
-    ui:{prefersBorder:false,csp:{connectDomains,resourceDomains}},
-    'openai/widgetCSP':{connect_domains:connectDomains,resource_domains:resourceDomains,redirect_domains:[origin]},
+    ui:{domain:origin,prefersBorder:false,csp:{connectDomains,resourceDomains}},
+    'openai/widgetDescription':clean?'Interactive pit wall with live timing, team radio and simulated practice runs.':'An interactive race pit wall with live timing, telemetry, team radio, and historical replays.',
+    'openai/ui':{availableDisplayModes:['inline','fullscreen']},
+    'openai/widgetCSP':{connect_domains:connectDomains,resource_domains:resourceDomains,redirect_domains:clean?[origin]:[origin,'https://f1archive.org','https://openf1.org']},
    }}]};
   });
  }
