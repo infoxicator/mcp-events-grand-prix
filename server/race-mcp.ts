@@ -190,8 +190,8 @@ export function createRaceMcp(origin:string,gateway:RaceGateway){
  registerAppTool(server,'open_grand_prix',{
   title:'Open '+title,
   description:directoryRelease
-   ?'Create a simulated race at Monza, Las Vegas, or Silverstone and open its pit wall. Choose autopilot or manual driving. Add multiplayer to invite a second strategist, or pass an invitation to join or watch a race.'
-   :`Open a ChatGPT strategy race at Monza, Las Vegas, or Silverstone. Choose a race distance and autopilot, manual, Jev System 1, or Luna driving. Enter driver API keys privately in the widget. Add multiplayer to invite Team B (${seatName('b')}), or pass an invitation to join Team B or watch a live race.`,
+   ?'Create a simulated race at Monza, Las Vegas, Silverstone, or Spa-Francorchamps and open its pit wall. Choose autopilot or manual driving. Add multiplayer to invite a second strategist, or pass an invitation to join or watch a race.'
+   :`Open a ChatGPT strategy race at Monza, Las Vegas, Silverstone, or Spa-Francorchamps. Choose a race distance and autopilot, manual, Jev System 1, or Luna driving. Enter driver API keys privately in the widget. Add multiplayer to invite Team B (${seatName('b')}), or pass an invitation to join Team B or watch a live race.`,
   inputSchema:z.strictObject({
    circuit:strategySettingsInput.shape.circuit.default('monza'),
    laps:strategySettingsInput.shape.laps.optional(),

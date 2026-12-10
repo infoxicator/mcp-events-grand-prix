@@ -11,5 +11,5 @@ for(let i=0;i<500/DT&&(race.phase as string)!=='finished';i++){
  if(i%60===0)samples.push({time:race.time,distance:c.distance,speed:c.speed*3.6,offset:c.offset,brake:c.brake,throttle:c.throttle,g:c.lateralG,acceleration:c.acceleration,grip:grip(c)});
 }
 const report={elapsedMs:performance.now()-start,phase:race.phase,maxSpeed,maxBrake,maxLateral,lapTimes:{a:race.cars.a.lapTimes,b:race.cars.b.lapTimes},stops:{a:race.cars.a.stops,b:race.cars.b.stops},tyres:{a:race.cars.a.wear,b:race.cars.b.wear},fuel:race.cars.a.fuel,corners:CORNERS.map(c=>({name:c.name,d:c.d})),samples};
-writeFileSync(`artifacts/handling${circuit==='monza'?'':circuit==='las-vegas'?'-vegas':'-silverstone'}.json`,JSON.stringify(report,null,2));console.log(JSON.stringify({...report,samples:report.samples.length},null,2));
+writeFileSync(`artifacts/handling${circuit==='monza'?'':circuit==='las-vegas'?'-vegas':'-'+circuit}.json`,JSON.stringify(report,null,2));console.log(JSON.stringify({...report,samples:report.samples.length},null,2));
 if((race.phase as string)!=='finished')process.exitCode=1;

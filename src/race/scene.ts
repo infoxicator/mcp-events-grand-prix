@@ -37,9 +37,11 @@ import {createSafetyCar} from './safety-car-model';
 import type {RaceControl} from './race-control';
 import {cacheCascadeUniforms,prepareSunLighting,StandaloneSunShadow,standaloneShadowMotion,standaloneShadowQuality,warmStandalonePitShadows} from './standalone-shadows';
 
-export type CameraMode='broadcast'|'side'|'cockpit-a'|'cockpit-b'|'helicopter'|'flythrough'|'detail'|'sphere'|'strip'|'wing'|'fanzone'|'maggotts'|'showroom'|'tcam-a'|'tcam-b'|'chase'|'pits'|'trackside'|'chase-a'|'chase-b'|'nose-a'|'nose-b';
+export type CameraMode='broadcast'|'side'|'cockpit-a'|'cockpit-b'|'helicopter'|'flythrough'|'detail'|'sphere'|'strip'|'wing'|'fanzone'|'eau-rouge'|'radar'|'pouhon'|'maggotts'|'showroom'|'tcam-a'|'tcam-b'|'chase'|'pits'|'trackside'|'chase-a'|'chase-b'|'nose-a'|'nose-b';
 export function circuitCamera(mode:CameraMode,circuit:Track['id']):CameraMode{
  if(mode==='sphere'||mode==='strip')return circuit==='las-vegas'?mode:'side';
+ if(mode==='eau-rouge'||mode==='radar'||mode==='pouhon')return circuit==='spa-francorchamps'?mode:'side';
+ if(mode==='fanzone'&&circuit==='spa-francorchamps')return mode;
  if(mode==='wing'||mode==='fanzone'||mode==='maggotts')return circuit==='silverstone'?mode:'side';
  return mode;
 }
@@ -133,10 +135,13 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
  // load. Reallocating both targets during a crowded first pit window drops frames.
  // The Wing and its occupied garages share the Silverstone pit approach.
  // Allocate its sustained-load tier before warming the HDR and depth targets.
- let standaloneTier=embedded||highQuality?0:track.id==='silverstone'?3:2;
+ let standaloneTier=embedded||highQuality?0:(track.id==='silverstone'||track.id==='spa-francorchamps')?3:2;
  const renderRatio=()=>standaloneTier>0?Math.min(devicePixelRatio*.80,1)*(.83**(standaloneTier-1)):Math.min(devicePixelRatio,embedded?1:1.5);
- const british=track.id==='silverstone';
- const scene=new T.Scene();scene.background=new T.Color(night?'#02040d':british?'#bcc9d0':'#c6c6bd');scene.fog=new T.FogExp2(night?'#02040d':british?'#bcc9d0':'#c6c6bd',night?.00024:british?.00035:.00069);
+ const british=track.id==='silverstone',spa=track.id==='spa-francorchamps';
+ const valley=spa?track.pointAt(805):undefined;
+ const hazeColour=night?'#02040d':british?'#bcc9d0':spa?'#819892':'#c6c6bd';
+ const scene=new T.Scene();scene.background=new T.Color(hazeColour);
+ scene.fog=new T.FogExp2(hazeColour,night?.00024:british?.00035:spa?.00029:.00069);
  // The standalone output is opaque and gets its depth from the HDR target.
  // Present it directly on browsers that support a low-latency canvas.
  const canvas=document.createElement('canvas');
@@ -1101,6 +1106,11 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    sun.shadow.radius=extent===8?2:1;
   }
   const chequered=race.phase==='finished'||(race.phase==='racing'&&race.laps!==undefined&&(Math.max(race.cars.a.distance,race.cars.b.distance)>=race.laps*track.LENGTH||!!race.field?.some(car=>car.finishTime!==null)));
+  if(spa){
+   const sectors=race.control?.sectorWetness;
+   if(sectors)circuit.sectorWater.value.fromArray(sectors);else circuit.sectorWater.value.setScalar(surfaceWater.value);
+   circuit.ardennesShow?.update(race,track,elapsed,chequered,reducedMotion.matches);
+  }
   circuit.britishShow?.update(race,track,elapsed,chequered,reducedMotion.matches);
   redArrows?.update(race,elapsed,chequered,reducedMotion.matches);
   circuit.sphereShow?.update(race,track,elapsed,chequered);
@@ -1192,6 +1202,17 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    camera.up.set(0,1,0);camera.lookAt(target);
    camera.fov=nose?68:56+T.MathUtils.clamp(v.speed/100,0,1)*13;
    cameraLabel=`${nose?'NOSE CAM':'CHASE CAM'} / ${teamName(id==='a'?'Ferrari':'Mercedes').toUpperCase()}`;
+  }else if(spa&&mode==='radar'){
+   const centre=circuit.radarCentre,dir=tangentAt(889);
+   camera.position.set(centre.x-dir.z*29-dir.x*5,centre.y-1.4,centre.z+dir.x*29-dir.z*5);
+   camera.lookAt(target.copy(centre));camera.fov=37;cameraLabel='ARDENNES / SECTOR RADAR';
+  }else if(track.id==='spa-francorchamps'&&(mode==='eau-rouge'||mode==='pouhon'||mode==='fanzone')){
+   const [station,offset,eye,look,side,level]=mode==='eau-rouge'?[690,18,5,965,0,3]:
+    mode==='pouhon'?[3800,38,13,3540,0,1]:[1217,-55,4.2,1225,-76,2.6];
+   const q=pointAt(station,offset),aim=pointAt(look,side);
+   camera.position.set(q.x,(mode==='fanzone'?circuit.chaletFloor:circuit.heightAt(station))+eye,q.z);
+   camera.lookAt(target.set(aim.x,(mode==='fanzone'?circuit.chaletFloor:circuit.heightAt(look))+level,aim.z));camera.fov=mode==='fanzone'?60:44;
+   cameraLabel=mode==='eau-rouge'?'EAU ROUGE / RAIDILLON':mode==='pouhon'?'POUHON / DOUBLE GAUCHE':'ARDENNES / FAN ZONE';
   }else if(mode==='wing'&&british){
    const q=pointAt(-136,58),sp=circuit.britanniaCentre;
    camera.position.set(q.x,29,q.z);camera.lookAt(target.set(sp.x-12,18,sp.z+116));camera.fov=49;cameraLabel=unbranded?'THE WING / PIT STRAIGHT':'THE WING / HAMILTON STRAIGHT';
@@ -1277,11 +1298,14 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    const range=protectedView?Infinity:Math.min(30/(1+(embedded?embeddedTier:standaloneTier)*.23),Math.max(10,detailHeight/(2*Math.tan(camera.fov*Math.PI/360))*2/64));
    cars[id].setLodRange(range);
   }
-  const rainfall=weather.update(race,camera,mode,elapsed,reducedMotion.matches,renderer.domElement.height);
+  const weatherStation=mode==='eau-rouge'||mode==='radar'?805:mode==='pouhon'?3580:mode==='fanzone'&&spa?1225:mode==='pits'?0:track.wrap(c.distance);
+  const localWater=spa?circuit.sectorWater.value.getComponent(weatherStation<track.SECTORS[1]?0:weatherStation<track.SECTORS[2]?1:2):surfaceWater.value;
+  const rainfall=weather.update(race,camera,mode,elapsed,reducedMotion.matches,renderer.domElement.height,localWater);
   hemisphere.intensity=fillPower*(1+rainfall*.26);scene.environmentIntensity=(night?.82:.65)*(1-rainfall*.19);
   sun.intensity=drySun*(1-rainfall*(night?.16:.78));
   scene.fog!.color.copy(dryFog).lerp(rainFog,rainfall);
-  (scene.fog as T.FogExp2).density=dryDensity+rainfall*(night?.0026:.0036);
+  const mist=valley?Math.max(0,1-Math.hypot(camera.position.x-valley.x,camera.position.z-valley.z)/320)*circuit.sectorWater.value.x:0;
+  (scene.fog as T.FogExp2).density=dryDensity+rainfall*(night?.0026:.0036)+mist*.0013;
   if(drySky&&environment){
    if(rainfall>=.9){overcast();scene.background=stormSky!;scene.environment=night?environment.texture:stormEnvironment!.texture;}
    else{scene.background=drySky;scene.environment=environment!.texture;}
@@ -1424,7 +1448,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   if(prepare){lastShadow=-Infinity;return;}
   const mainStart=cameraDebug?performance.now():0;
   if(racingLine){if(racingLineMode!=='off')racingLine.update(race.cars[racingLineSeat] as any,racingLineMode,race.control?.wetness??0);else racingLine.mesh.visible=false;}
-  if(highQuality)circuit.puddles.update(renderer,scene,camera,p,now,surfaceWater.value,cameraCut);
+  if(highQuality)circuit.puddles.update(renderer,scene,camera,p,now,localWater,cameraCut);
   else circuit.puddles.visible.value=0;
   panStep.value.set(0,0);panSubject=focus;
   panSpeed=composer&&!reducedMotion.matches&&(mode==='side'||mode==='trackside')?Math.max(0,c.speed-14):0;

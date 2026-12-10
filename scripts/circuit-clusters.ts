@@ -8,7 +8,7 @@ import type {Plugin} from 'vite';
 // triangle ordering and every material are identical to the authored export.
 export function circuitClusters(clean=false):Plugin{
  return {name:'mcp-circuit-clusters',enforce:'pre',async load(id){
-  if(!/[/](monza|las-vegas|silverstone)-mcp\.glb\.gz\?url$/.test(id))return;
+  if(!/[/](monza|las-vegas|silverstone|spa-francorchamps)-mcp\.glb\.gz\?url$/.test(id))return;
   const path=id.slice(0,-4),glb=gunzipSync(await readFile(path));
   const jsonSize=glb.readUInt32LE(12),doc=JSON.parse(glb.toString('utf8',20,20+jsonSize)),bin=glb.subarray(28+jsonSize);
   for(const mesh of doc.meshes)for(const prim of mesh.primitives){

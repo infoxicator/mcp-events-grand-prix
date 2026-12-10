@@ -70,6 +70,14 @@ describe('historical replay MCP tools',()=>{
  }));
 
  it('limits the directory replay tools to fictional practice races',()=>withMcp(async(rpc,startReplay)=>{
+  const {tools}=await rpc('tools/list');
+  const live=tools.find((tool:{name:string})=>tool.name==='open_grand_prix');
+  expect(live.title).toBe('Open MCP GP');
+  expect(live.description).toContain('Spa-Francorchamps');
+  expect(live.description).not.toMatch(/Grand Prix|Formula 1|\bF1\b|\bFIA\b/i);
+  expect(live.inputSchema.properties.circuit.enum).toContain('spa-francorchamps');
+  const resource=await rpc('resources/read',{uri:live._meta.ui.resourceUri});
+  expect(resource.contents[0]._meta['openai/widgetCSP'].redirect_domains).toEqual(['https://grand-prix.example']);
   expect((await rpc('tools/call',list())).structuredContent.races).toEqual(relayCatalog);
   expect((await rpc('tools/call',open({race:'Monza'}))).structuredContent.race.id).toBe(relayCatalog[0].id);
   expect((await rpc('tools/call',open())).structuredContent.race.id).toBe(relayCatalog[0].id);

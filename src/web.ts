@@ -52,7 +52,7 @@ async function mount(signal:AbortSignal){
   }
   case 'strategy':{
    const {mountStrategy}=await import('./race/strategy-view');
-   signal.throwIfAborted();return mountStrategy();
+   signal.throwIfAborted();return mountStrategy(route.circuit);
   }
   case 'track':{
    const {mountTrackTour}=await import('./race/flythrough');

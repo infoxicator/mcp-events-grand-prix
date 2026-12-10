@@ -189,6 +189,11 @@ function onboardBeads(){
   let frame=uniforms.background.value;
   if(!frame||frame.image.width!==size.x||frame.image.height!==size.y){
    frame?.dispose();frame=new T.FramebufferTexture(size.x,size.y);
+   // The opaque standalone canvas exposes RGB8. WebGL forbids copying it
+   // into an RGBA8 texture because the source has no alpha channel.
+   if(!renderer.getContext().getContextAttributes()?.alpha){
+    frame.format=T.RGBFormat;frame.internalFormat='RGB8';
+   }
    frame.minFilter=frame.magFilter=T.LinearFilter;uniforms.background.value=frame;
   }
   // Sample the finished view (including night bloom) before drawing the
@@ -434,8 +439,8 @@ export function createRaceWeather(scene:T.Scene,track:Track,heightAt:(d:number)=
  const spray=tyreSpray(scene,track,heightAt,track.night,embedded?3600:6200,lights);
  const previous=new T.Vector3(),velocity=new T.Vector3();
  let lastWall=-1,previousShot='',rainTime=0,lastRaceTime=-Infinity;
- return {update(race:RenderRace,camera:T.PerspectiveCamera,mode:string,seconds:number,reducedMotion:boolean,pixelsHigh:number){
-  const rain=precipitation[race.control?.rain??'dry'],water=race.control?.wetness??0;
+ return {update(race:RenderRace,camera:T.PerspectiveCamera,mode:string,seconds:number,reducedMotion:boolean,pixelsHigh:number,water=race.control?.wetness??0){
+  const rain=precipitation[race.control?.rain??'dry']*(track.id==='spa-francorchamps'?T.MathUtils.smoothstep(water,.06,.55):1);
   const dt=seconds-lastWall;
   const onboard=mode.startsWith('cockpit')||mode.startsWith('tcam');
   const timeJump=!Number.isFinite(dt)||dt<0||dt>1||race.time<lastRaceTime;

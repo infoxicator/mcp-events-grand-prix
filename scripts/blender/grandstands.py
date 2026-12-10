@@ -30,6 +30,22 @@ class Stand:
 
 
 SITES = {
+    'spa-francorchamps': [
+        Stand('Main Straight', 6880, 46, 8, 10, 'galleria', 'mclaren'),
+        Stand('Main Straight south', 6760, 65, 8, 9, 'open'),
+        Stand('Eau Rouge descent', 540, 60, 12, 9, 'open'),
+        Stand('Les Combes', 2110, -70, 9, 9, 'open'),
+        Stand('Bruxelles', 2790, -82, 7, 8, 'open'),
+        Stand('Fagnes', 4300, -84, 7, 8, 'open'),
+        Stand('Stavelot', 4670, -66, 7, 8, 'open'),
+        Stand('Blanchimont', 6080, 60, 8, 8, 'open'),
+        Stand('La Source', 142, -60, 5, 9, 'open'),
+        Stand('Raidillon', 1065, -65, 10, 14, 'galleria', 'redbull'),
+        Stand('Kemmel bronze', 1710, -46, 6, 5, 'bank'),
+        Stand('Pouhon', 3680, 65, 7, 10, 'open', 'ferrari'),
+        Stand('Blanchimont bronze', 5800, 58, 6, 4, 'bank'),
+        Stand('Bus Stop', 6420, -70, 6, 9, 'open'),
+    ],
     'silverstone': [
         Stand('Hamilton Straight A', 5674, 43, 13, 14, 'wing', 'ferrari'),
         Stand('Hamilton Straight B', 5812, 39, 8, 10, 'open'),
@@ -355,6 +371,10 @@ def build_stands(cid, sample, pt, terrain_height, face, spectator, prop, materia
             uv=[(math.hypot(u-u0,v-v0)/3,h/3) for u,v,h in coords]
             face([world(u,v,level+h) for u,v,h in coords],name,uv,special=tag)
         def bank_profile(u,v):
+            if cid=='spa-francorchamps':
+                # Cut a shallow spectator terrace into the steep hillside. Its
+                # front, back and side toes still meet the surveyed ground.
+                return level+.12+.12*max(0,v)+.025*math.sin(u*.30)
             return ground(u,v)+.36+.23*max(0,v)+.09*math.sin(u*.32+v*.49)+.06*math.cos(u*.18-v*.7)
         if bank:
             # Taper the ends and the back of the lawn into the actual terrain.
@@ -461,6 +481,7 @@ def build_stands(cid, sample, pt, terrain_height, face, spectator, prop, materia
                     end_member(-.37,-.04,end-.1,crest-.08,.085)
             labels=(['HAMILTON','BECKETTS','CLUB','LUFFIELD','COPSE','SILVERSTONE','STOWE','VILLAGE'] if cid=='silverstone'
                     else ['CENTRALE','ASCARI','PARABOLICA','AUTODROMO','LATERALE','VEDANO','GRAN PREMIO','VARIANTE'])
+            if cid=='spa-francorchamps':labels=['MAIN STRAIGHT','LA SOURCE','RAIDILLON','KEMMEL','POUHON','BLANCHIMONT','BUS STOP','ARDENNES']
             label=next((i for i,name in enumerate(labels) if name in site.name.upper()),5 if cid=='silverstone' else 3)
             def board(u,span,v,lo,hi,row,left=2,right=1022):
                 uv=[print_uv(row,t,h,left,right) for t,h in [(0,0),(1,0),(1,1),(0,1)]]
@@ -598,7 +619,7 @@ def build_stands(cid, sample, pt, terrain_height, face, spectator, prop, materia
                 def drape(i,down):
                     t=i/9
                     return world(u+3.86*t,-.80-down*.11-.082*math.sin(t*22),level+.99-.79*down-(.14+.09*down)*math.sin(t*math.pi))
-                flag='StandDrape' if cid=='silverstone' else ['ItalianFlagGreen','ItalianFlagWhite','ItalianFlagRed'][k//3]
+                flag='StandDrape' if cid=='silverstone' else ['BelgianFlagBlack','BelgianFlagYellow','BelgianFlagRed'][k//3] if cid=='spa-francorchamps' else ['ItalianFlagGreen','ItalianFlagWhite','ItalianFlagRed'][k//3]
                 uv=[(k/9,1),((k+1)/9,1),((k+1)/9,0),(k/9,0)]
                 if team:
                     flag='StandPrint'
@@ -614,7 +635,7 @@ def build_stands(cid, sample, pt, terrain_height, face, spectator, prop, materia
                 def cloth(i,down):
                     t=i/9
                     return world(u+2.35*t,v+.23*t*math.sin(7*t+u),pole-.13-.96*down-.19*t)
-                flag='UnionJack' if cid=='silverstone' else ['ItalianFlagGreen','ItalianFlagWhite','ItalianFlagRed'][k//3]
+                flag='UnionJack' if cid=='silverstone' else ['BelgianFlagBlack','BelgianFlagYellow','BelgianFlagRed'][k//3] if cid=='spa-francorchamps' else ['ItalianFlagGreen','ItalianFlagWhite','ItalianFlagRed'][k//3]
                 uv=[(k/9,1),((k+1)/9,1),((k+1)/9,0),(k/9,0)]
                 if team:
                     flag='StandPrint'

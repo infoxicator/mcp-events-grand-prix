@@ -76,19 +76,41 @@ for(const viewport of [{width:1280,height:900},{width:320,height:570}]){
   const fields=lobby.locator('.drive-setup-fields');
   const start=lobby.locator('#drive-start-btn');
   const circuit=lobby.getByRole('group',{name:'Circuit'});
-  await expect(start).toBeEnabled();
-  await expect(circuit.locator('small')).toHaveText(['Day','Day','Night']);
+  const next=lobby.getByRole('button',{name:'Next',exact:true});
+  await expect(next).toBeInViewport({ratio:1});
+  await expect(start).toBeHidden();
+  await expect(lobby.getByRole('heading',{name:'Choose your circuit'})).toBeVisible();
+  const frame=(await lobby.boundingBox())!;
+  expect(frame.width).toBe(viewport.width);
+  expect(frame.y+frame.height).toBe(viewport.height);
+  if(viewport.width===1280){
+   await lobby.getByRole('button',{name:'Fullscreen',exact:true}).click();
+   await expect.poll(()=>page.evaluate(()=>Boolean(document.fullscreenElement))).toBe(true);
+   await lobby.getByRole('button',{name:'Exit fullscreen',exact:true}).click();
+   await expect.poll(()=>page.evaluate(()=>Boolean(document.fullscreenElement))).toBe(false);
+  }
+  await expect(circuit.locator('small')).toHaveText(['Day','Day','Day','Night']);
   await page.evaluate(()=>document.fonts.ready);
 
-  const edges=()=>lobby.evaluate(el=>['.drive-card-head','#lobby-circuit-seg','.drive-cta-row','#drive-start-btn'].map(selector=>{
+  const circuitLabels=await circuit.getByRole('button').evaluateAll(buttons=>buttons.map(button=>{
+   const name=button.firstChild!;
+   const range=document.createRange();
+   range.selectNodeContents(name);
+   return {id:button.getAttribute('data-circuit'),lines:range.getClientRects().length};
+  }));
+  expect(circuitLabels).toEqual(['monza','spa-francorchamps','silverstone','las-vegas'].map(id=>({id,lines:1})));
+
+  const edges=()=>lobby.evaluate(el=>['.drive-card-head','.race-setup-nav','.drive-cta-row'].map(selector=>{
    const {left,right}=el.querySelector(selector)!.getBoundingClientRect();
-   return [left,right];
+   return [Math.round(left*devicePixelRatio),Math.round(right*devicePixelRatio)];
   }));
   const [header,...rows]=await edges();
   for(const row of rows)expect(row).toEqual(header);
   if(viewport.width===1280)expect(await fields.evaluate(el=>el.scrollHeight-el.clientHeight)).toBe(0);
+  await next.click();
+  await expect(lobby.getByRole('heading',{name:'Choose your driver'})).toBeFocused();
 
-  for(const label of ['Driving assists','Keyboard controls','Join by invitation']){
+  for(const label of ['Driving assists','Keyboard controls']){
    const summary=lobby.locator('summary').filter({hasText:label});
    await summary.click();
    await expect(summary).toHaveCSS('outline-style','none');
@@ -141,51 +163,48 @@ for(const viewport of [{width:1280,height:900},{width:320,height:570}]){
   })));
   expect(shortcuts).toHaveLength(10);
   expect(shortcuts.every(item=>item.overflow===0)).toBe(true);
-  expect(new Set(shortcuts.map(item=>item.y)).size).toBe(viewport.width===1280?2:5);
+  if(viewport.width===320)expect(new Set(shortcuts.map(item=>item.y)).size).toBeGreaterThan(1);
 
+  await next.click();
+  await expect(lobby.getByRole('heading',{name:'Ready to race'})).toBeFocused();
+  await expect(lobby.getByText('Join by invitation',{exact:true})).toBeVisible();
   const share=lobby.getByRole('button',{name:'Add Multiplayer · Share race'});
   await share.click();
   await expect(lobby.getByRole('button',{name:'Share race',exact:true})).toHaveAttribute('aria-expanded','true');
   await expect(lobby.locator('#drive-share-panel #drive-share-links')).toBeVisible();
-  const stack=lobby.locator('.drive-setup-sections');
-  const gaps=await stack.evaluate(el=>[...el.children].slice(1).map(section=>
-   section.getBoundingClientRect().top-section.previousElementSibling!.getBoundingClientRect().bottom));
-  expect(gaps).toHaveLength(3);
-  for(const gap of gaps)expect(gap).toBeGreaterThanOrEqual(8);
-
+  await expect(start).toHaveText('Waiting for the invited driver…');
   await expect(start).toBeInViewport({ratio:1});
   const cta=await start.boundingBox();
-  const footer=await lobby.locator('.drive-cta-row').boundingBox();
   await fields.evaluate(el=>{el.scrollTop=0;});
   await fields.evaluate(el=>{el.scrollTop=el.scrollHeight;});
-  expect(await fields.evaluate(el=>el.scrollTop)).toBeGreaterThan(0);
   expect(await start.boundingBox()).toEqual(cta);
-  expect(await edges()).toEqual([header,header,header,header]);
-  const stackBox=(await stack.boundingBox())!;
-  expect(footer!.y-(stackBox.y+stackBox.height)).toBeGreaterThanOrEqual(9);
-  expect(cta!.y-footer!.y).toBeGreaterThanOrEqual(10);
+  expect(await edges()).toEqual([header,header,header]);
  });
 }
 
-test('Race setup keeps the start button in view while driver settings scroll',async({page})=>{
+test('Race setup keeps Next in view while driver settings scroll',async({page})=>{
  await page.setViewportSize({width:390,height:420});
  await page.goto('/');
- const start=page.locator('#drive-start-btn');
+ const next=page.getByRole('button',{name:'Next',exact:true});
+ await next.click();
  await page.getByRole('button',{name:'Jev System 1'}).click();
  await expect(page.getByLabel('Provider',{exact:true})).toBeInViewport();
  await expect(page.locator('#lobby-title')).toBeInViewport();
- await expect(start).toBeInViewport();
+ await expect(next).toBeInViewport();
  const fields=page.locator('.drive-setup-fields');
  await expect.poll(()=>fields.evaluate(el=>el.scrollHeight>el.clientHeight)).toBe(true);
- const cta=await start.boundingBox();
+ const cta=await next.boundingBox();
  await fields.evaluate(el=>{el.scrollTop=el.scrollHeight;});
- expect(await start.boundingBox()).toEqual(cta);
+ expect(await next.boundingBox()).toEqual(cta);
 });
 
 for(const [driver,mode] of [['Manual','human'],['Autopilot','autopilot']])test(`home launches ${driver} in the cockpit with controls in the menu`,async({page})=>{
  await page.setViewportSize({width:1280,height:800});
  await page.goto('/');
+ const next=page.getByRole('button',{name:'Next',exact:true});
+ await next.click();
  await page.getByRole('button',{name:driver,exact:true}).click();
+ await next.click();
  await page.getByRole('button',{name:'Start race · 3 laps'}).click();
  await expect(page.locator('body')).toHaveAttribute('data-driver-mode',mode);
  await expect(page.locator('#drive-lobby')).toBeHidden();
@@ -193,7 +212,9 @@ for(const [driver,mode] of [['Manual','human'],['Autopilot','autopilot']])test(`
  const hud=page.locator('#drive-hud');
  await expect(hud.locator('#drive-mfd')).toBeVisible();
  await expect(page.locator('.tcam-timing')).toBeHidden();
- await expect(hud.locator('.drive-quick-actions > button')).toHaveCount(3);
+ const actions=hud.locator('.drive-quick-actions');
+ await expect(actions.getByRole('button')).toHaveCount(4);
+ for(const name of [/^Cam /,/^Menu/,/^Sound/,/^Music/])await expect(actions.getByRole('button',{name})).toBeVisible();
  await expect(hud.locator('#drive-mode-switcher,.dst-tag:visible')).toHaveCount(0);
  await expect(page.locator('#drive-conn-pill')).toBeHidden();
  await hud.locator('#drive-menu-btn').click();
@@ -315,13 +336,14 @@ test('Drive shares the web navigation and promotes the chosen setup with a Team 
  await expect(page.getByRole('link',{name:/Classic Pit Wall/})).toHaveCount(0);
  await expect(page.locator('#lobby-eng-seg,#pause-eng-seg,#race-event-log')).toHaveCount(0);
  const start=page.locator('#drive-start-btn');
- await expect(start).toBeEnabled();
- await expect(start).toBeInViewport();
+ const steps=page.getByRole('navigation',{name:'Setup steps'});
  const laps=page.getByRole('group',{name:'Number of laps'});
  await expect(laps.getByRole('button')).toHaveText(['3 laps','5 laps','10 laps']);
  await laps.getByRole('button',{name:'10 laps'}).click();
- await expect(start).toHaveText('Start race · 10 laps');
  await page.getByRole('button',{name:'Silverstone Day'}).click();
+ await steps.getByRole('button',{name:'Race',exact:true}).click();
+ await expect(start).toHaveText('Start race · 10 laps');
+ await expect(start).toBeInViewport();
  await page.getByRole('button',{name:'Add Multiplayer · Share race'}).click();
  const invitation=page.getByRole('textbox',{name:'Team B invitation'});
  await expect(invitation).toBeVisible();
@@ -337,6 +359,7 @@ test('Drive shares the web navigation and promotes the chosen setup with a Team 
  const guest=await context.newPage();
  try{
   await guest.goto('/?drive');
+  await guest.getByRole('navigation',{name:'Setup steps'}).getByRole('button',{name:'Race',exact:true}).click();
   await guest.getByText('Join by invitation',{exact:true}).click();
   await guest.getByRole('textbox',{name:'Race invitation'}).fill(await invitation.inputValue());
   await guest.getByRole('button',{name:'Join race',exact:true}).click();
@@ -344,8 +367,10 @@ test('Drive shares the web navigation and promotes the chosen setup with a Team 
   await expect.poll(async()=>(await status()).connected).toEqual({a:true,b:true});
   await page.bringToFront();
   await expect(start).toBeEnabled();
+  await steps.getByRole('button',{name:'Circuit',exact:true}).click();
   await laps.getByRole('button',{name:'5 laps'}).click();
   await expect.poll(async()=>(await status()).race.laps).toBe(5);
+  await steps.getByRole('button',{name:'Race',exact:true}).click();
   await start.click();
   await expect.poll(async()=>(await status()).race.phase).toMatch(/lights|racing/);
  }finally{await guest.close();}

@@ -7,6 +7,7 @@ import {rubberImage,neutralImage} from '../src/race/clean-model';
 import {relayCatalog,relayScenario} from '../src/race/relay-scenarios';
 
 export const webOutput=directoryBuild?'dist-directory':'dist';
+export const mcpHostOutput=directoryBuild?'dist-directory-mcp-host':'dist-mcp-host';
 
 // The release has no historical files, legacy branded widget bundles or ink
 // embedded in binary image views. Keep the immutable source GLBs untouched.

@@ -204,9 +204,10 @@ export function createDriveSession(config: DriveConfig): DriveSession {
  const seat = config.seat;
  const aiSeat = other(seat);
 
- // Weather setup
+ // An explicit session forecast takes precedence over the venue shower.
+ delete race.control;
  if (config.weather !== 'dry') {
-  race.control = startingRaceControl(config.weather);
+  race.control = startingRaceControl(config.weather,config.circuit);
   race.wetRace = true;
  }
 

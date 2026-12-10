@@ -1,4 +1,6 @@
 /** Local SDK AppBridge test host. MCP app and host have separate browser origins. */
+import '../server/load-env';
+import {mcpHostOutput} from './branding-build';
 import { createServer } from 'node:http';
 import { readFile } from 'node:fs/promises';
 import { resolve,extname } from 'node:path';
@@ -11,7 +13,7 @@ if(process.argv.includes('--start-game')&&!process.env.MCP_SERVER_URL){
   // The MCP preview defaults to mock; JEV_MOCK=0 explicitly enables configured live providers.
   game=spawn(process.execPath,['--import','tsx','server/index.ts','--production'],{stdio:'inherit',env:{...process.env,PORT:String(gamePort),JEV_MOCK:process.env.JEV_MOCK??'1'}});
 }
-const root=resolve('dist-mcp-host');
+const root=resolve(mcpHostOutput);
 function serve(sandbox:boolean){return createServer(async(req,res)=>{
   const url=new URL(req.url??'/',sandbox?sandboxOrigin:hostOrigin);
   if(url.pathname==='/favicon.ico'){res.writeHead(204);res.end();return;}

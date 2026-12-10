@@ -142,6 +142,7 @@ test('Drive selects Silverstone and the MCP host renders its decoder-free model'
  await page.goto('/?drive');
  await page.locator('#lobby-circuit-seg button[data-circuit="silverstone"]').click();
  await expect(page.locator('body')).toHaveAttribute('data-circuit','silverstone');
+ await page.getByRole('navigation',{name:'Setup steps'}).getByRole('button',{name:'Race',exact:true}).click();
  await page.locator('#drive-start-btn').click();
  await expect(page.locator('#drive-hud')).toBeVisible();
  await expect(page.locator('canvas[aria-label="Live 3D Silverstone circuit"]')).toBeVisible();
@@ -150,6 +151,7 @@ test('Drive selects Silverstone and the MCP host renders its decoder-free model'
  const asset=page.waitForResponse(r=>r.url().includes('/mcp/assets/silverstone-mcp.glb-')&&r.ok());
  await page.goto(host.href);
  const app=page.frameLocator('#app-frame').frameLocator('iframe');
+ await app.getByRole('button',{name:'Pit wall',exact:true}).click();
  await app.getByRole('button',{name:'Set up race',exact:true}).click();
  await expect(app.locator('body')).toHaveAttribute('data-circuit','silverstone');
  await asset;

@@ -24,3 +24,4 @@ __pycache__/
 .replay-cache/
 
 dist-directory/
+dist-directory-mcp-host/

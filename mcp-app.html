@@ -18,134 +18,150 @@
    </button>
   </div>
  </header>
- <dialog id="mcp-menu" class="mcp-menu" aria-labelledby="mcp-setup-title">
+ <dialog id="mcp-menu" class="mcp-menu race-setup-stage" aria-labelledby="mcp-setup-title">
   <div class="mcp-menu-dialog">
    <div class="mcp-card-head">
     <div>
-     <h2 id="mcp-setup-title">Race setup</h2>
+     <h2 id="mcp-setup-title" tabindex="-1" autofocus>Race setup</h2>
      <p class="mcp-demo-notice">Unofficial racing demo for MCP Events. Independent of Formula 1 and its teams.</p>
      <p id="mcp-crew" class="mcp-crew" role="status" hidden></p>
     </div>
-    <button id="mcp-back-feed" type="button" class="mcp-icon-close" aria-label="Close race setup" hidden disabled>×</button>
+    <div class="mcp-setup-window-actions">
+     <button id="mcp-expand-setup" type="button" hidden>Fullscreen</button>
+     <button id="mcp-back-feed" type="button" class="mcp-icon-close" aria-label="Close race setup" hidden disabled>×</button>
+    </div>
    </div>
+   <div id="mcp-setup-nav"></div>
    <div class="mcp-setup-fields">
     <form id="mcp-setup">
-     <fieldset class="mcp-choice-grid" data-group="circuit" disabled>
-      <legend>Circuit</legend>
-      <label class="mcp-choice mcp-track-choice" data-circuit="monza">
-       <input type="radio" name="circuit" value="monza" aria-label="Monza · Day" checked>
-       <svg class="mcp-track-outline" aria-hidden="true"><path/><circle/></svg>
-       <span><strong>Monza</strong><small class="mcp-track-spec" aria-hidden="true"></small></span>
-      </label>
-      <label class="mcp-choice mcp-track-choice" data-circuit="silverstone">
-       <input type="radio" name="circuit" value="silverstone" aria-label="Silverstone · Day">
-       <svg class="mcp-track-outline" aria-hidden="true"><path/><circle/></svg>
-       <span><strong>Silverstone</strong><small class="mcp-track-spec" aria-hidden="true"></small></span>
-      </label>
-      <label class="mcp-choice mcp-track-choice" data-circuit="las-vegas">
-       <input type="radio" name="circuit" value="las-vegas" aria-label="Las Vegas · Night">
-       <svg class="mcp-track-outline" aria-hidden="true"><path/><circle/></svg>
-       <span><strong>Las Vegas</strong><small class="mcp-track-spec" aria-hidden="true"></small></span>
-      </label>
-     </fieldset>
-     <section id="mcp-circuit-brief" class="mcp-console mcp-circuit-brief" aria-labelledby="mcp-grand-prix">
-      <div class="mcp-brief-location">
-       <p class="mcp-console-label">Circuit briefing</p>
-       <span id="mcp-track-weather"></span>
-      </div>
-      <h3 id="mcp-grand-prix"></h3>
-      <p class="mcp-track-location"><span id="mcp-track-country"></span><span id="mcp-track-coordinates"></span></p>
-      <div class="mcp-brief-map">
-       <svg id="mcp-brief-outline" class="mcp-track-outline" aria-hidden="true">
-        <path/><path class="mcp-track-pulse" pathLength="100"/><path class="mcp-track-sectors"/><path class="mcp-track-start"/><circle/>
-       </svg>
-      </div>
-      <dl class="mcp-track-data">
-       <div><dt>Length</dt><dd id="mcp-track-length"></dd></div>
-       <div><dt>Corners</dt><dd id="mcp-track-corners"></dd></div>
-       <div class="mcp-track-entry"><dt>Grid entry</dt><dd id="mcp-track-entry"></dd></div>
-      </dl>
+     <section data-setup-panel>
+      <h3 tabindex="-1">Choose your circuit</h3>
+      <fieldset class="mcp-choice-grid" data-group="circuit" disabled>
+       <legend>Circuit</legend>
+       <label class="mcp-choice mcp-track-choice" data-circuit="monza">
+        <input type="radio" name="circuit" value="monza" aria-label="Monza · Day" checked>
+        <svg class="mcp-track-outline" aria-hidden="true"><path/><circle/></svg>
+        <span><strong>Monza</strong><small class="mcp-track-spec" aria-hidden="true"></small></span>
+       </label>
+       <label class="mcp-choice mcp-track-choice" data-circuit="spa-francorchamps">
+        <input type="radio" name="circuit" value="spa-francorchamps" aria-label="Spa-Francorchamps · Day">
+        <svg class="mcp-track-outline" aria-hidden="true"><path/><circle/></svg>
+        <span><strong>Spa-Francorchamps</strong><small class="mcp-track-spec" aria-hidden="true"></small></span>
+       </label>
+       <label class="mcp-choice mcp-track-choice" data-circuit="silverstone">
+        <input type="radio" name="circuit" value="silverstone" aria-label="Silverstone · Day">
+        <svg class="mcp-track-outline" aria-hidden="true"><path/><circle/></svg>
+        <span><strong>Silverstone</strong><small class="mcp-track-spec" aria-hidden="true"></small></span>
+       </label>
+       <label class="mcp-choice mcp-track-choice" data-circuit="las-vegas">
+        <input type="radio" name="circuit" value="las-vegas" aria-label="Las Vegas · Night">
+        <svg class="mcp-track-outline" aria-hidden="true"><path/><circle/></svg>
+        <span><strong>Las Vegas</strong><small class="mcp-track-spec" aria-hidden="true"></small></span>
+       </label>
+      </fieldset>
+      <section id="mcp-circuit-brief" class="mcp-console mcp-circuit-brief" aria-labelledby="mcp-grand-prix">
+       <div class="mcp-brief-location">
+        <p class="mcp-console-label">Circuit briefing</p>
+        <span id="mcp-track-weather"></span>
+       </div>
+       <h3 id="mcp-grand-prix"></h3>
+       <p class="mcp-track-location"><span id="mcp-track-country"></span><span id="mcp-track-coordinates"></span></p>
+       <div class="mcp-brief-map">
+        <svg id="mcp-brief-outline" class="mcp-track-outline" aria-hidden="true">
+         <path/><path class="mcp-track-pulse" pathLength="100"/><path class="mcp-track-sectors"/><path class="mcp-track-start"/><circle/>
+        </svg>
+       </div>
+       <dl class="mcp-track-data">
+        <div><dt>Length</dt><dd id="mcp-track-length"></dd></div>
+        <div><dt>Corners</dt><dd id="mcp-track-corners"></dd></div>
+        <div class="mcp-track-entry"><dt>Grid entry</dt><dd id="mcp-track-entry"></dd></div>
+       </dl>
      </section>
      <fieldset class="mcp-choice-grid" data-group="laps" disabled>
       <legend>Race distance</legend>
       <label class="mcp-choice"><input type="radio" name="laps" value="5" checked><strong>5 laps</strong><small aria-hidden="true">Sprint</small></label>
       <label class="mcp-choice"><input type="radio" name="laps" value="10"><strong>10 laps</strong><small aria-hidden="true">Strategy</small></label>
      </fieldset>
-     <fieldset class="mcp-choice-grid" data-group="driver" disabled>
-      <legend>Your driver</legend>
-      <label class="mcp-choice">
-       <input type="radio" name="driver" value="autopilot" aria-label="Autopilot" checked>
-       <svg class="mcp-driver-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17a9 9 0 1 1 18 0H3Zm9-2 4-6M6 13h2m4-5v2m6 3h-2"/></svg>
-       <span><strong>Autopilot</strong><small aria-hidden="true">Assisted</small></span>
-      </label>
-      <label class="mcp-choice">
-       <input type="radio" name="driver" value="human" aria-label="Manual">
-       <svg class="mcp-driver-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2"/><path d="m4 9 6 2m10-2-6 2m-2 3v7"/></svg>
-       <span><strong>Manual</strong><small aria-hidden="true">Player control</small></span>
-      </label>
-      <label class="mcp-choice">
-       <input type="radio" name="driver" value="jev" aria-label="Jev System 1">
-       <svg class="mcp-driver-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v14H5zm4-3v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3m-9-7-3 4h4l-3 4"/></svg>
-       <span><strong>Jev System 1</strong><small aria-hidden="true">AI driver</small></span>
-      </label>
-      <label class="mcp-choice">
-       <input type="radio" name="driver" value="luna" aria-label="Luna">
-       <svg class="mcp-driver-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 14a9 9 0 1 1-11-11 8 8 0 0 0 11 11ZM17 4v6m-3-3h6"/></svg>
-       <span><strong>Luna</strong><small aria-hidden="true">AI driver</small></span>
-      </label>
-     </fieldset>
-     <div id="mcp-driver-key-panel" class="mcp-key-panel" hidden>
-      <div class="mcp-key-head">
-       <label for="mcp-driver-key" id="mcp-driver-key-label">TypeSafe API key</label>
-       <select id="mcp-jev-provider" aria-label="Jev System 1 provider">
-        <option value="typesafe" selected>TypeSafe</option>
-        <option value="openrouter">OpenRouter</option>
-        <option value="vercel">Vercel AI Gateway</option>
-       </select>
-      </div>
-      <div class="mcp-field-actions">
-       <input id="mcp-driver-key" type="password" placeholder="Paste TypeSafe API key" autocomplete="off" spellcheck="false" data-lpignore="true" maxlength="512" aria-describedby="mcp-driver-key-error">
-       <button id="mcp-driver-key-toggle" type="button" aria-pressed="false">Show</button>
-      </div>
-      <p id="mcp-driver-key-error" class="mcp-field-error" role="alert" hidden></p>
-      <div class="mcp-key-head mcp-driving-mode">
-       <label for="mcp-driver-control-style">Driving mode</label>
-       <select id="mcp-driver-control-style" aria-describedby="mcp-driving-mode-help">
-        <option value="tactical">Tactical</option>
-        <option value="raw">Raw controls</option>
-        <option value="step-locked">Step-locked raw</option>
-        <option value="no-assist">Hybrid without traffic assist</option>
-       </select>
-      </div>
-      <div id="mcp-driving-mode-help" class="mcp-mode-help" role="note">
-       <p id="mcp-driving-mode-desc">AI chooses pace and line while the car handles steering and traffic.</p>
-      </div>
-      <small class="mcp-key-note">Session only · never stored</small>
-     </div>
-    </form>
-    <div id="mcp-rival-controls">
-     <label class="mcp-addon-toggle" for="mcp-multiplayer">
-      <input id="mcp-multiplayer" type="checkbox" form="mcp-setup" aria-controls="mcp-rival-invite" disabled>
-      <strong>Invite a rival (Team B)</strong>
-     </label>
-     <section id="mcp-rival-invite" class="mcp-rival-invite" aria-label="Team B invitation" hidden>
-      <p id="mcp-multiplayer-status" role="status">Waiting for Team B</p>
-      <div class="mcp-field-actions">
-       <input id="mcp-guest-invite" readonly aria-label="Team B invitation">
-       <button id="mcp-guest-copy" type="button">Copy invite</button>
-      </div>
-      <div class="mcp-field-actions">
-       <input id="mcp-guest-prompt" readonly aria-label="Team B ChatGPT prompt">
-       <button id="mcp-guest-prompt-copy" type="button">Copy prompt</button>
+     </section>
+     <section data-setup-panel hidden>
+      <h3 tabindex="-1">Choose your driver</h3>
+      <fieldset class="mcp-choice-grid" data-group="driver" disabled>
+       <legend>Your driver</legend>
+       <label class="mcp-choice">
+        <input type="radio" name="driver" value="autopilot" aria-label="Autopilot" checked>
+        <svg class="mcp-driver-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M3 17a9 9 0 1 1 18 0H3Zm9-2 4-6M6 13h2m4-5v2m6 3h-2"/></svg>
+        <span><strong>Autopilot</strong><small aria-hidden="true">Assisted</small></span>
+       </label>
+       <label class="mcp-choice">
+        <input type="radio" name="driver" value="human" aria-label="Manual">
+        <svg class="mcp-driver-icon" viewBox="0 0 24 24" aria-hidden="true"><circle cx="12" cy="12" r="9"/><circle cx="12" cy="12" r="2"/><path d="m4 9 6 2m10-2-6 2m-2 3v7"/></svg>
+        <span><strong>Manual</strong><small aria-hidden="true">Player control</small></span>
+       </label>
+       <label class="mcp-choice">
+        <input type="radio" name="driver" value="jev" aria-label="Jev System 1">
+        <svg class="mcp-driver-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 5h14v14H5zm4-3v3m6-3v3M9 19v3m6-3v3M2 9h3m-3 6h3m14-6h3m-3 6h3m-9-7-3 4h4l-3 4"/></svg>
+        <span><strong>Jev System 1</strong><small aria-hidden="true">AI driver</small></span>
+       </label>
+       <label class="mcp-choice">
+        <input type="radio" name="driver" value="luna" aria-label="Luna">
+        <svg class="mcp-driver-icon" viewBox="0 0 24 24" aria-hidden="true"><path d="M21 14a9 9 0 1 1-11-11 8 8 0 0 0 11 11ZM17 4v6m-3-3h6"/></svg>
+        <span><strong>Luna</strong><small aria-hidden="true">AI driver</small></span>
+       </label>
+      </fieldset>
+      <div id="mcp-driver-key-panel" class="mcp-key-panel" hidden>
+       <div class="mcp-key-head">
+        <label for="mcp-driver-key" id="mcp-driver-key-label">TypeSafe API key</label>
+        <select id="mcp-jev-provider" aria-label="Jev System 1 provider">
+         <option value="typesafe" selected>TypeSafe</option>
+         <option value="openrouter">OpenRouter</option>
+         <option value="vercel">Vercel AI Gateway</option>
+        </select>
+       </div>
+       <div class="mcp-field-actions">
+        <input id="mcp-driver-key" type="password" placeholder="Paste TypeSafe API key" autocomplete="off" spellcheck="false" data-lpignore="true" maxlength="512" aria-describedby="mcp-driver-key-error">
+        <button id="mcp-driver-key-toggle" type="button" aria-pressed="false">Show</button>
+       </div>
+       <p id="mcp-driver-key-error" class="mcp-field-error" role="alert" hidden></p>
+       <div class="mcp-key-head mcp-driving-mode">
+        <label for="mcp-driver-control-style">Driving mode</label>
+        <select id="mcp-driver-control-style" aria-describedby="mcp-driving-mode-help">
+         <option value="tactical">Tactical</option>
+         <option value="raw">Raw controls</option>
+         <option value="step-locked">Step-locked raw</option>
+         <option value="no-assist">Hybrid without traffic assist</option>
+        </select>
+       </div>
+       <div id="mcp-driving-mode-help" class="mcp-mode-help" role="note">
+        <p id="mcp-driving-mode-desc">AI chooses pace and line while the car handles steering and traffic.</p>
+       </div>
+       <small class="mcp-key-note">Session only · never stored</small>
       </div>
      </section>
-    </div>
-    <p id="mcp-setup-note" class="mcp-setup-note" role="status" hidden></p>
-    <section class="mcp-console mcp-engineer-console" aria-labelledby="mcp-engineer-title">
-     <h3 id="mcp-engineer-title">ChatGPT Race Engineer</h3>
-     <p>Connect ChatGPT via MCP Events as your live race engineer.</p>
-     <div id="mcp-engineer"></div>
-     <p class="mcp-engineer-cue">Open the status panel to copy the prompt into your ChatGPT chat.</p>
+    </form>
+    <section data-setup-panel hidden>
+     <h3 tabindex="-1">Set up your pit wall</h3>
+     <div id="mcp-rival-controls">
+      <label class="mcp-addon-toggle" for="mcp-multiplayer">
+       <input id="mcp-multiplayer" type="checkbox" form="mcp-setup" aria-controls="mcp-rival-invite" disabled>
+       <strong>Invite a rival (Team B)</strong>
+      </label>
+      <section id="mcp-rival-invite" class="mcp-rival-invite" aria-label="Team B invitation" hidden>
+       <p id="mcp-multiplayer-status" role="status">Waiting for Team B</p>
+       <div class="mcp-field-actions">
+        <input id="mcp-guest-invite" readonly aria-label="Team B invitation">
+        <button id="mcp-guest-copy" type="button">Copy invite</button>
+       </div>
+       <div class="mcp-field-actions">
+        <input id="mcp-guest-prompt" readonly aria-label="Team B ChatGPT prompt">
+        <button id="mcp-guest-prompt-copy" type="button">Copy prompt</button>
+       </div>
+      </section>
+     </div>
+     <section class="mcp-console mcp-engineer-console" aria-labelledby="mcp-engineer-title">
+      <h3 id="mcp-engineer-title">ChatGPT Race Engineer</h3>
+      <p>Connect ChatGPT via MCP Events as your live race engineer.</p>
+      <div id="mcp-engineer"></div>
+      <p class="mcp-engineer-cue">Open the status panel to copy the prompt into your ChatGPT chat.</p>
     </section>
     <details id="mcp-join-panel" class="mcp-console mcp-join-panel">
      <summary>Use a race invitation</summary>
@@ -159,10 +175,16 @@
      </form>
     </details>
     <p id="mcp-join-error" role="alert"></p>
+    </section>
    </div>
+   <p id="mcp-setup-note" class="mcp-setup-note" role="status" hidden></p>
    <div class="mcp-setup-actions">
     <p class="mcp-config-readout"><strong id="mcp-team-readout">Team A · Ferrari #44</strong><span id="mcp-selection-readout" aria-live="polite"></span></p>
-    <button id="mcp-accept" type="submit" form="mcp-setup" class="mcp-primary mcp-accept" disabled>Set up race</button>
+    <div class="mcp-step-actions">
+     <button type="button" data-setup-back hidden>Back</button>
+     <button type="button" data-setup-next class="mcp-primary mcp-accept">Next</button>
+     <button id="mcp-accept" type="submit" form="mcp-setup" class="mcp-primary mcp-accept" data-setup-finish hidden disabled>Set up race</button>
+    </div>
    </div>
   </div>
  </dialog>

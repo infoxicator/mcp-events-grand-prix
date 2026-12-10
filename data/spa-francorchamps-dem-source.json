@@ -1,0 +1,568 @@
+{
+  "url": "https://api.opentopodata.org/v1/mapzen?locations=50.445029,5.964244|50.445810,5.963556|50.446063,5.964183|50.445675,5.965452|50.445190,5.966635|50.444598,5.967689|50.443913,5.968598|50.443216,5.969484|50.442547,5.970419|50.442018,5.971546|50.441184,5.971998|50.440368,5.972538|50.439611,5.973291|50.438855,5.974050|50.438043,5.974638|50.437181,5.975026|50.436319,5.975413|50.435458,5.975801|50.434597,5.976193|50.433736,5.976587|50.432875,5.976978|50.432014,5.977375|50.431178,5.977333|50.430454,5.976777|50.429577,5.977017|50.428951,5.976063|50.428417,5.974929|50.427922,5.973755|50.427778,5.972482|50.428534,5.972613|50.428994,5.973823|50.429750,5.974256|50.430595,5.973778|50.431463,5.973431|50.432344,5.973170|50.433229,5.972939|50.434008,5.972344|50.434226,5.971005|50.434024,5.969658|50.433334,5.968795|50.432503,5.968265|50.431667,5.967758|50.430837,5.967224|50.430392,5.966115|50.430709,5.964823|50.430231,5.963727|50.429460,5.963004|50.428792,5.962107|50.429115,5.960870|50.429699,5.959819|50.430557,5.959731|50.431380,5.960285|50.432089,5.961142|50.432717,5.962145|50.433210,5.963316|50.433618,5.964571|50.434063,5.965791|50.434708,5.966758|50.435507,5.967393|50.436327,5.967963|50.437202,5.967968|50.438036,5.967449|50.438874,5.966949|50.439747,5.966638|50.440639,5.966487|50.441511,5.966519|50.441947,5.967137|50.442709,5.966395|50.443488,5.965697|50.444268,5.965004",
+  "response": {
+    "results": [
+      {
+        "dataset": "mapzen",
+        "elevation": 419.0,
+        "location": {
+          "lat": 50.445029,
+          "lng": 5.964244
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 425.0,
+        "location": {
+          "lat": 50.44581,
+          "lng": 5.963556
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 419.0,
+        "location": {
+          "lat": 50.446063,
+          "lng": 5.964183
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 416.0,
+        "location": {
+          "lat": 50.445675,
+          "lng": 5.965452
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 411.0,
+        "location": {
+          "lat": 50.44519,
+          "lng": 5.966635
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 403.0,
+        "location": {
+          "lat": 50.444598,
+          "lng": 5.967689
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 400.0,
+        "location": {
+          "lat": 50.443913,
+          "lng": 5.968598
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 393.0,
+        "location": {
+          "lat": 50.443216,
+          "lng": 5.969484
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 389.0,
+        "location": {
+          "lat": 50.442547,
+          "lng": 5.970419
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 394.0,
+        "location": {
+          "lat": 50.442018,
+          "lng": 5.971546
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 408.0,
+        "location": {
+          "lat": 50.441184,
+          "lng": 5.971998
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 421.0,
+        "location": {
+          "lat": 50.440368,
+          "lng": 5.972538
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 427.0,
+        "location": {
+          "lat": 50.439611,
+          "lng": 5.973291
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 434.0,
+        "location": {
+          "lat": 50.438855,
+          "lng": 5.97405
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 438.0,
+        "location": {
+          "lat": 50.438043,
+          "lng": 5.974638
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 437.0,
+        "location": {
+          "lat": 50.437181,
+          "lng": 5.975026
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 445.0,
+        "location": {
+          "lat": 50.436319,
+          "lng": 5.975413
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 447.0,
+        "location": {
+          "lat": 50.435458,
+          "lng": 5.975801
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 450.0,
+        "location": {
+          "lat": 50.434597,
+          "lng": 5.976193
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 454.0,
+        "location": {
+          "lat": 50.433736,
+          "lng": 5.976587
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 455.0,
+        "location": {
+          "lat": 50.432875,
+          "lng": 5.976978
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 460.0,
+        "location": {
+          "lat": 50.432014,
+          "lng": 5.977375
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 464.0,
+        "location": {
+          "lat": 50.431178,
+          "lng": 5.977333
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 462.0,
+        "location": {
+          "lat": 50.430454,
+          "lng": 5.976777
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 469.0,
+        "location": {
+          "lat": 50.429577,
+          "lng": 5.977017
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 466.0,
+        "location": {
+          "lat": 50.428951,
+          "lng": 5.976063
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 462.0,
+        "location": {
+          "lat": 50.428417,
+          "lng": 5.974929
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 459.0,
+        "location": {
+          "lat": 50.427922,
+          "lng": 5.973755
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 451.0,
+        "location": {
+          "lat": 50.427778,
+          "lng": 5.972482
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 442.0,
+        "location": {
+          "lat": 50.428534,
+          "lng": 5.972613
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 437.0,
+        "location": {
+          "lat": 50.428994,
+          "lng": 5.973823
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 434.0,
+        "location": {
+          "lat": 50.42975,
+          "lng": 5.974256
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 424.0,
+        "location": {
+          "lat": 50.430595,
+          "lng": 5.973778
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 417.0,
+        "location": {
+          "lat": 50.431463,
+          "lng": 5.973431
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 413.0,
+        "location": {
+          "lat": 50.432344,
+          "lng": 5.97317
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 406.0,
+        "location": {
+          "lat": 50.433229,
+          "lng": 5.972939
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 398.0,
+        "location": {
+          "lat": 50.434008,
+          "lng": 5.972344
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 388.0,
+        "location": {
+          "lat": 50.434226,
+          "lng": 5.971005
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 381.0,
+        "location": {
+          "lat": 50.434024,
+          "lng": 5.969658
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 376.0,
+        "location": {
+          "lat": 50.433334,
+          "lng": 5.968795
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 375.0,
+        "location": {
+          "lat": 50.432503,
+          "lng": 5.968265
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 375.0,
+        "location": {
+          "lat": 50.431667,
+          "lng": 5.967758
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 377.0,
+        "location": {
+          "lat": 50.430837,
+          "lng": 5.967224
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 376.0,
+        "location": {
+          "lat": 50.430392,
+          "lng": 5.966115
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 375.0,
+        "location": {
+          "lat": 50.430709,
+          "lng": 5.964823
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 374.0,
+        "location": {
+          "lat": 50.430231,
+          "lng": 5.963727
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 373.0,
+        "location": {
+          "lat": 50.42946,
+          "lng": 5.963004
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 371.0,
+        "location": {
+          "lat": 50.428792,
+          "lng": 5.962107
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 367.0,
+        "location": {
+          "lat": 50.429115,
+          "lng": 5.96087
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 363.0,
+        "location": {
+          "lat": 50.429699,
+          "lng": 5.959819
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 367.0,
+        "location": {
+          "lat": 50.430557,
+          "lng": 5.959731
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 372.0,
+        "location": {
+          "lat": 50.43138,
+          "lng": 5.960285
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 371.0,
+        "location": {
+          "lat": 50.432089,
+          "lng": 5.961142
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 376.0,
+        "location": {
+          "lat": 50.432717,
+          "lng": 5.962145
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 383.0,
+        "location": {
+          "lat": 50.43321,
+          "lng": 5.963316
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 383.0,
+        "location": {
+          "lat": 50.433618,
+          "lng": 5.964571
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 385.0,
+        "location": {
+          "lat": 50.434063,
+          "lng": 5.965791
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 391.0,
+        "location": {
+          "lat": 50.434708,
+          "lng": 5.966758
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 392.0,
+        "location": {
+          "lat": 50.435507,
+          "lng": 5.967393
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 394.0,
+        "location": {
+          "lat": 50.436327,
+          "lng": 5.967963
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 397.0,
+        "location": {
+          "lat": 50.437202,
+          "lng": 5.967968
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 406.0,
+        "location": {
+          "lat": 50.438036,
+          "lng": 5.967449
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 405.0,
+        "location": {
+          "lat": 50.438874,
+          "lng": 5.966949
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 407.0,
+        "location": {
+          "lat": 50.439747,
+          "lng": 5.966638
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 413.0,
+        "location": {
+          "lat": 50.440639,
+          "lng": 5.966487
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 408.0,
+        "location": {
+          "lat": 50.441511,
+          "lng": 5.966519
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 404.0,
+        "location": {
+          "lat": 50.441947,
+          "lng": 5.967137
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 408.0,
+        "location": {
+          "lat": 50.442709,
+          "lng": 5.966395
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 415.0,
+        "location": {
+          "lat": 50.443488,
+          "lng": 5.965697
+        }
+      },
+      {
+        "dataset": "mapzen",
+        "elevation": 415.0,
+        "location": {
+          "lat": 50.444268,
+          "lng": 5.965004
+        }
+      }
+    ],
+    "status": "OK"
+  }
+}

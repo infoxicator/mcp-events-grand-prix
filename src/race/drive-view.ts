@@ -5,6 +5,7 @@ import {AI_CONTROL_LABELS,isAiControlStyle,type AiControlStyle} from './ai-contr
 import {isAiDriver,JEV_PROVIDER_COPY,submitDriverKey} from './driver-key';
 import {connectionNeedsAttention,webTopbar} from './web-topbar';
 import {bindJoinInvitation,joinInvitationDisclosure,renderInvitations} from './web-invitations';
+import {bindSetupSteps,setupStepNavigation} from './setup-steps';
 import './drive.css';
 import {bindEngineerHelp,engineerHelp,type EngineerRaceStart} from './engineer-invite';
 import {damageLevel} from './crashes';
@@ -367,7 +368,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   </div>
 
   <!-- ROOM LOBBY OVERLAY -->
-  <div class="drive-overlay" id="drive-lobby">
+  <div class="drive-overlay${webSetup?' race-setup-stage':''}" id="drive-lobby">
    <div class="drive-card">
     <div class="drive-card-head">
      <div>
@@ -376,16 +377,19 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
      </div>
      ${embedded
       ? `<a class="drive-exit-link" id="lobby-broadcast-link" data-room-view="spectator" href="${roomLink('spectator')}" target="_blank">World Feed ↗</a>`
-      : ''}
+      : webSetup&&document.fullscreenEnabled?'<button type="button" class="drive-exit-link" id="drive-setup-fullscreen">Fullscreen</button>':''}
     </div>
 
+    ${webSetup?setupStepNavigation(['Circuit','Driver','Race']):''}
     ${embedded?'':'<div class="drive-setup-fields">'}
     <div class="drive-setup-grid">
-     <div>
+     <section${webSetup?' data-setup-panel':''}>
+      ${webSetup?'<h2 tabindex="-1">Choose your circuit</h2>':''}
       <div class="drive-group">
        <div class="drive-group-label">Circuit</div>
        <div class="drive-seg" id="lobby-circuit-seg" role="group" aria-label="Circuit">
         <button type="button" data-circuit="monza" class="selected">Monza <small>Day</small></button>
+        <button type="button" data-circuit="spa-francorchamps">Spa-Francorchamps <small>Day</small></button>
         <button type="button" data-circuit="silverstone">Silverstone <small>Day</small></button>
         <button type="button" data-circuit="las-vegas">Las Vegas <small>Night</small></button>
        </div>
@@ -396,6 +400,9 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
         ${[3,5,10].map(laps=>`<button type="button" data-val="${laps}"${laps===room.local?.laps?' class="selected"':''}>${laps} laps</button>`).join('')}
        </div>
       </div>`:''}
+     </section>
+     <section${webSetup?' data-setup-panel hidden':''}>
+      ${webSetup?'<h2 tabindex="-1">Choose your driver</h2>':''}
       <div class="drive-group">
        <div class="drive-group-label">Driver</div>
        <div class="drive-seg" id="lobby-driver-seg" role="group" aria-label="Driver">
@@ -443,8 +450,6 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
        <p id="lobby-key-note">Session only · never stored</p>
        <p id="lobby-key-error" class="web-setup-error" role="alert"></p>
       </fieldset>`:''}
-     </div>
-
      <div class="drive-setup-sections">
       <details class="drive-assists-panel">
        <summary>Driving assists</summary>
@@ -505,18 +510,24 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
         <span class="drive-shortcut"><span class="drive-keycaps"><kbd>Esc</kbd></span> Menu</span>
        </div>
       </details>
+     </div>
+     </section>
 
-      ${webSetup?`<div id="drive-share-panel" hidden>
+     ${webSetup?`<section class="drive-setup-sections" data-setup-panel hidden>
+      <h2 tabindex="-1">Ready to race</h2>
+      <p id="drive-setup-summary" class="drive-setup-summary"></p>
+      <div id="drive-share-panel" hidden>
        <button type="button" id="drive-share-action" aria-controls="drive-share-links" aria-expanded="false">Add Multiplayer · Share race</button>
        <div id="drive-share-links" hidden></div>
       </div>
-      ${joinInvitationDisclosure}`:''}
-     </div>
+      ${joinInvitationDisclosure}
+     </section>`:''}
     </div>
     ${embedded?'':'</div>'}
     ${embedded&&options.engineerPrompt?engineerHelp():''}
     <div class="drive-cta-row${embedded?' engineer-start-actions':''}">
-     <button type="button" class="drive-primary-btn" id="drive-start-btn" disabled>Connecting to room…</button>
+     ${webSetup?'<button type="button" class="drive-secondary-btn" data-setup-back hidden>Back</button><button type="button" class="drive-primary-btn" data-setup-next>Next</button>':''}
+     <button type="button" class="drive-primary-btn" id="drive-start-btn" ${webSetup?'data-setup-finish hidden ':''}disabled>Connecting to room…</button>
      ${embedded&&options.engineerPrompt?'<button type="button" id="drive-start-without-engineer" class="engineer-start-skip" hidden disabled>Start without engineer</button>':''}
      <button type="button" class="drive-chip-btn" id="drive-audio-btn" title="Toggle sound (V)" aria-pressed="false">Sound <b id="drive-audio-label">off</b></button>
      <button type="button" class="drive-chip-btn" id="drive-music-btn">Music</button>
@@ -609,6 +620,19 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  const loadingText=el('drive-loading-text');
  const loadingHome=el('drive-loading-home');
  const lobbyEl = el('drive-lobby');
+ const setupSteps = webSetup ? bindSetupSteps(lobbyEl,lobbyEl.querySelector<HTMLElement>('.drive-setup-fields')!) : undefined;
+ const fullscreenButton = el('drive-setup-fullscreen');
+ if(fullscreenButton){
+  const syncFullscreen=()=>{fullscreenButton.textContent=document.fullscreenElement?'Exit fullscreen':'Fullscreen';};
+  document.addEventListener('fullscreenchange',syncFullscreen,{signal:lifetime.signal});
+  fullscreenButton.onclick=async()=>{
+   try{
+    if(document.fullscreenElement)await document.exitFullscreen();
+    else await document.documentElement.requestFullscreen();
+   }catch{reportAction('Fullscreen is unavailable.');}
+  };
+  syncFullscreen();
+ }
  const pauseEl=el('drive-pause') as HTMLDialogElement;
  const resultsEl=el('drive-results') as HTMLDialogElement;
  const resultsOpen=el('drive-results-open');
@@ -909,6 +933,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  function setLobbyKeyError(message:string){
   el('lobby-key-error').textContent=message;
   keyInput?.setAttribute('aria-invalid',String(Boolean(message)));
+  if(message){setupSteps?.show(1,false);keyInput?.focus();}
  }
  function showLobbyKey(visible:boolean){
   if(!keyInput)return;
@@ -1000,7 +1025,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   const driver=selectedAiDriver;
   if(driver&&keyInput&&providerSelect&&controlSelect){
    const apiKey=keyInput.value.trim();
-   if(!apiKey){setLobbyKeyError('Enter an API key to use this driver.');keyInput.focus();return;}
+   if(!apiKey){setLobbyKeyError('Enter an API key to use this driver.');return;}
    const settings={
     team:seat,engine:driver,apiKey,
     provider:driver==='jev'&&isJevProvider(providerSelect.value)?providerSelect.value:undefined,
@@ -1448,6 +1473,10 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
     }
    }
    const laps=`${r.laps} ${r.laps===1?'lap':'laps'}`;
+   if(webSetup){
+    const driver=el('lobby-driver-seg').querySelector('[aria-pressed=true]')?.textContent?.trim();
+    setTextIfChanged(el('drive-setup-summary'),[getTrack(r.circuit).name,laps,driver].filter(Boolean).join(' · '));
+   }
    const startDisabled=!seatsReady||!canStart||!conn.team||conn.status!=='CONNECTED'||busy||sharingRace||promotingRoom!==null||startCommand.pending;
    const waitingForEngineer=embedded&&!startReady&&Boolean(options.engineerPrompt);
    startBtn.disabled=startDisabled||!startReady;

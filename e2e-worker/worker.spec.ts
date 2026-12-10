@@ -1,5 +1,5 @@
 import {test,expect} from '@playwright/test';import {Client,StreamableHTTPClientTransport} from '@modelcontextprotocol/client';import {getToolUiResourceUri} from '@modelcontextprotocol/ext-apps/app-bridge';
-for(const circuit of ['monza','las-vegas'])test(`local Worker Durable Object drives one race and serves the MCP invitation resource (${circuit})`,async({browser,request,baseURL})=>{
+for(const circuit of ['monza','las-vegas','spa-francorchamps'])test(`local Worker Durable Object drives one race and serves the MCP invitation resource (${circuit})`,async({browser,request,baseURL})=>{
  test.setTimeout(120_000);
  const health=await request.get('/health').then(r=>r.json());expect(health.runtime).toBe('cloudflare-workers');expect(health.paidCalls).toBe(0);
  const links=await request.get('/api/default?circuit='+circuit).then(r=>r.json());const ca=await browser.newContext(),cb=await browser.newContext(),a=await ca.newPage(),b=await cb.newPage();const errors:string[]=[];a.on('pageerror',e=>errors.push(e.message));b.on('pageerror',e=>errors.push(e.message));
@@ -32,7 +32,7 @@ for(const circuit of ['monza','las-vegas'])test(`local Worker Durable Object dri
    expect(resource.contents[0].mimeType).toBe('text/html;profile=mcp-app');
    expect(resource.contents[0]._meta).toMatchObject({
     ui:{csp:{connectDomains:[baseURL,baseURL!.replace(/^http/,'ws')],resourceDomains:[baseURL]}},
-    'openai/widgetCSP':{redirect_domains:[baseURL]},
+    'openai/widgetCSP':{redirect_domains:[baseURL,'https://f1archive.org','https://openf1.org']},
    });
    expect(resource.contents[0]._meta?.ui).not.toHaveProperty('csp.frameDomains');
    const created=await client.callTool({name:'open_grand_prix',arguments:{circuit,multiplayer:true}});

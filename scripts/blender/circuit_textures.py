@@ -104,6 +104,7 @@ if '--props-only' in sys.argv:sys.exit(0)
 def stand_prints():
  for circuit,labels in [
   ('silverstone',['HAMILTON','BECKETTS','CLUB CORNER','LUFFIELD','COPSE','SILVERSTONE','STOWE','VILLAGE']),
+  ('spa-francorchamps',['MAIN STRAIGHT','LA SOURCE','RAIDILLON','KEMMEL','POUHON','BLANCHIMONT','BUS STOP','ARDENNES']),
   ('monza',['CENTRALE','ASCARI','PARABOLICA','AUTODROMO','LATERALE','VEDANO','GRAN PREMIO','RETTIFILO'])]:
   british=circuit=='silverstone'
   im=Image.new('RGB',(1024,1024),'#aaabad')
@@ -318,6 +319,18 @@ def british_panels():
   d.rectangle((300-w/2,0,300+w/2,300),fill=c);d.rectangle((0,150-w/2,600,150+w/2),fill=c)
  save(im,'union-jack')
 
+def spa_panels():
+ circuit='spa-francorchamps'
+ barrier_print(circuit,['ARDENNES','EAU ROUGE','KEMMEL','SPA'])
+ for key,caption in enumerate(['EAU ROUGE','ARDENNES','CIRCUIT DE SPA','BLANCHIMONT','FRITERIE  ·  GAUFRES']):
+  im=Image.new('RGB',(768,96),'#21382e');d=ImageDraw.Draw(im)
+  for j,colour in enumerate(['#171819','#eebd32','#bf3430']):
+   d.polygon([(18+j*18,78),(30+j*18,18),(43+j*18,18),(31+j*18,78)],fill=colour)
+  d.text((414,48),caption,anchor='mm',font=ImageFont.truetype(font,48),fill='#f2e7ce')
+  save(im,circuit+('-sponsor-'+str(key) if key<4 else '-chalet'))
+ timing_bank(circuit)
+spa_panels()
+if 'spa-francorchamps' in sys.argv:raise SystemExit
 british_panels()
 barrier_print('silverstone',['SILVERSTONE','BRITISH GP','NORTHAMPTONSHIRE','NEXUS'])
 if __name__=='__main__' and 'silverstone' in sys.argv:

@@ -15,6 +15,7 @@ import {copyField} from './clipboard';
 import {bindEngineerHelp,engineerHelp,engineerPrompt} from './race/engineer-invite';
 import {httpLink,pendingRaceCommand} from './race/web-links';
 import type {mountReplay} from './race/replay-view';
+import {bindSetupSteps,setupStepNavigation} from './race/setup-steps';
 import {isLiveKey,isRoomId,raceSessionLabel,liveSpectatorURL,ownerRaceURL,
  CHAT_STRATEGY_LAPS,type LiveInvitation,type LivePhase} from './race/live';
 import './mcp.css';
@@ -48,14 +49,17 @@ const status=element('mcp-status'),menu=element<HTMLDialogElement>('mcp-menu'),r
  joinForm=element<HTMLFormElement>('mcp-join-form'),joinField=element<HTMLInputElement>('mcp-join'),
  joinSubmit=joinForm.querySelector<HTMLButtonElement>('button[type=submit]')!,
  backToFeed=element<HTMLButtonElement>('mcp-back-feed'),web=element<HTMLButtonElement>('mcp-web'),
- expand=element<HTMLButtonElement>('mcp-fullscreen'),ownerControl=element<HTMLButtonElement>('mcp-owner');
+ expand=element<HTMLButtonElement>('mcp-fullscreen'),expandSetup=element<HTMLButtonElement>('mcp-expand-setup'),ownerControl=element<HTMLButtonElement>('mcp-owner');
 const engineer=element('mcp-engineer');
 engineer.innerHTML=engineerHelp('mcp-mode-pill');
 const updateEngineerHelp=bindEngineerHelp(engineer)!;
 const shell=raceApp.parentElement!;
 const setupFields=menu.querySelector<HTMLElement>('.mcp-setup-fields')!;
 const setupCard=menu.querySelector<HTMLElement>('.mcp-menu-dialog')!;
+const setupFooter=menu.querySelector<HTMLElement>('.mcp-setup-actions')!;
 const runningCard=runningMenu.querySelector<HTMLElement>('.mcp-menu-dialog')!;
+element('mcp-setup-nav').innerHTML=setupStepNavigation(['Circuit','Driver','Pit wall']);
+const setupSteps=bindSetupSteps(menu,setupFields);
 
 let disposed=false;
 let view:MountedView|null=null,mode:DisplayMode='inline';
@@ -227,13 +231,16 @@ function syncMenuHeight(){
  const padding=getComputedStyle(dialog);
  const verticalPadding=parseFloat(padding.paddingTop)+parseFloat(padding.paddingBottom);
  // Account for overflow from the fixed controls and the scrollable setup fields.
- const cardOverflow=card.scrollHeight-card.clientHeight;
- const fieldsOverflow=setupModal?setupFields.scrollHeight-setupFields.clientHeight:0;
- shell.style.setProperty('--mcp-modal-height',`${Math.ceil(card.getBoundingClientRect().height+cardOverflow+fieldsOverflow+verticalPadding)}px`);
+ let height=card.getBoundingClientRect().height+card.scrollHeight-card.clientHeight;
+ if(setupModal){
+  const freeSpace=parseFloat(getComputedStyle(setupFooter).marginTop);
+  height+=setupFields.scrollHeight-setupFields.clientHeight-freeSpace;
+ }
+ shell.style.setProperty('--mcp-modal-height',`${Math.max(setupModal?420:0,Math.ceil(height+verticalPadding))}px`);
 }
 
 const menuResize=new ResizeObserver(syncMenuHeight);
-for(const node of [menu,runningMenu,setupCard,runningCard,...setupFields.children])menuResize.observe(node,{box:'border-box'});
+for(const node of [menu,runningMenu,setupCard,runningCard,...setupFields.querySelectorAll('[data-setup-panel]')])menuResize.observe(node,{box:'border-box'});
 
 function setMenuOpen(open:boolean,screen:'setup'|'race'='setup'){
  const target=screen==='setup'?menu:runningMenu;
@@ -269,6 +276,7 @@ function refreshSetup(){
  menuToggle.setAttribute('aria-label',menuToggle.title);
  menuToggle.setAttribute('aria-expanded',String(menu.open||runningMenu.open));
  expand.disabled=expandBusy;
+ expandSetup.disabled=expandBusy;
  if(replay){
   rivalMenu.hidden=ownerControl.hidden=true;
   web.disabled=!replayUrl||linkBusy;
@@ -465,7 +473,7 @@ function context(c:McpUiHostContext){
   const {top,right,bottom,left}=c.safeAreaInsets;
   document.body.style.padding=`${top}px ${right}px ${bottom}px ${left}px`;
  }
- if(c.availableDisplayModes)expand.hidden=!c.availableDisplayModes.includes('fullscreen');
+ if(c.availableDisplayModes)expandSetup.hidden=expand.hidden=!c.availableDisplayModes.includes('fullscreen');
  if(c.displayMode==='inline'||c.displayMode==='fullscreen'){
   setDisplayMode(c.displayMode);
  }
@@ -477,6 +485,7 @@ function setDisplayMode(next:DisplayMode){
  mode=next;
  document.documentElement.dataset.mcpDisplayMode=mode;
  expand.textContent=mode==='fullscreen'?'Exit fullscreen':'Expand';
+ expandSetup.textContent=mode==='fullscreen'?'Exit fullscreen':'Fullscreen';
 }
 
 async function requestDisplayMode(next:DisplayMode){
@@ -765,16 +774,17 @@ function copyInvite(button:HTMLButtonElement,input:HTMLInputElement){
 }
 guestCopy.onclick=()=>void copyInvite(guestCopy,guestInvite);
 guestPromptCopy.onclick=()=>void copyInvite(guestPromptCopy,guestPrompt);
-rivalMenu.onclick=()=>{setMenuOpen(true);multiplayerToggle.focus();};
-expand.onclick=async()=>{
+rivalMenu.onclick=()=>{setMenuOpen(true);setupSteps.show(2,false);multiplayerToggle.focus();};
+const toggleFullscreen=async()=>{
  if(expandBusy||disposed)return;
  expandBusy=true;refreshSetup();
- const error=element('mcp-action-error');
+ const error=element(menu.open?'mcp-setup-note':'mcp-action-error');
  error.hidden=true;
  try{await requestDisplayMode(mode==='inline'?'fullscreen':'inline');}
  catch{if(!disposed){error.textContent='The host could not change the app size.';error.hidden=false;}}
  finally{expandBusy=false;if(!disposed)refreshSetup();}
 };
+expand.onclick=expandSetup.onclick=toggleFullscreen;
 web.onclick=()=>{if(replayUrl)void openLink(replayUrl.href);else if(live)void openLink(liveSpectatorURL(origin,live));};
 menuToggle.onclick=()=>{
  const phase=view?.connection.state?.race.phase;
@@ -782,7 +792,10 @@ menuToggle.onclick=()=>{
 };
 menuClose.onclick=()=>setMenuOpen(false);
 backToFeed.onclick=()=>{if(canDismissSetup())setMenuOpen(false);};
-element('mcp-change-join-driver').onclick=()=>setup.querySelector<HTMLInputElement>('[name="driver"]:checked')?.focus();
+element('mcp-change-join-driver').onclick=()=>{
+ setupSteps.show(1,false);
+ setup.querySelector<HTMLInputElement>('[name="driver"]:checked')?.focus();
+};
 setupFields.onchange=event=>{
  const input=event.target;
  if(!(input instanceof HTMLInputElement||input instanceof HTMLSelectElement)||input.form!==setup)return;
@@ -820,7 +833,7 @@ driverKeyToggle.onclick=()=>{
 };
 setup.onsubmit=async event=>{
  event.preventDefault();
- if(acceptButton.disabled)return;
+ if(acceptButton.disabled||acceptButton.hidden)return;
  const error=element('mcp-join-error');
  error.textContent='';
  const circuit=selectedCircuit();
@@ -832,6 +845,7 @@ setup.onsubmit=async event=>{
  const jevProvider=driver==='jev'?selectedJevProvider():undefined;
  const controlStyle=selectedControlStyle();
  if(needsKey&&!apiKey){
+  setupSteps.show(1,false);
   setKeyError(driver==='luna'?'Paste your OpenAI API key to drive with Luna.':'Paste your API key to drive with Jev System 1.');
   driverKeyInput.focus();
   return;
@@ -881,7 +895,7 @@ setup.onsubmit=async event=>{
   }
  }catch(e){
   if(!currentResult(revision))return;
-  if(needsKey){setMenuOpen(true);setKeyError(e instanceof Error?e.message:'Could not configure the driver key.');}
+  if(needsKey){setMenuOpen(true);setupSteps.show(1,false);setKeyError(e instanceof Error?e.message:'Could not configure the driver key.');driverKeyInput.focus();}
   else error.textContent=e instanceof Error?e.message:'Could not set up race.';
  }
  finally{setupBusy=false;if(!disposed)refreshSetup();}
@@ -934,6 +948,7 @@ joinForm.onsubmit=async event=>{
  const jevProvider=driver==='jev'?selectedJevProvider():undefined;
  const controlStyle=selectedControlStyle();
  if(needsKey&&!apiKey){
+  setupSteps.show(1,false);
   setKeyError(driver==='luna'?'Paste your OpenAI API key to drive with Luna.':'Paste your API key to drive with Jev System 1.');
   driverKeyInput.focus();
   return;
@@ -957,7 +972,7 @@ joinForm.onsubmit=async event=>{
   joinPanel.open=false;
  }catch(e){
   if(!currentResult(revision))return;
-  if(needsKey&&live&&strategySeat==='b'){setMenuOpen(true);setKeyError(e instanceof Error?e.message:'Could not configure the driver key.');}
+  if(needsKey&&live&&strategySeat==='b'){setMenuOpen(true);setupSteps.show(1,false);setKeyError(e instanceof Error?e.message:'Could not configure the driver key.');driverKeyInput.focus();}
   else error.textContent=e instanceof Error?e.message:'Unable to join race';
  }
  finally{joinBusy=false;if(!disposed)refreshSetup();}

@@ -17,6 +17,9 @@ export interface RaceControl {
  change:string;
  rain:RainLevel;
  wetness:number;
+ /** Seconds since a shower front reached the Eau Rouge valley. */
+ showerAge?:number;
+ scheduledShower?:'approaching'|'passing';
  sectorWetness?:[number,number,number];
  forecast?:WeatherForecast;
  /** Explicit trackside message from race control, when supplied by a replay or race feed. */
@@ -54,15 +57,22 @@ function leaderDistance(race:Race){
 export const nextSafetyCarLap=(race:Race,track:Track)=>Math.floor(leaderDistance(race)/track.LENGTH)+2;
 
 function computeForecast(control:RaceControl):WeatherForecast{
+ if(control.scheduledShower==='approaching')return {nextRain:'heavy',arrivalLaps:[0,1],trend:'worsening'};
  const target=rainWetness[control.rain];
  if(target>control.wetness+.03)return {nextRain:control.rain,arrivalLaps:[0,1],trend:'worsening'};
  if(target<control.wetness-.03)return {nextRain:control.rain,arrivalLaps:[0,2],trend:'drying'};
  return {nextRain:control.rain,arrivalLaps:control.rain==='dry'?[2,5]:[0,1],trend:'steady'};
 }
 
-export function startingRaceControl(rain:RainLevel):RaceControl{
+export function startingRaceControl(rain:RainLevel,circuit?:Track['id'],scheduleShower=false):RaceControl{
  const wetness=rainWetness[rain];
  const control:RaceControl={revision:0,change:'',rain,wetness,sectorWetness:[wetness,wetness,wetness]};
+ if(circuit==='spa-francorchamps'&&rain==='dry'&&scheduleShower)control.scheduledShower='approaching';
+ if(circuit==='spa-francorchamps'&&rain!=='dry'){
+  control.showerAge=0;
+  control.sectorWetness=[wetness,wetness*.46,wetness*.06];
+  control.wetness=wetness*1.52/3;
+ }
  control.forecast=computeForecast(control);
  return control;
 }
@@ -105,8 +115,16 @@ export function applyHazard(race:Race,track:Track,hazard:Hazard){
    record(control,hazard.active?'Full-course yellow':'Yellow flags cleared');
    return true;
   case 'rain':
-   if(control.rain===hazard.level)return false;
+   if(control.rain===hazard.level){
+    if(!control.scheduledShower)return false;
+    delete control.scheduledShower;
+    control.forecast=computeForecast(control);
+    record(control,'Scheduled weather change cancelled');
+    return true;
+   }
+   delete control.scheduledShower;
    control.rain=hazard.level;
+   if(track.id==='spa-francorchamps')control.showerAge=0;
    control.forecast=computeForecast(control);
    record(control,hazard.level==='dry'?'Rain stopped. Track drying':`${rainLabel(hazard.level)} started`);
    return true;
@@ -122,16 +140,38 @@ export function wetnessBand(wetness:number){
  return wetness>=.75?3:wetness>=.34?2:wetness>=.22?1:0;
 }
 
+function spaSectorTarget(target:number,sector:number,age:number){
+ if(sector===0)return target;
+ const progress=Math.min(1,Math.max(0,(age-(sector===1?24:68))/80));
+ const front=progress*progress*(3-2*progress);
+ const fraction=sector===1?.46:.06;
+ return target*(fraction+(1-fraction)*front);
+}
+
 export function stepRaceControl(race:Race,track:Track,dt:number){
  const control=race.control;
  if(!control||!Number.isFinite(dt)||dt<0)return;
+ if(control.scheduledShower==='approaching'&&race.time>=55){
+  applyHazard(race,track,{kind:'rain',level:'heavy'});
+  control.scheduledShower='passing';
+ }else if(control.scheduledShower==='passing'&&race.time>=205){
+  applyHazard(race,track,{kind:'rain',level:'dry'});
+ }
  const target=rainWetness[control.rain];
  const sectors: [number,number,number]=control.sectorWetness??[control.wetness,control.wetness,control.wetness];
  const baseTau=target>control.wetness?16:32;
+ const spa=track.id==='spa-francorchamps';
+ if(spa)control.showerAge=Math.min(240,(control.showerAge??0)+dt);
  for(let i=0;i<3;i++){
-  const tau=baseTau/sectorRate[i];
-  sectors[i]+=(target-sectors[i])*-Math.expm1(-dt/tau);
-  if(Math.abs(target-sectors[i])<.001)sectors[i]=target;
+  // The front reaches Les Combes first, then the sheltered Blanchimont return.
+  // A sustained storm eventually wets all three sectors.
+  let localTarget:number=target,tau=baseTau/sectorRate[i];
+  if(spa){
+   localTarget=spaSectorTarget(target,i,control.showerAge!);
+   tau=localTarget>sectors[i]?(i===0?8:18):(i===0?48:i===1?29:14);
+  }
+  sectors[i]+=(localTarget-sectors[i])*-Math.expm1(-dt/tau);
+  if(Math.abs(localTarget-sectors[i])<.001)sectors[i]=localTarget;
  }
  control.sectorWetness=sectors;
  control.wetness=(sectors[0]+sectors[1]+sectors[2])/3;
@@ -206,7 +246,11 @@ export function weatherTyre(control:RaceControl|undefined,current:Compound){
  const wetness=control.wetness;
  // Rain can build before the stop. On a drying track wait for the standing
  // water to clear, with a lower crossover for tyres already fitted.
- const expected=wetness+Math.max(0,rainWetness[control.rain]-wetness)*.88;
+ const rainfall=rainWetness[control.rain];
+ // At Spa the pit forecast looks twenty seconds ahead along the shower front.
+ const next=control.showerAge===undefined?rainfall:
+  (rainfall+spaSectorTarget(rainfall,1,control.showerAge+20)+spaSectorTarget(rainfall,2,control.showerAge+20))/3;
+ const expected=wetness+Math.max(0,next-wetness)*.88;
  const wetThreshold=current==='wet'?.75:.81;
  const intermediateThreshold=current==='wet'||current==='intermediate'?.28:.34;
  const target=expected>=wetThreshold?'wet':expected>=intermediateThreshold?'intermediate':'medium';

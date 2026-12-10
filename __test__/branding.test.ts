@@ -21,7 +21,10 @@ describe('developer branding modes',()=>{
    const locked=brandHtml(html,true,'branded');
    expect(locked).toContain('data-chatgpt-directory');
    expect(locked).toContain('MCP GP');
-   if(file==='mcp-app.html')expect(locked).toContain('Team A · Escudería Roja #44');
+   if(file==='mcp-app.html'){
+    expect(locked).toContain('Team A · Escudería Roja #44');
+    expect(locked).toContain('aria-label="Spa-Francorchamps · Day"');
+   }
    expect(locked).not.toMatch(/Formula 1|Grand Prix|Ferrari|Mercedes/i);
    expect(brandHtml(locked,true,'branded')).toBe(locked);
    expect(brandHtml(locked.replace('data-branding="unbranded"','data-branding="branded"'),true,'branded')).toBe(locked);
@@ -80,6 +83,8 @@ describe('developer branding modes',()=>{
    const [{createRace},{observeStrategy},{PERSONAS}]=await Promise.all([
     import('../src/race/physics'),import('../src/race/strategy-observation'),import('../src/race/types'),
    ]);
+   const {CIRCUITS}=await import('../src/race/track');
+   expect(CIRCUITS['spa-francorchamps'].grandPrix).toBe('BELGIAN GP');
    expect(PERSONAS.a.name).toBe('Escudería Roja');
    expect(PERSONAS.b.name).toBe('Flechas de Plata');
    const observation=observeStrategy(createRace(),'a');
@@ -124,6 +129,11 @@ describe('developer branding modes',()=>{
    for(const image of model.images??[])if(image.uri){
     expect(image.bufferView).toBeUndefined();expect(image.uri).toBe(image.name==='slick-print'?rubberImage:neutralImage);
     replaced.add(image.name);
+   }
+   if(file.startsWith('circuits/spa-francorchamps')){
+    for(const suffix of ['garage','barriers','stand-print','chalet','sponsor-0','sponsor-1','sponsor-2','sponsor-3']){
+     expect(model.images.find((image:{name:string})=>image.name==='spa-francorchamps-'+suffix)?.uri).toBe(neutralImage);
+    }
    }
    if(file.startsWith('jgp26-')){
     for(const image of model.images)expect(image.bufferView).toBeUndefined();

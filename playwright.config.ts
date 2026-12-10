@@ -1,6 +1,6 @@
 import {defineConfig} from '@playwright/test';
 
-const visual = /(?:circuit-review|reference-review|realism-v2)\.spec\.ts$/;
+const visual = /(?:spa-review|circuit-review|reference-review|realism-v2)\.spec\.ts$/;
 const mcp = /mcp(?:-[\w-]+)?\.spec\.ts$/;
 
 export default defineConfig({

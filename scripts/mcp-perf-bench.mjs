@@ -235,6 +235,7 @@ try{
    await app.locator('#mcp-accept:enabled').waitFor();
    await app.locator('input[name=circuit][value="'+circuit+'"]').evaluate(input=>input.click());
    await app.locator('input[name=driver][value="'+(drive?'human':'autopilot')+'"]').evaluate(input=>input.click());
+   await app.getByRole('button',{name:'Pit wall',exact:true}).click();
    await app.locator('#mcp-accept').click();
    if(width===1100)await app.locator('#mcp-fullscreen').evaluate(b=>b.click());
    const frame=page.frames().find(f=>f.parentFrame()?.parentFrame());

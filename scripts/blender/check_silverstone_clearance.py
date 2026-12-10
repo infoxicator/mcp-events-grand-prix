@@ -8,7 +8,7 @@ from mathutils.bvhtree import BVHTree
 from mathutils.kdtree import KDTree
 
 
-def check(path, height):
+def check(path, height, venue='Silverstone', landmark='BritanniaScreen'):
     samples = path['samples']
     length = path['length']
     vertices, faces, locations = [], [], []
@@ -52,8 +52,8 @@ def check(path, height):
             route.append((p,p['pit']-5*ramp(-24,-8)*(1-ramp(3,20)),1.05,1.27))
         sweep('garage '+str(box['bay']), route)
 
-    if not any('BritanniaScreen' in obj.name for obj in bpy.context.scene.objects):
-        raise RuntimeError('Load the Silverstone circuit before checking clearance')
+    if not any(landmark in obj.name for obj in bpy.context.scene.objects):
+        raise RuntimeError(f'Load the {venue} circuit before checking clearance')
     corridor = BVHTree.FromPolygons(vertices,faces)
     near = KDTree(len(footprints))
     for i,(x,y) in enumerate(footprints):
@@ -77,14 +77,14 @@ def check(path, height):
     for (lane,obj),stations in sorted(offenders.items()):
         print(f'{lane} intersects {obj} at {min(stations)}..{max(stations)} m')
     if offenders:
-        raise ValueError(f'{len(offenders)} mesh/lane intersections at Silverstone')
-    print(f'Silverstone racing surface, pit lane and {len(path["pitBoxes"])} garage routes clear across {len(samples)} survey stations')
+        raise ValueError(f'{len(offenders)} mesh/lane intersections at {venue}')
+    print(f'{venue} racing surface, pit lane and {len(path["pitBoxes"])} garage routes clear across {len(samples)} survey stations')
 
 
-if __name__ == '__main__':
+def check_saved(circuit, checker):
     root = Path(__file__).resolve().parents[2]
-    path = json.loads((root/'data/silverstone-render-path.json').read_text())
-    heights = json.loads((root/'src/race/assets/circuits/silverstone-manifest.json').read_text())['heights']
+    path = json.loads((root/f'data/{circuit}-render-path.json').read_text())
+    heights = json.loads((root/f'src/race/assets/circuits/{circuit}-manifest.json').read_text())['heights']
 
     def height(d):
         t=d%path['length']*len(heights)/path['length']
@@ -92,4 +92,8 @@ if __name__ == '__main__':
         u=t%1
         return .5*(2*b+(c-a)*u+(2*a-5*b+4*c-v)*u*u+(3*b-a-3*c+v)*u**3)
 
-    check(path,height)
+    checker(path,height)
+
+
+if __name__ == '__main__':
+    check_saved('silverstone',check)

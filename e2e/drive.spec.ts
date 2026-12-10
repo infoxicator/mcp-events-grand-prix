@@ -27,6 +27,7 @@ test.describe('Local-First Drive Mode with On-Demand Room Promotion', () => {
   }
 
   // Start the local race
+  await page.getByRole('navigation',{name:'Setup steps'}).getByRole('button',{name:'Race',exact:true}).click();
   await startBtn.click();
   await expect(page.locator('#drive-lobby')).toBeHidden();
   await expect(page.locator('#drive-hud')).toBeVisible();
@@ -179,7 +180,9 @@ for(const engine of ['jev','luna'] as const)test(`Drive configures a session-onl
  });
  await page.goto('/');
  const start=page.locator('#drive-start-btn');
- await expect(start).toBeEnabled();
+ const next=page.getByRole('button',{name:'Next',exact:true});
+ await page.getByRole('button',{name:'5 laps',exact:true}).click();
+ await next.click();
  const assists=page.getByText('Driving assists',{exact:true});
  const keyboard=page.getByText('Keyboard controls',{exact:true});
  await expect(assists).toBeVisible();
@@ -197,6 +200,7 @@ for(const engine of ['jev','luna'] as const)test(`Drive configures a session-onl
   await provider.selectOption('openrouter');
  }else await expect(provider).toBeHidden();
  const key=page.locator('#lobby-driver-key');
+ await next.click();
  await start.click();
  await expect(page.locator('#lobby-key-error')).toHaveText('Enter an API key to use this driver.');
  await expect(key).toBeFocused();
@@ -207,7 +211,7 @@ for(const engine of ['jev','luna'] as const)test(`Drive configures a session-onl
  await expect(key).toHaveAttribute('type','text');
  await page.getByRole('button',{name:'Hide',exact:true}).click();
  await mode.selectOption('step-locked');
- await page.getByRole('button',{name:'5 laps',exact:true}).click();
+ await next.click();
  await start.click();
  await expect(page.locator('#drive-lobby')).toBeHidden();
  await expect(key).toHaveValue('');

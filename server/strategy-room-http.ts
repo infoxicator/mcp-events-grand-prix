@@ -9,7 +9,7 @@ export const roomControlHeaders={
 };
 export const STRATEGY_CONTROL_BODY_LIMIT=1024;
 export const strategySettingsInput=z.object({
- circuit:z.enum(['monza','las-vegas','silverstone']).describe('Circuit: monza (default), las-vegas, or silverstone.'),
+ circuit:z.enum(['monza','las-vegas','silverstone','spa-francorchamps']).describe('Circuit: monza (default), las-vegas, silverstone, or spa-francorchamps.'),
  laps:z.number().int().min(3).max(CHAT_STRATEGY_MAX_LAPS).describe('Race distance in laps (default 5).'),
  driver:z.enum(['autopilot','human','jev','luna']).describe('Who drives your car: autopilot (default), human (manual controls), Jev System 1, or Luna.'),
  multiplayer:z.boolean().describe('Enable the Team B invitation to add a Mercedes strategist.'),

@@ -177,9 +177,9 @@ for(const driver of ['autopilot','human']){
    expect((await heights())[0]).toBeGreaterThanOrEqual(400);
    await expect(menu).toHaveAttribute('data-inline','true');
    await expect(app.locator('#app')).toBeEmpty();
-   const initialHeight=await height();
+   await menu.getByRole('button',{name:'Pit wall',exact:true}).click();
    await join.click();
-   await expect.poll(height).toBeGreaterThan(initialHeight);
+   await expect(menu.getByRole('textbox',{name:'Race invitation'})).toBeVisible();
    await expect(join).toBeFocused();
 
    releaseResult();
@@ -188,16 +188,17 @@ for(const driver of ['autopilot','human']){
    const accept=menu.getByRole('button',{name:'Set up race',exact:true});
    await expect(accept).toBeEnabled();
    await expect(accept).toBeInViewport();
-   const lobbyHeight=await height();
+   await menu.getByRole('button',{name:'Driver',exact:true}).click();
+   const collapsedHeight=await menu.locator('.mcp-setup-fields').evaluate(fields=>fields.scrollHeight);
    await menu.getByRole('radio',{name:'Jev System 1'}).check();
    const key=menu.getByLabel('TypeSafe API key');
    await expect(key).toBeInViewport();
-   await expect.poll(height).toBeGreaterThan(lobbyHeight);
-   const expandedHeight=await height();
+   const expandedHeight=await menu.locator('.mcp-setup-fields').evaluate(fields=>fields.scrollHeight);
+   expect(expandedHeight).toBeGreaterThan(collapsedHeight);
    await menu.getByRole('radio',{name:driver==='human'?'Manual':'Autopilot'}).check();
    await expect(key).toBeHidden();
-   await expect.poll(height).toBeLessThan(expandedHeight);
-
+   await expect.poll(()=>menu.locator('.mcp-setup-fields').evaluate(fields=>fields.scrollHeight)).toBeLessThan(expandedHeight);
+   await menu.getByRole('button',{name:'Next',exact:true}).click();
    await accept.click();
    await expect(menu).toBeHidden();
    await app.getByRole('button',{name:'Start without engineer',exact:true}).click();
@@ -227,6 +228,7 @@ for(const driver of ['autopilot','human']){
 test('MCP autopilot sends a driver question to chat and airs the strategist reply',async({page,baseURL})=>{
  await page.setViewportSize({width:420,height:840});
  const app=await openRadioTestHost(page,baseURL!,true);
+ await app.getByRole('button',{name:'Pit wall',exact:true}).click();
  await app.getByRole('button',{name:'Set up race',exact:true}).click();
  await app.getByRole('button',{name:'Start without engineer',exact:true}).click();
  const talk=app.getByRole('button',{name:'Team radio',exact:true});
@@ -287,6 +289,7 @@ test('MCP autopilot sends a driver question to chat and airs the strategist repl
 test('MCP manual cockpit sends the typed driver question to chat',async({page,baseURL})=>{
  const app=await openRadioTestHost(page,baseURL!);
  await app.locator('input[name="driver"][value="human"]').check();
+ await app.getByRole('button',{name:'Pit wall',exact:true}).click();
  await app.getByRole('button',{name:'Set up race',exact:true}).click();
  await app.getByRole('button',{name:'Start without engineer',exact:true}).click();
  const radio=app.getByRole('region',{name:'Team radio'});
@@ -313,6 +316,7 @@ for(const driver of ['autopilot','human'] as const)test(`MCP ${driver} uses the 
  await page.route('**/mcp/assets/monza-mcp.glb-*.gz',route=>route.abort());
  await openWithEngineer(page,host.href);
  const app=page.frameLocator('#app-frame').frameLocator('iframe');
+ await app.getByRole('button',{name:'Pit wall',exact:true}).click();
  await app.getByRole('button',{name:'Set up race',exact:true}).click();
  await expect(app.locator('body')).toHaveAttribute('data-phase','racing',{timeout:30_000});
  const radio=app.locator(driver==='human'?'#drive-team-radio':'#autopilot-radio');
@@ -340,6 +344,7 @@ test('MCP aligns the compact broadcast and camera controls with the app header',
  await page.setViewportSize({width:1720,height:1020});
  await page.goto('http://127.0.0.1:5388/?circuit=las-vegas&multiplayer=1');
  const app=page.frameLocator('#app-frame').frameLocator('iframe');
+ await app.getByRole('button',{name:'Pit wall',exact:true}).click();
  await app.getByRole('button',{name:'Set up race',exact:true}).click();
  const feed=app.locator('.feed-top');
  const menu=app.getByRole('button',{name:'Race menu',exact:true});
@@ -384,6 +389,7 @@ for(const fullscreen of [true,false])test(`MCP clean broadcast exits with the bu
  await page.route('**/mcp/assets/monza-mcp.glb-*.gz',route=>route.abort());
  await page.goto('http://127.0.0.1:5388/?multiplayer=1');
  const app=page.frameLocator('#app-frame').frameLocator('iframe');
+ await app.getByRole('button',{name:'Pit wall',exact:true}).click();
  await app.getByRole('button',{name:'Set up race',exact:true}).click();
  const enter=app.locator('.feed-top').getByRole('button',{name:'Clean broadcast'});
  const exit=app.getByRole('button',{name:'Exit fullscreen',exact:true});
@@ -414,6 +420,7 @@ test('MCP Pit Wall Race menu keeps sound and music controls across Clean Broadca
  const app=page.frameLocator('#app-frame').frameLocator('iframe');
  const body=app.locator('body');
  const savedMusic=()=>body.evaluate(()=>localStorage.getItem('jev-music'));
+ await app.getByRole('button',{name:'Pit wall',exact:true}).click();
  await app.getByRole('button',{name:'Set up race',exact:true}).click();
  await app.getByRole('button',{name:'Start without engineer',exact:true}).click();
  await expect(body).toHaveAttribute('data-phase','racing',{timeout:15_000});
@@ -459,7 +466,9 @@ test('MCP Pit Wall Race menu keeps sound and music controls across Clean Broadca
 
  await menuButton.click();
  const setup=app.getByRole('dialog',{name:'Race setup'});
+ await setup.getByRole('button',{name:'Driver',exact:true}).click();
  await setup.getByRole('radio',{name:'Manual',exact:true}).check();
+ await setup.getByRole('button',{name:'Next',exact:true}).click();
  await setup.getByRole('button',{name:'Set up race',exact:true}).click();
  await expect(app.locator('#drive-music-btn')).toHaveAttribute('aria-pressed','false');
  await expect(app.locator('#drive-audio-btn')).toHaveCount(1);
@@ -477,6 +486,7 @@ test('MCP shows a live map and waits at the grid until a delayed 3D frame is vis
   await openWithEngineer(page,'http://127.0.0.1:5388/?multiplayer=1');
   const app=page.frameLocator('#app-frame').frameLocator('iframe');
   await expect(app.locator('#mcp-mode-pill')).toHaveText('ChatGPT race engineer ready');
+  await app.getByRole('button',{name:'Pit wall',exact:true}).click();
   await app.getByRole('button',{name:'Set up race',exact:true}).click();
   const feed=app.locator('#viewport'),start=app.getByRole('button',{name:'Start this race',exact:true});
   const map=app.getByRole('img',{name:'Live circuit map'}),canvas=feed.locator('canvas[aria-label]');
@@ -515,6 +525,7 @@ test('MCP can start from a live map when the circuit model is unavailable',async
  await page.route('**/mcp/assets/monza-mcp.glb-*.gz',route=>route.abort());
  await page.goto('http://127.0.0.1:5388/?multiplayer=1');
  const app=page.frameLocator('#app-frame').frameLocator('iframe');
+ await app.getByRole('button',{name:'Pit wall',exact:true}).click();
  await app.getByRole('button',{name:'Set up race',exact:true}).click();
  await expect(app.locator('#viewport')).toHaveAttribute('data-feed-view','map',{timeout:15_000});
  await expect(app.getByText('3D unavailable · Live map')).toBeVisible();
@@ -542,6 +553,7 @@ test('MCP upgrades the live map to 3D when a slow circuit download finishes',asy
  try{
   await page.goto('http://127.0.0.1:5388/?multiplayer=1&circuit=silverstone');
   const app=page.frameLocator('#app-frame').frameLocator('iframe'),feed=app.locator('#viewport');
+  await app.getByRole('button',{name:'Pit wall',exact:true}).click();
   await app.getByRole('button',{name:'Set up race',exact:true}).click();
   await expect(app.locator('body')).toHaveAttribute('data-connected','true',{timeout:15_000});
   await expect(feed).toHaveAttribute('data-feed-view','map',{timeout:17_000});
@@ -574,6 +586,7 @@ for(const driver of ['autopilot','human'] as const)test(`Node MCP ${driver} can 
   };
  });
  const pill=menu.locator('#mcp-mode-pill');
+ await menu.getByRole('button',{name:'Pit wall',exact:true}).click();
  await expect(pill).toHaveText('Engineer not ready');
  await pill.press('Enter');
  await menu.getByRole('button',{name:'Copy prompt',exact:true}).click();
@@ -623,7 +636,7 @@ test('MCP lists the current resource and resolves older widget URIs',async({requ
  }finally{await client.close();}
 });
 
-for(const circuit of ['monza','las-vegas'])test(`two MCP strategy seats and a browser spectator share one race (${circuit})`,async({browser,baseURL})=>{
+for(const circuit of ['monza','las-vegas','spa-francorchamps'])test(`two MCP strategy seats and a browser spectator share one race (${circuit})`,async({browser,baseURL})=>{
  const host=new URL(baseURL!);
  host.port=String(Number(host.port)+1);
  const contexts=await Promise.all([0,1].map(()=>browser.newContext({viewport:{width:1440,height:1100}})));
@@ -636,6 +649,7 @@ for(const circuit of ['monza','las-vegas'])test(`two MCP strategy seats and a br
  try{
   await hostA.goto(new URL('/?multiplayer=1&circuit='+circuit,host).href);
   const menu=a.getByRole('dialog',{name:'Race setup'});
+  await menu.getByRole('button',{name:'Pit wall',exact:true}).click();
   const field=menu.getByRole('textbox',{name:'Team B invitation',exact:true});
   const toggle=menu.getByRole('checkbox',{name:'Invite a rival (Team B)'});
   const panel=menu.getByRole('region',{name:'Team B invitation'});
@@ -768,7 +782,8 @@ test('MCP setup supports Jev System 1 and Luna with an in-memory API key',async(
  const providerSelect=app.locator('#mcp-jev-provider');
  const drivingMode=keyPanel.getByLabel('Driving mode');
  const accept=app.getByRole('button',{name:'Set up race',exact:true});
- await expect(accept).toBeEnabled({timeout:15_000});
+ const next=app.getByRole('button',{name:'Next',exact:true});
+ await next.click();
  await expect(keyPanel).toBeHidden();
 
  // Select Jev System 1: provider selector appears, OpenRouter prefix auto-detects, empty key blocked.
@@ -786,10 +801,11 @@ test('MCP setup supports Jev System 1 and Luna with an in-memory API key',async(
  await drivingMode.selectOption('no-assist');
  await expect(modeHelp).toContainText('without automatic traffic avoidance');
  await drivingMode.selectOption('tactical');
- await expect(accept).toBeInViewport();
+ await expect(next).toBeInViewport();
  const setupFields=await app.locator('.mcp-setup-fields').boundingBox();
- const setupAction=await accept.boundingBox();
- expect(setupFields!.y+setupFields!.height).toBeLessThan(setupAction!.y);
+ const setupAction=await next.boundingBox();
+ expect(setupFields!.y+setupFields!.height).toBeLessThanOrEqual(setupAction!.y);
+ await next.click();
  await accept.click();
  const keyError=app.locator('#mcp-driver-key-error');
  await expect(keyError).toContainText('Jev System 1');
@@ -806,6 +822,7 @@ test('MCP setup supports Jev System 1 and Luna with an in-memory API key',async(
  const secret='sk-luna-ephemeral-test-key-42';
  await keyInput.fill(secret);
  await drivingMode.selectOption('step-locked');
+ await next.click();
  await accept.click();
  await app.getByRole('button',{name:'Start without engineer',exact:true}).click();
 
@@ -916,4 +933,59 @@ test('Node strategy room controls validate widget requests and preserve the seat
   if(room&&key)await request.post(`/api/rooms/${room}/strategy-stop`,{data:{key}});
   await client.close();
  }
+});
+
+test('MCP Race setup opens on the circuit picker and shows the matching briefing for every choice',async({page,baseURL})=>{
+ const host=new URL(baseURL!);host.port=String(Number(host.port)+1);
+ await page.setViewportSize({width:1280,height:800});
+ await page.goto(host.href);
+ const app=page.frameLocator('#app-frame').frameLocator('iframe');
+ const picker=app.getByRole('group',{name:'Circuit',exact:true});
+ const fullscreen=app.getByRole('button',{name:'Fullscreen',exact:true});
+ const cases=[
+  ['monza','ITALIAN','5.793','11','Day'],
+  ['spa-francorchamps','BELGIAN','7.004','19','Day'],
+  ['silverstone','BRITISH','5.891','18','Day'],
+  ['las-vegas','LAS VEGAS','6.201','17','Night'],
+ ];
+ await expect(app.locator('#mcp-menu')).toBeVisible();
+ await expect(picker.getByRole('radio').first()).toBeEnabled();
+ await expect(picker.getByRole('radio').first()).toBeInViewport();
+ await fullscreen.click();
+ await expect(page.locator('body')).toHaveClass(/fullscreen/);
+ const bounds=(await app.locator('#mcp-menu').boundingBox())!;
+ expect(bounds).toEqual({x:0,y:0,width:1280,height:800});
+ expect(await picker.getByRole('radio').evaluateAll(inputs=>inputs.map(input=>input.getAttribute('value')))).toEqual(cases.map(([id])=>id));
+ const suffix=await app.locator('html').getAttribute('data-branding')==='unbranded'?' GP':' GRAND PRIX';
+ const series=suffix===' GP'?'MCP GP':'MCP Grand Prix';
+ await expect(page.locator('header b')).toHaveText(series);
+ await expect(page).toHaveTitle(series+' · Local preview');
+ for(const [id,title,length,corners,light] of cases){
+  const card=picker.locator('[data-circuit="'+id+'"]');
+  const choice=card.getByRole('radio');
+  await choice.check();
+  await expect(choice).toBeChecked();
+  await expect(app.locator('#mcp-grand-prix')).toHaveText(title+suffix);
+  await expect(app.locator('#mcp-track-length')).toHaveText(length+' km');
+  await expect(app.locator('#mcp-track-corners')).toHaveText(corners);
+  await expect(card.locator('small')).toHaveText(corners+' corners · '+length+' km · '+light);
+  const outline=await card.locator('svg path').getAttribute('d');
+  expect(outline).toMatch(/^M.+Z$/);
+  await expect(app.locator('#mcp-brief-outline path').first()).toHaveAttribute('d',outline!);
+ }
+ await picker.getByRole('radio',{name:'Spa-Francorchamps · Day'}).check();
+ const next=app.getByRole('button',{name:'Next',exact:true});
+ await expect(app.getByRole('heading',{name:'Choose your circuit'})).toBeVisible();
+ await expect(app.getByRole('button',{name:'Set up race',exact:true})).toBeHidden();
+ await next.click();
+ await expect(app.getByRole('heading',{name:'Choose your driver'})).toBeFocused();
+ await app.getByRole('button',{name:'Back',exact:true}).click();
+ await expect(picker.getByRole('radio',{name:'Spa-Francorchamps · Day'})).toBeChecked();
+ await next.click();
+ await next.click();
+ await expect(app.getByRole('heading',{name:'Set up your pit wall'})).toBeFocused();
+ await app.getByRole('button',{name:'Exit fullscreen',exact:true}).click();
+ await app.getByRole('button',{name:'Set up race',exact:true}).click();
+ await expect(app.locator('#grand-prix-name')).toHaveText('BELGIAN'+suffix);
+ await expect(app.locator('#circuit-details')).toHaveText('7.004 KM • 19 CORNERS • 5 LAPS');
 });

@@ -1,3 +1,4 @@
+import spaSurvey from './assets/circuits/spa-francorchamps-manifest.json';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {batchCircuit,batchDistantInstances} from './embedded-batches';
 import {MeshResources} from './mesh-resources';
@@ -5,8 +6,12 @@ import {constructors} from './grid';
 import {pitBox,type Constructor} from './pit-service';
 import {wetRoad} from './wet-road';
 import {circuitSignals} from './circuit-signals';
+import {createArdennesShow} from './ardennes-show';
 import {createBritishShow} from './british-show';
 import britishSurvey from './assets/circuits/silverstone-manifest.json';
+import spaMcp from './assets/circuits/spa-francorchamps-mcp.glb.gz?url';
+import spaURL from './assets/circuits/spa-francorchamps.glb.gz?url';
+import spaLight from './assets/circuits/spa-francorchamps-canopy-light.png?url';
 import britishMcp from './assets/circuits/silverstone-mcp.glb.gz?url';
 import britishURL from './assets/circuits/silverstone.glb.gz?url';
 import britishLight from './assets/circuits/silverstone-canopy-light.png?url';
@@ -36,6 +41,7 @@ import type {CircuitId,Track} from './track';
 // Layer 3 parks source tiles while the distant-instance batch draws them.
 export const understoreyLayer=4;
 const venueFiles={
+ 'spa-francorchamps':{web:spaURL,mcp:spaMcp,canopy:spaLight,bounds:spaSurvey.canopyBounds,hub:null,radius:0},
  monza:{web:monzaURL,mcp:monzaMcp,canopy:canopyLightURL,bounds:[-128,-1536,1536,2560],hub:null,radius:0},
  'las-vegas':{web:vegasURL,mcp:vegasMcp,canopy:null,bounds:null,hub:vegasSurvey.rollerCenter,radius:70},
  silverstone:{web:britishURL,mcp:britishMcp,canopy:britishLight,bounds:britishSurvey.canopyBounds,hub:britishSurvey.rollerCenter,radius:britishSurvey.rollerRadius}
@@ -98,10 +104,11 @@ function lakeReflection(bounds:T.Box3,cadence:()=>number){
 export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,anisotropy:number,surfaceWater={value:0},multiDraw=false,printAnisotropy=anisotropy,batchCrowds=false){
  const embedded=import.meta.env.MCP_APP==='true';
  const silverstone=track.id==='silverstone';
+ const compactDaylight=!embedded&&batchCrowds&&!track.night;
  let ready=false,error:string|undefined,disposed=false;
  const loadingAssets=new AbortController();
  const heightAt=(d:number)=>circuitHeight(track.id,d);
- const people=tracksideMotion(!!track.night,track.id,track.id==='silverstone'?britishSurvey.fanZones:track.id==='monza'?monzaSurvey.fanZones:[]);
+ const people=tracksideMotion(!!track.night,track.id,track.id==='silverstone'?britishSurvey.fanZones:track.id==='monza'?monzaSurvey.fanZones:track.id==='spa-francorchamps'?spaSurvey.fanZones:[]);
  const sp=track.project(-115.1621,36.1207),spherePosition=new T.Vector3(sp.x,32.9184,sp.z);
  let sphereShow:ReturnType<typeof createSphereShow>|undefined;
  const normal=new T.TextureLoader().load(asphaltNormal);normal.colorSpace=T.NoColorSpace;normal.flipY=false;normal.wrapS=normal.wrapT=T.RepeatWrapping;normal.anisotropy=anisotropy;
@@ -115,7 +122,11 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
  const venue=venueFiles[track.id];
  const canopyLight=venue.canopy?new T.TextureLoader().load(venue.canopy):null;
  const bounds=new T.Vector4().fromArray(venue.bounds??[0,0,1,1]);
+ const radarCentre=new T.Vector3();
+ const chaletFloor=spaSurvey.chaletFloor;
  const britanniaCentre=new T.Vector3().fromArray(britishSurvey.britanniaCenter);
+ const spa=track.id==='spa-francorchamps',sectorWater={value:new T.Vector3()};
+ let ardennesShow:ReturnType<typeof createArdennesShow>|undefined;
  let britishShow:ReturnType<typeof createBritishShow>|undefined;
  if(canopyLight){canopyLight.flipY=false;canopyLight.colorSpace=T.NoColorSpace;}
  const shadowPatch={value:new T.Vector3()},puddles=wetRoad(),signals=circuitSignals(scene,track,heightAt),animation={value:0};
@@ -150,7 +161,11 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
   }
  }
  const lineMap=new T.DataTexture(data,1024,1);lineMap.wrapS=T.RepeatWrapping;lineMap.minFilter=lineMap.magFilter=T.LinearFilter;lineMap.needsUpdate=true;
- const courseStation=silverstone?`(3.-stationMetres)/${track.LENGTH.toFixed(3)}+.5/1024.`:`-stationMetres/${track.LENGTH.toFixed(3)}`;
+ const waterUniform=spa?'uniform vec3 sectorWater;':'uniform float surfaceWater;';
+ const localFilm=spa?`float station=mod(3.-stationMetres,${track.LENGTH.toFixed(3)});
+  float surfaceWater=station<${track.SECTORS[1].toFixed(3)}?sectorWater.x:
+   station<${track.SECTORS[2].toFixed(3)}?sectorWater.y:sectorWater.z;`:'';
+ const courseStation=silverstone||spa?`(3.-stationMetres)/${track.LENGTH.toFixed(3)}+.5/1024.`:`-stationMetres/${track.LENGTH.toFixed(3)}`;
  const silverstoneFilm=`
   float film=0.,edgeWater=0.;
   if(surfaceWater>0.){
@@ -234,7 +249,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
    }
   }
  }
- const geometryReduction=silverstone&&!embedded&&batchCrowds?import('./distant-geometry').then(async m=>({reduce:await m.distanceGeometry(),sections:m.surveySections})).catch(()=>undefined):undefined;
+ const geometryReduction=compactDaylight?import('./distant-geometry').then(async m=>({reduce:await m.distanceGeometry(),sections:m.surveySections})).catch(()=>undefined):undefined;
  const loaded=Promise.all([source,geometryReduction]).then(([gltf,reduction])=>{
   const reduceGeometry=reduction?.reduce;
   const original=new MeshResources().collect(gltf.scene);
@@ -461,6 +476,10 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
      centre.y=bounds.max.y-(bounds.max.x-bounds.min.x)*.5;
      sphereShow??=createSphereShow(centre);o.material=sphereShow.material;
     }
+    if(m.name==='ArdennesRadar'){
+     new T.Box3().setFromObject(o).getCenter(radarCentre);
+     ardennesShow??=createArdennesShow();o.material=ardennesShow.material;
+    }
     if(m.name==='BritanniaScreen'){
      britishShow??=createBritishShow(britanniaCentre,britishSurvey.britanniaBearing);o.material=britishShow.material;
     }
@@ -576,7 +595,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
      };
     }
     if(m.name.startsWith('StandFinish')||m.name==='TimingScreen'||m.name==='GrandstandFlag'||m.name==='SafetyBoard')m.side=T.DoubleSide;
-    if(m.name.startsWith('ItalianFlag')||m.name.startsWith('Canvas')||m.name==='InteriorOak'||m.name==='PubRender')m.side=T.DoubleSide;
+    if(m.name.startsWith('BelgianFlag')||m.name.startsWith('ItalianFlag')||m.name.startsWith('Canvas')||m.name==='InteriorOak'||m.name==='PubRender')m.side=T.DoubleSide;
     if(['PaddockBanner','UnionJack','WingFascia','HeritageSign','TavernSign','BusLivery','RAFKhaki','TelephoneSign','BridgeFascia','WingClerestory','DarkEarth','WingAluminium','WingFinish','WingGlazing','GarageFinish','CrownZinc','HaloBlue','HaloCrimson','Portland','CanvasTeal','Marigold','RoyalBlue','Crimson','OxfordSlate'].includes(m.name))m.side=T.DoubleSide;
     if(['StandApron','StandPlinth','StandCheek','StandPrint','StandDrape','StandCanvas'].includes(m.name)){
      m.side=T.DoubleSide;
@@ -712,7 +731,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
     }
     if(m.name==='Water'){m.normalMap=terrainNormal;m.normalScale.set(.23,.23);}
     if(/^(Armco|Impact|Concrete)$/.test(m.name)){m.normalMap=normal;m.normalScale.set(.12,.12);if(m.map)m.roughnessMap=m.map;}
-    if(/^(Canopy|PalmFrond|ItalianFlag|UnionJack|Windsock|FlagCloth|Fountain|Roller)/.test(m.name)){
+    if(/^(Canopy|PalmFrond|BelgianFlag|ItalianFlag|UnionJack|Windsock|FlagCloth|Fountain|Roller)/.test(m.name)){
      const prior=m.onBeforeCompile,program=m.customProgramCacheKey(),name=m.name;
      m.onBeforeCompile=function(shader,renderer){
       prior.call(this,shader,renderer);shader.uniforms.venueTime=animation;
@@ -754,16 +773,18 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
      m.roughness=m.name==='RepairCourse'?.68:track.night?.445:.88;m.metalness=.015;m.envMapIntensity=track.night?1.15:.74;
      // Physical aggregate at the original survey UV scale, plus broad,
      // non-repeating binder variation between the racing line and the verge.
-     if(embedded||(silverstone&&batchCrowds)){
+     if(embedded||((silverstone||spa)&&batchCrowds)){
       // The albedo and normal tiles resolve the chip bed in the adaptive
       // framebuffer. Keep a second aggregate footprint on the pit apron.
       m.onBeforeCompile=shader=>{
-       shader.uniforms.surfaceWater=surfaceWater;shader.uniforms.courseLine={value:lineMap};
+       if(spa)shader.uniforms.sectorWater=sectorWater;else shader.uniforms.surfaceWater=surfaceWater;
+       shader.uniforms.courseLine={value:lineMap};
        shader.vertexShader='varying vec2 roadMetres;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nroadMetres=uv*3.;');
-       shader.fragmentShader='varying vec2 roadMetres;uniform sampler2D courseLine;uniform float surfaceWater;\n'+shader.fragmentShader
+       shader.fragmentShader='varying vec2 roadMetres;uniform sampler2D courseLine;'+waterUniform+'\n'+shader.fragmentShader
         .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
          float stationMetres=roadMetres.y,lateralMetres=roadMetres.x;
-         vec4 course=texture2D(courseLine,vec2(fract(${courseStation}),.5));
+         ${localFilm}
+        vec4 course=texture2D(courseLine,vec2(fract(${courseStation}),.5));
          float lineDistance=abs(lateralMetres-(course.r*32.-16.));
          float lateral=lineDistance-.77;
          float rubber=exp(-6.*lateral*lateral)*(.46+.62*course.g);
@@ -790,11 +811,12 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
      }else m.onBeforeCompile=shader=>{
       const planar=import.meta.env.MCP_APP!=='true';
       if(planar)Object.assign(shader.uniforms,{puddleMatrix:puddles.matrix,puddleMap:puddles.image,puddleVisible:puddles.visible,puddleTime:puddles.clock});
-      shader.uniforms.surfaceWater=surfaceWater;shader.uniforms.courseLine={value:lineMap};
+      if(spa)shader.uniforms.sectorWater=sectorWater;else shader.uniforms.surfaceWater=surfaceWater;
+      shader.uniforms.courseLine={value:lineMap};
       shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nuniform mat4 puddleMatrix;varying vec4 puddleClip;varying vec2 pavementUV;')
        .replace('#include <begin_vertex>','#include <begin_vertex>\npavementUV=uv;puddleClip=puddleMatrix*modelMatrix*vec4(transformed,1.);');
       shader.fragmentShader=shader.fragmentShader.replace('#include <common>',`#include <common>
-       varying vec4 puddleClip;uniform float puddleVisible,puddleTime,surfaceWater;uniform sampler2D puddleMap,courseLine;
+       varying vec4 puddleClip;uniform float puddleVisible,puddleTime;${waterUniform}uniform sampler2D puddleMap,courseLine;
        varying vec2 pavementUV;
        float pavementHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
        float pavementNoise(vec2 p){
@@ -835,6 +857,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
          roughnessFactor-=.09*deposit;
         }
         float stationMetres=metres.y,lateralMetres=metres.x;
+        ${localFilm}
         vec4 course=texture2D(courseLine,vec2(fract(${courseStation}),.5));
         float lineDistance=abs(lateralMetres-(course.r*32.-16.));
         vec2 clagUV=metres*vec2(17.,13.);
@@ -1239,7 +1262,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
    // The venue matrices are frozen. Reuse these world bounds for the main
    // camera, rear mirrors and shadow cameras in both delivery formats.
    const worldBounds=new T.Sphere(o.userData.cullCenter,o.userData.cullRadius);
-   if(silverstone&&!embedded&&!(o instanceof T.InstancedMesh)&&materials.every(m=>!/^(Roller|UnionJack|FlagCloth|Windsock)/.test(m.name))){
+   if(!track.night&&!embedded&&!(o instanceof T.InstancedMesh)&&materials.every(m=>!/^(Roller|UnionJack|FlagCloth|Windsock)/.test(m.name))){
     // A material tile may contain a long, narrow piece of the pit frontage.
     // Its sphere also reaches many cameras on the far side of the straight.
     if(!o.geometry.boundingBox)o.geometry.computeBoundingBox();
@@ -1326,12 +1349,12 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
   if(multiDraw&&(embedded||batchCrowds||silverstone)){
    // Two or three survey tiles share most finishes along the Wing. A single
    // material submission still lets each tile pass its own frustum test.
-   batches=batchCircuit(gltf.scene,embedded?undefined:new Set([...casters,...highCasters]),silverstone&&!embedded&&batchCrowds);
+   batches=batchCircuit(gltf.scene,embedded?undefined:new Set([...casters,...highCasters]),compactDaylight&&!spa);
    // Detached source receivers have no draw of their own. Their caster flags
    // still determine which ranges enter a shadow pass.
    receivers=receivers.filter(mesh=>mesh.parent!==null);
   }
-  if(embedded||!track.night||batchCrowds)distantInstances=batchDistantInstances(gltf.scene,batchCrowds,!embedded,silverstone&&!embedded&&batchCrowds?people.packFan:undefined);
+  if(embedded||!track.night||batchCrowds)distantInstances=batchDistantInstances(gltf.scene,batchCrowds,!embedded,compactDaylight&&!spa?people.packFan:undefined);
   // A tile may be a caster, receiver and distance-limited prop. Evaluate its
   // survey distance once, irrespective of how many flags need updating.
   const casting=new Set(casters),highCasting=new Set(highCasters),receiving=new Set(receivers),limited=new Set(distant);
@@ -1358,7 +1381,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
   if(disposed)return;
   disposeCircuitRoot();error=String(e);console.error('Blender circuit asset failed',e);
  }).finally(()=>draco?.dispose());
- return {get root(){return circuitRoot;},mirrorObjects,setReflectionCadence(ms:number){reflectionMs=ms;},loaded,heightAt,spherePosition,people,signals,puddles,britanniaCentre,get britishShow(){return britishShow;},get sphereShow(){return sphereShow;},get ready(){return ready;},get error(){return error;},
+ return {get root(){return circuitRoot;},mirrorObjects,setReflectionCadence(ms:number){reflectionMs=ms;},loaded,heightAt,spherePosition,people,signals,puddles,britanniaCentre,sectorWater,chaletFloor,radarCentre,get ardennesShow(){return ardennesShow;},get britishShow(){return britishShow;},get sphereShow(){return sphereShow;},get ready(){return ready;},get error(){return error;},
  warmLake(renderer:T.WebGLRenderer,main:T.PerspectiveCamera,target:T.WebGLRenderTarget){
   if(!reflection)return;
   // Exercise the lake's half-float framebuffer, mip chain and reflected skyline

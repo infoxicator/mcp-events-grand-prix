@@ -30,7 +30,7 @@ const configuredSpeed=Number(process.env.RACE_SPEED??4);
 const port=Number(process.env.PORT??5277),origin=`http://127.0.0.1:${port}`,speed=Number.isFinite(configuredSpeed)?Math.max(.25,Math.min(24,configuredSpeed)):4,production=process.argv.includes('--production');
 const directoryRelease=process.env.CHATGPT_DIRECTORY==='1';
 const initialMatchup=process.env.RACE_MATCHUP??'jev-vs-jev';if(!isMatchup(initialMatchup))throw new Error('RACE_MATCHUP must be jev-vs-jev or jev-vs-luna');
-const initialCircuit=process.env.RACE_CIRCUIT??'monza';if(!isCircuit(initialCircuit))throw new Error('RACE_CIRCUIT must be monza, las-vegas or silverstone');
+const initialCircuit=process.env.RACE_CIRCUIT??'monza';if(!isCircuit(initialCircuit))throw new Error('RACE_CIRCUIT must be monza, las-vegas, silverstone or spa-francorchamps');
 const rooms=new Map<string,RaceRoom>();
 const ROOM_LIMIT=100;
 const ROOM_IDLE_MS=15*60_000;

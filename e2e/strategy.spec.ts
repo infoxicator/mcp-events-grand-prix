@@ -82,3 +82,11 @@ test('live endpoint refuses provider calls in mock mode',async({request,baseURL}
  const response=await request.post('/api/strategy/live?benchmark=battery',{headers:{Origin:baseURL!}});
  expect(response.status()).toBe(503);
 });
+
+test('the Spa strategy link opens the measured sector crossover',async({page})=>{
+ await page.goto('/?strategy&circuit=spa-francorchamps');
+ await expect(page.getByRole('button',{name:'Ardennes shower'})).toHaveAttribute('aria-pressed','true');
+ await expect(page.getByRole('img',{name:'Sector wetness (%) over race time (s)'})).toBeVisible();
+ await expect(page.getByRole('cell',{name:'intermediate',exact:true}).first()).toBeVisible();
+ await expect(page.getByRole('cell',{name:'wet',exact:true})).toBeVisible();
+});

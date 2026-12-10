@@ -4,7 +4,7 @@ import {gunzipSync} from 'node:zlib';
 import {packCircuitAtlases} from '../scripts/circuit-atlases';
 import {getTrack} from '../src/race/track';
 import {circuitHeight} from '../src/race/elevation';
-for(const id of ['monza','las-vegas','silverstone'] as const)describe(id+' Blender circuit',()=>{
+for(const id of ['monza','las-vegas','silverstone','spa-francorchamps'] as const)describe(id+' Blender circuit',()=>{
  it('preserves GPU instances in the decoder-free MCP asset with millimetre-scale quantization',()=>{
   const bytes=gunzipSync(readFileSync(new URL(`../src/race/assets/circuits/${id}-mcp.glb.gz`,import.meta.url))),g=JSON.parse(bytes.toString('utf8',20,20+bytes.readUInt32LE(12)));
   expect(bytes.readUInt32LE(8)).toBe(bytes.length);expect(g.extensionsRequired??[]).not.toContain('KHR_draco_mesh_compression');expect(g.extensionsUsed).toContain('EXT_mesh_gpu_instancing');
@@ -85,13 +85,22 @@ for(const id of ['monza','las-vegas','silverstone'] as const)describe(id+' Blend
   for(const p of path.samples.filter((_:unknown,i:number)=>i%73===0)){const actual=track.pointAt(p.d);expect(Math.hypot(actual.x-p.x,actual.z-p.z)).toBeLessThan(.001);}
   expect(circuitHeight(id,0)).toBeCloseTo(circuitHeight(id,track.LENGTH),8);
   expect(Math.abs(circuitHeight(id,-.01)-circuitHeight(id,.01))).toBeLessThan(.002);
-  for(let d=0;d<track.LENGTH;d+=10){expect(Number.isFinite(circuitHeight(id,d))).toBe(true);expect(Math.abs(circuitHeight(id,d+1)-circuitHeight(id,d))).toBeLessThan(.035);}
+  for(let d=0;d<track.LENGTH;d+=10){expect(Number.isFinite(circuitHeight(id,d))).toBe(true);expect(Math.abs(circuitHeight(id,d+1)-circuitHeight(id,d))).toBeLessThan(id==='spa-francorchamps'?.16:.035);}
  });
  it('ships embedded Blender geometry with compressed chunks and key trackside materials',()=>{
   const url=new URL(`../src/race/assets/circuits/${id}.glb`,import.meta.url),b=readFileSync(url),g=JSON.parse(b.toString('utf8',20,20+b.readUInt32LE(12)));
   expect(b.toString('ascii',0,4)).toBe('glTF');expect(g.asset.generator).toContain('Blender');expect(g.extensionsRequired).toContain('KHR_draco_mesh_compression');
   expect(g.buffers.every((v:any)=>!v.uri)).toBe(true);expect(g.images.every((v:any)=>v.bufferView!==undefined)).toBe(true);
   const materials=g.materials.map((m:any)=>m.name);for(const m of ['Asphalt','Fence','Spectator0','Sign','Glass','Brake150','Brake200','GridNumber','BarrierPrint'])expect(materials).toContain(m);
+  if(id==='spa-francorchamps'){
+   for(const name of ['ArdennesRadar','ChaletPrint','Larch','BelgianFlagBlack','BelgianFlagYellow','BelgianFlagRed'])expect(materials).toContain(name);
+   for(let i=0;i<4;i++){
+    const canopy=g.materials.find((m:{name:string})=>m.name==='Canopy'+i);
+    expect(canopy.alphaMode).toBe('BLEND');
+    expect(canopy.pbrMetallicRoughness.baseColorTexture).toBeDefined();
+    for(const level of ['LOD_Canopy','LOD_DistantCanopy'])expect(g.nodes.some((n:{name:string})=>n.name===level+i)).toBe(true);
+   }
+  }
   if(id==='silverstone'){
    for(const name of ['BritanniaScreen','UnionJack','Windsock','WingFascia','HeritageSign','TavernSign','BusLivery','RollerRim','RollerSpoke','RollerCabin'])expect(materials).toContain(name);
    for(let i=0;i<4;i++)expect(g.nodes.some((n:any)=>n.name==='LOD_DistantCanopy'+i)).toBe(true);

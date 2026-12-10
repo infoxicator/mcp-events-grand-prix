@@ -7,7 +7,7 @@ import {advanceField,clearRacingLine,trafficAhead} from './field-physics';
 import {pitBox,pitRoute,teammateInBox,STACK_GAP} from './pit-service';
 import {getTrack,type Track,type CircuitId} from './track';
 import {VEHICLE,brakeCapacity,cornerLimit,drivetrain,gearboxRatioTenths} from './vehicle';
-import {dryCompounds,followNeutralisedQueue,neutralisedQueue,sectorWetnessOf,speedRestriction,stepRaceControl,wetGrip} from './race-control';
+import {dryCompounds,followNeutralisedQueue,neutralisedQueue,sectorWetnessOf,speedRestriction,startingRaceControl,stepRaceControl,wetGrip} from './race-control';
 import { TEAMS,type Team,type Race,type Car,type Instruction,type DriverIntent,type Compound,type PanelDamage,type ErsMode,type HumanControlInput } from './types';
 import {AI_LANES,type AiControl,type AiPedal} from './ai-controls';
 export const DT=1/120;
@@ -24,7 +24,7 @@ export const TYRES={
 } as const;
 export const FUEL_IDLE_BURN=.004,FUEL_THROTTLE_BURN=.023,FIA_MIN_FUEL_KG=1.0;
 export const NOMINAL_FUEL_BURN_PER_SEC=FUEL_IDLE_BURN+FUEL_THROTTLE_BURN*.71;
-export function nominalRaceSpeed(circuit:CircuitId){return circuit==='las-vegas'?58:circuit==='silverstone'?60.9:61.5;}
+export function nominalRaceSpeed(circuit:CircuitId){return circuit==='spa-francorchamps'?63:circuit==='las-vegas'?58:circuit==='silverstone'?60.9:61.5;}
 export function nominalFuelPerLap(circuit:CircuitId){const track=getTrack(circuit);return (track.LENGTH/nominalRaceSpeed(circuit))*NOMINAL_FUEL_BURN_PER_SEC;}
 
 /** Scale tyre wear with race distance so 3-lap sprints retain fast degradation
@@ -70,7 +70,7 @@ export function createRace(laps=3,circuit:CircuitId='monza'):Race {
   const starting:Compound=team==='a'?'soft':'medium';
   return {team,...gridSlot(playerEntry(team)),speed:0,speedTrap:0,gear:1,throttle:0,brake:0,steering:0,heading:0,lateralVelocity:0,acceleration:0,lateralG:0,rpm:4000,ersUsed:0,ersRecovered:0,ers:90,drs:false,eligible:[false,false],compound:starting,wear:0,temperature:85,fuel,pit:'none',pitTime:0,stops:0,tyreAge:0,warnings:0,penalty:0,lap:0,lapStart:0,lastLap:0,bestLap:0,lapTimes:[],sector:0,sectorStart:0,splits:[],bestSectors:[0,0,0],splitColours:['yellow','yellow','yellow'],finishTime:null,intent:defaultIntent(),instruction:defaultInstruction(),lastLimit:-100,compoundsUsed:[starting],tyreSets:defaultTyreSets(starting)};
  };
- return {circuit,tick:0,time:0,phase:'lobby',countdown:5,laps,field:startingField(laps),cars:{a:car('a'),b:car('b')},events:[],radio:[],leader:'a',fastest:null,winner:null};
+ return {circuit,...(circuit==='spa-francorchamps'?{control:startingRaceControl('dry',circuit,true)}:{}),tick:0,time:0,phase:'lobby',countdown:5,laps,field:startingField(laps),cars:{a:car('a'),b:car('b')},events:[],radio:[],leader:'a',fastest:null,winner:null};
 }
 export function event(s:Race,kind:Race['events'][number]['kind'],team:Team,message:string){s.events.push({id:Math.max(s.tick*100,(s.events.at(-1)?.id??0)+1),time:s.time,kind,team,message});if(s.events.length>40)s.events.shift();}
 export function grip(c:Car,wetness=0){

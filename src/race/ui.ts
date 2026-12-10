@@ -55,7 +55,7 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
  const interpolate=createInterpolator();let camera:CameraMode=isEngineer?'broadcast':team?`cockpit-${team}`:'broadcast',disposed=false,frameId=0,lastUi=0,lastEvent='',replay:Race[]=[],replayStart=0,replayActive=false,graph:number[]=[],lastTick=-1,lastFrame=performance.now(),fps=60;
  const requests=new AbortController(),startCommand=pendingRaceCommand(),replayCommand=pendingRaceCommand(),resetCommand=pendingRaceCommand();
  const raceStatus='<div class="top-status"><i></i><span id="connection" role="status">CONNECTING</span><span class="mock-badge" id="mode">AUTOPILOT</span></div>';
- const featuredCameras=`<button data-camera="sphere" id="sphere-camera" hidden>◉ Sphere</button><button data-camera="strip" id="strip-camera" hidden>↗ The Strip</button><button data-camera="wing" id="wing-camera" hidden>◉ The Wing</button><button data-camera="maggotts" id="maggotts-camera" hidden>↗ Maggotts</button><button data-camera="fanzone" id="fanzone-camera" hidden>Fan zone</button>`;
+ const featuredCameras=`<button data-camera="eau-rouge" id="eau-rouge-camera" hidden>Eau Rouge</button><button data-camera="radar" id="radar-camera" hidden>Weather radar</button><button data-camera="pouhon" id="pouhon-camera" hidden>Pouhon</button><button data-camera="sphere" id="sphere-camera" hidden>◉ Sphere</button><button data-camera="strip" id="strip-camera" hidden>↗ The Strip</button><button data-camera="wing" id="wing-camera" hidden>◉ The Wing</button><button data-camera="maggotts" id="maggotts-camera" hidden>↗ Maggotts</button><button data-camera="fanzone" id="fanzone-camera" hidden>Fan zone</button>`;
  const embeddedCameras=`<div class="camera-controls"><div class="camera-group" role="group" aria-label="Track cameras"><button data-camera="broadcast">◉ Broadcast</button><button data-camera="chase">Chase</button><button data-camera="pits">Pit lane</button><button data-camera="trackside">Trackside</button><button data-camera="side">Side</button></div><div class="camera-group" role="group" aria-label="Onboard cameras"><button data-camera="cockpit-a">44 Onboard</button><button data-camera="cockpit-b">63 Onboard</button><button data-camera="tcam-a">44 T-cam</button><button data-camera="tcam-b">63 T-cam</button></div><div class="camera-group" role="group" aria-label="Featured cameras"><button data-camera="detail">Car detail</button><button data-camera="showroom">Showroom</button><button data-camera="helicopter">↗ Aerial</button>${featuredCameras}</div></div>`;
  const webCameras=`<div class="camera-controls">
   <div class="camera-group" role="group" aria-label="Primary cameras">
@@ -189,7 +189,7 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
  ${webMenu?`<dialog id="race-menu" class="web-setup-card" aria-labelledby="race-menu-title">
   <header class="web-setup-heading"><h2 id="race-menu-title">Race menu</h2><button id="race-menu-close" type="button" autofocus>Close</button></header>
   <div id="owner-setup" class="web-setup-fields" hidden>
-   <label>Circuit<select id="circuit-select" aria-label="Circuit" disabled><option value="monza">Monza · Day</option><option value="silverstone">Silverstone · Day</option><option value="las-vegas">Las Vegas · Night</option></select></label>
+   <label>Circuit<select id="circuit-select" aria-label="Circuit" disabled><option value="monza">Monza · Day</option><option value="spa-francorchamps">Spa-Francorchamps · Day</option><option value="silverstone">Silverstone · Day</option><option value="las-vegas">Las Vegas · Night</option></select></label>
   </div>
   <details id="share-toggle" class="web-setup-disclosure" hidden><summary>Share race</summary><div id="share-codes"></div></details>
   ${joinInvitationDisclosure}
@@ -326,7 +326,7 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
  const viewBox=`${Math.min(...xs)-pad} ${Math.min(...zs)-pad} ${Math.max(...xs)-Math.min(...xs)+pad*2} ${Math.max(...zs)-Math.min(...zs)+pad*2}`;
  el('map-track').parentElement!.setAttribute('viewBox',viewBox);
  el('feed-map-track').setAttribute('viewBox',viewBox);
- text('grand-prix-name',track.grandPrix);text('country-flag',track.id==='silverstone'?'🇬🇧':track.night?'🇺🇸':'🇮🇹');el('country-flag').setAttribute('aria-label',track.id==='silverstone'?'United Kingdom':track.night?'United States':'Italy');text('circuit-details',`${(track.OFFICIAL_LENGTH/1000).toFixed(3)} KM • ${track.corners} CORNERS • ${c.state?.race.laps??3} LAPS`);text('circuit-weather',`${track.night?'NIGHT':'DRY'} ${track.temperature}°C`);text('circuit-bug',`${track.name.toUpperCase()} / ${track.country}`);text('map-name',track.name.toUpperCase());document.body.dataset.circuit=track.id;for(const lens of ['sphere','strip'])el(lens+'-camera').hidden=track.id!=='las-vegas';for(const lens of ['wing','maggotts','fanzone'])el(lens+'-camera').hidden=track.id!=='silverstone';document.title=`${seriesTitle} · ${track.name}`;}updateCircuit();
+ text('grand-prix-name',track.grandPrix);text('country-flag',track.id==='spa-francorchamps'?'🇧🇪':track.id==='silverstone'?'🇬🇧':track.night?'🇺🇸':'🇮🇹');el('country-flag').setAttribute('aria-label',track.id==='spa-francorchamps'?'Belgium':track.id==='silverstone'?'United Kingdom':track.night?'United States':'Italy');text('circuit-details',`${(track.OFFICIAL_LENGTH/1000).toFixed(3)} KM • ${track.corners} CORNERS • ${c.state?.race.laps??3} LAPS`);text('circuit-weather',`${track.night?'NIGHT':'DRY'} ${track.temperature}°C`);text('circuit-bug',`${track.name.toUpperCase()} / ${track.country}`);text('map-name',track.name.toUpperCase());document.body.dataset.circuit=track.id;for(const lens of ['sphere','strip'])el(lens+'-camera').hidden=track.id!=='las-vegas';for(const lens of ['eau-rouge','radar','pouhon'])el(lens+'-camera').hidden=track.id!=='spa-francorchamps';el('fanzone-camera').hidden=track.id!=='silverstone'&&track.id!=='spa-francorchamps';for(const lens of ['wing','maggotts'])el(lens+'-camera').hidden=track.id!=='silverstone';document.title=`${seriesTitle} · ${track.name}`;}updateCircuit();
  let fullGrid=false;
  el('grid-toggle').onclick=()=>{fullGrid=!fullGrid;el('grid-toggle').setAttribute('aria-expanded',String(fullGrid));text('grid-toggle',fullGrid?'Show key cars':'Show full grid');el('timing-rows').classList.toggle('expanded',fullGrid);};
  const markers=opponents.map(entry=>{
@@ -367,7 +367,7 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
   },{signal:requests.signal});
  }
  const requested=params.get('camera');
- setCamera(['broadcast','side','trackside','pits','helicopter','flythrough','sphere','strip','wing','maggotts','fanzone','detail','showroom','chase','cockpit-a','cockpit-b','tcam-a','tcam-b'].includes(requested??'')?requested as CameraMode:camera);
+ setCamera(['broadcast','side','trackside','pits','helicopter','flythrough','sphere','strip','wing','maggotts','eau-rouge','radar','pouhon','fanzone','detail','showroom','chase','cockpit-a','cockpit-b','tcam-a','tcam-b'].includes(requested??'')?requested as CameraMode:camera);
  let studioSeat:'a'|'b'=params.get('subject')==='b'?'b':'a';el('studio-seat').onclick=()=>{studioSeat=studioSeat==='a'?'b':'a';scene?.setStudioSeat(studioSeat);el('studio-seat').textContent=studioSeat==='a'?'Car 44':'Car 63';};
  let studioFinish:Parameters<NonNullable<typeof scene>['setFinish']>[0]='colour';
  const finishes=viewport.querySelectorAll<HTMLButtonElement>('[data-finish]');
@@ -778,7 +778,7 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
     console.warn('Could not initialize the 3D race feed',error);
    }
    presented=true;
-   if((track.id!=='las-vegas'&&(camera==='sphere'||camera==='strip'))||(track.id!=='silverstone'&&(camera==='wing'||camera==='maggotts'||camera==='fanzone')))setCamera('broadcast');
+   if((track.id!=='spa-francorchamps'&&(camera==='eau-rouge'||camera==='radar'||camera==='pouhon'))||(track.id!=='las-vegas'&&(camera==='sphere'||camera==='strip'))||(track.id!=='silverstone'&&(camera==='wing'||camera==='maggotts'||(camera==='fanzone'&&track.id!=='spa-francorchamps'))))setCamera('broadcast');
    else scene?.setMode(camera);
    if(circuitChanged){endReplay();replay=[];lastEvent='';graph=[];updateCircuit();}
   }

@@ -10,6 +10,11 @@ const mcpTemplateLimit=64*1024;
 if(mcpTemplateBytes>mcpTemplateLimit)throw new Error(`MCP template: ${mcpTemplateBytes} bytes exceeds the ${mcpTemplateLimit}-byte project budget`);
 console.log(`MCP template budget PASS: ${mcpTemplateBytes} / ${mcpTemplateLimit} bytes`);
 
+for(const circuit of ['monza','las-vegas','silverstone','spa-francorchamps']){
+ const file=new URL('../src/race/assets/circuits/'+circuit+'.glb.gz',import.meta.url);
+ const {size}=await stat(file);
+ if(size>=7_500_000)throw Error(circuit+' exceeds the 7,500,000-byte web circuit budget: '+size);
+}
 const glb=await readFile(new URL('../src/race/assets/jgp26-high.glb',import.meta.url));
 const model=JSON.parse(glb.toString('utf8',20,20+glb.readUInt32LE(12)));
 const triangles=model.meshes.flatMap(mesh=>mesh.primitives).reduce((sum,primitive)=>{

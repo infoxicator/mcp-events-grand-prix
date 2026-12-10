@@ -1086,6 +1086,13 @@ body.drive-active {
  font-size: 10px;
  font-weight: 500;
 }
+#lobby-circuit-seg {
+ display: grid;
+ grid-template-columns: repeat(4,minmax(max-content,1fr));
+}
+@container drive-setup (max-width: 410px) {
+ #lobby-circuit-seg { grid-template-columns: repeat(2,minmax(max-content,1fr)); }
+}
 @container drive-setup (max-width: 360px) {
  #lobby-driver-seg:has(> button:nth-child(4)) { flex-wrap: wrap; }
  #lobby-driver-seg:has(> button:nth-child(4)) > button { flex: 1 1 calc((100% - 4px) / 2); }
@@ -1881,4 +1888,46 @@ dialog.drive-overlay::backdrop{background:#070b12a6}
  .mode-topbar + .drive-mode .drive-brand-nav { width: auto; margin-right: auto; }
  .mode-topbar + .drive-mode .drive-corner-pill { max-width: none; }
  .mode-topbar + .drive-mode .drive-quick-actions b { display: none; }
+}
+
+.mode-topbar + .drive-mode #drive-lobby.race-setup-stage {
+ padding:0;
+ background:var(--setup-background);
+}
+.mode-topbar + .drive-mode #drive-lobby.race-setup-stage .drive-card {
+ width:100%;
+ height:100%;
+ padding:clamp(8px,2vh,22px) var(--setup-gutter);
+ border:0;
+ border-top:3px solid var(--setup-accent);
+ border-radius:0;
+ background:none;
+ box-shadow:none;
+}
+#drive-lobby.race-setup-stage .drive-card > * {
+ width:min(100%,1060px);
+ margin-inline:auto;
+}
+#drive-lobby.race-setup-stage .drive-setup-fields {
+ flex:1;
+ scrollbar-gutter:auto;
+}
+#drive-lobby.race-setup-stage .drive-setup-fields > .drive-setup-grid {width:100%}
+#drive-lobby.race-setup-stage .drive-setup-grid > section {padding:2px}
+.mode-topbar + .drive-mode #drive-lobby.race-setup-stage .drive-cta-row {display:flex;margin-inline:auto}
+#drive-lobby.race-setup-stage .drive-cta-row > .drive-primary-btn {flex:1 1 auto}
+#drive-lobby.race-setup-stage .drive-cta-row > :not(.drive-primary-btn) {flex:0 0 auto}
+#drive-lobby.race-setup-stage .drive-cta-row > [hidden] {display:none}
+#drive-lobby.race-setup-stage #lobby-circuit-seg {
+ grid-template-columns:repeat(2,minmax(0,1fr));
+ gap:8px;
+}
+#drive-lobby.race-setup-stage #lobby-circuit-seg > button {min-height:clamp(52px,11vh,92px)}
+#drive-lobby.race-setup-stage .drive-setup-summary {
+ margin:0;
+ padding:12px;
+ background:#111a25;
+ border:1px solid #364657;
+ border-radius:3px;
+ color:#eef3fa;
 }

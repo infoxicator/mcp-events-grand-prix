@@ -5,6 +5,9 @@ import '@fontsource/space-mono/400.css';
 import {pitStrategyReplay} from './pit-strategy-replay';
 import {strategyScenarios} from './strategy-scenarios';
 import {batteryReleaseState, batteryReplay, batterySeeds, batteryState, cornerReplay} from './strategy-benchmarks';
+import {createRace} from './physics';
+import {stepRaceControl,weatherTyre} from './race-control';
+import {getTrack,type CircuitId} from './track';
 import './strategy.css';
 
 type LiveCorner = {model:string;runs:ReturnType<typeof cornerReplay>[]};
@@ -97,13 +100,35 @@ function pitReplay(live?: LivePit) {
  }).join('')}`;
 }
 
-export function mountStrategy() {
+function ardennesWeather(){
+ const track=getTrack('spa-francorchamps'),race=createRace(3,track.id);
+ race.phase='racing';
+ const series=['S1 · Eau Rouge','S2 · Pouhon','S3 · Blanchimont'].map(name=>({name,points:[] as [number,number][]}));
+ const rows:string[]=[];
+ let compound=race.cars.a.compound;
+ for(let time=0;time<=300;time++){
+  race.time=time;stepRaceControl(race,track,time===0?0:1);
+  const water=race.control!.sectorWetness!;
+  if(time%5===0)water.forEach((value,i)=>series[i].points.push([time,Math.round(value*100)]));
+  const next=weatherTyre(race.control,compound);
+  if(time===0||compound!==next){
+   rows.push(`<tr><td>${time} s</td>${water.map(value=>`<td>${Math.round(value*100)}%</td>`).join('')}<td>${next}</td></tr>`);
+   compound=next;
+  }
+ }
+ return `<h2>Spa-Francorchamps · Ardennes shower</h2>${chart('Sector wetness (%) over race time (s)',series,true)}
+  <table><thead><tr><th>Race time</th><th>Eau Rouge</th><th>Pouhon</th><th>Blanchimont</th><th>Forecast tyre</th></tr></thead><tbody>${rows.join('')}</tbody></table>`;
+}
+
+export function mountStrategy(circuit:CircuitId='monza') {
  const app = document.querySelector<HTMLElement>('#app')!;
+ const spa=circuit==='spa-francorchamps';
  const scenarios = [
+  ...(spa?[['ardennes','Ardennes shower']]:[]),
   ['corner','Corner judgement'],['battery','One boost, two rivals'],['pit-replay','Pit strategy benchmark'],
   ...Object.entries(strategyScenarios).map(([id,scenario])=>[id,scenario.name]),
  ];
- let selected='corner';
+ let selected=spa?'ardennes':'corner';
  app.innerHTML = `
  ${webTopbar('strategy')}
  <main class="strategy">
@@ -156,7 +181,7 @@ export function mountStrategy() {
   const cached=scenarioMarkup.get(selected);
   if(cached!==undefined){showScenario(cached);return;}
   const scenario = strategyScenarios[selected as keyof typeof strategyScenarios];
-  const html=scenario ? `<h2>${scenario.name}</h2>${scenario.cases().map(result => `<article><h3>${result.name}</h3><blockquote>${result.call.message}</blockquote><p>${result.outcome}</p><p>Reassess when ${result.call.revisit.toLowerCase()}.</p></article>`).join('')}` : selected === 'pit-replay' ? pitReplay() : selected === 'battery' ? battery() : corner();
+  const html=selected==='ardennes'?ardennesWeather():scenario ? `<h2>${scenario.name}</h2>${scenario.cases().map(result => `<article><h3>${result.name}</h3><blockquote>${result.call.message}</blockquote><p>${result.outcome}</p><p>Reassess when ${result.call.revisit.toLowerCase()}.</p></article>`).join('')}` : selected === 'pit-replay' ? pitReplay() : selected === 'battery' ? battery() : corner();
   scenarioMarkup.set(selected,html);showScenario(html);
  };
  for(const button of scenarioButtons)button.addEventListener('click', () => {

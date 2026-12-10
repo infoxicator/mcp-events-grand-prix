@@ -1,6 +1,6 @@
 # Circuit scenery and terrain sources
 
-Monza, Las Vegas and Silverstone share the metre projection and stationing in `src/race/track.ts`. The Blender exporter samples that centreline every two metres.
+Monza, Las Vegas, Silverstone and Spa-Francorchamps share the metre projection and stationing in `src/race/track.ts`. The Blender exporter samples that centreline every two metres.
 
 Silverstone uses 135 vertices from Tomislav Bacinger’s MIT-licensed [British Grand Prix geometry](https://github.com/bacinger/f1-circuits/blob/master/circuits/gb-1948.geojson). The projected lap measures 5,884.036 m against the published 5,891 m. The control line is 3,365 m from the first vertex. Corner stations reference vertices downstream from that line. The Britannia pavilion and heritage displays are original scenic interpretations.
 
@@ -32,3 +32,27 @@ The venue plans determine the sequence of spectator areas and the side from whic
 Monza's map distinguishes Biassono 7 on the approach to the first chicane from the general-admission bank in Curva Grande. It places Lesmo 2 Interno, Serraglio and the internal Ascari sections on the infield side. Its roof symbols identify Centrale, Laterale Sinistra/Destra, Uscita Ascari A and Vedano as covered. [Monza 2025 grandstand map and roof key, pages 1 and 5](https://www.monzanet.it/wp-content/uploads/2025/05/GP_F1_2025_LISTINO_PREZZI_05_12-1.pdf)
 
 Front-row centres, signed offsets, bay counts and roof families are recorded in [the stand layout](../scripts/blender/grandstands.py). Positive offset is driver's right. Stations follow the project's control lines. Hamilton Straight A/B and Monza's finish-line bleachers face the existing simulated pit complexes, which occupy driver's left. The other Monza straight galleries sit on driver's left farther along the straight. Distances, seating capacities and the architecture are scaled scenic interpretations. The stand generator checks its footprints against all track legs, the modeled barriers, the terrain and the surrounding venue meshes. All spectator, flag and grandstand geometry is original.
+
+## Spa-Francorchamps
+
+The Belgian centreline contains 153 coordinates including the closing point (152 segments). The unscaled projection measures 6,985.717 m against the published 7,004 m. The simulation control line is 102 m downstream of the first vertex, on the straight between Bus Stop and La Source. This placement leaves room for the 14 garage modules. The simulation uses its existing left-side service lane convention. [MIT-licensed source geometry](https://github.com/bacinger/f1-circuits/blob/master/circuits/be-1925.geojson)
+
+| Turns | Apex stations from control line (m) |
+| --- | --- |
+| T1 La Source | 145 |
+| T2 Eau Rouge, T3–4 Raidillon | 806, 898, 1,040 |
+| T5–6 Les Combes, T7 Malmedy | 2,174, 2,264, 2,407 |
+| T8 Bruxelles, T9 Speaker’s Corner | 2,800, 3,044 |
+| T10–11 Pouhon | 3,591, 3,806 |
+| T12–13 Fagnes | 4,274, 4,429 |
+| T14 Campus / Stavelot, T15 Paul Frère | 4,704, 4,932 |
+| T16–17 Blanchimont | 5,638, 5,949 |
+| T18–19 Bus Stop | 6,490, 6,548 |
+
+Sector timing is 145 m before T5 and 48 m before T15. The Kemmel trap is 30 m after T4. The two DRS detections are 240 m before T2 and 160 m before T18, with activations 230 m after T4 and 30 m after T19. These are the event-map rules used for this simulation. [FIA Belgian event map, 2023, page 2](https://www.fia.com/sites/default/files/decision-document/2023%20Belgian%20Grand%20Prix%20-%20Event%20Notes%20-%20Circuit%20Map%2C%20Pit%20Lane%20and%20Red%20Zone.pdf)
+
+The 70 samples start at the simulation control line and are 99.796 m apart. They span 363–469 m above sea level. A circular three-point kernel (0.15, 0.70, 0.15) retains the narrow Eau Rouge valley before periodic cubic interpolation. Scenery, car pitch and cameras use the same heights relative to the control line. The packed response and request URL are in `spa-francorchamps-dem-source.json`. [Mapzen terrain data](https://www.opentopodata.org/datasets/mapzen/)
+
+The operator identifies covered seating at the Raidillon crest, exposed seating at Pouhon and bronze viewing areas around the circuit. The grandstands, hillside friterie, timing chalet and sector radar are original interpretations. The shower front and its timings are simulation parameters. [Spa spectator guide](https://www.spagrandprix.com/en/news/16_where-to-sit-at-the-belgian-grand-prix)
+
+Standard Spa races start dry. The showcase shower enters Sector 1 at 55 seconds of racing time and clears at 205 seconds. Explicit race-control weather commands take precedence. Driving sessions with a chosen forecast use that forecast.

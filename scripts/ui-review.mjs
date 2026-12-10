@@ -100,6 +100,7 @@ async function drive(hudOnly=false){
   for(const size of hudOnly?[]:[desktop,standard]){
    await page.setViewportSize(size);await capture(page,'drive-lobby',size===desktop?out:join(out,'1280x720'));
   }
+  await page.getByRole('navigation',{name:'Setup steps'}).getByRole('button',{name:'Race',exact:true}).click();
   await page.locator('#drive-start-btn').click();
   await page.waitForFunction(()=>window.__raceState?.race.phase==='racing');
   await page.locator('#drive-cam-btn').click();

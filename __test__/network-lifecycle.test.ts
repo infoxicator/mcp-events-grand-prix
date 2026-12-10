@@ -403,7 +403,7 @@ describe('worker DO protection', () => {
    expect(tool.inputSchema).toMatchObject({
     additionalProperties: false,
     properties: {
-     circuit: {enum: ['monza', 'las-vegas', 'silverstone'], default: 'monza'},
+     circuit: {enum: ['monza', 'las-vegas', 'silverstone', 'spa-francorchamps'], default: 'monza'},
      driver: {enum: ['autopilot', 'human', 'jev', 'luna'], default: 'autopilot'},
      laps: {type: 'integer', minimum: 3, maximum: 20},
      multiplayer: {type: 'boolean', default: false},
@@ -411,7 +411,7 @@ describe('worker DO protection', () => {
     },
    });
    expect(tool.inputSchema.required ?? []).toEqual([]);
-   expect(tool.inputSchema.properties.circuit.description).toContain('silverstone');
+   expect(tool.inputSchema.properties.circuit.description).toContain('spa-francorchamps');
    expect(tool.description).toContain('Silverstone');
    expect(tool._meta.ui.resourceUri).toBe('ui://jev-grand-prix/pit-wall-v47.html');
   }

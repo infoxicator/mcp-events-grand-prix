@@ -229,6 +229,7 @@
  background:radial-gradient(ellipse 116px 48px at 38px center,color-mix(in srgb,var(--track-tint) 23%,transparent),transparent),var(--choice-surface);
 }
 :is(.mcp-track-choice,.mcp-circuit-brief)[data-circuit=monza]{--track-tint:#ff7958}
+:is(.mcp-track-choice,.mcp-circuit-brief)[data-circuit=spa-francorchamps]{--track-tint:#e4b34f}
 :is(.mcp-track-choice,.mcp-circuit-brief)[data-circuit=silverstone]{--track-tint:#49d3be}
 :is(.mcp-track-choice,.mcp-circuit-brief)[data-circuit=las-vegas]{--track-tint:#d374ff}
 .mcp-track-outline{display:block;width:100%;height:100%;overflow:visible;color:#8797aa}
@@ -379,8 +380,8 @@
  display:grid;
  flex:none;
  gap:8px;
- margin-top:12px;
- padding-top:13px;
+ margin-top:auto;
+ padding-top:8px;
  border-top:1px solid #334153;
 }
 .mcp-config-readout {
@@ -411,6 +412,11 @@
  letter-spacing:.045em;
  text-transform:uppercase;
 }
+.mcp-step-actions{display:flex;gap:8px}
+.mcp-step-actions .mcp-accept{flex:1}
+#mcp-menu .mcp-step-actions [hidden]{display:none}
+.mcp-setup-window-actions{display:flex;align-items:center;gap:8px}
+#mcp-expand-setup[hidden]{display:none}
 #mcp-menu .mcp-accept::before {
  content:'';
  position:absolute;
@@ -670,16 +676,18 @@
 .mcp-menu[open]{margin:0;width:100%;height:100dvh;max-width:none;max-height:none;border:0;border-radius:0;color:#f5f7fa}
 .mcp-menu::backdrop{background:#080b1080}
 .mcp-menu .mcp-menu-dialog{position:relative}
-#mcp-menu[open]{grid-template-rows:minmax(0,1fr);overflow:hidden}
+#mcp-menu[open]{grid-template-rows:minmax(0,1fr);padding:0;overflow:hidden}
 #mcp-menu .mcp-menu-dialog {
  display:flex;
  flex-direction:column;
- width:min(100%,720px);
- max-height:100%;
+ width:100%;
+ height:100%;
  min-height:0;
- border:1px solid #344152;
+ margin:0;
+ padding:clamp(9px,2vh,22px) var(--setup-gutter);
+ border:0;
  border-top:3px solid transparent;
- border-radius:3px;
+ border-radius:0;
  color:#f5f7fa;
  color-scheme:dark;
  background-color:#06080c;
@@ -693,36 +701,34 @@
  background-position:top left,center,center,center;
  background-origin:border-box;
 }
+#mcp-menu .mcp-menu-dialog > *{width:min(100%,1060px);margin-inline:auto}
+#mcp-setup-nav{flex:none}
 #mcp-menu .mcp-card-head {
  flex:none;
  flex-wrap:nowrap;
  align-items:flex-start;
  justify-content:space-between;
  gap:10px;
- margin-bottom:17px;
- padding-bottom:13px;
+ margin-bottom:8px;
+ padding-bottom:8px;
  border-bottom:1px solid #334153;
 }
 #mcp-setup-title {
  color:#f5f7fa;
- font:800 italic clamp(30px,5.5vw,54px)/1 Oxanium,'Space Grotesk',sans-serif;
+ font:800 italic clamp(21px,3.2vw,38px)/1 Oxanium,'Space Grotesk',sans-serif;
  letter-spacing:-.04em;
  text-transform:uppercase;
 }
+#mcp-setup-title:focus{outline:none}
 .mcp-setup-fields {
- display:grid;
- grid-template-columns:minmax(0,1fr);
- align-items:start;
- gap:12px;
  min-height:0;
  overflow:auto;
  overscroll-behavior:contain;
- margin-inline:-4px;
- padding:4px;
+ padding:4px 4px 12px;
+ scrollbar-width:thin;
 }
-/* Host frames can grow to the full content height. Keep the setup action near
-   the top of the frame while the settings scroll inside the card. */
-#mcp-menu:modal .mcp-menu-dialog{max-height:min(100%,690px);margin-block:0 auto}
+.mcp-setup-fields [data-setup-panel]:not([hidden]){display:grid;gap:12px}
+.mcp-setup-fields [data-setup-panel] > h3{margin-bottom:0}
 #mcp-menu[open][data-inline=true] {
  position:static;
  inset:auto;
@@ -730,9 +736,9 @@
  max-height:none;
  grid-template-rows:auto;
  overflow:visible;
- background:transparent;
 }
-#mcp-menu[data-inline=true] :is(.mcp-menu-dialog,.mcp-setup-fields){max-height:none;overflow:visible}
+#mcp-menu[data-inline=true] .mcp-menu-dialog{height:auto;min-height:420px}
+#mcp-menu[data-inline=true] .mcp-setup-fields{overflow:visible}
 [data-mcp-app=true]:not([data-mcp-display-mode=fullscreen]) .mcp-shell:has(>.mcp-menu:modal) {
  min-height:var(--mcp-modal-height,0px);
 }
@@ -795,6 +801,6 @@
  .mcp-card-head{margin-bottom:10px}
 }
 @media(max-width:479px){
- #mcp-menu .mcp-card-head{margin-bottom:12px;padding-bottom:10px}
+ #mcp-menu .mcp-demo-notice{font-size:10px}
  #mcp-menu .mcp-accept{min-height:42px}
 }
