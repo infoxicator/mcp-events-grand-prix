@@ -468,6 +468,21 @@ describe('circuits and effects',()=>{
   geometry.dispose();material.dispose();
  });
 
+ it('stops ripples between reflection captures and refreshes sooner for a moving camera',()=>{
+  const map=wetRoad(),world=new T.Scene(),camera=new T.PerspectiveCamera(),centre=new T.Vector3();
+  const renderer=new T.WebGLRenderer(),fake=gpu.renderers[0];
+  camera.position.set(0,2,6);camera.lookAt(centre);camera.updateMatrixWorld();
+  map.update(renderer,world,camera,centre,0,.8,true,.48);
+  expect(map.rain.value).toBe(.48);
+  map.update(renderer,world,camera,centre,35,.8,false,0);
+  expect(map.rain.value).toBe(0);
+  expect(fake.render).toHaveBeenCalledOnce();
+  camera.position.z-=2;camera.updateMatrixWorld();
+  map.update(renderer,world,camera,centre,48,.8,false,0);
+  expect(fake.render).toHaveBeenCalledTimes(2);
+  map.dispose();
+ });
+
  it('suppresses reflections below the wet plane and drops the stale texture on reset',()=>{
   const map=wetRoad(),world=new T.Scene(),camera=new T.PerspectiveCamera(),centre=new T.Vector3(0,1,0);
   const renderer=new T.WebGLRenderer(),fake=gpu.renderers[0];

@@ -136,7 +136,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
  // The Wing and its occupied garages share the Silverstone pit approach.
  // Allocate its sustained-load tier before warming the HDR and depth targets.
  let standaloneTier=embedded||highQuality?0:(track.id==='silverstone'||track.id==='spa-francorchamps')?3:2;
- const renderRatio=()=>standaloneTier>0?Math.min(devicePixelRatio*.80,1)*(.83**(standaloneTier-1)):Math.min(devicePixelRatio,embedded?1:1.5);
+ const renderRatio=()=>standaloneTier>0?Math.min(devicePixelRatio,1)*(.83**(standaloneTier-1)):Math.min(devicePixelRatio,embedded?1:1.5);
  const british=track.id==='silverstone',spa=track.id==='spa-francorchamps';
  const valley=spa?track.pointAt(805):undefined;
  const hazeColour=night?'#02040d':british?'#bcc9d0':spa?'#819892':'#c6c6bd';
@@ -1449,7 +1449,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   if(prepare){lastShadow=-Infinity;return;}
   const mainStart=cameraDebug?performance.now():0;
   if(racingLine){if(racingLineMode!=='off')racingLine.update(race.cars[racingLineSeat] as any,racingLineMode,race.control?.wetness??0);else racingLine.mesh.visible=false;}
-  if(highQuality)circuit.puddles.update(renderer,scene,camera,p,now,localWater,cameraCut);
+  if(highQuality)circuit.puddles.update(renderer,scene,camera,p,now,localWater,cameraCut,reducedMotion.matches?0:rainfall);
   else circuit.puddles.visible.value=0;
   panStep.value.set(0,0);panSubject=focus;
   panSpeed=composer&&!reducedMotion.matches&&(mode==='side'||mode==='trackside')?Math.max(0,c.speed-14):0;

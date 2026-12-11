@@ -144,7 +144,9 @@ export function tracksideMotion(night:boolean,circuit:string,zones:readonly numb
    const deform=seated?`
     float torso=smoothstep(.19,.55,p.y);
     float pass=min(distance(origin.xz,actorCarA),distance(origin.xz,actorCarB));
-    float cheer=max(finishSignal,(1.-smoothstep(15.,90.,pass))*(.5+.5*sin(pass*.09-actorTime*4.)));
+    float reaction=fract(seed*23.17);
+    float cheer=max(finishSignal,(1.-smoothstep(15.,90.,pass))*(.5+.5*sin(pass*.09-actorTime*4.+reaction*3.6)));
+    cheer*=.28+.72*reaction;
     ${name==='PitWallEngineer'?'':'p.y+=nearby*torso*(.19*cheer+.20*finishSignal);p.z+=torso*((seed-.5)*.095-.085*cheer);p.y-=torso*.023*seed;'}
     yawPart(p,n,vec3(0.,.52,.018),nod*.31*torso);
     if(uv.y>.5){
@@ -299,7 +301,9 @@ export function tracksideMotion(night:boolean,circuit:string,zones:readonly numb
        underShirt=clamp(dye/jacket,vec3(.32),vec3(14.));dye=jacket;
        textile.w=2.;
       }else if(!casual&&!trim&&style>=.54)textile.w=style<.61?3.:4.;
-      vColor.rgb*=dye*(.69+.51*fract(hue*41.23+tone*7.13));
+      float luminance=dot(dye,vec3(.2126,.7152,.0722));
+      float seatShade=mix(.58,1.,smoothstep(.02,.51,position.y));
+      vColor.rgb*=mix(dye,vec3(luminance),.12)*seatShade*(.69+.51*fract(hue*41.23+tone*7.13));
      }
      if(region>.5&&region<1.5){
       #ifdef USE_MAP

@@ -204,7 +204,7 @@ function drawAtlas(entries:readonly GridEntry[],resolution:number,mode:BrandingM
 }
 
 // Use the body-space rest coordinate. A bent panel carries its printed artwork with it.
-export function applyLivery(material:T.MeshStandardMaterial,atlas:T.Texture,instanced:boolean,row=0,endplate=false,fieldFlap=false){
+export function applyLivery(material:T.MeshStandardMaterial,atlas:T.Texture,water:{value:number},instanced:boolean,row=0,endplate=false,fieldFlap=false){
  const rows=atlas.userData.rows??grid.length,shaderRow=rows===1?0:row;
  const ferrariPlate=!instanced&&grid[row]?.constructorId==='Ferrari';
  const heroMercedes=!instanced&&grid[row]?.constructorId==='Mercedes';
@@ -294,7 +294,36 @@ export function applyLivery(material:T.MeshStandardMaterial,atlas:T.Texture,inst
    float excess=max(0.,peak-.76);
    outgoingLight*=(min(peak,.76)+excess/(1.+excess/1.26))/max(.0001,peak);
    #include <opaque_fragment>`);
-  if(!endplate)shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>','#include <roughnessmap_fragment>\nroughnessFactor=mix(.56,.365,lacquer);').replace('#include <metalnessmap_fragment>','#include <metalnessmap_fragment>\nmetalnessFactor=mix(.065,.35,smoothstep(.70,1.,lacquer));');
+  if(!endplate){
+   shader.uniforms.paintWater=water;
+   shader.fragmentShader='uniform float paintWater;\n'+shader.fragmentShader
+    .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
+     float wetPaint=paintWater*(.56+.44*max(0.,face.y));
+     roughnessFactor=mix(mix(.55,.305,lacquer),.16,wetPaint);
+     diffuseColor.rgb*=1.-.09*wetPaint;`)
+    .replace('#include <metalnessmap_fragment>','#include <metalnessmap_fragment>\nmetalnessFactor=mix(.065,.35,smoothstep(.70,1.,lacquer));')
+    .replace('#include <lights_physical_fragment>',`#include <lights_physical_fragment>
+     #ifdef USE_CLEARCOAT
+      material.clearcoat=mix(material.clearcoat,1.,wetPaint);
+      material.clearcoatRoughness=mix(material.clearcoatRoughness,.075,wetPaint);
+     #endif`);
+   if(!instanced)shader.fragmentShader=shader.fragmentShader.replace('#include <clearcoat_normal_fragment_maps>',`#include <clearcoat_normal_fragment_maps>
+    #ifdef USE_CLEARCOAT
+     vec2 skinUV=vec2(wrapPoint.z,wrapPoint.x+wrapPoint.y)*vec2(80.,128.);
+     vec2 pixelSpan=fwidth(skinUV);
+     float resolvedBeads=1.-smoothstep(.18,.64,max(pixelSpan.x,pixelSpan.y));
+     vec2 cellId=floor(skinUV);
+     vec3 grainSeed=fract(cellId.xyx*vec3(.1031,.1030,.0973));
+     grainSeed+=dot(grainSeed,grainSeed.yzx+33.33);
+     vec2 jitter=fract((grainSeed.xx+grainSeed.yz)*grainSeed.zy)-.5;
+     vec2 bead=fract(skinUV)-.5-jitter*.56;
+     float height=wetPaint*resolvedBeads*.00068*max(0.,1.-dot(bead,bead)*(32.+27.*jitter.y));
+     vec3 dxPaint=dFdx(-vViewPosition),dyPaint=dFdy(-vViewPosition);
+     vec3 slope=cross(dyPaint,clearcoatNormal)*dFdx(height)+cross(clearcoatNormal,dxPaint)*dFdy(height);
+     float areaPaint=dot(dxPaint,cross(dyPaint,clearcoatNormal));
+     clearcoatNormal=normalize(clearcoatNormal-sign(areaPaint)*slope/max(abs(areaPaint),1.e-9));
+    #endif`);
+  }
  };
  material.customProgramCacheKey=()=>oldKey+'-side-paint-'+rows+'-'+(instanced?'grid':row)+(endplate?'wing':fieldFlap?'flap':'body')+frontFace;
 }

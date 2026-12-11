@@ -172,7 +172,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
    float crownEdge=mix(course.b,course.a,step(0.,lateralMetres))*8.;
    edgeWater=smoothstep(crownEdge-.75,crownEdge+1.1,abs(lateralMetres));
    float dryingLine=1.-smoothstep(.45,1.85,lineDistance);
-   film=surfaceWater*mix(.68,1.18,edgeWater)*(1.-dryingLine*mix(.78,.56,surfaceWater));
+   film=min(1.,surfaceWater*mix(.68,1.18,edgeWater)*(1.-dryingLine*mix(.78,.56,surfaceWater)));
    diffuseColor.rgb*=1.-.57*film;
    roughnessFactor=mix(roughnessFactor,.15,clamp(film*1.19,0.,1.));
   }
@@ -653,12 +653,19 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
          diffuseColor.rgb*=1.+(finishID>1.5?.22:.038)*rib-.27*seam+.22*rivet*resolution;
         }else if(finishID<3.5){
          float pane=floor((st.x+2.7)/1.35);
-         float horizon=.42+.10*sin(pane*3.1)+.042*sin(st.x*2.7);
-         float sky=smoothstep(horizon-.025,horizon+.07,fract(st.y*.74));
-         diffuseColor.rgb+=mix(vec3(.003,.007,.010),vec3(.035,.050,.065),sky);
+         float reveal=abs(fract((st.x+2.7)/1.35)-.5);
+         float gasket=smoothstep(.475-footprint.x,.49,reveal)*resolution;
+         diffuseColor.rgb=mix(diffuseColor.rgb*(.71+.14*sin(pane*17.)),vec3(.007,.009,.011),gasket);
         }`)
+       .replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
+        float sheet=step(1.5,finishID)*(1.-step(2.5,finishID));
+        float relief=.004*sheet*rib;
+        vec3 standDx=dFdx(-vViewPosition),standDy=dFdy(-vViewPosition);
+        vec3 standU=cross(standDy,normal),standV=cross(normal,standDx);
+        float standArea=dot(standDx,standU);
+        normal=normalize(normal-sign(standArea)*(standU*dFdx(relief)+standV*dFdy(relief))/max(abs(standArea),1.e-8));`)
        .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
-        roughnessFactor=finishID<.5?.91:finishID<1.5?.59:finishID<2.5?.55+.10*sin(floor(st.x*.68)*2.7):finishID<3.5?.19:.84;`)
+        roughnessFactor=finishID<.5?.91:finishID<1.5?.48:finishID<2.5?.46+.08*sin(floor(st.x*.68)*2.7):finishID<3.5?.105:.84;`)
        .replace('#include <metalnessmap_fragment>',`#include <metalnessmap_fragment>
         metalnessFactor=finishID>.5&&finishID<2.5?.59:finishID>2.5&&finishID<3.5?.23:0.;`);
      };
@@ -797,10 +804,13 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
          }`:''}
          diffuseColor.rgb*=1.-.43*rubber;
          roughnessFactor-=.135*rubber;
-         ${silverstone?silverstoneFilm:`diffuseColor.rgb*=1.-.40*surfaceWater;
-         roughnessFactor=mix(roughnessFactor,.19,surfaceWater);`}
+         ${silverstone?silverstoneFilm:`
+         float pool=texture2D(map,roadMetres*vec2(.093,.037)).g;
+         float film=surfaceWater*(1.-.52*rubber)*mix(.52,1.,smoothstep(.055,.145,pool));
+         diffuseColor.rgb*=1.-.51*film;
+         roughnessFactor=mix(roughnessFactor,.14,film);`}
         `);
-       if(silverstone)shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
+       shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
         if(surfaceWater>0.){
          float grazing=1.-saturate(dot(normal,normalize(vViewPosition)));
          outgoingLight+=reflectedLight.indirectSpecular*(film*1.1*grazing*grazing);
@@ -810,13 +820,13 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
       };
      }else m.onBeforeCompile=shader=>{
       const planar=import.meta.env.MCP_APP!=='true';
-      if(planar)Object.assign(shader.uniforms,{puddleMatrix:puddles.matrix,puddleMap:puddles.image,puddleVisible:puddles.visible,puddleTime:puddles.clock});
+      if(planar)Object.assign(shader.uniforms,{puddleMatrix:puddles.matrix,puddleMap:puddles.image,puddleVisible:puddles.visible,puddleTime:puddles.clock,puddleRain:puddles.rain});
       if(spa)shader.uniforms.sectorWater=sectorWater;else shader.uniforms.surfaceWater=surfaceWater;
       shader.uniforms.courseLine={value:lineMap};
       shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nuniform mat4 puddleMatrix;varying vec4 puddleClip;varying vec2 pavementUV;')
        .replace('#include <begin_vertex>','#include <begin_vertex>\npavementUV=uv;puddleClip=puddleMatrix*modelMatrix*vec4(transformed,1.);');
       shader.fragmentShader=shader.fragmentShader.replace('#include <common>',`#include <common>
-       varying vec4 puddleClip;uniform float puddleVisible,puddleTime;${waterUniform}uniform sampler2D puddleMap,courseLine;
+       varying vec4 puddleClip;uniform float puddleVisible,puddleTime,puddleRain;${waterUniform}uniform sampler2D puddleMap,courseLine;
        varying vec2 pavementUV;
        float pavementHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
        float pavementNoise(vec2 p){
@@ -874,19 +884,22 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
         roughnessFactor=mix(roughnessFactor,.12+.15*(1.-basin),film);`}
        `);
       shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
-       float grazing=pow(1.-abs(dot(normal,normalize(vViewPosition))),3.);
+       float grazing=pow(1.-saturate(abs(dot(normal,normalize(vViewPosition)))),3.);
        outgoingLight+=reflectedLight.indirectSpecular*(film*.95*grazing);
        ${planar?`if(puddleVisible>.5 && film>.035 && puddleClip.w>0.){
-        vec2 cell=floor(metres*2.8),drop=fract(metres*2.8)-.5;
-        float cycle=fract(puddleTime*1.3+pavementHash(cell));
-        float radius=length(drop),ring=exp(-90.*abs(radius-cycle*.60))*(1.-cycle);
-        vec2 ripple=drop/max(.02,radius)*ring*.002+vec2(binder-.5,grit-.5)*.003;
-        vec2 pores=texture2D(normalMap,vNormalMapUv).rg*2.-1.;
-        vec2 projected=puddleClip.xy/puddleClip.w+ripple+pores*vec2(.004,.008);
-        float lod=.85+1.5*(1.-${silverstone?'edgeWater':'basin'})+1.4*smoothstep(8.,120.,vViewPosition.z);
+        vec2 cell=floor(metres*3.7),drop=fract(metres*3.7)-.5;
+        float seed=pavementHash(cell);
+        drop-=.29*(vec2(seed,pavementHash(cell+7.))-.5);
+        float cycle=fract(puddleTime*(1.6+seed)+seed*37.);
+        float radius=length(drop),wave=radius-cycle*.34;
+        float ring=sin(72.*wave)*exp(-24.*abs(wave))*(1.-cycle)*puddleRain;
+        float pool=${silverstone?'edgeWater':'basin'};
+        vec2 ripple=drop/max(.02,radius)*ring*.009+vec2(binder-.5,grit-.5)*.002;
+        vec2 projected=puddleClip.xy/puddleClip.w+ripple+(normal.xy-nonPerturbedNormal.xy)*vec2(.035,.085);
+        float lod=.38+1.85*(1.-pool)+1.4*smoothstep(8.,120.,vViewPosition.z);
         vec2 bounds=min(projected,1.-projected);
         float coverage=smoothstep(0.,.035,min(bounds.x,bounds.y))*smoothstep(.45,.78,${silverstone?'edgeWater':'basin'}+.22*surfaceWater);
-        float fresnel=.18+.68*pow(1.-abs(dot(normal,normalize(vViewPosition))),3.);
+        float fresnel=.09+.83*grazing;
         outgoingLight=mix(outgoingLight,textureLod(puddleMap,projected,lod).rgb,film*coverage*fresnel);
        }`:''}
        #include <opaque_fragment>`);
@@ -925,6 +938,12 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
        diffuseColor.rgb*=1.-film*.51;
        #include <lights_physical_fragment>
       `);
+     };
+     const pavement=m.onBeforeCompile;
+     m.onBeforeCompile=function(shader,renderer){
+      pavement.call(this,shader,renderer);
+      shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
+       normal=normalize(mix(normal,nonPerturbedNormal,.84*film*film));`);
      };
      m.customProgramCacheKey=()=>`pavement-${track.id}-${embedded?'embedded':'planar'}`;
     }

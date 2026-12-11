@@ -5,15 +5,16 @@ import {Reflector} from 'three/addons/objects/Reflector.js';
 export function wetRoad(){
  const matrix={value:new T.Matrix4()},image={value:null as T.Texture|null},visible={value:0},clock={value:0};
  let plane:Reflector|undefined,last=-Infinity;
- const inverse=new T.Matrix4(),eye=new T.Vector3();
+ const inverse=new T.Matrix4(),eye=new T.Vector3(),lastEye=new T.Vector3(),rain={value:0};
  function reset(){visible.value=0;image.value=null;last=-Infinity;}
  let disposed=false;
- return {matrix,image,visible,clock,get width(){return visible.value?plane?.getRenderTarget().width??0:0;},update(renderer:T.WebGLRenderer,scene:T.Scene,camera:T.Camera,centre:T.Vector3,now:number,water:number,cut:boolean){
+ return {matrix,image,visible,clock,rain,get width(){return visible.value?plane?.getRenderTarget().width??0:0;},update(renderer:T.WebGLRenderer,scene:T.Scene,camera:T.Camera,centre:T.Vector3,now:number,water:number,cut:boolean,rainfall=0){
   if(disposed)return;
-  clock.value=now*.001;
+  clock.value=now*.001;rain.value=rainfall;
   if(water<.075||camera.getWorldPosition(eye).y<=centre.y){reset();return;}
-  if(!cut&&now>=last&&now-last<82)return;
-  last=now;
+  const interval=eye.distanceToSquared(lastEye)>1.44?32:68;
+  if(!cut&&now>=last&&now-last<interval)return;
+  last=now;lastEye.copy(eye);
   if(!plane){plane=new Reflector(new T.PlaneGeometry(1,1),{textureWidth:512,textureHeight:288,clipBias:.0025,multisample:0});plane.rotation.x=-Math.PI/2;
    const texture=plane.getRenderTarget().texture;texture.generateMipmaps=true;texture.minFilter=T.LinearMipmapLinearFilter;}
   plane.position.copy(centre);plane.updateMatrixWorld();

@@ -824,7 +824,7 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
       node.geometry.setAttribute('liveryPoint',new T.BufferAttribute(coords,3));
      }
      let wrapped=wrapMaterials.get(mat);
-     if(!wrapped){wrapped=(mat as T.MeshStandardMaterial).clone();wrapped.onBeforeCompile=mat.onBeforeCompile;wrapped.customProgramCacheKey=mat.customProgramCacheKey.bind(mat);applyLivery(wrapped,heroSheet??paintSheet,false,grid.indexOf(playerEntry(team)),endplate);wrapMaterials.set(mat,wrapped);}
+     if(!wrapped){wrapped=(mat as T.MeshStandardMaterial).clone();wrapped.onBeforeCompile=mat.onBeforeCompile;wrapped.customProgramCacheKey=mat.customProgramCacheKey.bind(mat);applyLivery(wrapped,heroSheet??paintSheet,surfaceWater,false,grid.indexOf(playerEntry(team)),endplate);wrapMaterials.set(mat,wrapped);}
      return wrapped;
     };
     node.material=Array.isArray(node.material)?node.material.map(wrap):wrap(node.material);originals.set(node,node.material);

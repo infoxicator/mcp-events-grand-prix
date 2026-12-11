@@ -181,7 +181,11 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
         #endif`);
      };
     }
-    if(o.name==='PitVisor'){material.vertexColors=true;material.color.set('#ffffff');material.metalness=.61;material.roughness=.08;}
+    if(o.name==='PitVisor'&&material instanceof T.MeshPhysicalMaterial){
+     material.vertexColors=true;material.color.set('#b7c9d4');material.metalness=.73;material.roughness=.09;
+     material.iridescence=.36;material.iridescenceIOR=1.38;material.iridescenceThicknessRange=[270,360];
+     material.envMapIntensity=1.32;
+    }
     const batch=new T.InstancedMesh(o.geometry,o.name==='ReleaseLens'?new T.MeshBasicMaterial({toneMapped:false}):material,48);batch.name=team+' pit '+o.name;
     batch.setColorAt(0,new T.Color(0xffffff));batch.count=0;batch.boundingSphere=new T.Sphere(V(2,1,0),10);
     batch.matrixAutoUpdate=false;batch.instanceMatrix.setUsage(T.DynamicDrawUsage);

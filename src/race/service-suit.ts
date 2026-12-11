@@ -46,8 +46,15 @@ export function suitFabric(source:T.MeshStandardMaterial,team:Constructor){
     trimUV=vec2((restCloth.x+.046)*4.6,(restCloth.y-.478)*5.3);
    if(trimUV.x>=0.){vec4 trim=texture2D(teamPatch,trimUV);diffuseColor.rgb=mix(diffuseColor.rgb,trim.rgb,trim.a);}
    vec2 quilting=vec2(restCloth.y+restCloth.x*.56,restCloth.y-restCloth.x*.56)*21.;
-   vec2 edge=abs(fract(quilting)-.5);float quilt=1.-smoothstep(.012,.042+fwidth(quilting.y),min(edge.x,edge.y));
-   diffuseColor.rgb*=1.-.19*quilt;
+   vec2 edge=abs(fract(quilting)-.5);
+   float span=max(fwidth(quilting.x),fwidth(quilting.y));
+   float quilt=(1.-smoothstep(.012,.042+span,min(edge.x,edge.y)))*(1.-smoothstep(.18,.68,span));
+   float frontPanel=smoothstep(.045,.095,restCloth.z)*smoothstep(.13,.16,restCloth.y)*(1.-smoothstep(.42,.46,restCloth.y));
+   float zipWidth=abs(restCloth.x+.027);
+   float zipPixel=fwidth(restCloth.x);
+   float placket=frontPanel*(1.-smoothstep(.004,.008+zipPixel,zipWidth))*(1.-smoothstep(.006,.025,zipPixel));
+   diffuseColor.rgb*=1.-.19*quilt-.46*placket;
+   diffuseColor.rgb*=.79+.21*smoothstep(-.86,-.34,restCloth.y);
    float seam=restCloth.y-.421+.32*abs(restCloth.x);
    if(abs(restCloth.x)<.238 && abs(seam)<.006)diffuseColor.rgb=mix(diffuseColor.rgb,seamColor,.81);
    vec2 thread=vec2(dot(restCloth,vec3(443.,151.,77.)),dot(restCloth,vec3(-111.,457.,87.)));
@@ -56,7 +63,8 @@ export function suitFabric(source:T.MeshStandardMaterial,team:Constructor){
   `).replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
    float joint=sleeve?abs(restCloth.y-.20):abs(restCloth.y+.425);
    float fold=exp(-joint*joint/.005)*sin(89.*restCloth.y+8.*restCloth.z+4.*sin(18.*restCloth.x));
-   float nap=.0038*fold+.00030*weave*(1.-smoothstep(.18,.6,max(fwidth(thread.x),fwidth(thread.y))))-.00070*quilt;
+   float waist=exp(-180.*pow(abs(restCloth.y-.075),2.))*sin(104.*restCloth.y+3.*sin(restCloth.x*26.+restCloth.z*14.));
+   float nap=.0038*fold+.0028*waist+.0016*placket+.00030*weave*(1.-smoothstep(.18,.6,max(fwidth(thread.x),fwidth(thread.y))))-.00070*quilt;
    vec3 dx=dFdx(-vViewPosition),dy=dFdy(-vViewPosition);
    vec3 tx=cross(dy,normal),ty=cross(normal,dx);
    float det=dot(tx,dx);

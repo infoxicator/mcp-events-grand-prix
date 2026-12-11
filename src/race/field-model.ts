@@ -180,7 +180,7 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
    }
    if(type!=='Contact'&&type!=='BrightWheelFaces'){
     batch.geometry.setAttribute('liveryRow',new T.InstancedBufferAttribute(new Float32Array(opponents.length),1));
-    applyLivery(mesh.material as T.MeshStandardMaterial,paintSheet,true,0,false,true);
+    applyLivery(mesh.material as T.MeshStandardMaterial,paintSheet,surfaceWater,true,0,false,true);
     const angles=new T.InstancedBufferAttribute(new Float32Array(opponents.length),1);
     batch.geometry.setAttribute('fieldFlapAngle',angles);
     const livery=mesh.material.onBeforeCompile,key=mesh.material.customProgramCacheKey();
@@ -283,7 +283,7 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
    const printedEndplates=near?obj.name==='Carbon':trim;
    if(paint||obj.name==='Accent'||printedEndplates){
     obj.geometry.setAttribute('liveryRow',tier.rows);
-    applyLivery(material,paintSheet,true,0,printedEndplates);
+    applyLivery(material,paintSheet,surfaceWater,true,0,printedEndplates);
    }
    if(import.meta.env.MCP_APP!=='true'&&near&&(paint||obj.name==='Carbon'||trim)){
     const prior=material.onBeforeCompile,key=material.customProgramCacheKey();

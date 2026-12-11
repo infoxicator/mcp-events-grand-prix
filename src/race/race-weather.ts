@@ -41,8 +41,10 @@ function rainfall(scene:T.Scene,budget:number,night:boolean){
     bool nearField=drop.w<.27;
     float size=nearField?drop.w/.27:(drop.w-.27)/.73;
     vec3 box=nearField?vec3(13.,11.,13.):vec3(38.,23.,38.);
+    float gust=sin(clock*1.6+drop.x*6.28);
     vec3 velocity=vec3(1.5+size*.8,-(6.8+3.8*size),-.8);
-    vec3 offset=mod(drop.xyz*box+velocity*clock-cameraPosition+.5*box,box)-.5*box;
+    vec3 offset=mod(drop.xyz*box+velocity*clock+vec3(.42*gust,0.,0.)-cameraPosition+.5*box,box)-.5*box;
+    velocity.x+=.672*cos(clock*1.6+drop.x*6.28);
     vec4 head=viewMatrix*vec4(cameraPosition+offset,1.);
     float shutter=mix(.014,.023,size)/(1.+.75*smoothstep(12.,70.,length(travel)));
     vec3 streak=mat3(viewMatrix)*(velocity-travel)*shutter;
@@ -58,12 +60,13 @@ function rainfall(scene:T.Scene,budget:number,night:boolean){
     float apparent=length(axis)*projectionMatrix[1][1]/(depth*depth);
     float brightFraction=inversesqrt(1.+pow(apparent/.085,2.));
     vec3 vertex=middle+position.y*streak*(.5*brightFraction);
-    vertex.xy+=position.x*normal*(radius+pixel*mix(.78,1.28,size));
+    float defocus=1.-smoothstep(.6,2.8,depth);
+    vertex.xy+=position.x*normal*(radius+pixel*(mix(.68,1.12,size)+1.8*defocus));
     gl_Position=projectionMatrix*vec4(vertex,1.);
     shape=position.xy;
     float boundary=max(max(abs(offset.x)/box.x,abs(offset.y)/box.y),abs(offset.z)/box.z);
     opacity=brightFraction*mix(.36,.77,size)*mix(.82,1.,strength)*smoothstep(.52,1.1,-head.z)
-      *(1.-smoothstep(.39,.50,boundary));
+      *(1.-smoothstep(.39,.50,boundary))*(1.-.69*defocus)*(.74+.38*drop.z);
     ${night?`float lit=0.;
      for(int i=0;i<6;i++){
       vec2 delta=lamps[i].xz-(cameraPosition+offset).xz;
@@ -78,10 +81,10 @@ function rainfall(scene:T.Scene,budget:number,night:boolean){
    void main(){
     // A drop catches skylight on one edge and bends darker surroundings
     // through the other, so rain remains visible over a light sky as well.
-    float width=1.-shape.x*shape.x;
-    float cap=1.-smoothstep(.62,1.,abs(shape.y));
-    float shine=smoothstep(-.75,.25,shape.x);
-    gl_FragColor=vec4(mix(tint*.16,tint*1.45,shine),opacity*width*cap);
+    float width=exp(-2.8*shape.x*shape.x);
+    float cap=(1.-smoothstep(.38,1.,abs(shape.y)))*(.85+.15*shape.y);
+    float shine=smoothstep(-.53,.22,shape.x);
+    gl_FragColor=vec4(mix(tint*.18,tint*${night?'1.72':'.83'},shine),opacity*width*cap);
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
    }`});
