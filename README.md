@@ -173,6 +173,10 @@ Endpoint: `POST /mcp` (Streamable HTTP + native MCP Events JSON-RPC).
 
 The widget configures a lobby and stops a practice race over `POST /api/rooms/:id/strategy-configure` and `POST /api/rooms/:id/strategy-stop` using its private strategy seat key. Public mock-room telemetry is available at `GET /api/rooms/:id/status`.
 
+### MCP Apps endpoint
+
+Connect a standard MCP Apps host to [`POST /mcp/app`](https://f1.mcp-events.workers.dev/mcp/app) for the pit wall, strategy practice rooms, and historical replays. The endpoint is public, accepts cross-origin requests, and supports Streamable HTTP clients using `2025-03-26`, `2025-06-18`, or `2026-07-28`. It exposes live telemetry and team radio on demand and has no event subscriptions. Use `/mcp` or `/mcp/sep-events` for pit-strategy benchmarks.
+
 ### SEP-3415 Events endpoint
 
 Independent MCP `2026-07-28` clients can use `POST /mcp/sep-events` for the [MCP Events extension](https://github.com/modelcontextprotocol/ext-events/blob/main/specification/beta/events/events.mdx). ChatGPT continues to use `POST /mcp` and its existing subscription flow.

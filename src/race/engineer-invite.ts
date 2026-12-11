@@ -12,6 +12,7 @@ export interface EngineerRaceStart {
 }
 
 export function engineerPrompt(room:string,seat:Team){
+ if(document.documentElement.hasAttribute('data-strategy-on-demand'))return '';
  return `Subscribe to ${STRATEGY_EVENT} as my ${seriesTitle} race engineer for Team ${seat.toUpperCase()} (room ${room}). Use this race seat’s event_filter.`;
 }
 

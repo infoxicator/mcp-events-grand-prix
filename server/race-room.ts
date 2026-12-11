@@ -45,6 +45,7 @@ export class RaceRoom {
  driverConsultRadio?:RaceState['driverConsultRadio'];
  strategyWebhook?:RaceState['strategyWebhook'];
  guestStrategyWebhook?:RaceState['strategyWebhook'];
+ strategyOnDemand?:boolean;
  strategyEvents?:StrategyEvents;
  guestStrategyEvents?:StrategyEvents;
  private nextDrive={a:0,b:0};
@@ -183,7 +184,10 @@ export class RaceRoom {
   for(const team of TEAMS){const driver=this.customDrivers[team];if(driver)aiControlStyle[team]=driver.controlStyle;}
   const engineerConnected=this.engineerConnected();
   const stepLockWaiting=this.race.phase==='racing'&&!this.stepTicks&&TEAMS.some(team=>this.isStepLocked(team)&&!this.stepReady.has(team));
-  return {aiControlStyle,stepLockWaiting,type:'state',room:this.id,race:this.race,replayAvailable:this.history.length>0,connected:this.connected(),decisions:this.decisions,intents:this.intents,engineerCalls:this.engineerCalls,driverStats:this.driverStats,matchup:this.matchup,players:this.players,mode:this.mode,serverTime:Date.now(),physicsHz:120,snapshotHz:30,speed:this.speed,paidCalls:this.paidCalls,...(this.watchMode?{watch:true}:{}),...(this.solo?{solo:true}:{}),...(this.drive||this.driverMode.a!=='jev'||this.driverMode.b!=='jev'||this.engineerMode.a!=='mock'||this.engineerMode.b!=='mock'||engineerConnected.a||engineerConnected.b?{drive:this.drive,driverMode:{...this.driverMode},engineerMode:{...this.engineerMode},engineerConnected}:{}),live:this.live,strategyPractice:this.strategyPractice,strategyWebhook:this.strategyWebhook,chatStrategy:this.chatStrategy,latestChatRadio:this.latestChatRadio,driverConsultRadio:this.driverConsultRadio,guestJoined:this.strategyPractice?Boolean(this.strategyDriverKeys?.b):undefined,guestChatStrategy:this.guestChatStrategy,guestStrategyWebhook:this.guestStrategyWebhook};}
+  // Current pit walls use the snapshot's webhook status as their start-readiness signal.
+  const strategyWebhook=this.strategyOnDemand&&this.strategyEvents?'connected':this.strategyWebhook;
+  const guestStrategyWebhook=this.strategyOnDemand&&this.guestStrategyEvents?'connected':this.guestStrategyWebhook;
+  return {aiControlStyle,stepLockWaiting,type:'state',room:this.id,race:this.race,replayAvailable:this.history.length>0,connected:this.connected(),decisions:this.decisions,intents:this.intents,engineerCalls:this.engineerCalls,driverStats:this.driverStats,matchup:this.matchup,players:this.players,mode:this.mode,serverTime:Date.now(),physicsHz:120,snapshotHz:30,speed:this.speed,paidCalls:this.paidCalls,...(this.watchMode?{watch:true}:{}),...(this.solo?{solo:true}:{}),...(this.drive||this.driverMode.a!=='jev'||this.driverMode.b!=='jev'||this.engineerMode.a!=='mock'||this.engineerMode.b!=='mock'||engineerConnected.a||engineerConnected.b?{drive:this.drive,driverMode:{...this.driverMode},engineerMode:{...this.engineerMode},engineerConnected}:{}),live:this.live,strategyPractice:this.strategyPractice,strategyWebhook,chatStrategy:this.chatStrategy,latestChatRadio:this.latestChatRadio,driverConsultRadio:this.driverConsultRadio,guestJoined:this.strategyPractice?Boolean(this.strategyDriverKeys?.b):undefined,guestChatStrategy:this.guestChatStrategy,guestStrategyWebhook};}
  info(authorization?:string|null){return {room:this.id,expiresAt:this.expiresAt,canShareLinks:sameCredential(authorization,`Bearer ${this.tokens.owner}`)};}
  links():RoomLinks{const root=`${this.origin}/?room=${this.id}`;return {room:this.id,expiresAt:this.expiresAt,owner:`${root}#token=${this.tokens.owner}`,a:`${root}&team=a#token=${this.tokens.a}`,b:this.solo?'':`${root}&team=b#token=${this.tokens.b}`,spectator:`${root}&spectate`};}
  invitation(team:Team){return invitationCode(this.id,team,this.tokens[team]);}
@@ -1020,7 +1024,7 @@ export class RaceRoom {
     return;
    }
    if(this.strategyPractice&&this.live==='running'){
-    if(msg.type==='start'&&msg.startKey&&sameCredential(msg.startKey,this.strategyDriverKeys?.a)&&(this.strategyWebhook==='connected'||msg.withoutEngineer===true)){
+    if(msg.type==='start'&&msg.startKey&&sameCredential(msg.startKey,this.strategyDriverKeys?.a)&&(this.strategyOnDemand||this.strategyWebhook==='connected'||msg.withoutEngineer===true)){
      this.start();
      return;
     }

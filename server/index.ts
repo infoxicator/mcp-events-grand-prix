@@ -23,7 +23,7 @@ import {NodeStreamableHTTPServerTransport,toNodeHandler,toWebRequest} from '@mod
 import {createMcpHandler,isLegacyRequest} from '@modelcontextprotocol/server';
 import {isMatchup,type Matchup} from '../src/race/matchup';
 import {RaceRoom} from './race-room';
-import {createRaceMcp,strategySeatResult,type RaceGateway,type StrategyDriver} from './race-mcp';
+import {createRaceMcp,MCP_APP_PATH,strategySeatResult,type RaceGateway,type StrategyDriver} from './race-mcp';
 import {roomControlHeaders,STRATEGY_CONTROL_BODY_LIMIT,parseStrategyControl} from './strategy-room-http';
 if(Number(process.versions.node.split('.')[0])<22)throw new Error('Node.js 22+ is required.');
 const configuredSpeed=Number(process.env.RACE_SPEED??4);
@@ -38,7 +38,7 @@ const roomActivity=new Map<string,number>();
 function requireRoomCapacity(){
  if(rooms.size>=ROOM_LIMIT)throw new RaceServiceError('Room limit reached. Try again after an idle room expires.');
 }
-type LocalSeat={key:string;subscriptionKey:string;subscription?:StrategyWebhook;disconnect?:()=>void;verification?:{url:string}};
+type LocalSeat={key:string;subscriptionKey?:string;subscription?:StrategyWebhook;disconnect?:()=>void;verification?:{url:string}};
 type LocalStrategyRoom={room:RaceRoom;guestInviteKey:string;seats:Partial<Record<'a'|'b',LocalSeat>>;driverAbort?:AbortController};
 const strategyRooms=new Map<string,LocalStrategyRoom>();
 async function changeLiveSubscription(input:ReturnType<typeof subscribeInput.parse>|ReturnType<typeof unsubscribeInput.parse>){
@@ -113,8 +113,8 @@ async function startReplay(input:StartReplayInput){
  replays.set(room,replay);
  return replay.access(origin);
 }
-const gateway:RaceGateway={
- directoryRelease,
+const raceGateway=(eventsDisabled=false):RaceGateway=>({
+ directoryRelease,eventsDisabled,
  replayCatalog:async()=>replayCatalog(await replayAsset<ReplayRace[]>('index'),directoryRelease?[]:await replayAsset<ReplayRace[]>('archive').catch(()=>[])),
  startReplay,
  watchLive:async invite=>{const r=rooms.get(invite.room);return r&&r.live&&sameCredential(invite.key,r.viewerKey)&&r.expiresAt>Date.now()?r.state():null;},
@@ -123,16 +123,17 @@ const gateway:RaceGateway={
   const laps=Number.isFinite(lapsInput)&&lapsInput>=3&&lapsInput<=CHAT_STRATEGY_MAX_LAPS?Math.round(lapsInput):CHAT_STRATEGY_LAPS;
   const id=crypto.randomUUID();
   const r=new RaceRoom(id,origin,{JEV_MOCK:'1'},1,'jev-vs-jev',{},circuit,true,laps);
-  const seatA={key:newLiveKey(),subscriptionKey:newLiveKey()};
+  const seatA={key:newLiveKey(),subscriptionKey:eventsDisabled?undefined:newLiveKey()};
   const guestInviteKey=newLiveKey();
   r.strategyPractice=true;
+  if(eventsDisabled)r.strategyOnDemand=true;
   r.live='running';
   r.viewerKey=newLiveKey();
   r.driverMode.b='autopilot';
   r.setStrategyDriverMode('a',driver);
   r.strategyDriverKeys={a:seatA.key};
-  r.enableChatStrategy(WEBHOOK_STRATEGY_RESPONSE_MS,'a');
-  r.strategyWebhook='waiting';
+  r.enableChatStrategy(eventsDisabled?undefined:WEBHOOK_STRATEGY_RESPONSE_MS,'a');
+  if(!eventsDisabled)r.strategyWebhook='waiting';
   r.expiresAt=Date.now()+strategyTimeBudgetMs(laps);
   rooms.set(id,r);
   strategyRooms.set(id,{room:r,guestInviteKey,seats:{a:seatA}});
@@ -140,32 +141,34 @@ const gateway:RaceGateway={
  },
  joinChatPractice:async (invite,driver:StrategyDriver='autopilot')=>{
   const entry=strategyRooms.get(invite.room);
-  if(!entry||entry.room.expiresAt<=Date.now()||entry.room.live!=='running'||!sameCredential(invite.key,entry.guestInviteKey))return null;
+  if(!entry||Boolean(entry.room.strategyOnDemand)!==eventsDisabled||entry.room.expiresAt<=Date.now()||entry.room.live!=='running'||!sameCredential(invite.key,entry.guestInviteKey))return null;
   const r=entry.room;
-  entry.seats.b??={key:newLiveKey(),subscriptionKey:newLiveKey()};
-  r.guestStrategyWebhook??='waiting';
-  r.enableChatStrategy(WEBHOOK_STRATEGY_RESPONSE_MS,'b');
+  entry.seats.b??={key:newLiveKey(),subscriptionKey:eventsDisabled?undefined:newLiveKey()};
+  if(!eventsDisabled)r.guestStrategyWebhook??='waiting';
+  r.enableChatStrategy(eventsDisabled?undefined:WEBHOOK_STRATEGY_RESPONSE_MS,'b');
   r.setStrategyDriverMode('b',driver);
   r.strategyDriverKeys={...r.strategyDriverKeys,b:entry.seats.b.key};
   r.broadcast();
   return {room:r.id,key:r.viewerKey!,phase:'running',strategyKey:entry.seats.b.key,subscriptionKey:entry.seats.b.subscriptionKey,circuit:r.race.circuit,laps:r.race.laps,driver};
  },
  strategyEvent:async (room,eventId,team)=>{
-  const replay=await replayRequest(room,'strategy-event',{room,event_id:eventId,team});
+  const replay=eventsDisabled?undefined:await replayRequest(room,'strategy-event',{room,event_id:eventId,team});
   if(replay)return replay.ok?await replay.json() as ReplayStrategyEvent:null;
   const r=rooms.get(room);
-  return r&&r.live&&r.expiresAt>Date.now()?r.readLiveStrategyEvent(eventId,team)??null:null;
+  return r&&r.live&&Boolean(r.strategyOnDemand)===eventsDisabled&&r.expiresAt>Date.now()?r.readLiveStrategyEvent(eventId,team)??null:null;
  },
  submitStrategy:async input=>{
-  const replay=await replayRequest(input.room,'strategy-radio',input);
+  const replay=eventsDisabled?undefined:await replayRequest(input.room,'strategy-radio',input);
   if(replay)return replay.json();
   const r=rooms.get(input.room);
-  if(!r||!r.live||r.expiresAt<=Date.now())return {error:'Race not found or expired.'};
+  if(!r||!r.live||Boolean(r.strategyOnDemand)!==eventsDisabled||r.expiresAt<=Date.now())return {error:'Race not found or expired.'};
   return r.submitStrategyEvent(input);
  },
  html:()=>readFile(resolve(assetRoot,'mcp/mcp-app.html'),'utf8'),
-};
+});
+const gateway=raceGateway(),appGateway=raceGateway(true);
 const modernMcp=createMcpHandler(()=>createRaceMcp(origin,gateway),{legacy:'reject'});
+const handleModernMcpApp=toNodeHandler(createMcpHandler(()=>createRaceMcp(origin,appGateway),{legacy:'reject'}));
 const handleModernMcp=toNodeHandler({
  async fetch(request,options){
   const response=await modernMcp.fetch(request,options);
@@ -191,9 +194,17 @@ async function handleHttp(req:import('node:http').IncomingMessage,res:import('no
  const url=URL.parse(req.url??'/',origin),path=url?.pathname;const json=(v:unknown,status=200)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store','Referrer-Policy':'no-referrer'});res.end(JSON.stringify(v));};
  if(!url||!path){json({error:'Invalid request URL'},400);return;}
  if(!validHost(req.headers.host)){json({error:'Invalid Host'},403);return;}
- if(path==='/mcp'){
-  const o=req.headers.origin;if(o){try{const u=new URL(o);if(u.protocol!=='http:'||!['localhost','127.0.0.1'].includes(u.hostname))throw new Error();}catch{json({error:'Invalid MCP origin'},403);return;}res.setHeader('Access-Control-Allow-Origin',o);res.setHeader('Vary','Origin');res.setHeader('Access-Control-Allow-Headers','Content-Type, MCP-Protocol-Version, MCP-Session-Id, Mcp-Method, Mcp-Name, Last-Event-ID');res.setHeader('Access-Control-Allow-Methods','POST, GET, DELETE, OPTIONS');}
+ if(path==='/mcp'||path===MCP_APP_PATH){
+  const eventsDisabled=path===MCP_APP_PATH;
+  if(eventsDisabled){
+   res.setHeader('Access-Control-Allow-Origin','*');
+   res.setHeader('Access-Control-Allow-Headers','Content-Type, MCP-Protocol-Version, MCP-Session-Id, Mcp-Method, Mcp-Name');
+   res.setHeader('Access-Control-Allow-Methods','POST, OPTIONS');
+  }else{
+   const o=req.headers.origin;if(o){try{const u=new URL(o);if(u.protocol!=='http:'||!['localhost','127.0.0.1'].includes(u.hostname))throw new Error();}catch{json({error:'Invalid MCP origin'},403);return;}res.setHeader('Access-Control-Allow-Origin',o);res.setHeader('Vary','Origin');res.setHeader('Access-Control-Allow-Headers','Content-Type, MCP-Protocol-Version, MCP-Session-Id, Mcp-Method, Mcp-Name, Last-Event-ID');res.setHeader('Access-Control-Allow-Methods','POST, GET, DELETE, OPTIONS');}
+  }
   if(req.method==='OPTIONS'){res.writeHead(204);res.end();return;}
+  if(eventsDisabled&&req.method!=='POST'){json({error:'Use POST'},405);return;}
   let body;
   if(req.method==='POST'){
    try{body=await readNodeJson(req,MCP_BODY_LIMIT) as {jsonrpc?:string;id?:unknown;method?:string;params?:unknown};}
@@ -202,7 +213,7 @@ async function handleHttp(req:import('node:http').IncomingMessage,res:import('no
     json({jsonrpc:'2.0',id:null,error:{code:-32700,message:oversized?'MCP request body is too large.':'Invalid MCP request body.'}},oversized?413:400);
     return;
    }
-   if(body?.jsonrpc==='2.0'&&['events/list','events/subscribe','events/unsubscribe'].includes(body.method??'')){
+   if(!eventsDisabled&&body?.jsonrpc==='2.0'&&['events/list','events/subscribe','events/unsubscribe'].includes(body.method??'')){
     const id=body.id;
     if(typeof id!=='string'&&typeof id!=='number'){
      json({jsonrpc:'2.0',id:null,error:{code:-32600,message:'An event request needs an ID.'}},400);return;
@@ -220,11 +231,13 @@ async function handleHttp(req:import('node:http').IncomingMessage,res:import('no
     return;
    }
    const probe=await toWebRequest(req,body);
-   if(!await isLegacyRequest(probe,body)){await handleModernMcp(req,res,body);return;}
+   if(!await isLegacyRequest(probe,body)){await (eventsDisabled?handleModernMcpApp:handleModernMcp)(req,res,body);return;}
   }
-  const mcp=createRaceMcp(origin,gateway);
-  const capabilities={tools:{},events:{}};
-  mcp.server.registerCapabilities(capabilities);
+  const mcp=createRaceMcp(origin,eventsDisabled?appGateway:gateway);
+  if(!eventsDisabled){
+   const capabilities={tools:{},events:{}};
+   mcp.server.registerCapabilities(capabilities);
+  }
   const transport=new NodeStreamableHTTPServerTransport({sessionIdGenerator:undefined,enableJsonResponse:true});
   res.on('close',()=>{void transport.close();void mcp.close();});
   try{await mcp.connect(transport);await transport.handleRequest(req,res,body);}
@@ -309,7 +322,7 @@ async function handleHttp(req:import('node:http').IncomingMessage,res:import('no
    json(strategySeatResult(origin,{
     room:id,key:r.viewerKey!,phase:'running',strategyKey:seat.key,subscriptionKey:seat.subscriptionKey,
     guestInviteKey:entry.guestInviteKey,circuit,laps,driver,
-   },'a',multiplayer));
+   },'a',multiplayer,false,brandingMode,r.strategyOnDemand));
    return;
   }
   const entry=strategyRooms.get(id);

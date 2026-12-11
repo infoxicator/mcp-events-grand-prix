@@ -14,7 +14,7 @@ import {ReplayBenchmark,isReplayAuthorization,replayControlHeaders,startReplayIn
 import {isArchiveReplay,isReplayId,replayCatalog,type ReplayRace,type ReplayTiming} from '../src/race/replay';
 import {archiveRequest,archivedTiming,serveArchive} from '../server/replay-archive';
 import {RaceRoom,type Peer} from '../server/race-room';
-import {createRaceMcp,strategySeatResult,type StrategySeatAccess} from '../server/race-mcp';
+import {createRaceMcp,MCP_APP_PATH,strategySeatResult,type StrategySeatAccess} from '../server/race-mcp';
 import {isCircuit,type CircuitId} from '../src/race/track';
 import {isMatchup,type Matchup} from '../src/race/matchup';
 import {TEAMS,isStrategyDriver,type Team,type Race,type RaceState,type RoomLinks} from '../src/race/types';
@@ -102,8 +102,9 @@ export function createWorker(fetchKeys:typeof fetch=fetch): ExportedHandler<Env>
    const isDrive=path==='/api/rooms'&&searchParams.has('drive');const isWatch=path==='/api/rooms'&&searchParams.has('watch')&&!isDrive;const lapsParam=Number(searchParams.get('laps'));const laps=Number.isFinite(lapsParam)&&lapsParam>=1&&lapsParam<=20?Math.round(lapsParam):3;const created=await create(env,origin,matchup,circuit,isWatch||isDrive?1:4,path==='/api/rooms'&&(searchParams.has('solo')||(isDrive&&!searchParams.has('multiplayer'))),isDrive,laps,isWatch);expiredRooms.delete(created.links.room);return json(created.links);
   }
 
-  if(path==='/mcp'||path===SEP_EVENTS_PATH){
+  if(path==='/mcp'||path===MCP_APP_PATH||path===SEP_EVENTS_PATH){
    const sep=path===SEP_EVENTS_PATH;
+   const eventsDisabled=path===MCP_APP_PATH;
    if(sep&&!sepEventsEnabled(env))return json({error:'Not found'},404);
    const requestOrigin=req.headers.get('Origin');
    if(sep&&requestOrigin&&requestOrigin!==origin)return json({error:'Invalid MCP origin'},403);
@@ -124,7 +125,7 @@ export function createWorker(fetchKeys:typeof fetch=fetch): ExportedHandler<Env>
     const headerError=sepEventHeaderError(req,rpc);
     if(headerError)return new Response(headerError.body,{status:400,headers:{...cors,'Content-Type':'application/json','Cache-Control':'no-store'}});
    }
-   if(!sep&&rpc?.jsonrpc==='2.0'&&['events/list','events/subscribe','events/unsubscribe','events/stream'].includes(rpc.method??'')){
+   if(path==='/mcp'&&rpc?.jsonrpc==='2.0'&&['events/list','events/subscribe','events/unsubscribe','events/stream'].includes(rpc.method??'')){
     const id=rpc.id;
     if(typeof id!=='string'&&typeof id!=='number')return Response.json({jsonrpc:'2.0',id:null,error:{code:-32600,message:'An event request needs an ID.'}},{headers:cors,status:400});
     if(rpc.method==='events/list')return Response.json({jsonrpc:'2.0',id,result:{events:[strategyEventDefinition]}},{headers:cors});
@@ -146,9 +147,9 @@ export function createWorker(fetchKeys:typeof fetch=fetch): ExportedHandler<Env>
      {status:401,headers:{...cors,'WWW-Authenticate':'Bearer','Cache-Control':'no-store'}});
    }
    const credentialHeaders=authenticated?{Authorization:`Bearer ${env.SEP_EVENTS_AUTH_TOKEN}`}:undefined;
-   const sepQuery=sep?'?sep=1':'';
+   const strategyQuery=sep?'?sep=1':eventsDisabled?'?app=1':'';
    const factory=()=>createRaceMcp(origin,{
-    sepEvents:sep,
+    sepEvents:sep,eventsDisabled,
     directoryRelease,branding,
     replayCatalog:async()=>{
      if(clean)return relayCatalog;
@@ -177,22 +178,22 @@ export function createWorker(fetchKeys:typeof fetch=fetch): ExportedHandler<Env>
      expiredRooms.delete(room);
      const lapQuery=laps!==undefined?`&laps=${laps}`:'';
      const driverQuery=`&driver=${driver}`;
-     const started=await roomStub(env,room).fetch(new Request(`${origin}/internal-chat-practice?room=${room}&circuit=${circuit}${lapQuery}${driverQuery}${sep?'&sep=1':''}`,{method:'POST'}));
-     if(!started.ok)throw new RaceServiceError('Unable to create a ChatGPT strategy race.');
+     const started=await roomStub(env,room).fetch(new Request(`${origin}/internal-chat-practice?room=${room}&circuit=${circuit}${lapQuery}${driverQuery}${strategyQuery.replace('?','&')}`,{method:'POST'}));
+     if(!started.ok)throw new RaceServiceError(eventsDisabled?'Unable to create a strategy practice race.':'Unable to create a ChatGPT strategy race.');
      return started.json<StrategySeatAccess>();
     },
     joinChatPractice:async({room,key},driver='autopilot')=>{
-     const joined=await roomStub(env,room).fetch(new Request(`${origin}/internal-chat-seat${sepQuery}`,{method:'POST',body:JSON.stringify({key,driver})}));
+     const joined=await roomStub(env,room).fetch(new Request(`${origin}/internal-chat-seat${strategyQuery}`,{method:'POST',body:JSON.stringify({key,driver})}));
      return joined.ok?joined.json<StrategySeatAccess&{circuit:CircuitId}>():null;
     },
     strategyEvent:async(room,eventId,team)=>{
-     const result=await roomStub(env,room).fetch(new Request(`${origin}/internal-strategy-event${sepQuery}`,{
+     const result=await roomStub(env,room).fetch(new Request(`${origin}/internal-strategy-event${strategyQuery}`,{
       method:'POST',headers:credentialHeaders,body:JSON.stringify({room,...(eventId?{event_id:eventId}:{}),...(team?{team}:{})}),
      }));
      return result.ok?result.json<LiveStrategyRead|ReplayStrategyEvent>():null;
     },
     submitStrategy:async input=>{
-     const result=await roomStub(env,input.room).fetch(new Request(`${origin}/internal-strategy-radio${sepQuery}`,{
+     const result=await roomStub(env,input.room).fetch(new Request(`${origin}/internal-strategy-radio${strategyQuery}`,{
       method:'POST',headers:credentialHeaders,body:JSON.stringify(input),
      }));
      return result.json<{team:'a'|'b';line:string}|{error:string}>();
@@ -233,7 +234,7 @@ export function createWorker(fetchKeys:typeof fetch=fetch): ExportedHandler<Env>
    for(const [key,value] of Object.entries(cors))headers.set(key,value);
    headers.set('Cache-Control','no-store');
    // MCP Events is a draft capability and isn't in the SDK's handshake schema yet.
-   if(!sep&&response.ok&&(rpc?.method==='initialize'||rpc?.method==='server/discover')){
+   if(path==='/mcp'&&response.ok&&(rpc?.method==='initialize'||rpc?.method==='server/discover')){
     const body=await response.json() as {result?:{capabilities?:Record<string,unknown>}};
     if(body.result?.capabilities)body.result.capabilities.events={};
     headers.delete('Content-Length');
@@ -341,7 +342,7 @@ type SepVerificationReply={failure:CallbackFailure|null}|{error:{code:number;mes
 interface Saved {
  speed?:number;solo?:boolean;drive?:boolean;driveLobby?:boolean;watchMode?:boolean;driverMode?:RaceRoom['driverMode'];engineerMode?:RaceRoom['engineerMode'];matchup?:Matchup;id:string;origin:string;race:Race;tokens:RaceRoom['tokens'];mcpToken:string;expiresAt:number;
  intents:RaceState['intents'];engineerCalls:RaceState['engineerCalls'];
- live?:{phase:LivePhase;key:string;deadline:number;lobbyDeadline?:number;strategyPractice?:boolean;guestInviteKey?:string;subscriptionKey?:string;webhook?:StrategyWebhook;strategySeats?:Partial<Record<Team,SavedStrategySeat>>;
+ live?:{phase:LivePhase;key:string;deadline:number;lobbyDeadline?:number;strategyPractice?:boolean;strategyOnDemand?:boolean;guestInviteKey?:string;subscriptionKey?:string;webhook?:StrategyWebhook;strategySeats?:Partial<Record<Team,SavedStrategySeat>>;
   state:Pick<RaceState,'players'|'mode'|'paidCalls'|'driverStats'|'decisions'|'latestChatRadio'|'driverConsultRadio'|'guestChatStrategy'>};
 }
 
@@ -407,6 +408,7 @@ export class GameRoom extends DurableObject<Env> {
     room.live=interrupted?'interrupted':phase;
     room.viewerKey=key;
     room.strategyPractice=saved.live.strategyPractice;
+    room.strategyOnDemand=saved.live.strategyOnDemand;
     this.guestInviteKey=saved.live.guestInviteKey;
     this.strategySeats=saved.live.strategySeats??(saved.live.subscriptionKey?{
      a:{key:newLiveKey(),subscriptionKey:saved.live.subscriptionKey,webhook:saved.live.webhook},
@@ -429,7 +431,7 @@ export class GameRoom extends DurableObject<Env> {
     this.lobbyDeadline=saved.live.lobbyDeadline??0;
     if(restoreLobby)for(const team of TEAMS){
      const seat=this.strategySeats[team];
-     if(!seat||(team==='b'&&!strategyWebhook(seat)))continue;
+     if(!seat||(team==='b'&&!room.strategyOnDemand&&!strategyWebhook(seat)))continue;
      this.activateStrategySeat(team,seat);
      if((strategyWebhook(seat)?.expiresAt??0)>Date.now()){
       seat.webhookAbort=new AbortController();
@@ -523,7 +525,7 @@ export class GameRoom extends DurableObject<Env> {
   const saved:Saved={
    speed:room.speed,solo:room.solo,drive:room.drive,driveLobby:room.driveLobby,watchMode:room.watchMode,driverMode,engineerMode:room.engineerMode,matchup:room.matchup,id:room.id,origin:room.origin,race:room.race,tokens:room.tokens,
    mcpToken:room.mcpToken,expiresAt:room.expiresAt,intents:room.intents,engineerCalls:room.engineerCalls,
-   live:room.live?{phase:room.live,key:room.viewerKey!,deadline:this.liveDeadline,lobbyDeadline:this.lobbyDeadline||undefined,strategyPractice:room.strategyPractice,guestInviteKey:this.guestInviteKey,
+   live:room.live?{phase:room.live,key:room.viewerKey!,deadline:this.liveDeadline,lobbyDeadline:this.lobbyDeadline||undefined,strategyPractice:room.strategyPractice,strategyOnDemand:room.strategyOnDemand,guestInviteKey:this.guestInviteKey,
     strategySeats,state:{
     players:room.players,mode:room.mode,paidCalls:room.paidCalls,driverStats:room.driverStats,decisions:room.decisions,
     latestChatRadio:room.latestChatRadio,driverConsultRadio:room.driverConsultRadio,guestChatStrategy:room.guestChatStrategy,
@@ -715,10 +717,11 @@ export class GameRoom extends DurableObject<Env> {
   const driver=isStrategyDriver(rawDriver)?rawDriver:'autopilot';
   const room=this.room=new RaceRoom(id,url.origin,{JEV_MOCK:'1'},1,'jev-vs-jev',{},circuit,true,laps);
   room.strategyPractice=true;
+  if(url.searchParams.get('app')==='1')room.strategyOnDemand=true;
   room.driverMode.b='autopilot';
   room.setStrategyDriverMode('a',driver);
   this.guestInviteKey=newLiveKey();
-  this.strategySeats.a=this.newStrategySeat(url.searchParams.get('sep')==='1');
+  this.strategySeats.a=room.strategyOnDemand?{key:newLiveKey()}:this.newStrategySeat(url.searchParams.get('sep')==='1');
   room.strategyDriverKeys={a:this.strategySeats.a.key};
   this.activateStrategySeat('a',this.strategySeats.a);
   return this.prepareLiveRace(room);
@@ -860,6 +863,7 @@ export class GameRoom extends DurableObject<Env> {
  }
 
  private scopeStrategyInput<T extends {team?:Team;event_id?:string}>(req:Request,url:URL,input:T):T|null{
+  if(Boolean(this.room?.strategyOnDemand)!==(url.searchParams.get('app')==='1'))return null;
   const sep=Boolean(this.strategySeats.a?.sep);
   if(sep!==(url.searchParams.get('sep')==='1'))return null;
   if(!sep)return input;
@@ -1007,7 +1011,7 @@ export class GameRoom extends DurableObject<Env> {
  private async internal(req:Request,url:URL){
   const path=url.pathname;
   if(path==='/internal-sep-verify'&&req.method==='POST')return this.verifySepCallback(req);
-  if(this.replay)return this.replay.handle(req);
+  if(this.replay)return url.searchParams.get('app')==='1'?json({error:'This strategy race is unavailable.'},404):this.replay.handle(req);
   if(path==='/internal-replay-create'&&req.method==='POST')return this.createReplay(req,url);
   if(path==='/internal-chat-practice'&&req.method==='POST')return this.startChatPractice(url);
   if(path==='/internal-start'&&req.method==='POST')return this.startLive(req,url);
@@ -1050,14 +1054,16 @@ export class GameRoom extends DurableObject<Env> {
   const current=this.room;
   if(!current||current.expiresAt<=Date.now())return json({error:'Race expired'},404);
   if(current.live){
-   const matchingStrategyEndpoint=Boolean(this.strategySeats.a?.sep)===(url.searchParams.get('sep')==='1');
+   const matchingStrategyEndpoint=Boolean(this.strategySeats.a?.sep)===(url.searchParams.get('sep')==='1')&&
+    Boolean(current.strategyOnDemand)===(url.searchParams.get('app')==='1');
    if(path==='/internal-chat-seat'&&req.method==='POST'){
     const {key,driver}=await req.json() as {key:unknown;driver?:unknown};
     if(!matchingStrategyEndpoint||!current.strategyPractice||current.live!=='running'||!this.guestInviteKey||!sameCredential(key,this.guestInviteKey))return json({error:'Invalid strategy invitation'},403);
     const seat=this.strategySeats.b;
-    if(!(seat?.sep||seat?.subscriptionKey)){
+    if(!(seat&&(current.strategyOnDemand||seat.sep||seat.subscriptionKey))){
      if(current.strategyFor('b')||seat?.webhookVerification)return json({error:teamName('Mercedes')+' already uses a different connection'},409);
-     this.strategySeats.b=this.newStrategySeat(this.strategySeats.a?.sep);
+     this.strategySeats.b=current.strategyOnDemand?{key:newLiveKey()}:this.newStrategySeat(this.strategySeats.a?.sep);
+     if(current.strategyOnDemand)this.activateStrategySeat('b',this.strategySeats.b);
     }
     const nextDriver=isStrategyDriver(driver)?driver:'autopilot';
     current.setStrategyDriverMode('b',nextDriver);
@@ -1136,7 +1142,7 @@ export class GameRoom extends DurableObject<Env> {
    room.expiresAt=this.liveDeadline+FINISHED_GRACE_MS;
    const result=strategySeatResult(url.origin,{
     ...this.controls(),...this.strategySeatAccess('a'),circuit,
-   },'a',multiplayer,seat.sep,resolveBranding(this.env.CHATGPT_DIRECTORY,this.env.BRANDING_MODE));
+   },'a',multiplayer,seat.sep,resolveBranding(this.env.CHATGPT_DIRECTORY,this.env.BRANDING_MODE),room.strategyOnDemand);
    await this.scheduleAlarm();
    await this.save();
    return json(result);
@@ -1202,7 +1208,7 @@ export class GameRoom extends DurableObject<Env> {
     const host=this.strategySeats.a;
     const engineerReady=room.strategyWebhook==='connected'&&(strategyWebhook(host)?.expiresAt??0)>now;
     const withoutEngineer=room.strategyPractice&&message.withoutEngineer===true;
-    if(peer.joined&&host&&sameCredential(message.startKey,host.key)&&now<this.liveDeadline&&(engineerReady||withoutEngineer)&&room.start()){
+    if(peer.joined&&host&&sameCredential(message.startKey,host.key)&&now<this.liveDeadline&&(room.strategyOnDemand||engineerReady||withoutEngineer)&&room.start()){
      const now=Date.now();
      this.lobbyDeadline=0;
      this.lastStrategyRadioAt=now;

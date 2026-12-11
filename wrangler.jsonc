@@ -9,7 +9,7 @@
   "assets": {
     "directory": "./dist",
     "binding": "ASSETS",
-    "run_worker_first": ["/api/*", "/mcp", "/mcp/sep-events", "/owner/*", "/health", "/internal*", "/", "/index.html", "/mcp/mcp-app.html", "/replays/*"]
+    "run_worker_first": ["/api/*", "/mcp", "/mcp/app", "/mcp/sep-events", "/owner/*", "/health", "/internal*", "/", "/index.html", "/mcp/mcp-app.html", "/replays/*"]
   },
   "durable_objects": {
     "bindings": [
@@ -57,7 +57,7 @@
       "assets": {
         "directory": "./dist-directory",
         "binding": "ASSETS",
-        "run_worker_first": ["/api/*", "/mcp", "/mcp/sep-events", "/owner/*", "/health", "/internal*", "/", "/index.html", "/mcp/mcp-app.html", "/replays/*"]
+        "run_worker_first": ["/api/*", "/mcp", "/mcp/app", "/mcp/sep-events", "/owner/*", "/health", "/internal*", "/", "/index.html", "/mcp/mcp-app.html", "/replays/*"]
       },
       "durable_objects": {
         "bindings": [{"name": "ROOMS", "class_name": "GameRoom"}]

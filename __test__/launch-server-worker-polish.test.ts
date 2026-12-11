@@ -79,6 +79,28 @@ it('rejects invalid MCP requests before dispatching and hides backend errors fro
  expect(body).not.toContain('private upstream details');
 });
 
+it('rejects event methods and rate-limits room creation on the public MCP Apps route',async()=>{
+ const limit=vi.fn(async()=>({success:false}));
+ const getRoom=vi.fn();
+ const worker=createWorker();
+ const send=async(method:string,params?:object)=>{
+  const response=await worker.fetch(new Request(origin+'/mcp/app',{
+   method:'POST',headers:{'Content-Type':'application/json',Accept:'application/json, text/event-stream','CF-Connecting-IP':'203.0.113.20'},
+   body:JSON.stringify({jsonrpc:'2.0',id:1,method,params}),
+  }),{ROOMS:{get:getRoom},MCP_ROOM_CREATION:{limit}},{});
+  return response.json();
+ };
+ for(const method of ['list','subscribe','unsubscribe','poll','stream']){
+  expect(await send('events/'+method)).toMatchObject({error:{code:-32601}});
+ }
+ expect(limit).not.toHaveBeenCalled();
+ expect(await send('tools/call',{name:'open_grand_prix',arguments:{}})).toMatchObject({
+  result:{isError:true,content:[{text:'Room creation limit reached. Try again shortly.'}]},
+ });
+ expect(limit).toHaveBeenCalledExactlyOnceWith({key:'203.0.113.20'});
+ expect(getRoom).not.toHaveBeenCalled();
+});
+
 it('keeps the previous seat from steering after a live driver reconnects',async()=>{
  const room=makeRoom();
  room.live='running';
