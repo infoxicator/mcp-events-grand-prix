@@ -2,7 +2,7 @@
 import math
 
 # station, lateral setback, woodland clearing radius
-SITES = [(774,-55,24),(889,-54,22),(1225,-76,38),(553,-59,75)]
+SITES = [(774,-55,24),(889,-54,22),(1225,-76,38),(539,41,71)]
 
 
 def clearing(pt):
@@ -16,6 +16,9 @@ def landmarks(pt,sample,terrain,mat,face,box,rod):
     mat('LarchTrim',(.39,.22,.12),.87)
     mat('OchreCanvas',(.59,.32,.078),.94)
     mat('SpruceCanvas',(.05,.22,.16),.96)
+    mat('BoarBronze',(.24,.123,.050),.49,.53)
+    mat('WaffleGold',(.74,.34,.064),.81)
+    mat('FoodPaper',(.72,.60,.39),.93)
     mat('ChaletPrint',(1,1,1),tex='spa-francorchamps-chalet')
     mat('ArdennesRadar',(.025,.11,.09),.6,emission=.8)
 
@@ -53,7 +56,16 @@ def landmarks(pt,sample,terrain,mat,face,box,rod):
                 block(u,depth/2+.3,1.92,3.35,.24,1.16,'Glass')
                 block(u,depth/2+.53,1.34,3.5,.80,.15,'LarchTrim')
                 for j in range(3):
-                    block(u-.8+j*.65,depth/2+.65,1.50,.42,.30,.16,'OchreCanvas')
+                    cup=u-.8+j*.65
+                    block(cup,depth/2+.65,1.55,.23,.23,.34,'FoodPaper')
+                    for k in range(5):
+                        x=cup+(k-2)*.035
+                        rod(p(x,depth/2+.65,1.69),p(x+.045*math.sin(k*2.4),depth/2+.66,1.79+.036*(k%3)),.021,'WaffleGold',4)
+            # A waffle plaque screwed to the timber post by the service hatch.
+            block(-6.34,depth/2+.53,2.05,1.05,.17,.83,'WaffleGold')
+            for u in (-6.70,-6.46,-6.22,-5.98):
+                for h in (1.81,2.05,2.29):
+                    block(u,depth/2+.63,h,.15,.057,.15,'LarchTrim')
             block(-4,-1,eaves+2.7,.8,.85,3.3,'ArdennesSlate')
             block(-4,-1,eaves+4.4,1.15,1.2,.18,'Steel')
             for u,v in [(-8,7),(10,6.3)]:
@@ -71,8 +83,21 @@ def landmarks(pt,sample,terrain,mat,face,box,rod):
             rod(p(-length/2,depth/2+2.4,eaves*.41+1.15),p(length/2,depth/2+2.4,eaves*.41+1.15),.065,'Steel')
     chalet(774,-55,18,11,12)
     chalet(1225,-76,16,8,4.2,True)
-    for i in range(4):
-        chalet(508+i*27,-59,25,9,5)
+    for i in range(5):
+        p,block=frame(485+i*26,41)
+        block(0,-.8,2.67,24.9,8.4,6.1,'Concrete')
+        block(0,-.65,6.08,25.7,9.8,.27,'ArdennesSlate')
+        block(0,-.30,5.05,24.7,7.2,1.72,'Larch')
+        for u in (-8,-4,0,4,8):
+            block(u,-4.01,5.1,3.45,.11,1.27,'Glass')
+            block(u+.79,-5.06,2.05,3.55,.29,3.62,'GarageShutter')
+            for h in (1.55,2.0,2.45,2.9):
+                block(u+.79,-5.24,h,3.55,.055,.04,'Steel')
+        block(0,-6,4.18,25.2,2.5,.18,'LarchTrim')
+        for u in (-10,-5,0,5,10):
+            rod(p(u,-4.8,3.47),p(u,-7.1,4.13),.065,'Steel')
+        for side in (-1,1):
+            block(side*11,-7.0,2, .23,.29,4.1,'Concrete')
     p,block=frame(889,-54)
     for u in (-9,9):
         block(u,0,8,.7,.85,24,'Steel')
@@ -81,10 +106,16 @@ def landmarks(pt,sample,terrain,mat,face,box,rod):
          'ArdennesRadar',[(0,0),(1,0),(1,1),(0,1)])
     for i in range(10):
         local,_=frame(1200+i%5*10,-88-(i//5)*7)
+        cloth='SpruceCanvas' if i%2 else 'OchreCanvas'
         for side in (-1,1):
-            face([local(-2,side*2.2,0),local(2,side*2.2,0),local(2,0,2.6),local(-2,0,2.6)],'SpruceCanvas' if i%2 else 'OchreCanvas',top=True)
+            face([local(-2,side*2.2,0),local(2,side*2.2,0),local(2,0,2.6),local(-2,0,2.6)],cloth,top=True)
         for u in (-2,2):
-            face([local(u,-2.2,0),local(u,2.2,0),local(u,0,2.6)],'ArdennesSlate')
+            end=[local(u,-2.2,0),local(u,2.2,0),local(u,0,2.6)]
+            face(end if u<0 else end[::-1],cloth)
+            x,_,z=local(u*1.50,0,0)
+            rod(local(u,0,2.50),(x,terrain(x,z)+.04,z),.025,'BankTimber',4)
+            x,_,z=local(u,0,0)
+            rod((x,terrain(x,z)-.08,z),local(u,0,2.51),.047,'BankTimber',4)
 
     # A sagging bunting line meets both wooden uprights at their tops.
     p,block=frame(1225,-66)
@@ -95,6 +126,30 @@ def landmarks(pt,sample,terrain,mat,face,box,rod):
         u=i-12;rod(p(u,0,rope(u)),p(u+1,0,rope(u+1)),.025,'Steel')
         face([p(u,0,rope(u)),p(u+.76,0,rope(u+.76)),p(u+.39,.08,rope(u+.39)-.82)],
              ['BelgianFlagBlack','BelgianFlagYellow','BelgianFlagRed'][i%3])
+
+    # A cast-bronze Ardennes boar on the chalet terrace. Uneven rings form
+    # the shoulder hump and taper to the snout and tucked hindquarters.
+    p,block=frame(1232,-66.5)
+    block(0,0,.23,2.42,1.02,.56,'StandPlinth')
+    block(0,0,.55,2.50,1.10,.10,'ArdennesSlate')
+    rings=[(-.91,.12,1.14,.25),(-.56,.32,1.24,.43),(.05,.36,1.26,.49),
+           (.43,.33,1.27,.47),(.65,.22,1.19,.32),(.92,.17,1.11,.24),(1.16,.12,1.05,.145)]
+    def rim(section,k):
+        u,w,h,r=section;phi=k*math.tau/10
+        return p(u,w*math.cos(phi),h+r*math.sin(phi))
+    for a,b in zip(rings,rings[1:]):
+        for k in range(10):face([rim(a,k),rim(a,k+1),rim(b,k+1),rim(b,k)],'BoarBronze')
+    for section,sign in ((rings[0],-1),(rings[-1],1)):
+        for k in range(10):
+            face([p(section[0],0,section[2]),rim(section,k),rim(section,k+sign)],'BoarBronze')
+    for side in (-1,1):
+        for u in (-.51,.41):
+            rod(p(u,side*.20,.55),p(u+.09,side*.22,1.02),.088,'BoarBronze',6)
+        face([p(.50,side*.16,1.38),p(.29,side*.27,1.88),p(.76,side*.23,1.55)],'BoarBronze')
+        face([p(.76,side*.23,1.55),p(.29,side*.27,1.88),p(.65,side*.13,1.41)],'BoarBronze')
+        rod(p(.81,side*.14,.96),p(.97,side*.22,1.22),.037,'ImpactIvory',6)
+        rod(p(.64,side*.20,1.33),p(.66,side*.226,1.34),.024,'Dark',6)
+    rod(p(-.88,0,1.27),p(-1.02,.08,1.52),.033,'BoarBronze',6)
     x,_,z=pt(1225,-76)
     return {'chaletFloor':terrain(x,z)}
 

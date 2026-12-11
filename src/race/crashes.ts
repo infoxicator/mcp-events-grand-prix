@@ -37,7 +37,7 @@ export function trafficImpact(car:Car,other:MovingCar,track:Track,dt:number,sour
 // Match the barrier cross-sections and the pit-side opening in build_circuits.py.
 export function barrierFace(track:Track,distance:number,side:number){
  const d=track.wrap(distance);
- const pitEdge=side<0?-track.pitOffset(d)+4.6:0;
+ const pitEdge=side===track.PIT_SIDE?Math.abs(track.pitOffset(d))+4.6:0;
  if(track.id==='las-vegas')return Math.max(pitEdge,track.trackHalfWidth(d)+2)-.34;
  let edge=16;
  for(const corner of track.CORNERS){
@@ -54,13 +54,13 @@ export function hitBarrier(car:Car,track:Track,before:number):Impact|undefined{
  const halfWidth=Math.abs(Math.cos(car.heading))+2.8*Math.abs(Math.sin(car.heading));
  const nose=2.8*Math.cos(car.heading);
  const d=track.wrap(car.distance+nose);
- const splitter=track.inZone(d,track.PIT_WALL_START,track.PIT_EXIT-90)&&car.offset<0;
- const noseStrike=splitter&&track.wrap(d-track.PIT_WALL_START)<=Math.max(0,car.distance-before)&&Math.abs(car.offset+12)<halfWidth+.34;
+ const splitter=track.inZone(d,track.PIT_WALL_START,track.PIT_EXIT-90)&&car.offset*track.PIT_SIDE>0;
+ const noseStrike=splitter&&track.wrap(d-track.PIT_WALL_START)<=Math.max(0,car.distance-before)&&Math.abs(car.offset-12*track.PIT_SIDE)<halfWidth+.34;
  let side=Math.sign(car.offset),limit:number;
  if(splitter){
   // Either lane can touch the divider. Resolve onto the side of approach.
-  side=car.offset<-12?1:-1;
-  limit=-12-side*(halfWidth+(track.wrap(d-track.PIT_WALL_START)<1.5?.34:.225));
+  side=car.offset*track.PIT_SIDE>12?-track.PIT_SIDE:track.PIT_SIDE;
+  limit=12*track.PIT_SIDE-side*(halfWidth+(track.wrap(d-track.PIT_WALL_START)<1.5?.34:.225));
  }else{
   const face=barrierFace(track,car.distance,side);
   if(!Number.isFinite(face))return;

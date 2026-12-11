@@ -49,7 +49,7 @@ def check(path, height, venue='Silverstone', landmark='BritanniaScreen'):
             def ramp(a,b):
                 u = min(1,max(0,(gap-a)/(b-a)))
                 return u*u*(3-2*u)
-            route.append((p,p['pit']-5*ramp(-24,-8)*(1-ramp(3,20)),1.05,1.27))
+            route.append((p,p['pit']+path.get('pitSide',-1)*5*ramp(-24,-8)*(1-ramp(3,20)),1.05,1.27))
         sweep('garage '+str(box['bay']), route)
 
     if not any(landmark in obj.name for obj in bpy.context.scene.objects):

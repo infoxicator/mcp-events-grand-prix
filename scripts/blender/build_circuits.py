@@ -24,6 +24,8 @@ def build(cid):
  bpy.data.batch_remove(list(bpy.data.objects))
  for m in list(bpy.data.materials):bpy.data.materials.remove(m)
  data=json.loads((ROOT/f'data/{cid}-render-path.json').read_text());samples=data['samples'];L=data['length'];spa=cid=='spa-francorchamps';night=cid=='las-vegas';british=cid=='silverstone';n=len(samples)-1
+ pit_side=data.get('pitSide',-1)
+ building_pit=False
  raw=json.loads((ROOT/f'data/{cid}-dem-source.json').read_text())['response']['results'];raw=[x['elevation'] for x in raw];nr=len(raw)
  med=[statistics.median(raw[(i+j)%nr] for j in range(-2,3)) for i in range(nr)]
  heights=[sum(med[(i+j)%nr]*math.exp(-j*j/4) for j in range(-4,5))/sum(math.exp(-j*j/4) for j in range(-4,5)) for i in range(nr)]
@@ -36,6 +38,7 @@ def build(cid):
  def sample(d):
   d%=L;f=d/2;i=min(int(f),n-1);a=(d-samples[i]['d'])/(samples[i+1]['d']-samples[i]['d']);return {k:samples[i][k]*(1-a)+samples[i+1][k]*a for k in ('x','z','tx','tz','width','line','pit')}
  def pt(d,off=0,y=0):
+  if building_pit:off*=-pit_side
   s=sample(d);return (s['x']-s['tz']*off,height(d)+y,s['z']+s['tx']*off)
  coarse=[(s['x'],s['z'],height(s['d'])) for s in samples[::40]]
  @lru_cache(maxsize=32768)
@@ -376,7 +379,8 @@ def build(cid):
   return amp[0]*math.sin(a*w[0])+amp[1]*math.sin(a*w[1]+.6)+offset*.00011*math.sin(a*w[0]+.9)+.012*max(0,1-(offset/sample(d)['width'])**2)
  pigments_rgb={'White':(.41,.405,.38),'Red':(.31,.030,.023),'RoyalBlue':(.035,.075,.22),
                'Yellow':(.78,.48,.026),'Dark':(.036,.039,.041),'Green':(.054,.16,.085)}
- def strip(start,end,left,right,m,y=.02,step=2,ys=None,ink=None,point=pt):
+ def strip(start,end,left,right,m,y=.02,step=2,ys=None,ink=None,point=None):
+  if point is None:point=pt
   count=math.ceil((end-start)/step)
   for i in range(count):
    a=start+(end-start)*i/count;b=start+(end-start)*(i+1)/count;l=left(a) if callable(left) else left;r=right(a) if callable(right) else right;lb=left(b) if callable(left) else left;rb=right(b) if callable(right) else right
@@ -430,27 +434,27 @@ def build(cid):
  if british or spa:
   # Extend the existing cell m field with 250 m pasture quads. Only the first
   # row needs extra vertices to meet the detailed perimeter without cracks.
-  x0=int(min(xs))-650;z0=int(min(zs))-650
-  x1=x0+cell*math.ceil((int(max(xs))+650-x0)/cell)
-  z1=z0+cell*math.ceil((int(max(zs))+650-z0)/cell)
+  pasture_x0=int(min(xs))-650;pasture_z0=int(min(zs))-650
+  pasture_x1=pasture_x0+cell*math.ceil((int(max(xs))+650-pasture_x0)/cell)
+  pasture_z1=pasture_z0+cell*math.ceil((int(max(zs))+650-pasture_z0)/cell)
   def outer_axis(lo,hi):
    return [*range(lo-2250,lo,250),*range(lo,hi,250),*range(hi,hi+2251,250)]
   def pasture_point(x,z):
-   blend=min(1,max(x0-x,x-x1,z0-z,z-z1,0)/750)
+   blend=min(1,max(pasture_x0-x,x-pasture_x1,pasture_z0-z,z-pasture_z1,0)/750)
    hills=(72 if spa else 12)+(38 if spa else 9)*math.sin(x/300+.5*math.sin(z/250))+(27 if spa else 8)*math.cos(z/225)
    return (x,(1-blend)*(field_height(x,z)-2)+blend*hills,z)
-  gx=outer_axis(x0,x1);gz=outer_axis(z0,z1)
+  gx=outer_axis(pasture_x0,pasture_x1);gz=outer_axis(pasture_z0,pasture_z1)
   for x,xx in zip(gx,gx[1:]):
    for z,zz in zip(gz,gz[1:]):
-    if x0<=x<x1 and z0<=z<z1:continue
+    if pasture_x0<=x<pasture_x1 and pasture_z0<=z<pasture_z1:continue
     corners=[(x,z),(x,zz),(xx,zz),(xx,z)]
     perimeter=[]
     for (a,b),(c,d) in zip(corners,corners[1:]+corners[:1]):
      perimeter.append((a,b))
-     if a==c and a in (x0,x1) and z0<=min(b,d)<z1:
-      perimeter.extend((a,k) for k in sorted(range(z0+cell,z1,cell),reverse=b>d) if min(b,d)<k<max(b,d))
-     if b==d and b in (z0,z1) and x0<=min(a,c)<x1:
-      perimeter.extend((k,b) for k in sorted(range(x0+cell,x1,cell),reverse=a>c) if min(a,c)<k<max(a,c))
+     if a==c and a in (pasture_x0,pasture_x1) and pasture_z0<=min(b,d)<pasture_z1:
+      perimeter.extend((a,k) for k in sorted(range(pasture_z0+cell,pasture_z1,cell),reverse=b>d) if min(b,d)<k<max(b,d))
+     if b==d and b in (pasture_z0,pasture_z1) and pasture_x0<=min(a,c)<pasture_x1:
+      perimeter.extend((k,b) for k in sorted(range(pasture_x0+cell,pasture_x1,cell),reverse=a>c) if min(a,c)<k<max(a,c))
     tile=f'Pasture_{x//750}_{z//750}'
     face([pasture_point(a,b) for a,b in perimeter],'Grass',[(a/20,b/20) for a,b in perimeter],special=tile)
  if british or spa:
@@ -523,7 +527,7 @@ def build(cid):
  # Clip the circuit-edge paint, gravel and raised kerbs at the actual openings.
  def clear_ranges(start,end,side):
   cursor=start
-  if side<0:
+  if side==pit_side:
    for a,b in data['pitOpenings']:
     if b<=cursor or a>=end:continue
     if a>cursor:yield cursor,a
@@ -533,9 +537,9 @@ def build(cid):
   for a,b in clear_ranges(0,L,side):strip(a,b,lambda d:side*sample(d)['width']-.07,lambda d:side*sample(d)['width']+.07,'White',.035)
  # The merge is a single paved apron. Lay its lower course underneath the
  # racing surface and service lane, including the narrow strip between them.
- strip(data['pitEntry'],L+data['pitExit'],lambda d:min(-sample(d)['width'],sample(d)['pit']-3.4),lambda d:-sample(d)['width']+.1,'Asphalt',.006)
+ strip(data['pitEntry'],L+data['pitExit'],lambda d:pit_side*max(sample(d)['width'],abs(sample(d)['pit'])+3.4),lambda d:pit_side*(sample(d)['width']-.1),'Asphalt',.006)
  strip(data['pitEntry'],L+data['pitExit'],lambda d:sample(d)['pit']-3.4,lambda d:sample(d)['pit']+3.4,'Asphalt',.025)
- strip(data['pitEntry'],L+data['pitExit'],lambda d:sample(d)['pit']-3.25,lambda d:sample(d)['pit']-3.12,'White',.04)
+ strip(data['pitEntry'],L+data['pitExit'],lambda d:sample(d)['pit']+pit_side*3.25,lambda d:sample(d)['pit']+pit_side*3.12,'White',.04)
 
  if british:
   # Visual footprints in centreline metres. Positive offsets follow the
@@ -576,6 +580,23 @@ def build(cid):
            lambda d:side*(outer(d)+2.7*runoff_taper(d,start,end,lead,tail)),
            'GravelMargin',.019,step=2.5)
 
+ if spa:
+  # The painted lanes cross the climb from its left shoulder to the right
+  # at the crest. Leave a grey separator between the Belgian colour bands.
+  spa_aprons=[(778,995,-1,16,37,38),(952,1150,1,15,32,36),(6492,6650,-1,10,27,35)]
+  for start,end,side,width,lead,tail in spa_aprons:
+   def base(d):return sample(d)['width']+1.16
+   def apron_width(d):
+    tap=max(0,min(1,(d-start)/lead,(end-d)/tail))
+    return max(0,min(width,verge_width(d,side)-base(d)-1,barrier_distance(data,d)-base(d)-.6))*tap*tap*(3-2*tap)
+   stripes=[('Red',.30),('White',.033),('Yellow',.29),('White',.034),('Dark',.343)]
+   for a,b in clear_ranges(start,end,side):
+    part=0
+    for ink,w in stripes:
+     strip(a,b,lambda d:side*(base(d)+part*apron_width(d)),
+           lambda d:side*(base(d)+(part+w)*apron_width(d)),'ApronStripe',.066,step=2.5,ink=ink)
+     part+=w
+
  last_braking_corner=-1000
  for c in data['corners']:
   if not british and c['speed']>78:continue
@@ -604,7 +625,8 @@ def build(cid):
      strip(start-29,end+33,lambda d:side*(gravel_edge(d)-.40),lambda d:side*(gravel_edge(d)+shoulder(d)),'Gravel',.038,step=1.5,point=gravel_point)
      strip(start-29,end+33,lambda d:side*(gravel_edge(d)+shoulder(d)),lambda d:side*(gravel_edge(d)+shoulder(d)+1.24+.33*math.sin(d*.23)),'GravelMargin',.037,step=1.5,point=gravel_point)
     paint_overlap=.34 if c['name']=='Rettifilo' else 0
-    for a,b in clear_ranges(start-25,end+30,side):strip(a,b,lambda d:side*(sample(d)['width']+1.1),lambda d:side*(sample(d)['width']+apron(d)+paint_overlap),'RunoffPaint',.03)
+    if not spa or not (700<c['d']<1160 or 6440<c['d']<6610):
+     for a,b in clear_ranges(start-25,end+30,side):strip(a,b,lambda d:side*(sample(d)['width']+1.1),lambda d:side*(sample(d)['width']+apron(d)+paint_overlap),'RunoffPaint',.03)
     if (c['name']!='Parabolica' or side<0) and (not spa or c['speed']<56):
      def trap_edge(q):
       fan=max(0,math.sin(math.pi*(q-start+35)/(end-start+75)))**.75
@@ -615,7 +637,7 @@ def build(cid):
        strip(a,b,lambda q:side*(trap_edge(q)-.42),lambda q:side*(trap_edge(q)+1.10+.24*math.sin(q*.23)),'GravelMargin',.026)
    d=start
    while d<end:
-    if side<0 and any(a<d+1.8 and b>d for a,b in data['pitOpenings']):
+    if side==pit_side and any(a<d+1.8 and b>d for a,b in data['pitOpenings']):
      d+=1.8;continue
     w=.85 if night else 1.1
     m=('Dark','White')[round((d-start)/1.8)%2] if british else (('Red','White','Dark') if night else ('Red','White','Green'))[round((d-start)/1.8)%3]
@@ -663,6 +685,7 @@ def build(cid):
    for delta in ([200,150,100,50] if night else [300,200,150,100,50]):
     st=c['d']-delta;off=-sample(st)['width']-(1.67 if night else 2.65)
     bottom=1.24 if night else .34
+    if spa and (st%L>=data['pitEntry']-20 or st%L<=data['pitExit']+10):off=-pit_side*(sample(st)['width']+2.65)
     on_wall=night and (st%L>=data['pitWallStart'] or st%L<=data['pitExit']-90)
     if on_wall:
      off=-12;bottom=1.55
@@ -692,8 +715,8 @@ def build(cid):
  merge=data['pitExit']
  for i in range(48):
   a=merge-52+i*2;b=a+2
-  def blend(q):return -sample(q)['width']+1.8*max(0,1-abs(q-merge)/52)
-  paint_mark([(a,blend(a)),(b,blend(b)),(b,blend(b)+.13),(a,blend(a)+.13)],'White')
+  def blend(q):return pit_side*(sample(q)['width']-1.8*max(0,1-abs(q-merge)/52))
+  paint_mark([(a,blend(a)),(b,blend(b)),(b,blend(b)-pit_side*.13),(a,blend(a)-pit_side*.13)],'White')
  def inpit(d):return d>data['pitEntry']-8 or d<data['pitExit']+15
  def edge(d):
   if night:return sample(d)['width']+2
@@ -702,12 +725,12 @@ def build(cid):
  # the regular barrier follows the outer edge of the entry and exit tapers.
  wall_start=data['pitWallStart'];wall_end=data['pitExit']-90
  def barrier_offset(d,side):
-  if side>0:return edge(d)
-  return -max(edge(d),-sample(d)['pit']+4.6)
+  if side!=pit_side:return side*edge(d)
+  return side*max(edge(d),abs(sample(d)['pit'])+4.6)
  for d in range(0,int(L),8):
   for side in [-1,1]:
-   if side<0 and (d>=wall_start or d+8<=wall_end):continue
-   if (cid=='monza' or spa) and side<0 and d+8>L-405 and d<wall_start:continue
+   if side==pit_side and (d>=wall_start or d+8<=wall_end):continue
+   if (cid=='monza' or spa) and side==pit_side and d+8>L-405 and d<wall_start:continue
    off=barrier_offset(d,side);a=pt(d,off);b=pt(d+8,barrier_offset(d+8,side));yaw=math.atan2(b[0]-a[0],b[2]-a[2]);mid=tuple((a[i]+b[i])/2 for i in range(3));length=math.dist(a,b)
    # Cross-sections run between the actual endpoint frames so changing grade
    # and curvature remain continuous. Split joints cast a narrow contact shadow.
@@ -754,7 +777,10 @@ def build(cid):
    # and give the floodlights real joints and shoulder reflectors to pick up.
    sponsored=(d//8+(4 if side>0 else 0))%17<8 if night else d%40==0
    if sponsored:
-    row=(d//16+(1 if side>0 else 0))%4;v=1-(row+1)/4
+    row=(d//16+(1 if side>0 else 0))%4
+    if spa:
+     row=1 if 735<=d<1180 else 2 if 1180<=d<2080 else 3 if 5520<=d<6240 else 0
+    v=1-(row+1)/4
     left,right=(1,0) if side>0 else (0,1)
     toward=-side*.35;aa=pt(d+.08,off+toward,.22);bb=pt(d+7.92,barrier_offset(d+7.92,side)+toward,.22);face([aa,bb,(bb[0],bb[1]+.75,bb[2]),(aa[0],aa[1]+.75,aa[2])],'BarrierPrint',[(left,v),(right,v),(right,v+.25),(left,v+.25)])
    elif night and d%24==0:
@@ -775,7 +801,7 @@ def build(cid):
   incoming=sample(d-16);outgoing=sample(d+16)
   bend=incoming['tx']*outgoing['tz']-incoming['tz']*outgoing['tx']
   side=-1 if bend>0 else 1
-  if side<0 and inpit(d):continue
+  if side==pit_side and inpit(d):continue
   start=d-12 if night else d-30
   for index in range(18 if night else 33):
    st=start+index*1.95;material='ImpactRed' if index//3%2==0 else 'ImpactIvory'
@@ -810,17 +836,25 @@ def build(cid):
  for j in range(14):
   corner=data['corners'][j%len(data['corners'])];st=corner['d']+18+(j//len(data['corners']))*65
   off=edge(st)+4.3;heading=sample(st);yaw=math.atan2(heading['tx'],heading['tz'])+math.pi/2
-  prop('Photographer',pt(st,off,.03),yaw)
-  if not night and j<7:
+  if not (spa and inpit(st)):prop('Photographer',pt(st,off,.03),yaw)
+  if not night and j<7 and not (spa and inpit(st+45)):
    st+=45;off=edge(st)+3.2
    atbox(st,off,.12,(2.1,.24,3.4),'Concrete')
    atbox(st,off+1.1,1.42,(.12,2.4,3.4),'Cabinet')
    atbox(st,off,2.72,(2.3,.12,3.6),'RoofSheet')
    staff('marshal',pt(st,off,.24),yaw,alternate=bool(j%2))
+ building_pit=spa
+ def pit_face(points,material,uv=None,top=False):
+  if spa and not top:
+   points=points[::-1]
+   if uv:
+    bounds=min(u for u,_ in uv)+max(u for u,_ in uv)
+    uv=[(bounds-u,v) for u,v in reversed(uv)]
+  face(points,material,uv,top=top)
  # Finish official stands behind the pit wall, level with the timing line.
  official_offset=-13.8 if british or spa else -14.4
  atbox(-2,official_offset,.62,(1.6,1.24,2.2),'Concrete')
- v=sample(-2);staff('finish',pt(-2,official_offset,1.24),math.atan2(v['tx'],v['tz'])-math.pi/2)
+ v=sample(-2);staff('finish',pt(-2,official_offset,1.24),math.atan2(v['tx'],v['tz'])+pit_side*math.pi/2)
  strip(L-405,L+45,-26,-8,'Asphalt',.026)
  # Separate protected pit wall, keeping entry/exit gaps open.
  wall_start=data['pitWallStart']
@@ -833,7 +867,7 @@ def build(cid):
    if not night and h!=j:
     # Reserve one UV tile for each four-metre mould in the existing concrete batch.
     uv=[(-8,-8+j/1.3),(-7,-8+j/1.3),(-7,-8+h/1.3),(-8,-8+h/1.3)]
-   face([pt(a,r,j),pt(b,r,j),pt(b,l,h),pt(a,l,h)],'Concrete',uv)
+   pit_face([pt(a,r,j),pt(b,r,j),pt(b,l,h),pt(a,l,h)],'Concrete',uv)
  # Delineate the splitter on the neutral strip between the two traffic lanes.
  for i in range(4):
   d=wall_start-21+i*4
@@ -906,7 +940,7 @@ def build(cid):
    origin=Vector(pt(d,-13.02));v=sample(d)
    tangent=Vector((v['tx'],0,v['tz'])).normalized()
    across=Vector((-tangent.z,0,tangent.x));yaw=math.atan2(tangent.x,tangent.z)
-   def island(s,o,h):return origin+tangent*s+across*(o+13.02)+Vector((0,h,0))
+   def island(s,o,h):return origin+tangent*s+across*(-pit_side*(o+13.02))+Vector((0,h,0))
    def fitting(s,o,h,size,material):box(island(s,o,h),size,material,yaw)
    fitting(0,-13.02,.56,(1.82,1.12,7.6),'Concrete')
    deck=1.1465 # seat pivot 1.43 less 1.05 times the .27 m sole drop
@@ -921,10 +955,10 @@ def build(cid):
     prop('ConsoleFittings',island(s,-12.78,deck),yaw)
     fitting(s,-12.78,1.38,(.50,.10,.48),'Cabinet')
     fitting(s,-12.55,1.56,(.08,.38,.46),'Dark')
-    spectator(island(s,-12.78,1.43),1.05,yaw+math.pi/2,'PitWallEngineer',(i+monitor)%4,uniforms[i])
+    spectator(island(s,-12.78,1.43),1.05,yaw-pit_side*math.pi/2,'PitWallEngineer',(i+monitor)%4,uniforms[i])
     fitting(s,-13.65,2.035,(.10,.49,1.26),'Dark')
     u=(monitor%2)*.5;v=(1-monitor//2)*.5
-    face([island(s+x,-13.598,2.035+y) for x,y in [(-.59,-.213),(.59,-.213),(.59,.213),(-.59,.213)]],
+    pit_face([island(s+x,-13.598,2.035+y) for x,y in [(-.59,-.213),(.59,-.213),(.59,.213),(-.59,.213)]],
          'TimingScreen',[(u,v),(u+.5,v),(u+.5,v+.5),(u,v+.5)])
    for s in (-3.32,3.32):
     rod(island(s,-13.79,deck),island(s,-13.79,3.03),.049,'Steel')
@@ -934,17 +968,17 @@ def build(cid):
    # The fine guard mesh continues between timing stands on the concrete wall.
    for segment in range(4):
     a=d-14+segment*7;b=a+7
-    face([pt(a,-11.8,1.31),pt(b,-11.8,1.31),pt(b,-11.8,2.38),pt(a,-11.8,2.38)],'Fence',[(0,0),(10,0),(10,1.6),(0,1.6)])
+    pit_face([pt(a,-11.8,1.31),pt(b,-11.8,1.31),pt(b,-11.8,2.38),pt(a,-11.8,2.38)],'Fence',[(0,0),(10,0),(10,1.6),(0,1.6)])
     rod(pt(a,-11.8,1.30),pt(a,-11.8,2.39),.027,'Steel')
   for j in [-9,0,9]:
    # Terminate the photographed wall at the cabinet feet; the physical floor
    # meets a kick plate below them. All stripes follow the printed bay plane.
    left,right=d+j-4.02,d+j+4.02
-   face([pt(left,-33.82,.16),pt(right,-33.82,.16),pt(right,-33.82,3.99),pt(left,-33.82,3.99)],
+   pit_face([pt(left,-33.82,.16),pt(right,-33.82,.16),pt(right,-33.82,3.99),pt(left,-33.82,3.99)],
         'WorkshopBack',[(0,.19),(1,.19),(1,1),(0,1)])
    atbox(d+j,-33.8,.158,(.14,.18,8.38),'GantryCarbon')
    if i in uniforms:
-    face([pt(left,-33.815,2.86),pt(right,-33.815,2.86),pt(right,-33.815,2.97),pt(left,-33.815,2.97)],accent)
+    pit_face([pt(left,-33.815,2.86),pt(right,-33.815,2.86),pt(right,-33.815,2.97),pt(left,-33.815,2.97)],accent)
    atbox(d+j,-33.96,2.1,(.09,3.8,8.4),'Dark')
    atbox(d+j+4.34,-29.5,2.14,(9,4.28,.28),'GarageInterior')
    atbox(d+j-2.15,-30.6,.76,(.92,1.45,2.2),'Cabinet')
@@ -956,7 +990,7 @@ def build(cid):
    for behind in [-27,-31]:atbox(d+j,behind,4.20,(.18,.055,5.4),'Ice' if night else 'White')
    # Wheel carts and monitor arms sit partly in the shade behind the raised shutters.
    if (i+j)%3!=0:
-    face([pt(d+j+2.6+z,-26.1+x,.111) for x,z in [(-.78,-1.16),(.78,-1.16),(.78,1.16),(-.78,1.16)]],'GarageContact',[(0,0),(1,0),(1,1),(0,1)],top=True)
+    pit_face([pt(d+j+2.6+z,-26.1+x,.111) for x,z in [(-.78,-1.16),(.78,-1.16),(.78,1.16),(-.78,1.16)]],'GarageContact',[(0,0),(1,0),(1,1),(0,1)],top=True)
     atbox(d+j+2.6,-26.1,.52,(.76,.89,1.40),'ServiceRed' if i%2 else 'Cabinet')
     atbox(d+j+2.6,-26.1,1.0,(.84,.09,1.48),'Dark')
     for shelf in [.38,.59,.80]:atbox(d+j+2.6,-25.70,shelf,(.05,.035,1.18),'Steel')
@@ -964,7 +998,7 @@ def build(cid):
     atbox(d+j+2.6,-26.1,1.58,(.12,.48,.81),'Dark')
     monitor_face(d+j+2.6,-26.032,1.58,.74,.42,(i+j)%4)
    row=(i+int(j/9))%4
-   face([pt(d+j-3.82,-24.53,3.96),pt(d+j+3.82,-24.53,3.96),
+   pit_face([pt(d+j-3.82,-24.53,3.96),pt(d+j+3.82,-24.53,3.96),
          pt(d+j+3.82,-24.53,4.65),pt(d+j-3.82,-24.53,4.65)],'GarageFascia',
         [(0,1-(row+1)/4),(1,1-(row+1)/4),(1,1-row/4),(0,1-row/4)])
    atbox(d+j,-24.82,4.08,(.12,.15,7.7),'Ice' if night else 'Steel')
@@ -973,7 +1007,7 @@ def build(cid):
    for slat in range(5):atbox(d+j,-24.73,3.08+slat*.16,(.18,.115,7.12),'GarageShutter')
    atbox(d+j,-24.65,.12,(.5,.16,7.2),'Concrete')
    for k in [-4.2,4.2]:atbox(d+j+k,-24.9,2.2,(.25,4.4,.22),'GarageJamb')
-  heading=sample(d);yaw=math.atan2(heading['tx'],heading['tz'])-math.pi/2
+  heading=sample(d);yaw=math.atan2(heading['tx'],heading['tz'])+pit_side*math.pi/2
   kit,uniform=(1,1,1),'GarageUniform'
   staff('crew',pt(d,-31.4,.104),yaw+.24,kit,uniform)
   staff('crew',pt(d+1.25,-31.9,.104),yaw-.59,kit,uniform,alternate=True)
@@ -987,7 +1021,7 @@ def build(cid):
   if not night:
    for offset in [-7,7]:
     a=d+offset-6.95;b=d+offset+6.95
-    face([pt(a,-22.78,6.89),pt(b,-22.78,6.89),pt(b,-22.78,7.36),pt(a,-22.78,7.36)],'PaddockBanner',[(0,0),(1,0),(1,1),(0,1)])
+    pit_face([pt(a,-22.78,6.89),pt(b,-22.78,6.89),pt(b,-22.78,7.36),pt(a,-22.78,7.36)],'PaddockBanner',[(0,0),(1,0),(1,1),(0,1)])
   for j in range(-13,14,4):atbox(d+j,-22.9,7.8,(.06,1.1,.06),'Steel')
   atbox(d,-22.9,8.35,(.06,.06,28),'Steel')
   # Occupied lounge levels over the working garage, with continuous
@@ -1023,14 +1057,14 @@ def build(cid):
    atbox(d,-24.49,4.02,(.23,.095,27.5),'Ice')
  tile_prefix=""
  for stall in data['pitBoxes']:
-  d=stall['distance'];off=stall['offset']
+  d=stall['distance'];off=stall['offset']*-pit_side
   strip(d-3.5,d+3.5,off-1.89,off+1.89,'GantryCarbon',.047)
   strip(d-3.5,d+3.5,off-1.89,off-1.77,'BayAccent'+str(stall['bay']),.052)
   strip(d+1.46,d+1.62,off-1.55,off+1.55,'PitTarget',.057)
   # A repeating alpha print covers the full painted band. Its mip chain
   # integrates the area of each diagonal even when it drops below one pixel.
   for j in range(-12,14,2):
-   face([pt(d+j+a,-20+b,.034+pavement(d+j+a,-20+b)) for a,b in
+   pit_face([pt(d+j+a,-20+b,.034+pavement(d+j+a,-20+b)) for a,b in
          [(0,0),(2,0),(2,.69),(0,.69)]],'PitHatch',[(0,0),(1,0),(1,1),(0,1)],top=True)
   for side in (-1,1):
    stripe=off+side*1.16
@@ -1040,14 +1074,14 @@ def build(cid):
    a=d+4*sign;b=d+6*sign
    strip(min(a,b),max(a,b),lambda q:off+1.16+(q-a)*sign*.65,lambda q:off+1.28+(q-a)*sign*.65,'White',.052)
  for st in [data['pitEntry']+29,data['pitExit']-30]:
-  off=sample(st)['pit']
+  off=sample(st)['pit']*-pit_side
   strip(st-.11,st+.11,off-1.6,off+1.6,'White',.056)
   # Outside the drive corridor, the cantilevered speed board spans the lane at 4.4 m.
   post=min(off-3,-edge(st)-2)
   atbox(st,post,2.4,(.11,4.8,.11),'Steel')
   rod(pt(st,post,4.78),pt(st,off,4.78),.044,'Steel')
-  face([pt(st,off+x,4.43+y) for x,y in [(-.50,-.34),(-.50,.34),(.50,.34),(.50,-.34)]],'Brake80',[(0,0),(0,1),(1,1),(1,0)])
-  face([pt(st+a,off+b,.059) for a,b in [(0,-.75),(0,.75),(1.12,.75),(1.12,-.75)]],'Brake80',[(0,0),(1,0),(1,1),(0,1)],top=True)
+  pit_face([pt(st,off+x,4.43+y) for x,y in [(-.50,-.34),(-.50,.34),(.50,.34),(.50,-.34)]],'Brake80',[(0,0),(0,1),(1,1),(1,0)])
+  pit_face([pt(st+a,off+b,.059) for a,b in [(0,-.75),(0,.75),(1.12,.75),(1.12,-.75)]],'Brake80',[(0,0),(1,0),(1,1),(0,1)],top=True)
   if st<data['length']/2:
    atbox(st,post,2.80,(.44,1.04,.26),'Dark')
    for j,lens in enumerate(['Blue','Go','Stop']):
@@ -1055,8 +1089,8 @@ def build(cid):
     tangent=sample(st);normal=Vector((-tangent['tz'],0,tangent['tx']))
     def rim(k):
      angle=k*math.tau/14
-     return Vector(front)+normal*(.126*math.cos(angle))+Vector((0,.126*math.sin(angle),0))
-    for k in range(14):face([centre,rim(k+1),rim(k)],'PitExit'+lens)
+     return Vector(front)+normal*(-pit_side*.126*math.cos(angle))+Vector((0,.126*math.sin(angle),0))
+    for k in range(14):pit_face([centre,rim(k+1),rim(k)],'PitExit'+lens)
  if not night:
   # The podium balcony projects out of the pit building at the finish.
   # Three stacked decks, a viewing gallery and a cantilevered steel gallery.
@@ -1076,6 +1110,7 @@ def build(cid):
    rod(pt(station,-25,10.2),pt(station,-5.65,10.2),.054,'Steel')
   if spa:mat('Amber',(.84,.55,.018))
   for j,mat_name in enumerate(['Dark','Amber','Red'] if spa else ['RoyalBlue','White','Crimson'] if british else ['Green','White','Red']):atbox(-45+j*5,-5.66,9.13,(.10,.91,4.93),mat_name)
+  building_pit=False
   # Wind bends consecutive cloth strips into a changing three-dimensional silhouette.
   for colour in ('Green','White','Red'):
    name='ItalianFlag'+colour;mats[name]=mats[colour].copy();mats[name].name=name
@@ -1315,7 +1350,7 @@ def build(cid):
   panel=[(x+1.16*cs+dz*sn,y+h,z-1.16*sn+dz*cs) for dz,h in [(-.38,.49),(-.82,.49),(-.82,.95),(-.38,.95)]]
   face(panel,'GridNumber',[(u,v),(u+.125,v),(u+.125,v+.25),(u,v+.25)])
   start=c['d']+30
-  if side<0 and c['d']<data['pitEntry']<=start:start=c['d']-20
+  if side==pit_side and c['d']<data['pitEntry']<=start:start=c['d']-20
   centres=barrier_row(start,side)
   for j,(x,_,z) in enumerate(centres):
    a=centres[max(0,j-1)];b=centres[min(j+1,len(centres)-1)]
@@ -1421,8 +1456,23 @@ def build(cid):
     side=rng.choice((-1,1));off=side*rng.uniform(85,530)
     x,_,z=pt(d,off)
     if corridor.find((x,z,0))[2]<78 or near_stands(x,z,10) or spa_clearing(x,z):continue
-    y=field_height(x,z)-2;h=rng.uniform(15,30)
-    blob((x,y+h*.49,z),(h*.31,h*.49,h*.31),'Canopy3',seed=i)
+    y=field_height(x,z)-2;h=rng.uniform(14,26)
+    blob((x,y+h*.43,z),(h*.31,h*.49,h*.31),'Canopy3',seed=i)
+   # Continue the forest onto the outlying hills. Interpolate the same
+   # pasture cells as the mesh and bury each low crown tier into the slope.
+   from bisect import bisect_right
+   for i in range(2400):
+    x=rng.uniform(pasture_x0-1675,pasture_x1+1675);z=rng.uniform(pasture_z0-1675,pasture_z1+1675)
+    if pasture_x0<=x<=pasture_x1 and pasture_z0<=z<=pasture_z1:continue
+    if corridor.find((x,z,0))[2]<150:continue
+    if math.sin(x/230)*.55+math.sin(z/190)*.25+math.cos((x+z)/260)*.40<-.18:continue
+    ax=bisect_right(gx,x)-1;az=bisect_right(gz,z)-1
+    a,b=gx[ax:ax+2];c,d=gz[az:az+2];u=(x-a)/(b-a);v=(z-c)/(d-c)
+    low=pasture_point(a,c)[1];high=pasture_point(b,d)[1]
+    cross=pasture_point(b,c)[1] if u>=v else pasture_point(a,d)[1]
+    y=low*(1-max(u,v))+high*min(u,v)+cross*abs(u-v)
+    h=rng.uniform(15,27)
+    blob((x,y+h*.25-2,z),(h*.41,h*.54,h*.41),'Canopy3',seed=i)
   if british:
    # Separate skyline and middle-distance tree belts give the airfield depth.
    rng=random.Random(1943)
@@ -1491,9 +1541,10 @@ def build(cid):
    x=cx+(rx*envelope+260+relief)*math.cos(a);z=cz+(rz*envelope+260+relief)*math.sin(a)
    h=field_height(x,z)-2
    belt.append(((x,h-12,z),(x,h+13+3*math.sin(17*a)+2*math.cos(27*a),z)))
-  for k,(lo,hi) in enumerate(belt):
-   end,top=belt[(k+1)%len(belt)]
-   face([lo,end,top,hi],'ParkHorizon',[(k/2,0),((k+1)/2,0),((k+1)/2,1),(k/2,1)])
+  if not spa:
+   for k,(lo,hi) in enumerate(belt):
+    end,top=belt[(k+1)%len(belt)]
+    face([lo,end,top,hi],'ParkHorizon',[(k/2,0),((k+1)/2,0),((k+1)/2,1),(k/2,1)])
   # A second vegetation stratum breaks the bare-trunk horizon; no billboard foliage.
   # Reuse crown prototypes so shrubs and saplings stay in the existing instanced batches.
   for i in range(600 if british else 1800):
@@ -1959,8 +2010,8 @@ def build(cid):
  if ROUND>=3:
   # Pit lane details: painted service boxes, garage lighting, timing tower.
   for stall in data['pitBoxes']:
-   d=stall['distance'];atbox(d,-25,4.3,(.18,.12,8),'Ice' if night else 'White')
-  atbox(L-40,18,8,(3.4,16,3.8),'Dark')
+   d=stall['distance'];atbox(d,pit_side*25,4.3,(.18,.12,8),'Ice' if night else 'White')
+  atbox(L-40,-pit_side*18,8,(3.4,16,3.8),'Dark')
  # Rounded Monza hospitality/control tower; three-level Vegas pit frontage.
  if spa:
   from spa import landmarks

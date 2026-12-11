@@ -4,7 +4,7 @@ import {kerbHeight} from '../src/race/suspension';
 import {grid,opponents} from '../src/race/grid';
 import {advanceField} from '../src/race/field-physics';
 import {getTrack} from '../src/race/track';
-import {BOX_OFFSET,canRelease,garageVisits,pitRoute,cornerService,frontJackPose,jackLift,pitBox,releaseGreen,serviceClock} from '../src/race/pit-service';
+import {BOX_OFFSET,canRelease,garageVisits,pitRoute,cornerService,frontJackPose,jackLift,pitBox,pitBoxOffset,releaseGreen,serviceClock} from '../src/race/pit-service';
 
 describe('pit service',()=>{
  it.each(['monza','las-vegas'] as const)('services simultaneous arrivals in separate boxes on %s',id=>{
@@ -46,12 +46,14 @@ describe('pit service',()=>{
   }
   expect(closest).toBeGreaterThan(.75);expect(crossed.size).toBe(22);
  });
- it.each(['monza','las-vegas'] as const)('parks every constructor at a unique garage off the through lane on %s',id=>{
+ it.each(['monza','las-vegas','spa-francorchamps'] as const)('parks every constructor at a unique garage off the through lane on %s',id=>{
   const t=getTrack(id),s=createRace(3,id);s.phase='racing';
+  const garageOffset=pitBoxOffset(t);
+  expect(Math.sign(garageOffset)).toBe(id==='spa-francorchamps'?1:-1);
   expect(new Set(grid.map(e=>pitBox(t,e.team))).size).toBe(11);
   for(const [i,c] of s.field.entries()){
    const box=pitBox(t,opponents[i].team)+(i%2)*t.LENGTH;
-   Object.assign(c,{distance:box-.05,offset:BOX_OFFSET,speed:8});
+   Object.assign(c,{distance:box-.05,offset:garageOffset,speed:8});
   }
   s.cars.a.finishTime=s.cars.b.finishTime=0;
   const serviced=new Set<number>();
@@ -60,7 +62,7 @@ describe('pit service',()=>{
    const active=new Set<string>();
    for(const [j,c] of s.field.entries())if(c.service>0){
     const name=opponents[j].team;expect(active.has(name)).toBe(false);active.add(name);
-    expect(t.wrap(c.distance)).toBeCloseTo(pitBox(t,name));expect(c.offset).toBeCloseTo(BOX_OFFSET);
+    expect(t.wrap(c.distance)).toBeCloseTo(pitBox(t,name));expect(c.offset).toBeCloseTo(garageOffset);
     serviced.add(j);
    }
    if(serviced.size===20)break;

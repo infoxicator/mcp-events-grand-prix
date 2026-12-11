@@ -74,10 +74,10 @@
     -3.699999999999932
   ],
   "source": "OpenTopoData Mapzen; periodic 0.15/0.70/0.15 terrain smoothing; not survey grade",
-  "triangles": 15364696,
-  "chunks": 668,
-  "sharedPrototypes": 51,
-  "solidInstances": 26438,
+  "triangles": 18612548,
+  "chunks": 677,
+  "sharedPrototypes": 52,
+  "solidInstances": 30086,
   "round": 11,
   "blender": "5.2.2 LTS",
   "chaletFloor": 13.042938232421875,
@@ -90,17 +90,10 @@
   "fanZones": [
     [
       1,
-      22,
-      -56,
-      69,
-      13
-    ],
-    [
-      4,
-      548,
-      326,
-      606,
-      411
+      -71,
+      -14,
+      -14,
+      70
     ],
     [
       2,

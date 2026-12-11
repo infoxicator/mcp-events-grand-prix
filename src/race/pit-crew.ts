@@ -13,7 +13,7 @@ import type {Track} from './track';
 import {circuitHeight} from './elevation';
 import {pavementHeight} from './pavement';
 import {cornerLocked,cornerService,frontJackPose,jackLift,pitBox,canRelease,serviceClock,ramp,type PitTelemetry} from './pit-service';
-import {BOX_OFFSET,garageBay,type Constructor} from './pit-service';
+import {pitBoxOffset,garageBay,type Constructor} from './pit-service';
 import {compoundColors,constructors,grid} from './grid';
 import {wheelStations} from './suspension';
 
@@ -28,6 +28,7 @@ const jackRestAngle=Math.atan2(jackArmRise,jackReach),jackArmLength=Math.hypot(j
 /** One instance batch per Blender part. All service poses are calculated in box-local metres. */
 export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
  const loadingAssets=new AbortController();
+ const boxOffset=pitBoxOffset(track);
  const root=new T.Group();scene.add(root);
  const resources=new MeshResources();
  const groups=new Map<Constructor,T.Group>(),kits=new Map<T.Group,Map<string,T.InstancedMesh>>();
@@ -37,7 +38,7 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
   return [team,{box,point:track.pointAt(box),forward:track.tangentAt(box),height:circuitHeight(track.id,box),
    grade:Math.atan2(circuitHeight(track.id,box-3)-circuitHeight(track.id,box+3),6),
    outlets:wheelStations.map(w=>{
-    const p=track.pointAt(box+w.z,BOX_OFFSET-Math.sign(w.x)*.9);
+    const p=track.pointAt(box+w.z,boxOffset-Math.sign(w.x)*.9);
     return V(p.x,circuitHeight(track.id,box+w.z)+2.97,p.z);
    })}];
  }));
@@ -94,7 +95,7 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
    const uv=panel.getAttribute('uv');
    for(let i=0;i<uv.count;i++)uv.setY(i,(signs.length-row-1+uv.getY(i))/signs.length);
    for(let i=0;i<positions.count;i++){
-    const station=box+positions.getX(i),point=track.pointAt(station,-24.10);
+    const station=box-positions.getX(i)*track.PIT_SIDE,point=track.pointAt(station,24.10*track.PIT_SIDE);
     positions.setXYZ(i,point.x,circuitHeight(track.id,station)+4.31+positions.getY(i),point.z);
    }
    panel.computeVertexNormals();
@@ -106,7 +107,7 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
   for(const panel of panels)panel.dispose();
   for(const name of Object.keys(garageBay) as Constructor[]){
    const d=pitBox(track,name),t=track.tangentAt(d);
-   displays.set(name,pitDisplay(scene,track.pointAt(d,-20.84),circuitHeight(track.id,d)+2.9,Math.atan2(t.x,t.z)-Math.PI/2,teamName(name)));
+   displays.set(name,pitDisplay(scene,track.pointAt(d,20.84*track.PIT_SIDE),circuitHeight(track.id,d)+2.9,Math.atan2(t.x,t.z)+track.PIT_SIDE*Math.PI/2,teamName(name)));
   }
   for(const team of Object.keys(garageBay) as Constructor[]){
    const {fabric,patch}=suitFabric(source.material as T.MeshStandardMaterial,team);
@@ -530,8 +531,8 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
   if(!stopped&&!exit)delete lastStop[team];
   if(!stopped&&!entry&&!exit){group.visible=false;return;}
   if(stopped){
-   const pose=lastStop[team]??={offset:BOX_OFFSET,yaw:0,repair:false};
-   pose.offset=Math.abs((car.offset??BOX_OFFSET)-BOX_OFFSET)<1?(car.offset??BOX_OFFSET):BOX_OFFSET;
+   const pose=lastStop[team]??={offset:boxOffset,yaw:0,repair:false};
+   pose.offset=Math.abs((car.offset??boxOffset)-boxOffset)<1?(car.offset??boxOffset):boxOffset;
    pose.yaw=car.heading??0;pose.repair=(car.totalStop??2.6)>2.7;
   }
   const parked=lastStop[team],bay=bays.get(team)!,box=bay.box,wasVisible=group.visible;
@@ -570,7 +571,7 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
   gearBatch=compactHardware?farGear:undefined;
   if(farGear)farGear.mesh.visible=!!gearBatch;
   const seconds=stopped?serviceClock(car):entry?-1:3;
-  const {point,forward,grade}=bay,lateral=parked?.offset??BOX_OFFSET;
+  const {point,forward,grade}=bay,lateral=parked?.offset??boxOffset;
   group.position.set(point.x-forward.z*lateral,bay.height+.050,point.z+forward.x*lateral);
   group.rotation.set(grade,Math.atan2(forward.x,forward.z)+(parked?.yaw??0),0,'YXZ');
   for(const b of kit.values())b.count=0;

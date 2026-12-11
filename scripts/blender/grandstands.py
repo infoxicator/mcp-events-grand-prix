@@ -16,6 +16,7 @@ BAY = 8.4
 PITCH = .86
 COLUMNS = 12
 BANK_RAIL_V = -.65
+COVERED = ('wing', 'galleria', 'raidillon', 'endurance')
 
 
 @dataclass(frozen=True)
@@ -31,16 +32,17 @@ class Stand:
 
 SITES = {
     'spa-francorchamps': [
-        Stand('Main Straight', 6880, 46, 8, 10, 'galleria', 'mclaren'),
-        Stand('Main Straight south', 6760, 65, 8, 9, 'open'),
-        Stand('Eau Rouge descent', 540, 60, 12, 9, 'open'),
+        Stand('Main Straight', 6880, -46, 10, 12, 'galleria', 'mclaren'),
+        Stand('Main Straight south', 6760, -65, 8, 9, 'open'),
+        Stand('Endurance', 535, -58, 13, 14, 'endurance'),
+        Stand('Eau Rouge terraces', 688, -58, 7, 5, 'bank'),
         Stand('Les Combes', 2110, -70, 9, 9, 'open'),
         Stand('Bruxelles', 2790, -82, 7, 8, 'open'),
         Stand('Fagnes', 4300, -84, 7, 8, 'open'),
         Stand('Stavelot', 4670, -66, 7, 8, 'open'),
         Stand('Blanchimont', 6080, 60, 8, 8, 'open'),
         Stand('La Source', 142, -60, 5, 9, 'open'),
-        Stand('Raidillon', 1065, -65, 10, 14, 'galleria', 'redbull'),
+        Stand('Raidillon', 1066, -55, 12, 19, 'raidillon'),
         Stand('Kemmel bronze', 1710, -46, 6, 5, 'bank'),
         Stand('Pouhon', 3680, 65, 7, 10, 'open', 'ferrari'),
         Stand('Blanchimont bronze', 5800, 58, 6, 4, 'bank'),
@@ -127,7 +129,7 @@ def footprint_distance(site, axes, x, z, sightline=False):
 
 
 def rise(style):
-    return .34 if style == 'bank' else .52
+    return .34 if style == 'bank' else .64 if style == 'raidillon' else .52
 
 
 def seat_x(column):
@@ -151,7 +153,8 @@ def surface_sampler(polygons):
 def bay_mesh(site, british, distant=False, horizon=False):
     # Local Blender X spans a bay, +Y goes up the rake, Z is height.
     verts, faces, colours, uvs = [], [], [], []
-    covered=site.style in ('wing','galleria')
+    covered=site.style in COVERED
+    spa_grandstand=site.style in ('raidillon','endurance')
     step=rise(site.style)
     rear=site.rows*PITCH-.42
     top=(site.rows-1)*step
@@ -160,9 +163,9 @@ def bay_mesh(site, british, distant=False, horizon=False):
     concrete=(.153,.157,.151) if british else (.183,.164,.143)
     steel=(.073,.089,.098)
     silver=(.108,.128,.139)
-    sheet=(.132,.149,.158) if british else (.113,.129,.117)
+    sheet=(.32,.36,.39) if spa_grandstand else (.132,.149,.158) if british else (.113,.129,.117)
     glass=(.052,.085,.104) if british else (.051,.075,.069)
-    seat=(.025,.049,.079) if british else (.134,.030,.037)
+    seat=(.090,.113,.126) if site.style=='raidillon' else (.031,.080,.145) if site.style=='endurance' else (.025,.049,.079) if british else (.134,.030,.037)
     fascia=(.025,.042,.054) if british else (.030,.058,.044)
     def panel(points, tone):
         start=len(verts)
@@ -265,9 +268,13 @@ def bay_mesh(site, british, distant=False, horizon=False):
     # Rear portal takes the cantilever load. Different roof sections yield the
     # shallow British wing and the Italian gallery's folded, raised leading edge.
     eave=top+3.1
-    front=-1.42
+    front=-1.99 if spa_grandstand else -1.42
     profile=[(front,eave+.45),(rear*.46,eave+1.03),(rear+.74,eave+.23)] if british else [
         (front,eave+.97),(rear*.26,eave+.62),(rear*.76,eave+.59),(rear+.74,eave+.25)]
+    if spa_grandstand:
+        # The Belgian stands have a thin, nearly level canopy supported
+        # by a deep portal and truss rather than the folded Italian roof.
+        profile=[(front,eave+.88),(rear*.51,eave+.78),(rear+.74,eave+.66)]
     for (a,ha),(b,hb) in zip(profile,profile[1:]):
         slab(left,right,a,b,ha,ha+.14,sheet,hb-ha)
         for x in [-2.8,0,2.8]:
@@ -287,6 +294,11 @@ def bay_mesh(site, british, distant=False, horizon=False):
     slab(-1.19,1.19,front+.25,front+.48,profile[0][1]-.335,profile[0][1]-.322,(.32,.315,.272))
     beam((left+.27,front+.40,profile[0][1]-.65),(left+.27,front+.98,profile[0][1]-.19),.073,steel)
     x=left+.19
+    if spa_grandstand:
+        portal=(.48,.50,.49)
+        beam((x,rear-.18,-.16),(x,rear-.18,eave+.66),.24,portal)
+        beam((x,rear-.18,top*.35),(x,front+.45,eave+.33),.18,portal)
+        beam((left,front+.4,eave+.35),(right,front+.4,eave+.35),.15,portal)
     beam((x,rear+.05,-.2),(x,rear+.05,eave+.21),.12,steel)
     beam((x,rear+.05,top+.70),(x,rear*.51,eave-.35),.082,steel)
     def chord(v):
@@ -352,7 +364,8 @@ def build_stands(cid, sample, pt, terrain_height, face, spectator, prop, materia
         def world(u,v,h):
             return cx+cs*u-sn*v,h,cz-sn*u-cs*v
         bank=site.style=='bank'
-        covered=site.style in ('wing','galleria')
+        covered=site.style in COVERED
+        spa_grandstand=site.style in ('raidillon','endurance')
         width=site.bays*BAY/2
         end=site.rows*PITCH-.42
         crest=(site.rows-1)*rise(site.style)
@@ -365,7 +378,8 @@ def build_stands(cid, sample, pt, terrain_height, face, spectator, prop, materia
             return terrain_height(x,z)
         floor=[ground(u,v) for i in range(site.bays*2+1)
                for u in [-width+2*width*i/(site.bays*2)] for v in (-.85,end/2,end+.35)]
-        level=max(floor)+(.18 if bank else .24)
+        ground_level=max(floor)
+        level=ground_level+(.18 if bank else 3.65 if site.style=='raidillon' else .24)
         def wall(coords, name):
             u0,v0,_=coords[0]
             uv=[(math.hypot(u-u0,v-v0)/3,h/3) for u,v,h in coords]
@@ -427,9 +441,10 @@ def build_stands(cid, sample, pt, terrain_height, face, spectator, prop, materia
         else:
             # A dark apron and its bevel run down to the actual triangulated verge.
             # Each edge is sampled independently on the sloping circuit terrain.
+            apron=ground_level-level+.24 if site.style=='raidillon' else 0
             corners=[(-width-.2,-.89),(width+.2,-.89),(width+.2,end+.38),(-width-.2,end+.38)]
             outer=[(-half,front),(half,front),(half,rear),(-half,rear)]
-            face([world(u,v,level-.031) for u,v in corners],'StandApron',
+            face([world(u,v,level+apron-.031) for u,v in corners],'StandApron',
                  [(u/3,v/3) for u,v in corners],special=tag,top=True)
             for k,(ua,va) in enumerate(corners):
                 ub,vb=corners[(k+1)%4]
@@ -441,7 +456,7 @@ def build_stands(cid, sample, pt, terrain_height, face, spectator, prop, materia
                     bevel=min(.30,.14/max(.01,math.hypot(du,dv)))
                     toe=ground(u+du,v+dv)-.095
                     # Asphalt, a narrow rolled kerb and a tapered earth shoulder.
-                    bands=[(0,level-.031),(.08,level-.031),(.08+bevel,level-.069),(1,toe)]
+                    bands=[(0,level+apron-.031),(.08,level+apron-.031),(.08+bevel,level+apron-.069),(1,toe)]
                     return [world(u+s*du,v+s*dv,h) for s,h in bands]
                 for i in range(segments):
                     a,b=section(i/segments),section((i+1)/segments)
@@ -458,7 +473,21 @@ def build_stands(cid, sample, pt, terrain_height, face, spectator, prop, materia
                     wall([(u,v,crest*.72+1.0),(u,end+.22,crest+.68),
                           (u,end+.22,crest+3.22),(u,v,crest+2.25)],'StandCheek')
                 wall([(-width,end,-.038),(width,end,-.038),(width,end,crest),(-width,end,crest)],'StandPlinth')
-            else:
+            if site.style=='raidillon':
+                # Two stacked slabs and a glazed hospitality level under
+                # the rake. Recess each bay between its exposed pilasters.
+                wall([(-width,-.64,-.70),(width,-.64,-.70),(width,-.64,-.38),(-width,-.64,-.38)],'White')
+                wall([(-width,-.64,apron),(width,-.64,apron),(width,-.64,apron+.53),(-width,-.64,apron+.53)],'StandPlinth')
+                for u in (-width,width):
+                    wall([(u,-.64,apron),(u,end,apron),(u,end,.04),(u,-.64,.04)],'StandPlinth')
+                for i in range(site.bays):
+                    u=-width+i*BAY
+                    wall([(u+.27,-.50,apron+.47),(u+BAY-.27,-.50,apron+.47),
+                          (u+BAY-.27,-.50,-.58),(u+.27,-.50,-.58)],'Glass')
+                    for x in (u+.24,u+2.05,u+4.2,u+6.35,u+BAY-.24):
+                        wall([(x-.05,-.59,apron+.47),(x+.05,-.59,apron+.47),
+                              (x+.05,-.59,-.58),(x-.05,-.59,-.58)],'White')
+            if not covered:
                 for u in (-width+.08,width-.08):
                     wall([(u,-.34,.04),(u,end,crest+.04),(u,end,crest+.80),(u,-.34,.8)],'StandCheek')
                 # Close both end bents of the demountable deck, including pad
@@ -481,8 +510,8 @@ def build_stands(cid, sample, pt, terrain_height, face, spectator, prop, materia
                     end_member(-.37,-.04,end-.1,crest-.08,.085)
             labels=(['HAMILTON','BECKETTS','CLUB','LUFFIELD','COPSE','SILVERSTONE','STOWE','VILLAGE'] if cid=='silverstone'
                     else ['CENTRALE','ASCARI','PARABOLICA','AUTODROMO','LATERALE','VEDANO','GRAN PREMIO','VARIANTE'])
-            if cid=='spa-francorchamps':labels=['MAIN STRAIGHT','LA SOURCE','RAIDILLON','KEMMEL','POUHON','BLANCHIMONT','BUS STOP','ARDENNES']
-            label=next((i for i,name in enumerate(labels) if name in site.name.upper()),5 if cid=='silverstone' else 3)
+            if cid=='spa-francorchamps':labels=['MAIN STRAIGHT','LA SOURCE','RAIDILLON','KEMMEL','POUHON','BLANCHIMONT','BUS STOP','ENDURANCE']
+            label=next((i for i,name in enumerate(labels) if name in site.name.upper()),None if cid=='spa-francorchamps' else 5 if cid=='silverstone' else 3)
             def board(u,span,v,lo,hi,row,left=2,right=1022):
                 uv=[print_uv(row,t,h,left,right) for t,h in [(0,0),(1,0),(1,1),(0,1)]]
                 wall([(u-span,v+.07,hi+.032),(u+span,v+.07,hi+.032),(u+span,v,hi),(u-span,v,hi)],'Steel')
@@ -491,11 +520,11 @@ def build_stands(cid, sample, pt, terrain_height, face, spectator, prop, materia
             for i in range(site.bays):
                 u=(i-(site.bays-1)/2)*BAY
                 # Alternate lettering with quiet matte panel runs.
-                if i==site.bays//2:
+                if i==site.bays//2 and label is not None:
                     board(u,BAY*.5,-.74,.01,.77,label)
                     if covered:
-                        h=crest+3.1+(.45 if cid=='silverstone' else .97)
-                        board(u,BAY*.499,-1.49,h-.51,h+.155,label)
+                        h=crest+3.1+(.88 if spa_grandstand else .45 if cid=='silverstone' else .97)
+                        board(u,BAY*.499,-2.06 if spa_grandstand else -1.49,h-.51,h+.155,label)
                 elif team and i in (1,site.bays-2):
                     board(u,BAY*.5,-.74,.01,.77,8+team,4,836)
                 else:
@@ -504,7 +533,7 @@ def build_stands(cid, sample, pt, terrain_height, face, spectator, prop, materia
         if key not in meshes:
             finish=material.copy()
             finish.name=f'StandFinish_{site.style}_{site.rows}'
-            for detail_level in range(3 if cid=='silverstone' and site.style!='bank' else 2):
+            for detail_level in range(3 if (cid=='silverstone' or spa_grandstand) and site.style!='bank' else 2):
                 distant,horizon=detail_level>0,detail_level==2
                 verts,faces,colors,uvs=bay_mesh(site,cid=='silverstone',distant,horizon)
                 name=f'Grandstand bay {site.style} {site.rows}'
@@ -627,7 +656,7 @@ def build_stands(cid, sample, pt, terrain_height, face, spectator, prop, materia
                 face([drape(k,0),drape(k+1,0),drape(k+1,1),drape(k,1)],flag,uv,special=tag)
         for u in ([] if bank else [-width+1.3,width-2.7]):
             v=end+.35
-            pole=level+crest+(4.5 if site.style in ('wing','galleria') else 2.8)
+            pole=level+crest+(4.5 if covered else 2.8)
             rim=[(u+.06,v),(u,v+.06),(u-.06,v),(u,v-.06)]
             for (a,b),(c,d) in zip(rim,rim[1:]+rim[:1]):
                 wall([(a,b,crest-.1),(c,d,crest-.1),(c,d,pole-level),(a,b,pole-level)],'Steel')

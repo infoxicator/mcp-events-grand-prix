@@ -165,11 +165,12 @@ function cornerName(d:number){
  return CORNERS.reduce((a,b)=>Math.abs(wrap(b.d-d+LENGTH/2)-LENGTH/2)<Math.abs(wrap(a.d-d+LENGTH/2)-LENGTH/2)?b:a).name;
 }
 const PIT_ENTRY=LENGTH-420,PIT_EXIT=spa?110:id==='las-vegas'?480:id==='silverstone'?240:300,PIT_STOP=LENGTH-180,PIT_LIMIT=80/3.6,PIT_STOP_SECONDS=2.6;
+const PIT_SIDE=spa?1:-1;
 const PIT_WALL_START=PIT_ENTRY+108;
 const pitOpenings=[[PIT_EXIT-90,PIT_EXIT-12],[PIT_ENTRY+12,PIT_ENTRY+90]] as const;
-function pitOffset(d:number){if(!inZone(d,PIT_ENTRY,PIT_EXIT))return 0;const start=wrap(d-PIT_ENTRY),total=LENGTH-PIT_ENTRY+PIT_EXIT;const u=Math.min(1,start/90,(total-start)/90);return -18*u*u*(3-2*u);}
+function pitOffset(d:number){if(!inZone(d,PIT_ENTRY,PIT_EXIT))return 0;const start=wrap(d-PIT_ENTRY),total=LENGTH-PIT_ENTRY+PIT_EXIT;const u=Math.min(1,start/90,(total-start)/90);return PIT_SIDE*18*u*u*(3-2*u);}
 
-return {id,...CIRCUITS[id],OFFICIAL_LENGTH,LENGTH,centreline,cumulative,START_OFFSET,project,wrap,pointAt,tangentAt,signedCurvatureAt,curvatureAt,trackHalfWidth,racingLineOffset,racingCurvature,CORNERS,SECTORS,SPEED_TRAP,DRS_ZONES,inZone,isDrsZone,cornerName,PIT_ENTRY,PIT_EXIT,PIT_STOP,PIT_LIMIT,PIT_STOP_SECONDS,PIT_WALL_START,pitOpenings,pitOffset};
+return {id,...CIRCUITS[id],OFFICIAL_LENGTH,LENGTH,centreline,cumulative,START_OFFSET,project,wrap,pointAt,tangentAt,signedCurvatureAt,curvatureAt,trackHalfWidth,racingLineOffset,racingCurvature,CORNERS,SECTORS,SPEED_TRAP,DRS_ZONES,inZone,isDrsZone,cornerName,PIT_ENTRY,PIT_EXIT,PIT_STOP,PIT_LIMIT,PIT_STOP_SECONDS,PIT_SIDE,PIT_WALL_START,pitOpenings,pitOffset};
 }
 export type Track=ReturnType<typeof buildTrack>;
 const cache=new Map<CircuitId,Track>();

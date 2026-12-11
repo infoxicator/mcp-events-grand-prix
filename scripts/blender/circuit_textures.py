@@ -104,7 +104,7 @@ if '--props-only' in sys.argv:sys.exit(0)
 def stand_prints():
  for circuit,labels in [
   ('silverstone',['HAMILTON','BECKETTS','CLUB CORNER','LUFFIELD','COPSE','SILVERSTONE','STOWE','VILLAGE']),
-  ('spa-francorchamps',['MAIN STRAIGHT','LA SOURCE','RAIDILLON','KEMMEL','POUHON','BLANCHIMONT','BUS STOP','ARDENNES']),
+  ('spa-francorchamps',['MAIN STRAIGHT','LA SOURCE','RAIDILLON','KEMMEL','POUHON','BLANCHIMONT','BUS STOP','ENDURANCE']),
   ('monza',['CENTRALE','ASCARI','PARABOLICA','AUTODROMO','LATERALE','VEDANO','GRAN PREMIO','RETTIFILO'])]:
   british=circuit=='silverstone'
   im=Image.new('RGB',(1024,1024),'#aaabad')
@@ -321,7 +321,7 @@ def british_panels():
 
 def spa_panels():
  circuit='spa-francorchamps'
- barrier_print(circuit,['ARDENNES','EAU ROUGE','KEMMEL','SPA'])
+ barrier_print(circuit,['ARDENNES','EAU ROUGE','KEMMEL','BLANCHIMONT'])
  for key,caption in enumerate(['EAU ROUGE','ARDENNES','CIRCUIT DE SPA','BLANCHIMONT','FRITERIE  ·  GAUFRES']):
   im=Image.new('RGB',(768,96),'#21382e');d=ImageDraw.Draw(im)
   for j,colour in enumerate(['#171819','#eebd32','#bf3430']):

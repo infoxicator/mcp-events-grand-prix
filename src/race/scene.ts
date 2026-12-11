@@ -24,7 +24,7 @@ import {OutputPass} from 'three/addons/postprocessing/OutputPass.js';
 import {createCar,prepareRaceCars,type Finish} from './car-model';
 import {pavementHeight} from './pavement';
 import {pitCrew} from './pit-crew';
-import {BOX_OFFSET,garageVisits,garageBay,pitBox,type Constructor,type GarageVisit} from './pit-service';
+import {pitBoxOffset,garageVisits,garageBay,pitBox,type Constructor,type GarageVisit} from './pit-service';
 import {createShowroom,ShowroomTurntable} from './showroom';
 import reviewViews from './assets/review-views.json';
 import referenceCameras from './assets/reference-cameras.json';
@@ -521,9 +521,10 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
  const carPosition=(c:Pick<RenderCar,'distance'|'offset'>,out=new T.Vector3())=>{const q=pointAt(c.distance,c.offset,locationOnTrack);return out.set(q.x,circuit.heightAt(c.distance),q.z);};
  let covering:Constructor|undefined;
  const garages=Object.keys(garageBay) as Constructor[];
+ const boxOffset=pitBoxOffset(track);
  const crewFrustum=new T.Frustum(),crewProjection=new T.Matrix4();
  const crewBounds=new Map(garages.map(team=>{
-  const box=pitBox(track,team),pos=carPosition({distance:box,offset:BOX_OFFSET});
+  const box=pitBox(track,team),pos=carPosition({distance:box,offset:boxOffset});
   pos.y+=1.0;
   return [team,new T.Sphere(pos,5.7)] as const;
  }));
@@ -1095,7 +1096,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   const leader=race.cars.a.distance>=race.cars.b.distance?'a':'b';
   const focus=playerCam?(mode.endsWith('-b')?'b':'a'):mode==='detail'?(params.get('subject')==='b'?'b':'a'):mode==='pits'&&featured?.entry.seat?featured.entry.seat:leader;
   if(hiddenCar){cars[hiddenCar].root.visible=false;cars[hiddenCar==='a'?'b':'a'].root.visible=true;}
-  const c=race.cars[focus],p=mode==='pits'&&featured?carPosition({distance:pitBox(track,featured.entry.constructorId),offset:BOX_OFFSET},focusPos):(focus==='a'?carPosA:carPosB),elapsed=now/1000;
+  const c=race.cars[focus],p=mode==='pits'&&featured?carPosition({distance:pitBox(track,featured.entry.constructorId),offset:boxOffset},focusPos):(focus==='a'?carPosA:carPosB),elapsed=now/1000;
   // Resolve the shadow of fingers wrapped around the rim. Keep the larger
   // shadow footprint for external views of the field and trackside scenery.
   const extent=mode.startsWith('cockpit')?8:mode==='pits'?10:onboard||mode==='detail'?(embedded?17:22):embedded?45:65;
@@ -1138,7 +1139,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
      const stripPool=T.MathUtils.smoothstep(d,3150,3420)*(1-T.MathUtils.smoothstep(d,4180,4410));
      fixtureGains[i]=1+stripPool*(.17*Math.cos(d*.026+side*1.6)-.24);
      const housing=box!==null?pointAt(box+(i===2?-4.2:4.2),-26.4):pointAt(d,side*7.5);
-     const aim=box!==null?pointAt(box,BOX_OFFSET):pointAt(d,side*1.9),h=circuit.heightAt(box??d);
+     const aim=box!==null?pointAt(box,boxOffset):pointAt(d,side*1.9),h=circuit.heightAt(box??d);
      light.position.set(housing.x,h+(box!==null?5.78:12.47),housing.z);
      light.target.position.set(aim.x,h+(box!==null?.65:0),aim.z);
      if(haze){lampPose.position.copy(light.position);lampPose.position.y-=2.45;lampPose.updateMatrix();haze.setMatrixAt(i,lampPose.matrix);}
@@ -1237,8 +1238,8 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   }else if(mode==='pits'){
    if(featured){
     const car=featured.car,box=pitBox(track,featured.entry.constructorId);
-    const q=pointAt(box+(british?3.8:5.9),BOX_OFFSET+(british?5.4:4.4));
-    const a=pointAt(box,car.pit==='stopped'?(car.offset??BOX_OFFSET):BOX_OFFSET),floor=circuit.heightAt(box);
+    const q=pointAt(box+(british?3.8:5.9),boxOffset-track.PIT_SIDE*(british?5.4:4.4));
+    const a=pointAt(box,car.pit==='stopped'?(car.offset??boxOffset):boxOffset),floor=circuit.heightAt(box);
     camera.position.set(q.x,floor+(british?3.05:2.75),q.z);
     camera.lookAt(target.set(a.x,floor+(british?.75:.65),a.z));
     camera.fov=british?49:52;cameraLabel='PIT BOX / '+featured.entry.team.toUpperCase();
@@ -1248,12 +1249,12 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
      // Look over Silverstone's pit-wall stands into both working areas.
      const middle=(box+pitBox(track,neighbour.entry.constructorId))*.5;
      const distance=Math.max(24,22/(Math.tan(camera.fov*Math.PI/360)*camera.aspect));
-     const lens=pointAt(middle+3,BOX_OFFSET+distance),aim=pointAt(middle,BOX_OFFSET);
+     const lens=pointAt(middle+3,boxOffset-track.PIT_SIDE*distance),aim=pointAt(middle,boxOffset);
      camera.position.set(lens.x,circuit.heightAt(middle)+distance*(british?.48:.31),lens.z);
      camera.lookAt(target.set(aim.x,circuit.heightAt(middle)+1,aim.z));
     }
    }else{
-    const q=pointAt(track.LENGTH-126,night?20.0:30.5),a=pointAt(track.LENGTH-178,-26);camera.position.set(q.x,circuit.heightAt(track.LENGTH-126)+8.8,q.z);camera.lookAt(target.set(a.x,circuit.heightAt(track.LENGTH-178)+4.1,a.z));camera.fov=46;cameraLabel='PIT LANE / GRANDSTANDS';
+    const q=pointAt(track.LENGTH-126,-track.PIT_SIDE*(night?20.0:30.5)),a=pointAt(track.LENGTH-178,26*track.PIT_SIDE);camera.position.set(q.x,circuit.heightAt(track.LENGTH-126)+8.8,q.z);camera.lookAt(target.set(a.x,circuit.heightAt(track.LENGTH-178)+4.1,a.z));camera.fov=46;cameraLabel='PIT LANE / GRANDSTANDS';
    }
   }else if(mode==='detail'){
    const root=cars[focus].root;const angle=params.get('angle')??'front';if(angle==='rear')detailPos.set(-4.4,1.75,-6.1);else if(angle==='side')detailPos.set(-7,1.1,0);else if(angle==='top')detailPos.set(.01,10,.01);else detailPos.set(-4.1,1.65,6.1);desired.copy(root.localToWorld(detailPos));camera.position.copy(desired);target.copy(root.position).add(detailOffset);camera.lookAt(target);camera.fov=35;cameraLabel='CAR DETAIL / MCP GP';

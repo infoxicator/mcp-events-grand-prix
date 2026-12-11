@@ -342,7 +342,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
   }});
   for(const o of sources){let parent=o.parent;o.removeFromParent();while(parent&&parent!==gltf.scene&&parent.children.length===0){const next=parent.parent;parent.removeFromParent();parent=next;}}
   const garages=(Object.keys(constructors) as Constructor[]).map(team=>({
-   position:track.pointAt(pitBox(track,team),-26.3),color:new T.Color(constructors[team][0]),
+   position:track.pointAt(pitBox(track,team),26.3*track.PIT_SIDE),color:new T.Color(constructors[team][0]),
   }));
   const serviceNavy=new T.Color(.031,.09,.14);
   function garageColor(matrix:T.Matrix4){

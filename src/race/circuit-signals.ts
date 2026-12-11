@@ -39,7 +39,7 @@ export function circuitSignals(scene:T.Scene,track:Track,heightAt:(station:numbe
  const minX=Math.min(...outline.map(p=>p.x)),minZ=Math.min(...outline.map(p=>p.z));
  const scale=Math.min(215/(Math.max(...outline.map(p=>p.x))-minX),172/(Math.max(...outline.map(p=>p.z))-minZ));
  const monitors=make(512,256);monitors.map.flipY=false;
- const wallStart=track.pointAt(track.PIT_STOP-200+3*28,-13),wallEnd=track.pointAt(track.PIT_STOP-200+13*28,-13);
+ const wallStart=track.pointAt(track.PIT_STOP-200+3*28,13*track.PIT_SIDE),wallEnd=track.pointAt(track.PIT_STOP-200+13*28,13*track.PIT_SIDE);
  const wallStartY=heightAt(track.PIT_STOP-200+3*28)+2,wallEndY=heightAt(track.PIT_STOP-200+13*28)+2;
  const wallX=wallEnd.x-wallStart.x,wallZ=wallEnd.z-wallStart.z,wallLengthSq=wallX*wallX+wallZ*wallZ;
  const trace=new Float32Array(96),dot={x:0,z:0},route=new Path2D();

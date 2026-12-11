@@ -1132,7 +1132,7 @@ export function stepDriveSession(session: DriveSession, inputs: PlayerInputs) {
     // Pit entry / stop / exit
     if (session.config.session === 'race') {
      const [openingStart, openingEnd] = track.pitOpenings[1];
-     const manualPitEntry = !assists.pitAssist && c.offset < -halfW - 1.5 && track.inZone(c.distance, openingStart, openingEnd);
+     const manualPitEntry = !assists.pitAssist && c.offset * track.PIT_SIDE > halfW + 1.5 && track.inZone(c.distance, openingStart, openingEnd);
      const assistedPitEntry = assists.pitAssist && session.mfd.boxRequested && crossed(before, c.distance, PIT_ENTRY);
      if (c.pit === 'none' && (assistedPitEntry || manualPitEntry)) {
       c.pit = 'entry';

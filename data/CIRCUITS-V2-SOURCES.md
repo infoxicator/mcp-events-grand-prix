@@ -35,7 +35,7 @@ Front-row centres, signed offsets, bay counts and roof families are recorded in 
 
 ## Spa-Francorchamps
 
-The Belgian centreline contains 153 coordinates including the closing point (152 segments). The unscaled projection measures 6,985.717 m against the published 7,004 m. The simulation control line is 102 m downstream of the first vertex, on the straight between Bus Stop and La Source. This placement leaves room for the 14 garage modules. The simulation uses its existing left-side service lane convention. [MIT-licensed source geometry](https://github.com/bacinger/f1-circuits/blob/master/circuits/be-1925.geojson)
+The Belgian centreline contains 153 coordinates including the closing point (152 segments). The unscaled projection measures 6,985.717 m against the published 7,004 m. The simulation control line is 102 m downstream of the first vertex, on the straight between Bus Stop and La Source. The 14 garage modules and the service lane sit on the driver's right. The simulated pit exit tapers back onto the approach to La Source. [MIT-licensed source geometry](https://github.com/bacinger/f1-circuits/blob/master/circuits/be-1925.geojson) · [Operator paddock map](https://www.spa-francorchamps.be/assets/e70cff50-ae5d-4aaa-896b-54c8a953a357/all-plan-acces.pdf#page=4)
 
 | Turns | Apex stations from control line (m) |
 | --- | --- |
@@ -53,6 +53,6 @@ Sector timing is 145 m before T5 and 48 m before T15. The Kemmel trap is 30 m af
 
 The 70 samples start at the simulation control line and are 99.796 m apart. They span 363–469 m above sea level. A circular three-point kernel (0.15, 0.70, 0.15) retains the narrow Eau Rouge valley before periodic cubic interpolation. Scenery, car pitch and cameras use the same heights relative to the control line. The packed response and request URL are in `spa-francorchamps-dem-source.json`. [Mapzen terrain data](https://www.opentopodata.org/datasets/mapzen/)
 
-The operator identifies covered seating at the Raidillon crest, exposed seating at Pouhon and bronze viewing areas around the circuit. The grandstands, hillside friterie, timing chalet and sector radar are original interpretations. The shower front and its timings are simulation parameters. [Spa spectator guide](https://www.spagrandprix.com/en/news/16_where-to-sit-at-the-belgian-grand-prix)
+The operator identifies covered seating at the Raidillon crest and Endurance straight, exposed seating at Pouhon and bronze viewing areas around the circuit. The model uses a raised, glazed plinth and cantilevered roof at Raidillon, an Endurance stand with adjoining terraces, and black, yellow and red runoff bands at Raidillon and Bus Stop. The grandstands, hillside friterie, timing chalet and sector radar are original interpretations. The shower front and its timings are simulation parameters. [Spa spectator guide](https://www.spagrandprix.com/en/news/16_where-to-sit-at-the-belgian-grand-prix) · [Operator runoff reference](https://www.spa-francorchamps.be/fr/news/275_la-piste-de-spa-francorchamps-se-pare-de-nouvelles-couleurs)
 
 Standard Spa races start dry. The showcase shower enters Sector 1 at 55 seconds of racing time and clears at 205 seconds. Explicit race-control weather commands take precedence. Driving sessions with a chosen forecast use that forecast.
