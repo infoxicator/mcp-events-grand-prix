@@ -1488,7 +1488,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   if(prepare){lastShadow=-Infinity;return;}
   const mainStart=cameraDebug?performance.now():0;
   if(racingLine){if(racingLineMode!=='off')racingLine.update(race.cars[racingLineSeat] as any,racingLineMode,race.control?.wetness??0);else racingLine.mesh.visible=false;}
-  if(highQuality)circuit.puddles.update(renderer,scene,camera,p,now,localWater,cameraCut,reducedMotion.matches?0:rainfall);
+  if(highQuality)circuit.puddles.update(renderer,scene,camera,p,now,localWater,cameraCut,reducedMotion.matches?0:rainfall,refreshSun&&rainfall>.75);
   else circuit.puddles.visible.value=0;
   // Once the reflected eye has drawn, the main eye can reject off-screen
   // grandstand cells and select spectator poses by their actual pixel height.

@@ -300,6 +300,32 @@ function rainLightReflections(scene:T.Scene){
   },dispose(){mesh.dispose();mesh.removeFromParent();material.dispose();geometry.dispose();}};
 }
 
+// Bake four scales into one repeating density map. The large eddies give
+// each wake its shape and the fine ones break up the edge in close-ups.
+function sprayNoise(){
+ const random=randomSequence(),size=256;
+ const values=new Uint8Array(size*size);
+ const lattice=Uint8Array.from({length:size*size},()=>random()*256);
+ const smooth=(v:number)=>v*v*(3-2*v);
+ for(let y=0;y<size;y++)for(let x=0;x<size;x++){
+  let density=0;
+  for(let step=16;step>=2;step/=2){
+   const left=x-x%step,right=(left+step)%size;
+   const top=(y-y%step)*size,bottom=(top+step*size)%values.length;
+   const u=smooth(x%step/step),v=smooth(y%step/step);
+   const a=lattice[top+left]*(1-u)+lattice[top+right]*u;
+   const b=lattice[bottom+left]*(1-u)+lattice[bottom+right]*u;
+   density+=(a*(1-v)+b*v)*step/30;
+  }
+  values[y*size+x]=clamp((density-128)*1.35+128,0,255);
+ }
+ const map=new T.DataTexture(values,size,size,T.RedFormat);
+ map.wrapS=map.wrapT=T.RepeatWrapping;
+ map.magFilter=T.LinearFilter;map.minFilter=T.LinearMipmapLinearFilter;
+ map.generateMipmaps=true;map.needsUpdate=true;
+ return map;
+}
+
 function tyreSpray(scene:T.Scene,track:Track,heightAt:(station:number)=>number,night:boolean,budget:number,lights:readonly T.SpotLight[]){
  const sheets=treadSheets(scene,night),glows=rainLightReflections(scene);
  const diffuser={x:0,z:-2.38};
@@ -307,18 +333,13 @@ function tyreSpray(scene:T.Scene,track:Track,heightAt:(station:number)=>number,n
  const centers=new T.InstancedBufferAttribute(new Float32Array(budget*4),4).setUsage(T.DynamicDrawUsage);
  const profiles=new T.InstancedBufferAttribute(new Float32Array(budget*4),4).setUsage(T.DynamicDrawUsage);
  geometry.setAttribute('centreRadius',centers);geometry.setAttribute('profile',profiles);
- const grain=randomSequence();
- const values=Uint8Array.from({length:128*128},()=>grain()*256);
- const turbulence=new T.DataTexture(values,128,128,T.RedFormat);
- turbulence.wrapS=turbulence.wrapT=T.RepeatWrapping;
- turbulence.magFilter=T.LinearFilter;turbulence.minFilter=T.LinearMipmapLinearFilter;
- turbulence.generateMipmaps=true;turbulence.needsUpdate=true;
+ const turbulence=sprayNoise();
  const material=new T.ShaderMaterial({transparent:true,depthWrite:false,uniforms:{turbulence:{value:turbulence},mist:{value:new T.Color(night?'#a4b3c6':'#d0d4d5')},lamp:{value:lights[0]?.position??new T.Vector3()}},
   vertexShader:`
    attribute vec4 centreRadius,profile;
    varying float scatter;uniform vec3 lamp;
    varying vec2 patchUV;
-   varying vec3 density;
+   varying vec2 density,eddy;
    void main(){
     vec4 eye=viewMatrix*vec4(centreRadius.xyz,1.);
     // Fade oversized billboards as the camera enters a wake. Lens beads
@@ -329,25 +350,20 @@ function tyreSpray(scene:T.Scene,track:Track,heightAt:(station:number)=>number,n
     eye.xy+=position.xy*centreRadius.w*vec2(1.,profile.x)*step(.001,fade*profile.y);
     gl_Position=projectionMatrix*eye;
     patchUV=position.xy;
-    density=vec3(profile.y*fade,profile.zw);
+    eddy=patchUV*vec2(.16,.12)+fract(profile.z*vec2(.31,.73))+profile.w*vec2(.11,-.075);
+    density=vec2(profile.y*fade,max(0.,-profile.w));
    }`,
   fragmentShader:`
    uniform vec3 mist;varying float scatter;
    varying vec2 patchUV;
-   varying vec3 density;
+   varying vec2 density,eddy;
    uniform sampler2D turbulence;
-   float noise(vec2 p){
-    vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
-    return texture2D(turbulence,(i+f+.5)/128.).r;
-   }
    void main(){
-    vec2 p=patchUV*2.1+density.y;
-    float billow=noise(p+vec2(density.z,-density.z*.4))*.65+noise(p*2.7)*.35;
+    float billow=texture2D(turbulence,eddy).r;
     float falloff=max(0.,1.-dot(patchUV,patchUV));
-    float alpha=density.x*falloff*falloff*(.32+.68*smoothstep(.14,.81,billow+falloff*.19));
-    float glow=max(0.,-density.z);
-    vec3 veil=mist*(.53+.35*billow)+vec3(.41,.40,.38)*scatter;
-    gl_FragColor=vec4(veil+vec3(.27,.014,.006)*glow,alpha*smoothstep(-1.,-.24,patchUV.y));
+    float alpha=density.x*falloff*falloff*(.13+.87*smoothstep(.24,.84,billow+falloff*.12));
+    vec3 veil=mist*(.42+.37*billow)+vec3(.28,.27,.25)*scatter;
+    gl_FragColor=vec4(veil+vec3(.52,.018,.006)*density.y,alpha*smoothstep(-1.,-.24,patchUV.y));
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
    }`});

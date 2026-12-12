@@ -87,8 +87,33 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
  const root=new T.Group(),pose=new T.Object3D(),inkMap=new T.TextureLoader().load(unbranded?rubberImage:tyrePrintURL);
  inkMap.colorSpace=T.SRGBColorSpace;inkMap.anisotropy=import.meta.env.MCP_APP==='true'?4:8;
  const tailGeometry=new T.BoxGeometry(.125,.090,.024);tailGeometry.translate(0,.392,-2.67);
- const tails=new T.InstancedMesh(tailGeometry,new T.MeshBasicMaterial({color:new T.Color(4.2,.025,.008)}),opponents.length);
+ const tails=new T.InstancedMesh(tailGeometry,new T.MeshBasicMaterial({color:new T.Color(8,.065,.016)}),opponents.length);
  tails.name='Field rain lights';tails.count=0;tails.frustumCulled=false;root.add(tails);
+ // Share the blinking lamps' transforms. Depth testing keeps the glow
+ // behind intervening cars while the scattered light sits over the spray.
+ const scatter=new T.InstancedMesh(new T.PlaneGeometry(1,1),new T.ShaderMaterial({
+  transparent:true,depthWrite:false,blending:T.AdditiveBlending,
+  vertexShader:`
+   varying vec2 offset;varying float intensity;
+   void main(){
+    mat4 car=modelViewMatrix*instanceMatrix;
+    vec4 eye=car*vec4(0.,.392,-2.71,1.);
+    float facing=dot(normalize(eye.xyz),normalize(car[2].xyz));
+    intensity=smoothstep(.18,.82,facing)*(1.-smoothstep(45.,160.,-eye.z));
+    offset=position.xy*2.;
+    eye.xy+=offset*vec2(.58,.39);
+    gl_Position=projectionMatrix*eye;
+   }`,
+  fragmentShader:`
+   varying vec2 offset;varying float intensity;
+   void main(){
+    float r2=dot(offset,offset);
+    float halo=.26*exp(-5.*r2)+1.6*exp(-62.*r2);
+    gl_FragColor=vec4(1.,.026,.009,halo*intensity);
+   }`,
+ }),opponents.length);
+ scatter.instanceMatrix=tails.instanceMatrix;scatter.frustumCulled=false;
+ scatter.name='Field lamp mist';scatter.renderOrder=5;scatter.visible=false;root.add(scatter);
  const signage=new T.Group();
  const frustum=new T.Frustum(),projection=new T.Matrix4(),bounds=new T.Sphere(new T.Vector3(),3.6);
  const level=()=>({batches:[] as T.InstancedMesh[],palettes:[] as T.Color[][],
@@ -459,6 +484,7 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
    ?farRim.geometry:rims.geometry;
   exposure.count=compactField?movingWheelCount:close.count;exposure.visible=exposure.count>0;
   tails.visible=tails.count>0;if(tails.count)tails.instanceMatrix.needsUpdate=true;
+  scatter.count=tails.count;scatter.visible=tails.visible&&surfaceWater.value>.07;
   if(close.count){close.wheels.needsUpdate=true;close.controls.needsUpdate=true;rotorHeat.needsUpdate=true;}
   for(const m of modules.values()){m.visible=m.count>0;if(!m.count)continue;for(const name of ['wheelMotion','removedWheels','fieldFlapAngle']){const a=m.geometry.getAttribute(name);if(a)a.needsUpdate=true;}m.instanceMatrix.needsUpdate=true;}
   for(const tier of [far,close]){
