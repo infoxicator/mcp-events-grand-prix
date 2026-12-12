@@ -492,6 +492,25 @@ describe('circuits and effects',()=>{
   map.dispose();
  });
 
+ it('staggers wet reflections with shadows but never delays a cut or a moving eye past 48 ms',()=>{
+  const map=wetRoad(),world=new T.Scene(),camera=new T.PerspectiveCamera(35,1.6),centre=new T.Vector3();
+  const renderer=new T.WebGLRenderer(),fake=gpu.renderers[0];
+  camera.position.set(0,2,12);camera.lookAt(centre);
+  function draw(now:number,cut=false){
+   camera.position.z-=1.5;camera.updateMatrixWorld();
+   map.update(renderer,world,camera,centre,now,.94,cut,1,true);
+  }
+  draw(0);draw(33);
+  expect(fake.render).toHaveBeenCalledOnce();
+  expect(fake.render.mock.calls[0][1]).toMatchObject({fov:35,aspect:1.6});
+  draw(48);
+  expect(fake.render).toHaveBeenCalledTimes(2);
+  draw(60,true);
+  expect(fake.render).toHaveBeenCalledTimes(3);
+  expect(map.width).toBe(512);
+  map.dispose();
+ });
+
  it('suppresses reflections below the wet plane and drops the stale texture on reset',()=>{
   const map=wetRoad(),world=new T.Scene(),camera=new T.PerspectiveCamera(),centre=new T.Vector3(0,1,0);
   const renderer=new T.WebGLRenderer(),fake=gpu.renderers[0];

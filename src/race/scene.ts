@@ -256,7 +256,8 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
  const anisotropy=Math.min(embedded?4:8,renderer.capabilities.getMaxAnisotropy());
  const darkBlue=new T.Color(0x7b9bea),flagWhite=new T.Color(0xd9e1ff);
  const surfaceWater={value:0};
- const circuit=loadCircuit(scene,track,pmrem,anisotropy,surfaceWater,renderer.extensions.has('WEBGL_multi_draw'),printAnisotropy,!highQuality||british),vegas=night?circuit:null;
+ const batchCrowds=!highQuality||british||track.id==='monza';
+ const circuit=loadCircuit(scene,track,pmrem,anisotropy,surfaceWater,renderer.extensions.has('WEBGL_multi_draw'),printAnisotropy,batchCrowds,highQuality),vegas=night?circuit:null;
  const redArrows=british?createRedArrows(scene):null;
  const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
  const dryFog=scene.fog.color.clone(),rainFog=new T.Color(night?'#232936':'#565d64');
@@ -403,7 +404,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   if(!geometry){geometry=source.clone();geometry.userData.shared=true;morphGeometry.set(source,geometry);}
   return geometry;
  }
- const batchHardware=!embedded&&!highQuality;
+ const batchHardware=!embedded;
  const carViewHeight=()=>renderer.domElement.height;
  const carWater={a:{value:0},b:{value:0}};
  const cars={a:createCar('a',track,paintSheet,sceneMorph,carWater.a,reviewPose??undefined,reviewProgress,batchHardware,carViewHeight),b:createCar('b',track,paintSheet,sceneMorph,carWater.b,undefined,1,batchHardware,carViewHeight)};scene.add(cars.a.root,cars.b.root);
@@ -1108,6 +1109,15 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   if(cameraCut){aerial.reset();side.reset();chase.reset();driverHead.reset();activeMode=mode;}
   if(previousMode==='showroom'&&cars[studioSeat].root.parent===studio?.scene)scene.add(cars[studioSeat].root);
   surfaceWater.value=race.control?.wetness??0;
+  let nearby=0;
+  if(highQuality&&(mode==='chase'||mode==='detail')&&race.field){
+   const subject=mode==='detail'?race.cars[params.get('subject')==='b'?'b':'a'].distance:Math.max(race.cars.a.distance,race.cars.b.distance);
+   for(const car of race.field){
+    const gap=track.wrap(car.distance-subject);
+    if(Math.min(gap,track.LENGTH-gap)<75&&++nearby>=4)break;
+   }
+  }
+  const inTraffic=nearby>=4;
   renderer.info.reset();container.classList.toggle('visor-edge',params.has('visor')&&mode.startsWith('cockpit'));
   for(const id of seats){const c=race.cars[id],p=carPosition(c,id==='a'?carPosA:carPosB),t=tangentAt(c.distance,carTangent);cars[id].root.position.copy(p);cars[id].root.position.y=p.y+.026;cars[id].root.rotation.set(Math.atan2(circuit.heightAt(c.distance-3)-circuit.heightAt(c.distance+3),6),Math.atan2(t.x,t.z)+(c.heading??0),0,'YXZ');const flag=race.control?.safetyCar||(race.control?.yellowUntil??0)>race.time?'yellow':(race.cars[id==='a'?'b':'a'].distance-c.distance>track.LENGTH?'blue':'green');
    const cockpit=mode===`cockpit-${id}`;
@@ -1116,7 +1126,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    // The elevated T-cam has a separate telemetry overlay. Under iframe
    // pressure, skip the small dashboard and fittings behind the helmet.
    const dash=cockpit||(mode===`tcam-${id}`&&(embedded?embeddedTier===0:!balanced))||mode==='detail';
-   cars[id].update(c,cockpit,false,now,dash,flag,!embedded&&!balanced);}
+   cars[id].update(c,cockpit,false,now,dash,flag,!embedded&&!balanced&&!(inTraffic&&mode==='chase'&&carWater[id].value>.7));}
   const onboard=mode.startsWith('cockpit')||mode.startsWith('tcam');
   const playerCam=onboard||mode.startsWith('chase-')||mode.startsWith('nose-');
   const leader=race.cars.a.distance>=race.cars.b.distance?'a':'b';
@@ -1351,7 +1361,10 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    scene.backgroundIntensity=night?1:rainfall>=.9?.94:.8-rainfall*.19;
   }
   const limitDetail=balanced;
-  circuit.update(british?(reducedMotion.matches?0:elapsed):race.time,p,camera.position,extent,limitDetail,highQuality);
+  // In a wet pack the distant cascade is behind several layers of spray.
+  // Keep the full resolution near tile and the baked contact shadows.
+  const wetTraffic=inTraffic&&rainfall>.75;
+  circuit.update(british?(reducedMotion.matches?0:elapsed):race.time,p,camera.position,extent,limitDetail||wetTraffic,highQuality);
   // Prefer callbacks that arrived early for periodic work. Both deadlines
   // have a bounded adjustment so the mirror and moving shadows keep updating.
   const cadenceOffset=embedded&&presentationReady?(dispatchDelay<1.2?-16:dispatchDelay>2.1?16:0):0;
@@ -1484,7 +1497,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   if(!projectedDetail)
    circuit.viewDetail(limitDetail||!highQuality?camera:null,limitDetail?.54/(1+(embedded?embeddedTier:Math.max(0,standaloneTier-1))*.20):1,
     limitDetail?.8:1,embedded?detailHeight:highQuality?0:renderer.domElement.height,!highQuality);
-  field.update(race.field,camera,p,extent,false,limitDetail,embedded?renderer.shadowMap.autoUpdate:refreshSun||refreshSpot,highQuality?renderer.domElement.height:detailHeight,race.time);
+  field.update(race.field,camera,p,extent,false,limitDetail||wetTraffic,embedded?renderer.shadowMap.autoUpdate:refreshSun||refreshSpot,highQuality?renderer.domElement.height:detailHeight,race.time);
   if(prepare){lastShadow=-Infinity;return;}
   const mainStart=cameraDebug?performance.now():0;
   if(racingLine){if(racingLineMode!=='off')racingLine.update(race.cars[racingLineSeat] as any,racingLineMode,race.control?.wetness??0);else racingLine.mesh.visible=false;}
@@ -1493,13 +1506,13 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   // Once the reflected eye has drawn, the main eye can reject off-screen
   // grandstand cells and select spectator poses by their actual pixel height.
   if(projectedDetail)
-   circuit.viewDetail(camera,1,1,renderer.domElement.height,true);
+   circuit.viewDetail(camera,wetTraffic?.72:1,wetTraffic?.7:1,renderer.domElement.height,true);
   panStep.value.set(0,0);panSubject=focus;
   panSpeed=composer&&!reducedMotion.matches&&(mode==='side'||mode==='trackside'||mode==='chase'&&highQuality)?Math.max(0,c.speed-14):0;
   beauty.scene=scene;
   if(bloom)bloom.strength=night?(mode==='pits'?.13:.23+.06*rainfall):.08;
   const rival=cars[focus==='a'?'b':'a'].root,rivalVisible=rival.visible;
-  if(!highQuality&&rivalVisible){
+  if((!highQuality||wetTraffic)&&rivalVisible){
    carBounds.center.copy(rival.position);carBounds.center.y+=.55;
    // Keep the off-screen caster only if its shadow can reach the live view.
    const casting=embedded?renderer.shadowMap.autoUpdate:refreshSun||refreshSpot;
@@ -1513,7 +1526,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
     if(refreshSun){
      const {cascades,size,range}=standaloneShadowQuality(standaloneTier,mode,onboard);
      if(standaloneSunShadow){
-      standaloneSunShadow.cascades=cascades;
+      standaloneSunShadow.cascades=wetTraffic?1:cascades;
       // Keep both atlas tiles allocated across cuts. The inactive tile costs
       // no draw and avoids replacing a texture still in use by the driver.
       standaloneSunShadow.camera.far=range;

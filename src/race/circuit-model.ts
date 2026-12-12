@@ -101,7 +101,7 @@ function lakeReflection(bounds:T.Box3,cadence:()=>number){
  return water;
 }
 /** All geometry is authored/exported by Blender. This loader only configures PBR and culling. */
-export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,anisotropy:number,surfaceWater={value:0},multiDraw=false,printAnisotropy=anisotropy,batchCrowds=false){
+export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,anisotropy:number,surfaceWater={value:0},multiDraw=false,printAnisotropy=anisotropy,batchCrowds=false,planarRoad=false){
  const embedded=import.meta.env.MCP_APP==='true';
  const silverstone=track.id==='silverstone';
  const compactDaylight=!embedded&&batchCrowds&&!track.night;
@@ -812,7 +812,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
      m.roughness=m.name==='RepairCourse'?.68:track.night?.445:.88;m.metalness=.015;m.envMapIntensity=track.night?1.15:.74;
      // Physical aggregate at the original survey UV scale, plus broad,
      // non-repeating binder variation between the racing line and the verge.
-     if(embedded||((silverstone||spa)&&batchCrowds)){
+     if(embedded||((silverstone||spa)&&batchCrowds&&!planarRoad)){
       // The albedo and normal tiles resolve the chip bed in the adaptive
       // framebuffer. Keep a second aggregate footprint on the pit apron.
       m.onBeforeCompile=shader=>{
