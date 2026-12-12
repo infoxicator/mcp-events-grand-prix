@@ -372,7 +372,7 @@ function tyreSpray(scene:T.Scene,track:Track,heightAt:(station:number)=>number,n
  let lastTime:number|undefined;
  let immersion=0;
  function clear(){immersion=0;sheets.begin(0,0);glows.begin(0);while(live.length)free.push(live.pop()!);sources.clear();geometry.instanceCount=0;mesh.visible=false;}
- function update(race:RenderRace,camera:T.Vector3,water:number,seconds:number){
+ function update(race:RenderRace,camera:T.Vector3,water:number,seconds:number,inTraffic:boolean){
   const time=race.time;
   const delta=time-(lastTime??time);
   const dt=delta>0&&delta<=2?delta:0;
@@ -407,9 +407,9 @@ function tyreSpray(scene:T.Scene,track:Track,heightAt:(station:number)=>number,n
    let prev=sources.get(id);
    if(!prev){prev={x:p.x,y,z:p.z,yaw,remainder:[random(),random(),random(),random(),random()]};sources.set(id,prev);return;}
    const drive=clamp((car.speed-2)/68,0,1.35);
-   // Preserve the two hero wakes. Further back, represent groups of drops
-   // with one denser packet before their wakes overlap in the pack.
-   const fraction=id<0?1:clamp(8/Math.max(1,Math.hypot(camera.x-p.x,camera.z-p.z)),.16,.46);
+   // Group droplets where several wakes overlap. Keep the close pair's
+   // optical depth and leave the water sheets at each wheel untouched.
+   const fraction=id<0?(inTraffic?.55:1):clamp(8/Math.max(1,Math.hypot(camera.x-p.x,camera.z-p.z)),.16,.46);
    const turn=Math.atan2(Math.sin(yaw-prev.yaw),Math.cos(yaw-prev.yaw));
    const teleport=Math.hypot(p.x-prev.x,p.z-prev.z)>Math.max(8,dt*125);
    for(let i=0;i<(stations===wheelStations?5:4)&&!teleport&&dt>0;i++){
@@ -433,7 +433,7 @@ function tyreSpray(scene:T.Scene,track:Track,heightAt:(station:number)=>number,n
      packet.born=time-age;packet.life=life;packet.width=(central?.42:.17)+.12*random();
      packet.spread=(rear?2.15:.88)*(.62+random())*(.65+water)*(.6+.5*drive);
      packet.alpha=(central?.08:rear?.17:.19)*(.38+.62*water)*(.65+random()*.5);
-     if(fraction<1)packet.alpha=1-Math.pow(1-packet.alpha,1/Math.sqrt(fraction));
+     if(fraction<1)packet.alpha=1-Math.pow(1-packet.alpha,1/(id<0?fraction:Math.sqrt(fraction)));
      packet.seed=random()*94;
      if(central&&flashing)packet.seed=-packet.seed;
      live.push(packet);
@@ -474,7 +474,7 @@ export function createRaceWeather(scene:T.Scene,track:Track,heightAt:(d:number)=
  const spray=tyreSpray(scene,track,heightAt,track.night,embedded?3600:6200,lights);
  const previous=new T.Vector3(),velocity=new T.Vector3();
  let lastWall=-1,previousShot='',rainTime=0,lastRaceTime=-Infinity;
- return {update(race:RenderRace,camera:T.PerspectiveCamera,mode:string,seconds:number,reducedMotion:boolean,pixelsHigh:number,water=race.control?.wetness??0){
+ return {update(race:RenderRace,camera:T.PerspectiveCamera,mode:string,seconds:number,reducedMotion:boolean,pixelsHigh:number,water=race.control?.wetness??0,inTraffic=false){
   const rain=precipitation[race.control?.rain??'dry']*(track.id==='spa-francorchamps'?T.MathUtils.smoothstep(water,.06,.55):1);
   const dt=seconds-lastWall;
   const onboard=mode.startsWith('cockpit')||mode.startsWith('tcam');
@@ -498,7 +498,7 @@ export function createRaceWeather(scene:T.Scene,track:Track,heightAt:(d:number)=
   if(drops.mesh.visible)lights.forEach((lamp,i)=>{
    drops.uniforms.lamps.value[i].set(lamp.position.x,lamp.position.y,lamp.position.z,lamp.intensity/1050);
   });
-  if(mode==='showroom')spray.clear();else spray.update(race,camera.position,water,seconds);
+  if(mode==='showroom')spray.clear();else spray.update(race,camera.position,water,seconds,inTraffic);
   beads.update(onboard,cut,rain*.72+spray.immersion*.8,car.speed,timeJump?0:clamp(dt,0,.2),camera.aspect,reducedMotion?rain:null);
   return rain;
  },renderLens:beads.render,get beads(){return beads.count;},get drops(){return drops.geometry.instanceCount;},get spray(){return spray.count;},dispose(){beads.dispose();drops.dispose();spray.dispose();}};

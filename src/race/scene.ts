@@ -256,7 +256,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
  const anisotropy=Math.min(embedded?4:8,renderer.capabilities.getMaxAnisotropy());
  const darkBlue=new T.Color(0x7b9bea),flagWhite=new T.Color(0xd9e1ff);
  const surfaceWater={value:0};
- const batchCrowds=!highQuality||british||track.id==='monza';
+ const batchCrowds=!highQuality||!night;
  const circuit=loadCircuit(scene,track,pmrem,anisotropy,surfaceWater,renderer.extensions.has('WEBGL_multi_draw'),printAnisotropy,batchCrowds,highQuality),vegas=night?circuit:null;
  const redArrows=british?createRedArrows(scene):null;
  const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
@@ -1032,6 +1032,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    studio.setStageFinish(finish);
   }
   const featuredCar=cars[studioSeat];
+  if(highQuality)featuredCar.setLodRange(32);
   if(featuredCar.root.parent!==studio.scene){
    studio.scene.add(featuredCar.root);
    featuredCar.root.visible=true;
@@ -1348,7 +1349,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   }
   const weatherStation=mode==='eau-rouge'||mode==='radar'?805:mode==='pouhon'?3580:mode==='fanzone'&&spa?1225:mode==='pits'?0:track.wrap(c.distance);
   const localWater=spa?circuit.sectorWater.value.getComponent(weatherStation<track.SECTORS[1]?0:weatherStation<track.SECTORS[2]?1:2):surfaceWater.value;
-  const rainfall=weather.update(race,camera,mode,elapsed,reducedMotion.matches,renderer.domElement.height,localWater);
+  const rainfall=weather.update(race,camera,mode,elapsed,reducedMotion.matches,renderer.domElement.height,localWater,inTraffic);
   hemisphere.intensity=fillPower*(1+rainfall*.38);scene.environmentIntensity=(night?.82:.65)*(1-rainfall*.12);
   sun.intensity=drySun*(1-rainfall*(night?.16:.78));
   scene.fog!.color.copy(dryFog).lerp(rainFog,rainfall);
@@ -1364,6 +1365,13 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   // In a wet pack the distant cascade is behind several layers of spray.
   // Keep the full resolution near tile and the baked contact shadows.
   const wetTraffic=inTraffic&&rainfall>.75;
+  if(highQuality){
+   // LOD distances are multiplied by each eye's zoom. In heavy traffic
+   // the 288px reflection can use the distant rig while the close-up
+   // camera still resolves the full model, including the wheel hardware.
+   const nearRange=wetTraffic?T.MathUtils.clamp(renderer.domElement.height*camera.projectionMatrix.elements[5]/96,12,18):32;
+   for(const id of seats)cars[id].setLodRange(nearRange);
+  }
   circuit.update(british?(reducedMotion.matches?0:elapsed):race.time,p,camera.position,extent,limitDetail||wetTraffic,highQuality);
   // Prefer callbacks that arrived early for periodic work. Both deadlines
   // have a bounded adjustment so the mirror and moving shadows keep updating.
@@ -1509,6 +1517,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    circuit.viewDetail(camera,wetTraffic?.72:1,wetTraffic?.7:1,renderer.domElement.height,true);
   panStep.value.set(0,0);panSubject=focus;
   panSpeed=composer&&!reducedMotion.matches&&(mode==='side'||mode==='trackside'||mode==='chase'&&highQuality)?Math.max(0,c.speed-14):0;
+  if(mode==='chase'&&inTraffic)panSpeed*=.45;
   beauty.scene=scene;
   if(bloom)bloom.strength=night?(mode==='pits'?.13:.23+.06*rainfall):.08;
   const rival=cars[focus==='a'?'b':'a'].root,rivalVisible=rival.visible;
