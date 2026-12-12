@@ -1458,17 +1458,23 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    cars[id].setMirror(rearTarget!.texture);
    if(cameraDebug)mirrorMs=performance.now()-mirrorStart;
   }
-  // Dry daylight has one scenery frustum per view. At full detail, use the
-  // authored LOD distances while sharing the distant tree and crowd draws.
-  const shareDaylightInstances=!night&&surfaceWater.value===0&&camera.zoom===1;
-  circuit.viewDetail(limitDetail||shareDaylightInstances||!highQuality?camera:null,limitDetail?.54/(1+(embedded?embeddedTier:Math.max(0,standaloneTier-1))*.20):1,
-   limitDetail?.8:1,embedded?detailHeight:highQuality?0:renderer.domElement.height,!highQuality);
+  // Keep automatic LOD selection for the reflected eye. Its frustum can
+  // include stands that are entirely outside the main camera.
+  const projectedDetail=highQuality&&!limitDetail&&camera.zoom===1;
+  if(!projectedDetail)
+   circuit.viewDetail(limitDetail||!highQuality?camera:null,limitDetail?.54/(1+(embedded?embeddedTier:Math.max(0,standaloneTier-1))*.20):1,
+    limitDetail?.8:1,embedded?detailHeight:highQuality?0:renderer.domElement.height,!highQuality);
   field.update(race.field,camera,p,extent,false,limitDetail,embedded?renderer.shadowMap.autoUpdate:refreshSun||refreshSpot,detailHeight,race.time);
   if(prepare){lastShadow=-Infinity;return;}
   const mainStart=cameraDebug?performance.now():0;
   if(racingLine){if(racingLineMode!=='off')racingLine.update(race.cars[racingLineSeat] as any,racingLineMode,race.control?.wetness??0);else racingLine.mesh.visible=false;}
-  if(highQuality)circuit.puddles.update(renderer,scene,camera,p,now,localWater,cameraCut,reducedMotion.matches?0:rainfall);
+  if(highQuality)circuit.puddles.update(renderer,scene,camera,p,now,localWater,cameraCut,reducedMotion.matches?0:rainfall,
+   projectedDetail?()=>circuit.viewDetail(null):undefined);
   else circuit.puddles.visible.value=0;
+  // Once the reflected eye has drawn, the main eye can reject off-screen
+  // grandstand cells and select spectator poses by their actual pixel height.
+  if(projectedDetail)
+   circuit.viewDetail(camera,1,1,renderer.domElement.height,true);
   panStep.value.set(0,0);panSubject=focus;
   panSpeed=composer&&!reducedMotion.matches&&(mode==='side'||mode==='trackside'||mode==='chase'&&highQuality)?Math.max(0,c.speed-14):0;
   beauty.scene=scene;

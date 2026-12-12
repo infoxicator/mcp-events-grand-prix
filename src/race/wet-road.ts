@@ -8,7 +8,7 @@ export function wetRoad(){
  const inverse=new T.Matrix4(),eye=new T.Vector3(),lastEye=new T.Vector3(),rain={value:0};
  function reset(){visible.value=0;image.value=null;last=-Infinity;}
  let disposed=false;
- return {matrix,image,visible,clock,rain,get width(){return visible.value?plane?.getRenderTarget().width??0:0;},update(renderer:T.WebGLRenderer,scene:T.Scene,camera:T.Camera,centre:T.Vector3,now:number,water:number,cut:boolean,rainfall=0){
+ return {matrix,image,visible,clock,rain,get width(){return visible.value?plane?.getRenderTarget().width??0:0;},update(renderer:T.WebGLRenderer,scene:T.Scene,camera:T.Camera,centre:T.Vector3,now:number,water:number,cut:boolean,rainfall=0,beforeReflection?:()=>void){
   if(disposed)return;
   clock.value=now*.001;rain.value=rainfall;
   if(water<.075||camera.getWorldPosition(eye).y<=centre.y){reset();return;}
@@ -28,6 +28,7 @@ export function wetRoad(){
   }
   const material=plane.material as T.ShaderMaterial;
   visible.value=0;image.value=null;
+  beforeReflection?.();
   plane.onBeforeRender(renderer,scene,camera,plane.geometry,material,null!);
   matrix.value.copy(material.uniforms.textureMatrix.value).multiply(inverse.copy(plane.matrixWorld).invert());
   image.value=plane.getRenderTarget().texture;visible.value=1;
