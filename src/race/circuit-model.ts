@@ -3,6 +3,7 @@ import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {batchCircuit,batchDistantInstances} from './embedded-batches';
 import {MeshResources} from './mesh-resources';
 import {pavementTexture} from './pavement-texture';
+import {plantWoodland} from './woodland';
 import {constructors} from './grid';
 import {pitBox,type Constructor} from './pit-service';
 import {wetRoad} from './wet-road';
@@ -260,6 +261,8 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
   circuitRoot=gltf.scene;
   // Partition Blender EXT_mesh_gpu_instancing by spatial tile for culling and shadows.
   gltf.scene.updateMatrixWorld(true);
+  const woodland=new T.Group();
+  if(!embedded&&!track.night)plantWoodland(gltf.scene,track,woodland);
   if(reduceGeometry){
    const metal:T.Mesh[]=[];
    gltf.scene.traverse(o=>{
@@ -1128,7 +1131,20 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
     if(!embedded&&batchCrowds&&/^(AccessPath|BootContact|GarageContact|Fence|GridNumber|GravelMargin|PitHatch|Rubber)$/.test(m.name))m.forceSinglePass=true;
     if(m.name==='BootContact'){m.transparent=true;m.depthWrite=false;m.polygonOffset=true;m.polygonOffsetFactor=-2;}
     if(m.name==='Water'){m.envMapIntensity=.55;m.roughness=.24;m.metalness=.37;}
-    if(m.name==='FarDownland')m.color.set('#abb6a6');
+    if(m.name==='FarDownland')m.color.set('#86978d');
+    if(m.name==='DistantRidge'){
+     m.onBeforeCompile=shader=>{
+      shader.vertexShader='varying vec3 ridgePoint;\n'+shader.vertexShader.replace('#include <begin_vertex>',
+       '#include <begin_vertex>\nridgePoint=(modelMatrix*vec4(transformed,1.)).xyz;');
+      shader.fragmentShader='varying vec3 ridgePoint;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',`
+       float foothills=1.-smoothstep(3150.,3500.,length(ridgePoint.xz));
+       float valley=exp(-max(0.,ridgePoint.y)/56.);
+       float folds=sin(dot(ridgePoint.xz,vec2(.041,.019))+ridgePoint.y*.024);
+       outgoingLight=mix(vec3(.022,.024,.047),vec3(.008,.011,.024),foothills)
+        +vec3(.079,.037,.016)*valley*(.8+.2*folds);
+       #include <opaque_fragment>`);
+     };
+    }
     if(m.name==='ParkHorizon'){m.color.set('#a5af9e');m.roughness=1;
      // Keep the distant tree line at eye level. From a helicopter the real
      // instanced crowns below already provide the overhead canopy.
@@ -1180,6 +1196,9 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
        ${m.name==='Grass'?(track.id==='silverstone'?'vMapUv=terrainMetres/20.;':'if(uv.x>470.)vMapUv=terrainMetres/20.;'):''}`);
       shader.fragmentShader='varying vec2 terrainMetres; varying vec2 vergeMetres;\n'+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
        vec2 ground=terrainMetres;
+       ${spa?`float hill=smoothstep(95.,430.,vViewPosition.z);
+       float fold=.5+.24*sin(ground.x*.022+ground.y*.013)+.26*cos(ground.y*.038+.7*sin(ground.x*.05));
+       diffuseColor.rgb*=mix(vec3(1.),mix(vec3(.39,.57,.53),vec3(.84,.89,.73),fold),hill);`:''}
        float broad=sin(ground.x*.034+ground.y*.013)*sin(ground.y*.047-ground.x*.019);
        ${m.name==='Grass'?`float shoulder=abs(vergeMetres.x)-vergeMetres.y-3.5-1.3*broad;
        float wear=1.-smoothstep(.5,4.6,abs(shoulder));
@@ -1420,6 +1439,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
    if(embedded||(!Array.isArray(o.material)&&mirrorSurface.test(o.material.name)))mirrorObjects.push(o);
   });
   for(const pair of metalPairs.values())if(pair.far&&pair.near)pair.far.visible=false;
+  if(woodland.children.length)gltf.scene.add(woodland);
   const active=new MeshResources().collect(gltf.scene);
   original.dispose(active);
   sourceResources=undefined;

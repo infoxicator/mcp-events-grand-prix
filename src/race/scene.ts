@@ -241,11 +241,12 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   const ctx=sky.getContext('2d')!;const pixels=ctx.createImageData(sky.width,sky.height);
   for(let y=0;y<sky.height;y++)for(let x=0;x<sky.width;x++){
    const elev=(.5-y/sky.height)*Math.PI,az=x/sky.width*Math.PI*2;
-   const haze=Math.exp(-Math.max(0,elev)*6.8),stripGlow=.46+.54*Math.cos(az-1.4)**6;
+   const haze=Math.exp(-Math.max(0,elev)*5.6),stripGlow=.46+.54*Math.cos(az-1.4)**6;
+   const skyglow=Math.exp(-Math.abs(elev-.045)*11)*(.72+.16*Math.sin(az*7)+.12*Math.cos(az*13));
    const index=(y*sky.width+x)*4;
    const star=elev>.22&&((Math.imul((x+1)*(y+73),2654435761)>>>0)%1601===0)?44:0;
-   pixels.data[index]=8+80*haze*stripGlow+star;pixels.data[index+1]=12+50*haze*stripGlow+star;
-   pixels.data[index+2]=24+29*haze+star;pixels.data[index+3]=255;
+   pixels.data[index]=8+80*haze*stripGlow+star+52*skyglow;pixels.data[index+1]=12+50*haze*stripGlow+star+31*skyglow;
+   pixels.data[index+2]=24+29*haze+star+19*skyglow;pixels.data[index+3]=255;
   }
   ctx.putImageData(pixels,0,0);const skyMap=new T.CanvasTexture(sky);
   skyMap.colorSpace=T.SRGBColorSpace;skyMap.mapping=T.EquirectangularReflectionMapping;

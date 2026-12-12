@@ -7,6 +7,7 @@ import {FIELD_STEP_TICKS} from '../src/race/grid';
 
 const pass=process.env.REALISM_PASS;
 const grid=process.env.REALISM_GRID==='1';
+const backdrop=process.env.REALISM_BACKDROP==='1';
 test.skip(!pass,'Set REALISM_PASS to save a matched render and timing run');
 for(const circuit of ['las-vegas','monza','silverstone','spa-francorchamps'] as const){
  test('race lighting proof '+circuit,async({page,request})=>{
@@ -32,7 +33,7 @@ for(const circuit of ['las-vegas','monza','silverstone','spa-francorchamps'] as 
    if(message.type==='ping')socket.send(JSON.stringify({type:'pong',sent:message.sent}));
   }));
   await page.setViewportSize({width:1280,height:800});
-  await page.addInitScript(()=>{
+  await page.addInitScript(checkWoodland=>{
    const probe=(window as any).__THREE_DEVTOOLS__=new EventTarget();
    const frames:number[]=[];
    (window as any).__raceFrames=frames;
@@ -40,6 +41,14 @@ for(const circuit of ['las-vegas','monza','silverstone','spa-francorchamps'] as 
     const renderer=(event as CustomEvent).detail;
     if(!renderer.isWebGLRenderer)return;
     const render=renderer.render;
+    if(checkWoodland){
+     const draw=renderer.renderBufferDirect;
+     renderer.renderBufferDirect=function(...args:any[]){
+      if(args[0].name==='Race camera'&&args[4].name==='Distant woodland'&&args[4].count>0)
+       (window as any).__woodlandCount=args[4].count;
+      return draw.apply(this,args);
+     };
+    }
     let lastFrame:CSSNumberish|null=null;
     renderer.render=function(scene:unknown,camera:{name:string}){
      if(camera.name==='Race camera'&&renderer.getRenderTarget()?.width===renderer.domElement.width&&document.timeline.currentTime!==lastFrame){
@@ -48,17 +57,19 @@ for(const circuit of ['las-vegas','monza','silverstone','spa-francorchamps'] as 
      return render.call(this,scene,camera);
     };
    });
-  });
+  },backdrop&&!track.night);
   const timing=[];
   const seats={monza:310,silverstone:565,'spa-francorchamps':565,'las-vegas':track.LENGTH-250};
   const views=grid?[['pack','chase'],['rain','chase'],['wet','detail']] as const:
+   backdrop?[['straight','chase'],['skyline',track.night?'strip':'helicopter'],['approach','chase']] as const:
    [['car','detail'],['stands','pits'],['crew','pits'],['rain','chase'],['wet','detail'],['terrace',track.night?'chase':'trackside']] as const;
   for(const [view,mode] of views){
    const wet=view==='rain'||view==='wet',service=view==='crew';
-   const station=service?pitBox(track,'a'):view==='terrace'?seats[circuit]:track.LENGTH-140;
+   const station=view==='straight'?track.LENGTH-8:view==='approach'?seats[circuit]:
+    service?pitBox(track,'a'):view==='terrace'?seats[circuit]:track.LENGTH-140;
    Object.assign(race.cars.a,{distance:station,offset:service?pitBoxOffset(track):0,speed:service?0:58,
     gear:service?1:7,pit:service?'stopped':'none',pitTime:service?1.4:0});
-   Object.assign(race.cars.b,{distance:station-(view==='terrace'&&track.night?9:125),offset:0,speed:58,gear:7,pit:'none'});
+   Object.assign(race.cars.b,{distance:station-(backdrop||view==='terrace'&&track.night?9:125),offset:0,speed:58,gear:7,pit:'none'});
    race.control={revision:1,change:'',rain:wet?'heavy':'dry',wetness:wet?.94:0};
    race.time+=3;race.tick=Math.round(race.time*state.physicsHz);
    const start=race.time;
@@ -96,6 +107,10 @@ for(const circuit of ['las-vegas','monza','silverstone','spa-francorchamps'] as 
    },1000/30):undefined;
    try{
    await page.waitForTimeout(grid?1200:650);
+   if(backdrop&&!track.night&&view!=='skyline'){
+    await page.evaluate(()=>{(window as any).__woodlandCount=0;});
+    await expect.poll(()=>page.evaluate(()=>(window as any).__woodlandCount)).toBeGreaterThan(0);
+   }
    const sample=await page.evaluate(async()=>{
     const frames:number[]=(window as any).__raceFrames;
     frames.length=0;
