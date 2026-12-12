@@ -256,7 +256,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
  const anisotropy=Math.min(embedded?4:8,renderer.capabilities.getMaxAnisotropy());
  const darkBlue=new T.Color(0x7b9bea),flagWhite=new T.Color(0xd9e1ff);
  const surfaceWater={value:0};
- const circuit=loadCircuit(scene,track,pmrem,anisotropy,surfaceWater,renderer.extensions.has('WEBGL_multi_draw'),printAnisotropy,!highQuality),vegas=night?circuit:null;
+ const circuit=loadCircuit(scene,track,pmrem,anisotropy,surfaceWater,renderer.extensions.has('WEBGL_multi_draw'),printAnisotropy,!highQuality||british),vegas=night?circuit:null;
  const redArrows=british?createRedArrows(scene):null;
  const reducedMotion=matchMedia('(prefers-reduced-motion: reduce)');
  const dryFog=scene.fog.color.clone(),rainFog=new T.Color(night?'#232936':'#565d64');
@@ -363,6 +363,12 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    }
    // tone mapping`);
   scene.onBeforeRender=(_renderer,_scene,eye)=>{
+   // Reflector computes the oblique projection immediately before drawing.
+   // Use that frustum, not the main lens, to select reflected stands.
+   if(eye.name==='Wet pavement'&&eye instanceof T.PerspectiveCamera&&camera.zoom===1){
+    const height=_renderer.getRenderTarget()!.height;
+    circuit.viewDetail(eye,eye.zoom,1,height/eye.zoom,true);
+   }
    if(eye!==camera||!panSpeed)return;
    pursuit.value=activeMode==='chase'?panSpeed*.00045:0;
    for(const [i,id] of (['a','b'] as const).entries()){
@@ -418,7 +424,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
  let studioSeat:'a'|'b'=params.get('subject')==='b'?'b':'a';
  let studio:ReturnType<typeof createShowroom>|undefined;let finish:Finish='colour';
  const turntable=new ShowroomTurntable();
- const field=createField(track,circuit.heightAt,paintSheet,surfaceWater,!embedded&&!highQuality&&british);scene.add(field.root,field.signage);
+ const field=createField(track,circuit.heightAt,paintSheet,surfaceWater,!embedded&&(highQuality||british));scene.add(field.root,field.signage);
  const crew=pitCrew(scene,track,field.inkMap);
  const loading=document.createElement('div');loading.className='model-loading';loading.setAttribute('elementtiming','race-loading');loading.textContent='LOADING MCP GP';if(!embedded)container.append(loading);
  let assetsLoaded=false,presentationReady=false,mirrorMs=0,mainMs=0,contextLost=false;
@@ -1382,7 +1388,9 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   if(!embedded){
    const forced=standaloneShadowDirty||cameraCut||now<lastShadow||!sun.shadow.map||shadowMotion!.cut(camera);
    const close=onboard||mode==='detail'||mode==='pits';
-   const cadence=highQuality?0:standaloneTier===0?32:(close?48:64)+(standaloneTier-1)*21;
+   // Heavy cloud attenuates the direct sun. Reuse its shadow atlas for a
+   // second display frame, keeping camera cuts and spotlights independent.
+   const cadence=highQuality?(rainfall>.75?28:0):standaloneTier===0?32:(close?48:64)+(standaloneTier-1)*21;
    sunDirection!.copy(sun.position);
    if(sun instanceof T.DirectionalLight)sunDirection!.sub(sun.target.position);
    sunDirection!.normalize();
@@ -1471,18 +1479,16 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    cars[id].setMirror(rearTarget!.texture);
    if(cameraDebug)mirrorMs=performance.now()-mirrorStart;
   }
-  // Keep automatic LOD selection for the reflected eye. Its frustum can
-  // include stands that are entirely outside the main camera.
+  // Each unzoomed eye selects its own scenery using its render target size.
   const projectedDetail=highQuality&&!limitDetail&&camera.zoom===1;
   if(!projectedDetail)
    circuit.viewDetail(limitDetail||!highQuality?camera:null,limitDetail?.54/(1+(embedded?embeddedTier:Math.max(0,standaloneTier-1))*.20):1,
     limitDetail?.8:1,embedded?detailHeight:highQuality?0:renderer.domElement.height,!highQuality);
-  field.update(race.field,camera,p,extent,false,limitDetail,embedded?renderer.shadowMap.autoUpdate:refreshSun||refreshSpot,detailHeight,race.time);
+  field.update(race.field,camera,p,extent,false,limitDetail,embedded?renderer.shadowMap.autoUpdate:refreshSun||refreshSpot,highQuality?renderer.domElement.height:detailHeight,race.time);
   if(prepare){lastShadow=-Infinity;return;}
   const mainStart=cameraDebug?performance.now():0;
   if(racingLine){if(racingLineMode!=='off')racingLine.update(race.cars[racingLineSeat] as any,racingLineMode,race.control?.wetness??0);else racingLine.mesh.visible=false;}
-  if(highQuality)circuit.puddles.update(renderer,scene,camera,p,now,localWater,cameraCut,reducedMotion.matches?0:rainfall,
-   projectedDetail?()=>circuit.viewDetail(null):undefined);
+  if(highQuality)circuit.puddles.update(renderer,scene,camera,p,now,localWater,cameraCut,reducedMotion.matches?0:rainfall);
   else circuit.puddles.visible.value=0;
   // Once the reflected eye has drawn, the main eye can reject off-screen
   // grandstand cells and select spectator poses by their actual pixel height.
