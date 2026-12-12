@@ -322,7 +322,8 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   if(bloom)composer.addPass(bloom);
   const output=new OutputPass();
   output.material.fragmentShader=output.material.fragmentShader.replace('// color space','gl_FragColor.rgb*=1.-.048*smoothstep(.10,.52,dot(vUv-.5,vUv-.5));\n// color space');
-  if(!highQuality){
+  if(highQuality)composer.renderTarget1.samples=0;
+  {
    // Edge-directed antialiasing in the existing output pass avoids resolving
    // a multisample HDR target for every automatic-quality race window.
    output.uniforms.edgeAA=edgeAA;output.uniforms.edgePixel=edgePixel;
@@ -1001,6 +1002,18 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
  const inBox=(v:GarageVisit|undefined)=>v&&(v.car.pit==='stopped'||(v.car.pit==='entry'&&v.gap>=-20&&v.gap<1)||(v.car.pit==='exit'&&v.gap>=0&&v.gap<14));
  const seats=['a','b'] as const;
  const recentImpact=(car:RenderCar,time:number)=>car.lastImpact&&time>=car.lastImpact.time&&time-car.lastImpact.time<.45;
+ // Output goes directly to screen, so use the spare full-size HDR target
+ // for wet frames. Edge AA avoids resolving overlapping mist and bloom
+ // at 4x MSAA. The composer swaps buffers after every output pass.
+ function renderComposed(wet:boolean){
+  if(!composer)return;
+  if(highQuality){
+   edgeAA.value=wet;
+   composer.readBuffer=wet?composer.renderTarget1:composer.renderTarget2;
+   composer.writeBuffer=wet?composer.renderTarget2:composer.renderTarget1;
+  }
+  composer.render();
+ }
  function drawShowroom(race:RenderRace,now:number,prepare:boolean){
   if(activeMode!=='showroom'&&safetyCar)safetyCar.car.visible=false;
   activeMode='showroom';
@@ -1050,7 +1063,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   renderer.shadowMap.autoUpdate=true;
   try{
    if(embedded)renderer.render(beauty.scene,camera);
-   else composer!.render();
+   else renderComposed(false);
   }finally{renderer.shadowMap.autoUpdate=false;}
   if(cameraDebug)mainMs=performance.now()-mainStart;
  }
@@ -1504,7 +1517,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
     sun.shadow.autoUpdate=refreshSun;
     if(spot)spot.shadow.needsUpdate=refreshSpot;
     renderer.shadowMap.autoUpdate=refreshSun||refreshSpot;
-    try{composer!.render();}
+    try{renderComposed(localWater>=.075);}
     finally{renderer.shadowMap.autoUpdate=false;}
     if(refreshSun){
      lastShadow=now;standaloneShadowDirty=false;

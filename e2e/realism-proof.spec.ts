@@ -3,8 +3,10 @@ import {mkdir,writeFile} from 'node:fs/promises';
 import {getTrack} from '../src/race/track';
 import {pitBox,pitBoxOffset} from '../src/race/pit-service';
 import type {RaceState} from '../src/race/types';
+import {FIELD_STEP_TICKS} from '../src/race/grid';
 
 const pass=process.env.REALISM_PASS;
+const grid=process.env.REALISM_GRID==='1';
 test.skip(!pass,'Set REALISM_PASS to save a matched render and timing run');
 for(const circuit of ['las-vegas','monza','silverstone','spa-francorchamps'] as const){
  test('race lighting proof '+circuit,async({page,request})=>{
@@ -17,7 +19,8 @@ for(const circuit of ['las-vegas','monza','silverstone','spa-francorchamps'] as 
   const state:RaceState=await request.get('/api/rooms/'+room+'/status').then(response=>response.json());
   const {race}=state,track=getTrack(circuit);
   Object.assign(state,{connected:{a:true,b:true},speed:1});
-  Object.assign(race,{circuit,phase:'racing',field:[],time:40,tick:4800});
+  Object.assign(race,{circuit,phase:'racing',field:grid?race.field:[],time:40,tick:4800});
+  if(grid)expect(race.field).toHaveLength(20);
   let feed:WebSocketRoute|undefined;
   await page.routeWebSocket('**/api/rooms/*/ws',socket=>socket.onMessage(raw=>{
    const message=JSON.parse(String(raw));
@@ -48,7 +51,9 @@ for(const circuit of ['las-vegas','monza','silverstone','spa-francorchamps'] as 
   });
   const timing=[];
   const seats={monza:310,silverstone:565,'spa-francorchamps':565,'las-vegas':track.LENGTH-250};
-  for(const [view,mode] of [['car','detail'],['stands','pits'],['crew','pits'],['rain','chase'],['wet','detail'],['terrace',track.night?'chase':'trackside']] as const){
+  const views=grid?[['pack','chase'],['rain','chase'],['wet','detail']] as const:
+   [['car','detail'],['stands','pits'],['crew','pits'],['rain','chase'],['wet','detail'],['terrace',track.night?'chase':'trackside']] as const;
+  for(const [view,mode] of views){
    const wet=view==='rain'||view==='wet',service=view==='crew';
    const station=service?pitBox(track,'a'):view==='terrace'?seats[circuit]:track.LENGTH-140;
    Object.assign(race.cars.a,{distance:station,offset:service?pitBoxOffset(track):0,speed:service?0:58,
@@ -56,6 +61,16 @@ for(const circuit of ['las-vegas','monza','silverstone','spa-francorchamps'] as 
    Object.assign(race.cars.b,{distance:station-(view==='terrace'&&track.night?9:125),offset:0,speed:58,gear:7,pit:'none'});
    race.control={revision:1,change:'',rain:wet?'heavy':'dry',wetness:wet?.94:0};
    race.time+=3;race.tick=Math.round(race.time*state.physicsHz);
+   const start=race.time;
+   function advance(seconds:number){
+    race.time=start+seconds;
+    race.tick=Math.round(race.time*state.physicsHz/FIELD_STEP_TICKS)*FIELD_STEP_TICKS;
+    const d=station+58*seconds;
+    race.cars.a.distance=d;
+    race.cars.b.distance=d-11;
+    race.field.forEach((car,i)=>Object.assign(car,{distance:d+(i<12?i+1:10-i)*10,offset:i%2?1.55:-1.55,speed:58,pit:'none'}));
+   }
+   if(grid)advance(0);
    if(!feed)await page.goto('/?spectate&quality=high&cameraDebug&shaderDebug&camera='+mode);
    else{
     feed.send(JSON.stringify(state));
@@ -65,8 +80,7 @@ for(const circuit of ['las-vegas','monza','silverstone','spa-francorchamps'] as 
     const stats=(window as any).__renderStats;
     return stats?.modelsReady&&stats.cameraMode===mode;
    },mode);
-   if(wet){
-    const start=race.time;
+   if(wet&&!grid){
     for(let frame=1;frame<=36;frame++){
      race.time=start+frame/30;race.tick=Math.round(race.time*state.physicsHz);
      race.cars.a.distance=station+58*frame/30;
@@ -75,7 +89,13 @@ for(const circuit of ['las-vegas','monza','silverstone','spa-francorchamps'] as 
     }
     await expect.poll(()=>page.evaluate(()=>(window as any).__renderStats.sprayPackets)).toBeGreaterThan(0);
    }
-   await page.waitForTimeout(650);
+   const origin=performance.now();
+   const timer=grid?setInterval(()=>{
+    advance((performance.now()-origin)/1000);
+    feed!.send(JSON.stringify(state));
+   },1000/30):undefined;
+   try{
+   await page.waitForTimeout(grid?1200:650);
    const sample=await page.evaluate(async()=>{
     const frames:number[]=(window as any).__raceFrames;
     frames.length=0;
@@ -84,13 +104,15 @@ for(const circuit of ['las-vegas','monza','silverstone','spa-francorchamps'] as 
     if(frames.length<91)throw Error('Not enough race frames: '+frames.length);
     const intervals=frames.slice(1,91).map((time,index)=>time-frames[index]);
     const mean=intervals.reduce((sum,value)=>sum+value,0)/intervals.length;
-    const {calls,triangles,modelError,cameraLabel}= (window as any).__renderStats;
-    return {mean,fps:1000/mean,p95:intervals.sort((left,right)=>left-right)[85],calls,triangles,modelError,cameraLabel};
+    const {calls,triangles,modelError,cameraLabel,sprayPackets,reflectionWidth}= (window as any).__renderStats;
+    return {mean,fps:1000/mean,p95:intervals.sort((left,right)=>left-right)[85],calls,triangles,modelError,cameraLabel,sprayPackets,reflectionWidth};
    });
    expect(sample.modelError).toBeFalsy();
    if(service)expect(sample.cameraLabel).toContain('PIT BOX');
-   timing.push({view,...sample});
+   if(wet){expect(sample.sprayPackets).toBeGreaterThan(0);expect(sample.reflectionWidth).toBeGreaterThan(0);}
+   timing.push({view,cars:race.field.length+2,...sample});
    await page.locator('#viewport').screenshot({path:directory+'/'+view+'.png',style:'#viewport > :not(canvas){visibility:hidden!important}'});
+   }finally{clearInterval(timer);}
   }
   console.log(circuit,timing);
   await writeFile(directory+'/frames.json',JSON.stringify(timing,null,2));

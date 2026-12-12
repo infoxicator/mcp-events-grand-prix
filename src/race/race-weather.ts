@@ -321,7 +321,9 @@ function tyreSpray(scene:T.Scene,track:Track,heightAt:(station:number)=>number,n
    varying vec3 density;
    void main(){
     vec4 eye=viewMatrix*vec4(centreRadius.xyz,1.);
-    float fade=smoothstep(.85,3.1,-eye.z);
+    // Fade oversized billboards as the camera enters a wake. Lens beads
+    // still use the physical immersion at the camera position.
+    float fade=smoothstep(.85,3.1,-eye.z)*(1.-smoothstep(.28,.88,centreRadius.w/max(.1,-eye.z)));
     vec3 lightDir=${night?'normalize(lamp-centreRadius.xyz)':'normalize(vec3(-80.,89.,-50.))'};
     scatter=pow(max(0.,dot(normalize(centreRadius.xyz-cameraPosition),lightDir)),3.);
     eye.xy+=position.xy*centreRadius.w*vec2(1.,profile.x)*step(.001,fade*profile.y);
@@ -389,11 +391,14 @@ function tyreSpray(scene:T.Scene,track:Track,heightAt:(station:number)=>number,n
    let prev=sources.get(id);
    if(!prev){prev={x:p.x,y,z:p.z,yaw,remainder:[random(),random(),random(),random(),random()]};sources.set(id,prev);return;}
    const drive=clamp((car.speed-2)/68,0,1.35);
+   // Preserve the two hero wakes. Further back, represent groups of drops
+   // with one denser packet before their wakes overlap in the pack.
+   const fraction=id<0?1:clamp(8/Math.max(1,Math.hypot(camera.x-p.x,camera.z-p.z)),.16,.46);
    const turn=Math.atan2(Math.sin(yaw-prev.yaw),Math.cos(yaw-prev.yaw));
    const teleport=Math.hypot(p.x-prev.x,p.z-prev.z)>Math.max(8,dt*125);
    for(let i=0;i<(stations===wheelStations?5:4)&&!teleport&&dt>0;i++){
     const central=i===4,w=central?diffuser:stations[i],rear=w.z<0;
-    const rate=(central?70:rear?48:40)*Math.sqrt(water)*drive;
+    const rate=(central?70:rear?48:40)*Math.sqrt(water)*drive*fraction;
     const amount=rate*dt+prev.remainder[i],count=Math.floor(amount);
     for(let j=0;j<count&&live.length<budget;j++){
      const age=(amount-1-j)/rate;
@@ -412,6 +417,7 @@ function tyreSpray(scene:T.Scene,track:Track,heightAt:(station:number)=>number,n
      packet.born=time-age;packet.life=life;packet.width=(central?.42:.17)+.12*random();
      packet.spread=(rear?2.15:.88)*(.62+random())*(.65+water)*(.6+.5*drive);
      packet.alpha=(central?.08:rear?.17:.19)*(.38+.62*water)*(.65+random()*.5);
+     if(fraction<1)packet.alpha=1-Math.pow(1-packet.alpha,1/Math.sqrt(fraction));
      packet.seed=random()*94;
      if(central&&flashing)packet.seed=-packet.seed;
      live.push(packet);
