@@ -115,6 +115,16 @@ export function tracksideMotion(night:boolean,circuit:string,zones:readonly numb
     shader.vertexShader='#ifdef PACKED_FAN\nattribute vec4 fanData;\n#endif\n'+shader.vertexShader;
     shader.vertexShader=(sections?fanLookup:'')+fanFabric+textiles+shader.vertexShader;
     shader.fragmentShader=textiles+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+     // Portrait coordinates before the four-way atlas offset. Fade the
+     // frames out once the eye sockets become smaller than a pixel.
+     if(textile.w<-.5 && vViewPosition.z<18.){
+      vec2 eye=vec2(abs(textile.x-.5),textile.y-.405);
+      float lens=length(vec2((eye.x-.15)*7.5,eye.y*11.));
+      float rim=1.-smoothstep(.89,1.12,lens);
+      float bridge=(1.-smoothstep(.012,.027,abs(eye.y+.024)))*(1.-smoothstep(.28,.31,eye.x));
+      vec3 glass=mix(vec3(.006,.009,.012),vec3(.075,.103,.124),smoothstep(.015,.077,-eye.y));
+      diffuseColor.rgb=mix(diffuseColor.rgb,glass,max(rim,bridge)*(1.-smoothstep(9.,18.,vViewPosition.z)));
+     }
      if(textile.w>.5 && vViewPosition.z<45.){
       vec2 cloth=vec2(textile.x+.57*textile.z,textile.y);
       vec2 footprint=fwidth(cloth);
@@ -147,13 +157,17 @@ export function tracksideMotion(night:boolean,circuit:string,zones:readonly numb
     float reaction=fract(seed*23.17);
     float cheer=max(finishSignal,(1.-smoothstep(15.,90.,pass))*(.5+.5*sin(pass*.09-actorTime*4.+reaction*3.6)));
     cheer*=.28+.72*reaction;
-    ${name==='PitWallEngineer'?'':'p.y+=nearby*torso*(.19*cheer+.20*finishSignal);p.z+=torso*((seed-.5)*.095-.085*cheer);p.y-=torso*.023*seed;'}
+    ${name==='PitWallEngineer'?'':`float rise=nearby*(.059*cheer+.035*finishSignal-.031*seed);
+    float posture=nearby*((seed-.5)*.16-.073*cheer);
+    p.y+=torso*rise;p.z+=torso*posture;
+    p.x*=1.+torso*nearby*(fract(11.3*seed)-.5)*.18;`}
     yawPart(p,n,vec3(0.,.52,.018),nod*.31*torso);
     if(uv.y>.5){
-     float neck=p.y>1.2?1.39:.59;
-     yawPart(p,n,vec3(0.,neck,.028),headTurn+nearby*(seed-.5)*.49);
+     float neck=(p.y>1.2?1.39:.59)${name==='PitWallEngineer'?'':'+rise'};
+     float neckZ=.028${name==='PitWallEngineer'?'':'+posture'};
+     yawPart(p,n,vec3(0.,neck,neckZ),headTurn+nearby*(seed-.5)*.49);
      mat2 pitch=turn2(nearby*(fract(seed*7.31)-.5)*.26);
-     p.yz=vec2(neck,.028)+pitch*(p.yz-vec2(neck,.028));n.yz=pitch*n.yz;
+     p.yz=vec2(neck,neckZ)+pitch*(p.yz-vec2(neck,neckZ));n.yz=pitch*n.yz;
     }
     lean(p,n,vec3(0.,.20,0.),nod*torso);
    `:`
@@ -302,12 +316,17 @@ export function tracksideMotion(night:boolean,circuit:string,zones:readonly numb
        textile.w=2.;
       }else if(!casual&&!trim&&style>=.54)textile.w=style<.61?3.:4.;
       float luminance=dot(dye,vec3(.2126,.7152,.0722));
-      float seatShade=mix(.58,1.,smoothstep(.02,.51,position.y));
+      float seatShade=mix(.53,1.,smoothstep(.02,.51,position.y));
+      if(!trim){
+       float collar=smoothstep(.31,.41,textile.y)*(1.-smoothstep(.04,.13,abs(position.x)));
+       seatShade*=1.-.48*collar;
+      }
       vColor.rgb*=mix(dye,vec3(luminance),.12)*seatShade*(.69+.51*fract(hue*41.23+tone*7.13));
      }
      if(region>.5&&region<1.5){
       #ifdef USE_MAP
        float portrait=floor(tone*4.);
+       if(uv.y>.5 && style<${night?'.0':'.24'})textile=vec4(vMapUv*vec2(2.,544./256.),0.,-1.);
        vMapUv+=vec2(.5*mod(portrait,2.),(256./544.)*floor(portrait*.5));
       #endif
       vColor.rgb*=${night?'mix(vec3(.84,.79,.75),vec3(1.16,1.11,1.05),tone)':'mix(vec3(.72,.60,.50),vec3(.97,.91,.85),fract(tone*5.61+hue))'};

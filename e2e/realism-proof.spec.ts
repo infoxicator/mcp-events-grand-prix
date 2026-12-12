@@ -12,6 +12,7 @@ const backdrop=process.env.REALISM_BACKDROP==='1';
 const wall=process.env.REALISM_WALL==='1';
 const kerbs=process.env.REALISM_KERBS==='1';
 const trackside=process.env.REALISM_TRACKSIDE==='1';
+const people=process.env.REALISM_PEOPLE==='1';
 test.skip(!pass,'Set REALISM_PASS to save a matched render and timing run');
 for(const circuit of ['las-vegas','monza','silverstone','spa-francorchamps'] as const){
  test('race lighting proof '+circuit,async({page,request})=>{
@@ -37,7 +38,7 @@ for(const circuit of ['las-vegas','monza','silverstone','spa-francorchamps'] as 
    if(message.type==='ping')socket.send(JSON.stringify({type:'pong',sent:message.sent}));
   }));
   await page.setViewportSize({width:1280,height:800});
-  await page.addInitScript(({checkWoodland,profile})=>{
+  await page.addInitScript(({checkWoodland,profile,people})=>{
    const probe=(window as any).__THREE_DEVTOOLS__=new EventTarget();
    const frames:number[]=[];
    (window as any).__raceFrames=frames;
@@ -75,7 +76,19 @@ for(const circuit of ['las-vegas','monza','silverstone','spa-francorchamps'] as 
     let lastFrame:CSSNumberish|null=null;
     renderer.render=function(scene:unknown,camera:any){
      if(camera.name==='Race camera'&&renderer.getRenderTarget()?.width===renderer.domElement.width&&document.timeline.currentTime!==lastFrame){
-      const lens=(window as any).__tracksideLens;
+      // Position the inspection lens before crowd culling and pose selection.
+      if(people&&!camera.userData.inspection){
+       camera.userData.inspection=true;
+       const project=camera.updateProjectionMatrix;
+       camera.updateProjectionMatrix=function(){
+        const view=(window as any).__tracksideLens;
+        if(view){
+         this.position.set(...view.eye);this.up.set(0,1,0);this.lookAt(...view.target);this.fov=48;
+        }
+        project.call(this);
+       };
+      }
+      const lens=!people&&(window as any).__tracksideLens;
       if(lens){
        camera.position.set(...lens.eye);camera.up.set(0,1,0);camera.lookAt(...lens.target);
        camera.fov=48;camera.updateProjectionMatrix();camera.updateMatrixWorld();
@@ -85,7 +98,7 @@ for(const circuit of ['las-vegas','monza','silverstone','spa-francorchamps'] as 
      return measured.call(this,scene,camera);
     };
    });
-  },{checkWoodland:backdrop&&!track.night,profile:process.env.REALISM_PROFILE==='1'});
+  },{checkWoodland:backdrop&&!track.night,profile:process.env.REALISM_PROFILE==='1',people});
   const timing=[];
   const apex=track.CORNERS[track.night?4:circuit==='silverstone'?2:0].d;
   const impact=track.CORNERS[track.night||circuit==='spa-francorchamps'?4:circuit==='silverstone'?2:5].d;
@@ -97,18 +110,20 @@ for(const circuit of ['las-vegas','monza','silverstone','spa-francorchamps'] as 
    const point=track.pointAt(d,off);return [point.x,circuitHeight(circuit,d)+h,point.z];
   };
   const seats={monza:310,silverstone:565,'spa-francorchamps':565,'las-vegas':track.LENGTH-250};
+  const [stand,front]={monza:[5634,43],silverstone:[5674,43],'spa-francorchamps':[6880,-46],'las-vegas':[track.LENGTH-110,22]}[circuit];
   const views=grid?[['pack','chase'],['rain','chase'],['wet','detail']] as const:
+   people?[['fans','chase'],['rows','chase'],['crew','pits'],['mechanics','pits']] as const:
    trackside?[['impact','chase'],['advert','chase'],['bridge','chase'],['verge','chase']] as const:
    kerbs?[['apex','chase'],['shoulder','detail'],['wash','chase']] as const:
    wall?[['panel','cockpit-a'],['wall','chase'],['showers','chase']] as const:
    backdrop?[['straight','chase'],['skyline',track.night?'strip':'helicopter'],['approach','chase']] as const:
    [['car','detail'],['stands','pits'],['crew','pits'],['rain','chase'],['wet','detail'],['terrace',track.night?'chase':'trackside']] as const;
   for(const [view,mode] of views){
-   const wet=view==='rain'||view==='wet'||view==='showers'||view==='wash',service=view==='crew';
-   const station=view==='impact'?impact:view==='advert'?board:view==='bridge'?bridge-23:view==='verge'?apex-8:
+   const wet=view==='rain'||view==='wet'||view==='showers'||view==='wash',service=view==='crew'||view==='mechanics';
+   const station=people&&!service?stand:view==='impact'?impact:view==='advert'?board:view==='bridge'?bridge-23:view==='verge'?apex-8:
     kerbs?apex-7-(wet?1.2*58:0):view==='straight'?track.LENGTH-8:view==='approach'?seats[circuit]:
     service?pitBox(track,'a'):view==='terrace'?seats[circuit]:track.LENGTH-140;
-   const inspect=view==='impact'||view==='advert';
+   const inspect=view==='impact'||view==='advert'||people;
    Object.assign(race.cars.a,{distance:station,offset:view==='verge'?4:kerbs?track.trackHalfWidth(apex)-.7:wall?track.PIT_SIDE*9.8:service?pitBoxOffset(track):0,speed:service||inspect?0:58,
     gear:service?1:7,pit:service?'stopped':'none',pitTime:service?1.4:0});
    Object.assign(race.cars.b,{distance:station-(backdrop||view==='terrace'&&track.night?9:125),offset:0,speed:58,gear:7,pit:'none'});
@@ -131,8 +146,17 @@ for(const circuit of ['las-vegas','monza','silverstone','spa-francorchamps'] as 
    }
    await page.waitForFunction(mode=>{
     const stats=(window as any).__renderStats;
+    if(stats?.modelError)throw Error(stats.modelError);
     return stats?.modelsReady&&stats.cameraMode===mode;
    },mode);
+   if(people){
+    const side=Math.sign(front),box=pitBoxOffset(track);
+    const rise=track.id==='spa-francorchamps'?1.8:0;
+    const lens=view==='fans'?{eye:at(stand+1,front-2*side,3.6+rise),target:at(stand,front+2*side,3.3+rise)}:
+     view==='rows'?{eye:at(stand+7,front-10*side,4.5),target:at(stand,front+4*side,4.6)}:
+     view==='mechanics'?{eye:at(station+4.1,box-track.PIT_SIDE*3.2,1.4),target:at(station+1.6,box-track.PIT_SIDE*1.6,.85)}:null;
+    await page.evaluate(value=>{(window as any).__tracksideLens=value;},lens);
+   }
    if(trackside){
     // Inspect the moulds and artwork with fixed lenses, then return to
     // the normal gameplay camera for the bridge and verge. Grid timings

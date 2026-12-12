@@ -27,6 +27,26 @@ export function suitFabric(source:T.MeshStandardMaterial,team:Constructor){
    bool sleeve=abs(restCloth.x)>.217;
    bool chest=restCloth.z>0.;
    float torsoArc=atan(restCloth.x,abs(restCloth.z));
+   // Stretch fabric follows the side seams in bind space, so the inserts
+   // and articulated knee panels follow the cloth through a crouch.
+   float station=restCloth.y;
+   float sideCut=abs(torsoArc)-1.03+.16*sin(16.*station);
+   float flank=smoothstep(.12,.18,station)*(1.-smoothstep(.33,.41,station));
+   float insert=smoothstep(-.012,.009,sideCut)*flank;
+   float knee=abs(station+.426+.18*restCloth.z)-.096+.24*abs(abs(restCloth.x)-.104);
+   float pad=1.-smoothstep(-.006,.004,knee);
+   float elbow=1.-smoothstep(.052,.062,abs(station-.18+.27*restCloth.z));
+   float cuff=1.-smoothstep(.034,.045,station);
+   float panel=sleeve?max(cuff,elbow):max(insert,pad);
+   vec3 ballistic=vec3(.017,.020,.024)+.085*diffuseColor.rgb;
+   float ribs=.92+.08*cos(station*540.)*(1.-smoothstep(.002,.008,fwidth(station)));
+   diffuseColor.rgb=mix(diffuseColor.rgb,ballistic*ribs,panel);
+   if(!sleeve){
+    float edgeLine=min(abs(knee-.009),abs(sideCut+.046)*.13+1.-flank);
+    diffuseColor.rgb=mix(diffuseColor.rgb,seamColor,.52*(1.-smoothstep(.001,.004+fwidth(station),edgeLine)));
+    diffuseColor.rgb*=.59+.41*smoothstep(.0,.065,abs(station-.12));
+    diffuseColor.rgb*=1.-.43*smoothstep(.40,.48,station);
+   }
    vec2 labelUV=vec2(.5+(chest?1.:-1.)*torsoArc/1.53,(restCloth.y-.279)/(chest?.098:.119));
    if(sleeve){
     // Around the outward normal, screen-right is -Z on the right arm and +Z on the left.

@@ -11,6 +11,7 @@ import {wetRoad} from './wet-road';
 import {circuitSignals} from './circuit-signals';
 import {createArdennesShow} from './ardennes-show';
 import {createBritishShow} from './british-show';
+import fanURL from './assets/circuits/fans.glb.gz?url';
 import spaMcp from './assets/circuits/spa-francorchamps-mcp.glb.gz?url';
 import spaURL from './assets/circuits/spa-francorchamps.glb.gz?url';
 import spaLight from './assets/circuits/spa-francorchamps-canopy-light.png?url';
@@ -251,9 +252,20 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
   }
  }
  const geometryReduction=compactDaylight?import('./distant-geometry').then(async m=>({reduce:await m.distanceGeometry(),sections:m.surveySections})).catch(()=>undefined):undefined;
- const loaded=Promise.all([source,geometryReduction]).then(([gltf,reduction])=>{
+ // All four venues share the same twelve close castings and artwork UVs.
+ // The circuit's own poses remain usable if the optional detail asset is unavailable.
+ const closeCrowd=embedded?undefined:gzipBytes(fanURL,loadingAssets.signal)
+  .then(bytes=>modelLoader().parseAsync(bytes,'')).catch(()=>undefined);
+ const loaded=Promise.all([source,geometryReduction,closeCrowd]).then(([gltf,reduction,crowd])=>{
   const reduceGeometry=reduction?.reduce;
   const original=new MeshResources().collect(gltf.scene);
+  const fanPoses=new Map<string,T.BufferGeometry>();
+  if(crowd){
+   original.collect(crowd.scene);
+   crowd.scene.traverse(o=>{
+    if(o instanceof T.Mesh)fanPoses.set('LOD_GrandstandPose'+o.name.slice(-2),o.geometry);
+   });
+  }
   if(disposed){original.dispose();return;}
   sourceResources=original;
   circuitRoot=gltf.scene;
@@ -392,7 +404,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
     });
     const tint=new T.Color();
     for(const [pose,seats] of poses){
-     const near=new T.InstancedMesh(pose.geometry,pose.material,seats.length);
+     const near=new T.InstancedMesh(fanPoses.get(key)??pose.geometry,pose.material,seats.length);
      near.name=pose.name;
      for(let i=0;i<seats.length;i++){
       const index=seats[i];

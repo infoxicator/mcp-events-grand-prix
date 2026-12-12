@@ -131,7 +131,18 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
       shader.uniforms.crewStripe=stripe;
       shader.vertexShader='varying vec3 shell;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nshell=position;');
       shader.fragmentShader='uniform vec3 crewStripe;varying vec3 shell;\n'+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+       // Visor seal continues behind the ear cups into the rear exhaust.
+       float sweep=shell.y+.17*shell.z;
+       float trim=abs(sweep-.125);
        float crown=smoothstep(.18,.19,shell.y);
+       vec3 graphite=vec3(.008,.011,.016);
+       diffuseColor.rgb=mix(diffuseColor.rgb,graphite,1.-smoothstep(.019,.023,trim));
+       diffuseColor.rgb=mix(diffuseColor.rgb,crewStripe,.8*(1.-smoothstep(.002,.005,abs(trim-.026))));
+       if(shell.z<-.065){
+        vec2 vent=abs(vec2(abs(shell.x)-.036,shell.y-.192));
+        float slot=length(vec2(max(0.,vent.x-.012),abs(vent.y-.007)));
+        diffuseColor.rgb=mix(diffuseColor.rgb,graphite,1.-smoothstep(.003,.005,slot));
+       }
        float band=abs(abs(shell.x)-.047);
        float width=max(.0005,fwidth(shell.x));
        float stripe=1.-smoothstep(.010,.012+width,band);
@@ -145,6 +156,28 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
     }
     material.roughness=o.name==='Helmet'?.24:.85;
     if(/Jack|SocketGun|HoseBoom/.test(o.name)){material.metalness=.72;material.roughness=.35;}
+    if(o.name==='Boot'||o.name.startsWith('Glove')){
+     const boot=o.name==='Boot';
+     material.onBeforeCompile=shader=>{
+      shader.vertexShader='varying vec3 gear;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\ngear=position;');
+      shader.fragmentShader='varying vec3 gear;\n'+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+       vec3 leather=vec3(.012,.015,.019);
+       ${boot?`
+        float welt=gear.y-.013-.18*max(0.,gear.z-.12);
+        float ankle=max(.067-gear.y,gear.z-.063);
+        float heel=smoothstep(.002,.007,abs(gear.z+.027-.33*gear.y));
+        vec3 upper=mix(leather*2.2,leather,heel);
+        upper=mix(upper,diffuseColor.rgb,.72*(1.-smoothstep(.0,.004,ankle)));
+        upper=mix(upper,vec3(.37,.39,.38),1.-smoothstep(.001,.004,abs(welt-.007)));
+        diffuseColor.rgb=mix(leather*.34,upper,smoothstep(-.002,.002,welt));`:`
+        float grip=smoothstep(.028,.041,gear.z);
+        float cuff=1.-smoothstep(-.012,-.007,gear.y);
+        diffuseColor.rgb=mix(diffuseColor.rgb,leather,max(grip,cuff));
+        diffuseColor.rgb*=.76+.24*smoothstep(.001,.006,abs(gear.y-.006));`}
+      `);
+     };
+     material.customProgramCacheKey=()=>boot?'service-boot':'service-glove';
+    }
     if(o.name==='SpareWheel'){
      material.roughness=.66;material.metalness=.13;
      material.onBeforeCompile=shader=>{

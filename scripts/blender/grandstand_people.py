@@ -8,7 +8,7 @@ from mathutils.kdtree import KDTree
 # forehead, shirt or limb as intermediate profile rings disappear.
 _pose_normals={}
 
-def spectator_mesh(material,pose,distant=False,engineer_colour=None,low_poly=False,supporter_regions=False):
+def spectator_mesh(material,pose,distant=False,engineer_colour=None,low_poly=False,supporter_regions=False,close=False):
     verts=[];faces=[];colors=[];tags=[];art=[];finish_uv=[];cap_faces=set()
     middle=distant and not low_poly
     # Middle distance keeps the authored outlines and removes hidden caps and small fittings.
@@ -58,7 +58,7 @@ def spectator_mesh(material,pose,distant=False,engineer_colour=None,low_poly=Fal
             cap_faces.add(len(faces));faces.append(tuple(reversed(rings[0])))
         if top:
             cap_faces.add(len(faces));faces.append(tuple(rings[-1]))
-    sides=16 if engineer else 8 if supporter_regions else 6
+    sides=16 if engineer else 12 if close else 8 if supporter_regions else 6
     def tube(a,b,ra,rb,group,col,bottom=True,top=True,head=False):
         a,b=Vector(a),Vector(b);axis=(b-a).normalized();u=axis.cross(Vector((0,0,1)))
         if u.length<.01:u=axis.cross(Vector((1,0,0)))
@@ -76,7 +76,7 @@ def spectator_mesh(material,pose,distant=False,engineer_colour=None,low_poly=Fal
             rows=[rows[i] for i in sorted(keep)]
         for x,y,z,rx,rz in rows:
             ring=[]
-            segments=20 if engineer and head else 12 if head and supporter_regions and (not low_poly or group==1) else 8 if head else sides
+            segments=20 if (engineer or close) and head else 12 if head and supporter_regions and (not low_poly or group==1) else 8 if head else sides
             for k in range(segments):
                 a=-k*math.tau/segments
                 p=Vector((x+rx*math.cos(a),y,z+rz*math.sin(a)))
@@ -176,10 +176,27 @@ def spectator_mesh(material,pose,distant=False,engineer_colour=None,low_poly=Fal
         return e,hand
     jacket=supporter_regions and pose in (1,6,11)
     hem=.165 if jacket else .147
-    shape([(0,-.013,.003,hem,.110),(0,.039,.005,hem+.013,.117),(0,.132,.003,.164,.119),
+    if close:
+        # A gathered hem, relaxed waist and dropped shoulder under the sleeve.
+        shape([(0,-.014,.003,hem,.111),(0,.009,.008,hem+.012,.117),
+               (0,.033,.005,hem-.001,.109),(.003,.061,.011,hem+.017,.118),
+               (0,.091,.010,.156,.113),(-.003,.132,.007,.16,.117),
+               (0,.239,.009,.172,.118),(0,.307,.007,.186,.127),
+               (0,.351,.001,.177,.112),(0,.388,0,.144,.085),
+               (0,.405,.007,.084,.066),(0,.414,.007,.070,.058)],0,shirt,True,badge='chest')
+        shape([(0,.403,.007,.083,.066),(0,.418,.007,.073,.062)],0,(.39,.38,.37),True)
+    else:shape([(0,-.013,.003,hem,.110),(0,.039,.005,hem+.013,.117),(0,.132,.003,.164,.119),
            (0,.285,.010,.190,.126),(0,.348,.001,.192,.111),(0,.388,0,.144,.085),
            (0,.417,.007,.072,.057)],0,shirt,True,badge='chest' if supporter_regions else None)
-    if not engineer:shape([(0,.395,.009,.054,.054),(0,.443,.011,.058,.060),(0,.482,.024,.073,.082),(0,.528,.024,.087,.094),(0,.55,.025,.091,.094),(0,.603,.008,.088,.089),(0,.638,0,.061,.065)],1,skin,True,True)
+    if close:
+        # Recess the neck below a projected chin and sculpt the eye socket.
+        shape([(0,.394,.004,.056,.054),(0,.437,.004,.054,.056),
+               (0,.458,.015,.054,.074),(0,.469,.024,.063,.084),
+               (0,.490,.024,.076,.084),(0,.519,.022,.087,.093),
+               (0,.526,.021,.089,.094),(0,.546,.022,.090,.090),
+               (0,.558,.021,.091,.093),(0,.581,.012,.09,.093),
+               (0,.607,.005,.084,.086),(0,.636,0,.058,.063)],1,skin,True,True)
+    elif not engineer:shape([(0,.395,.009,.054,.054),(0,.443,.011,.058,.060),(0,.482,.024,.073,.082),(0,.528,.024,.087,.094),(0,.55,.025,.091,.094),(0,.603,.008,.088,.089),(0,.638,0,.061,.065)],1,skin,True,True)
     capped=pose in (0,4,7,9) and supporter_regions
     if supporter_regions and not capped:
         # Cropped/receding cuts hug the scalp. Longer cuts broaden at the
@@ -252,18 +269,36 @@ def spectator_mesh(material,pose,distant=False,engineer_colour=None,low_poly=Fal
         e,hand=arm_pose(side)
         a,b,c=torso((side*.157,.35,0)),torso(e),torso(hand)
         shoulder=torso((side*.137,.366,-.004))
-        if engineer:
+        if engineer or close:
             # Rotate one continuous surface through the elbow instead of
             # intersecting two cylinders, whose end caps show in profile.
             normal=(b-a).cross(c-b).normalized()
             def arm_surface(path,group,tone):
                 rings=[]
+                steps=8 if close else 12
                 for i,(centre,r,depth) in enumerate(path):
                     axis=(path[min(len(path)-1,i+1)][0]-path[max(0,i-1)][0]).normalized()
                     across=axis.cross(normal)
-                    rings.append([vert(centre+r*math.cos(k*math.tau/12)*normal+depth*math.sin(k*math.tau/12)*across,
-                                       tone,group) for k in range(12)])
+                    rings.append([vert(centre+r*math.cos(k*math.tau/steps)*normal+depth*math.sin(k*math.tau/steps)*across,
+                                       tone,group) for k in range(steps)])
                 link(rings)
+            if close:
+                wrist=(c-b).normalized()
+                arm_surface([(shoulder,.050,.057),(a.lerp(b,.12),.074,.079),
+                             (a.lerp(b,.36),.070,.074),(a.lerp(b,.54),.061,.063),
+                             (a.lerp(b,.60),.065,.067),(a.lerp(b,.64),.061,.063)],0,shirt)
+                arm_surface([(a.lerp(b,.61),.051,.052),(a.lerp(b,.84),.044,.046),
+                             (b,.039,.043),(b.lerp(c,.22),.044,.045),
+                             (b.lerp(c,.45),.041,.042),(b.lerp(c,.81),.030,.031),(c,.026,.026)],
+                            0 if jacket else 6,shirt if jacket else skin)
+                arm_surface([(c-wrist*.007,.026,.025),(c+wrist*.027,.034,.023),
+                             (c+wrist*.054,.035,.019),(c+wrist*.078,.024,.011),
+                             (c+wrist*.085,.014,.006)],1,skin)
+                thumb=c+wrist*.022+Vector((-side*.023,.003,.006))
+                tube(thumb,thumb+wrist*.035,.014,.009,1,skin)
+                if side==-1 and pose in (0,2,4,5,7,8,9):
+                    arm_surface([(c-wrist*.026,.031,.032),(c-wrist*.007,.030,.031)],3,(.034,.039,.043))
+                continue
             arm_surface([(shoulder,.049,.058),(a.lerp(b,.15),.067,.075),
                          (a.lerp(b,.44),.064,.068),(a.lerp(b,.64),.056,.058)],0,shirt)
             wrist=(c-b).normalized()
