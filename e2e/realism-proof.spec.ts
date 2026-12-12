@@ -9,6 +9,7 @@ const pass=process.env.REALISM_PASS;
 const grid=process.env.REALISM_GRID==='1';
 const backdrop=process.env.REALISM_BACKDROP==='1';
 const wall=process.env.REALISM_WALL==='1';
+const kerbs=process.env.REALISM_KERBS==='1';
 test.skip(!pass,'Set REALISM_PASS to save a matched render and timing run');
 for(const circuit of ['las-vegas','monza','silverstone','spa-francorchamps'] as const){
  test('race lighting proof '+circuit,async({page,request})=>{
@@ -79,16 +80,18 @@ for(const circuit of ['las-vegas','monza','silverstone','spa-francorchamps'] as 
    });
   },{checkWoodland:backdrop&&!track.night,profile:process.env.REALISM_PROFILE==='1'});
   const timing=[];
+  const apex=track.CORNERS[track.night?4:circuit==='silverstone'?2:0].d;
   const seats={monza:310,silverstone:565,'spa-francorchamps':565,'las-vegas':track.LENGTH-250};
   const views=grid?[['pack','chase'],['rain','chase'],['wet','detail']] as const:
+   kerbs?[['apex','chase'],['shoulder','detail'],['wash','chase']] as const:
    wall?[['panel','cockpit-a'],['wall','chase'],['showers','chase']] as const:
    backdrop?[['straight','chase'],['skyline',track.night?'strip':'helicopter'],['approach','chase']] as const:
    [['car','detail'],['stands','pits'],['crew','pits'],['rain','chase'],['wet','detail'],['terrace',track.night?'chase':'trackside']] as const;
   for(const [view,mode] of views){
-   const wet=view==='rain'||view==='wet'||view==='showers',service=view==='crew';
-   const station=view==='straight'?track.LENGTH-8:view==='approach'?seats[circuit]:
+   const wet=view==='rain'||view==='wet'||view==='showers'||view==='wash',service=view==='crew';
+   const station=kerbs?apex-7-(wet?1.2*58:0):view==='straight'?track.LENGTH-8:view==='approach'?seats[circuit]:
     service?pitBox(track,'a'):view==='terrace'?seats[circuit]:track.LENGTH-140;
-   Object.assign(race.cars.a,{distance:station,offset:wall?track.PIT_SIDE*9.8:service?pitBoxOffset(track):0,speed:service?0:58,
+   Object.assign(race.cars.a,{distance:station,offset:kerbs?track.trackHalfWidth(apex)-.7:wall?track.PIT_SIDE*9.8:service?pitBoxOffset(track):0,speed:service?0:58,
     gear:service?1:7,pit:service?'stopped':'none',pitTime:service?1.4:0});
    Object.assign(race.cars.b,{distance:station-(backdrop||view==='terrace'&&track.night?9:125),offset:0,speed:58,gear:7,pit:'none'});
    race.control={revision:1,change:'',rain:wet?'heavy':'dry',wetness:wet?.94:0};

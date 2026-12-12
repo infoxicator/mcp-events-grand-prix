@@ -4,6 +4,7 @@ import {batchCircuit,batchDistantInstances} from './embedded-batches';
 import {MeshResources} from './mesh-resources';
 import {pavementTexture} from './pavement-texture';
 import {plantWoodland} from './woodland';
+import {kerbContacts,kerbFinish,mapStreetKerbs} from './kerb';
 import {constructors} from './grid';
 import {pitBox,type Constructor} from './pit-service';
 import {wetRoad} from './wet-road';
@@ -118,7 +119,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
   const map=new T.TextureLoader().load(url);map.colorSpace=colourSpace;
   map.wrapS=map.wrapT=T.RepeatWrapping;map.anisotropy=anisotropy;return map;
  };
- const grit=track.night?null:tile(gritURL,T.NoColorSpace);
+ const grit=track.night&&embedded?null:tile(gritURL,T.NoColorSpace);
  const pavementMap=embedded?null:pavementTexture(anisotropy);
  const litter=track.id==='monza'?tile(litterURL,T.SRGBColorSpace):null;
  const limestone=track.night?tile(limestoneURL,T.SRGBColorSpace):null;
@@ -489,6 +490,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
      britishShow??=createBritishShow(britanniaCentre,britishSurvey.britanniaBearing);o.material=britishShow.material;
     }
     if(m.name==='Water')lakeBounds.expandByObject(o);
+    if(track.night&&!embedded&&/^(Red|White|Dark)$/.test(m.name))mapStreetKerbs(o.geometry,track);
     if(configured.has(m))continue;
     configured.add(m);
     m.side=/^(VegasRail|VegasStandGlass|RoofSheet|Canopy|Fence|BarrierPrint|Brake[0-9]|ParkHorizon|Marquee|GarageFascia|WorkshopBack|DistantRidge|Impact|Balustrade|Armco$)/.test(m.name)?T.DoubleSide:T.FrontSide;
@@ -899,11 +901,14 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
         vec4 course=texture2D(courseLine,vec2(fract(${courseStation}),.5));
         float lineDistance=abs(lateralMetres-(course.r*32.-16.));
         vec2 clagUV=metres*vec2(17.,13.);
-        vec2 scatter=fract(clagUV)-.5;
         float grain=pavementHash(floor(clagUV));
-        float clag=(1.-smoothstep(.14,.41,length(scatter*vec2(1.,1.7))))*step(.72,grain)
+        // Irregular off-line rubber fragments, biased toward rough patches.
+        vec2 scatter=fract(clagUV)-.5-.36*(fract(grain*vec2(13.,37.))-.5);
+        scatter.y+=scatter.x*(grain-.8)*2.;
+        float clag=(1.-smoothstep(.09,.33,length(scatter*vec2(1.,1.7))))*step(.83-.25*bed.a,grain)
           *smoothstep(2.6,5.6,lineDistance)*(1.-smoothstep(.22,1.1,max(fwidth(clagUV.x),fwidth(clagUV.y))));
-        diffuseColor.rgb*=1.-.64*clag;
+        float pickup=smoothstep(2.1,4.8,lineDistance)*smoothstep(.44,.82,bed.a+.28*(grit-.5));
+        diffuseColor.rgb*=1.-.70*clag-.20*pickup;
         // The two polished paths wander within the wider rubber deposit.
         float belt=lineDistance-.83+.17*(binder-.5);
         float scrub=exp(-12.*belt*belt)*(.55+.9*bed.a);
@@ -1284,7 +1289,9 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
     if(m.name==='LeafLitter')m.color.set('#514a35');
     if(m.name==='RoughMeadow')m.color.set('#81774d');
     // The scanned gravel normal already carries pebble relief at the raked UV scale.
-    if(grit&&['KerbBlock','ApronStripe','RunoffPaint'].includes(m.name)){
+    if(!embedded&&m.name==='KerbBlock'){
+     m.roughness=.88;m.envMapIntensity=.56;m.normalMap=normal;m.normalScale.setScalar(.36);
+    }else if(grit&&['KerbBlock','ApronStripe','RunoffPaint'].includes(m.name)){
      const block=m.name==='KerbBlock';
      m.roughness=.90;m.envMapIntensity=.52;m.normalMap=normal;m.normalScale.setScalar(.32);
      m.onBeforeCompile=shader=>{
@@ -1428,6 +1435,10 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
    const kerb=['Red','White','Green'].includes(material.name);
    material.customProgramCacheKey=()=>`wet-${kerb?'kerb':material.name}`;
   }
+  if(!embedded&&grit)for(const material of configured){
+   if(material instanceof T.MeshStandardMaterial&&(track.night?/^(Red|White|Dark)$/.test(material.name):material.name==='KerbBlock'))
+    kerbFinish(material,grit,track.night,surfaceWater);
+  }
   if(track.night&&!embedded){
    // Each local floodlight has finite reach. Outside it Three returns zero
    // radiance, so the GGX evaluation contributes nothing to either lobe.
@@ -1464,6 +1475,8 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
   });
   for(const pair of metalPairs.values())if(pair.far&&pair.near)pair.far.visible=false;
   if(woodland.children.length)gltf.scene.add(woodland);
+  const contacts=!embedded&&kerbContacts(track,heightAt);
+  if(contacts)gltf.scene.add(contacts);
   const active=new MeshResources().collect(gltf.scene);
   original.dispose(active);
   sourceResources=undefined;
