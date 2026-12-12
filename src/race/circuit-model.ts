@@ -1151,27 +1151,51 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
      m.onBeforeCompile=shader=>{shader.fragmentShader=shader.fragmentShader.replace('#include <alphatest_fragment>',
       'diffuseColor.a*=1.-smoothstep(.12,.29,dot(normalize(vViewPosition),viewMatrix[1].xyz));\n#include <alphatest_fragment>');};
      m.transparent=false;m.alphaTest=.40;m.alphaToCoverage=true;m.depthWrite=true;}
-    if(!embedded&&m.name==='Concrete'&&!track.night){
-     m.onBeforeCompile=shader=>{
-      shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
-       if(vMapUv.x< -6.95 && vMapUv.x> -8.05 && vMapUv.y>7.95 && vMapUv.y<9.05){
-        vec2 panel=vec2(vMapUv.x+8.,9.-vMapUv.y);
-        vec2 metres=panel*vec2(4.,1.3);
-        float joint=min(metres.x,4.-metres.x);
-        float tie=length(vec2(abs(metres.x-2.)-1.42,abs(metres.y-.65)-.39));
-        float grain=texture2D(map,metres*vec2(1.35,1.8)).r;
-        float scuff=(1.-smoothstep(.14,.52,metres.y+.04*sin(4.2*metres.x)))*smoothstep(.19,.42,grain);
-        float value=.46+.23*(grain-.35)-.13*scuff;
-        float aa=clamp(fwidth(metres.x),.002,.045);
-        value*=.48+.52*smoothstep(.006,.013+aa,joint);
-        value-=.19*(1.-smoothstep(.011,.020+aa,tie));
-        value+=.05*(1.-smoothstep(.002,.009+aa,abs(tie-.025)));
-        ${track.id==='silverstone'?`float formLip=1.-smoothstep(.008,.026+aa,abs(joint-.034));
-         value+=.045*formLip;
-         value-=.052*(1.-smoothstep(.016,.048+aa,tie));
-         float runoff=exp(-17.*abs(abs(metres.x-2.)-1.42));
-         value-=.028*runoff*(1.-smoothstep(.08,.44,abs(metres.y-.82)));`:''}
-        diffuseColor.rgb=vec3(value)*vec3(1.01,.995,.96);
+    if(!embedded&&m.name==='Concrete'&&m.map){
+     // The daylight exports reserve a UV tile per mould. Vegas encodes
+     // station in three-metre units and divides the wall into equal spans.
+     const start=track.PIT_WALL_START,length=track.LENGTH+track.PIT_EXIT-90-start;
+     const panel=track.night?
+      `vec2((vMapUv.x*3.-${start.toFixed(4)})*${(Math.ceil(length/4)/length).toFixed(8)},vMapUv.y)`:
+      'vec2(vMapUv.x+8.,9.-vMapUv.y)';
+     const isWall=track.night?
+      `vMapUv.x*3.>=${start.toFixed(4)} && vMapUv.x*3.<=${(start+length).toFixed(4)} && abs((vNormal*mat3(viewMatrix)).y)<.3`:
+      'vMapUv.x< -6.95 && vMapUv.x> -8.05 && vMapUv.y>7.95 && vMapUv.y<9.05';
+     const base=m.onBeforeCompile;
+     m.onBeforeCompile=function(shader,renderer){
+      if(track.night)base.call(this,shader,renderer);
+      shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
+       vec2 mould=${panel};
+       vec2 footprint=fwidth(mould)*vec2(4.,1.3);
+       if(${isWall}){
+        vec2 p=vec2(fract(mould.x)*4.,mould.y*1.3);
+        vec3 world=cameraPosition-vViewPosition*mat3(viewMatrix);
+        float station=dot(world.xz,vec2(.83,.57));
+        // Runoff and rubber continue across seams. The high-frequency
+        // aggregate stays attached to the casting instead of the camera.
+        vec2 stone=vec2(station,p.y);
+        float grain=texture2D(map,stone*vec2(.93,1.64)).r;
+        float streak=texture2D(map,stone*vec2(.52,.07)).r;
+        float bed=texture2D(map,stone*vec2(.054,.38)).r;
+        float joint=min(p.x,4.-p.x);
+        float aa=clamp(footprint.x,.001,.075);
+        float edge=1.-smoothstep(.005,.016+aa,joint);
+        float reveal=1.-smoothstep(.004,.014+aa,abs(joint-.026));
+        vec2 socket=abs(p-vec2(2.,.65))-vec2(1.43,.38);
+        float hole=length(socket);
+        float tie=1.-smoothstep(.016,.024+aa,hole);
+        float rim=1.-smoothstep(.002,.008+aa,abs(hole-.029));
+        float resolved=1.-smoothstep(.025,.14,aa+footprint.y);
+        float runoff=exp(-19.*abs(socket.x))*(1.-smoothstep(.0,.37,abs(p.y-.88)));
+        float toe=1.-smoothstep(.02,.52,p.y+.12*(grain-.4));
+        float crown=smoothstep(1.14,1.3,p.y);
+        float abrasion=abs(p.y-.39-.045*sin(station*1.8)-.047*(grain-.4));
+        float rubber=(1.-smoothstep(.012,.115,abrasion))*smoothstep(.28,.59,bed)*smoothstep(.16,.49,grain);
+        float value=${track.night?'.31':'.35'}+.19*(grain-.4)+.14*(bed-.4)+(.14+.26*crown)*(streak-.4);
+        value*=1.-.42*toe-.16*crown-.12*runoff-.57*rubber;
+        value*=1.+resolved*(.16*reveal-.74*edge-.65*tie+.19*rim);
+        diffuseColor.rgb=vec3(max(.038,value))*mix(vec3(1.02,1.,.96),vec3(.82,.76,.64),toe);
+        roughnessFactor=clamp(.86+.14*grain-.23*rubber-.08*runoff,.5,1.);
        }`);
      };
     }
