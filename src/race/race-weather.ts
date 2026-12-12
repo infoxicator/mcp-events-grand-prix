@@ -349,7 +349,10 @@ function tyreSpray(scene:T.Scene,track:Track,heightAt:(station:number)=>number,n
     if(crowded){
      // A nearby wake can cover the lens many times. Thin only large
      // overlapping splats, fading each by its stable seed as it grows.
-     float keep=1.-.68*smoothstep(.055,.25,radius*projectionMatrix[1][1]);
+     // A lens-sized cloud can cover the same pixels dozens of times.
+     // Preserve small droplets and reduce only overlapping foreground
+     // layers, compensating their opacity by the retained fraction.
+     float keep=1.-.82*smoothstep(.052,.204,radius*projectionMatrix[1][1]);
      float rank=fract(abs(profile.z)*7.13);
      fade*=smoothstep(rank-.07,rank+.07,keep)/keep;
     }
