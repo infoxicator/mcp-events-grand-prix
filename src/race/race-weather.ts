@@ -281,10 +281,12 @@ function rainLightReflections(scene:T.Scene){
   uniforms:{water:{value:0}},
   vertexShader:'varying vec2 glowUV;void main(){glowUV=uv;gl_Position=projectionMatrix*modelViewMatrix*instanceMatrix*vec4(position,1.);}',
   fragmentShader:`varying vec2 glowUV;uniform float water;void main(){
-   float width=.08+.42*glowUV.y;
-   float core=exp(-4.*pow((glowUV.x-.5)/width,2.));
-   float fade=sin(glowUV.y*3.14159)*exp(-2.*glowUV.y);
-   gl_FragColor=vec4(1.,.014,.006,core*fade*water*.84);
+   float width=.12+.32*glowUV.y;
+   float channel=(glowUV.x-.5)/width;
+   float core=exp(-5.*channel*channel)+.16*exp(-.8*channel*channel);
+   float fade=smoothstep(0.,.14,glowUV.y)*(1.-smoothstep(.2,1.,glowUV.y));
+   float ripple=sin(glowUV.y*133.+sin(glowUV.x*24.));
+   gl_FragColor=vec4(1.,.014,.006,core*fade*water*(1.06+.14*ripple));
   }`});
  const mesh=new T.InstancedMesh(geometry,material,24),pose=new T.Object3D();
  mesh.frustumCulled=false;mesh.visible=false;mesh.count=0;scene.add(mesh);
@@ -312,7 +314,7 @@ function tyreSpray(scene:T.Scene,track:Track,heightAt:(station:number)=>number,n
    varying vec3 density;
    void main(){
     vec4 eye=viewMatrix*vec4(centreRadius.xyz,1.);
-    float fade=smoothstep(.25,1.3,-eye.z);
+    float fade=smoothstep(.6,2.7,-eye.z);
     vec3 lightDir=${night?'normalize(lamp-centreRadius.xyz)':'normalize(vec3(-80.,89.,-50.))'};
     scatter=pow(max(0.,dot(normalize(centreRadius.xyz-cameraPosition),lightDir)),3.);
     eye.xy+=position.xy*centreRadius.w*vec2(1.,profile.x);
@@ -335,7 +337,8 @@ function tyreSpray(scene:T.Scene,track:Track,heightAt:(station:number)=>number,n
     float falloff=max(0.,1.-dot(patchUV,patchUV));
     float alpha=density.x*falloff*smoothstep(.12,.84,billow+falloff*.25);
     float glow=max(0.,-density.z);
-    gl_FragColor=vec4(mist*(.82+.26*billow)+vec3(.49,.39,.22)*scatter+vec3(.29,.009,.004)*glow,alpha*smoothstep(-1.,-.24,patchUV.y));
+    vec3 veil=mist*(.53+.35*billow)+vec3(.41,.40,.38)*scatter;
+    gl_FragColor=vec4(veil+vec3(.46,.014,.006)*glow,alpha*smoothstep(-1.,-.24,patchUV.y));
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
    }`});
@@ -398,10 +401,10 @@ function tyreSpray(scene:T.Scene,track:Track,heightAt:(station:number)=>number,n
      packet.forwardX=sn;packet.forwardZ=cs;
      packet.kick=car.speed*(.36+.30*random());
      packet.out=side*(rear?.55:1.15)*(1+drive)*(random()+.65);
-     packet.lift=(central?4.5:rear?2.25:1.15)*(.65+drive)*(.52+random())*(.65+.65*water);
+     packet.lift=(central?2.55:rear?1.85:1.15)*(.65+drive)*(.52+random())*(.65+.65*water);
      packet.born=time-age;packet.life=life;packet.width=(central?.26:.075)+.08*random();
      packet.spread=(rear?1.72:.60)*(.62+random())*(.65+water)*(.6+.5*drive);
-     packet.alpha=(central?.28:rear?.29:.38)*(.38+.62*water)*(.65+random()*.5);
+     packet.alpha=(central?.14:rear?.23:.30)*(.38+.62*water)*(.65+random()*.5);
      packet.seed=random()*94;
      if(rear&&Math.floor((time-age)*4)%2===0)packet.seed=-packet.seed;
      live.push(packet);

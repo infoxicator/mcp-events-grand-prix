@@ -295,10 +295,7 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
       float occlusion=clamp(.74+.50*surfacePoint.y-.06*step(.55,abs(surfacePoint.x)),.66,1.);
       diffuseColor.rgb*=occlusion;
       ${obj.name==='Carbon'?'float fibre=dot(surfacePoint,vec3(284.,329.,248.)); diffuseColor.rgb*=1.+.045*cos(fibre)*(1.-smoothstep(.6,2.5,fwidth(fibre)));':''}
-      ${paint?`float joint=abs(surfacePoint.z+.74+.08*surfacePoint.y);
-       float panel=(1.-smoothstep(.0012,.0028+min(.007,fwidth(joint)),joint))*smoothstep(.42,.64,abs(surfacePoint.x));
-       diffuseColor.rgb*=1.-.32*panel;
-       roughnessFactor+=.014*sin(surfacePoint.z*302.)*(1.-smoothstep(.001,.007,fwidth(surfacePoint.z)));`:''}
+      ${paint?`roughnessFactor+=.014*sin(surfacePoint.z*302.)*(1.-smoothstep(.001,.007,fwidth(surfacePoint.z)));`:''}
       ${trim?'if(surfacePoint.y>.81 && abs(surfacePoint.x)<.38 && surfacePoint.z>-.45 && surfacePoint.z<.58)diffuseColor.rgb+=.075*teamHue;':''}`);
     };material.customProgramCacheKey=()=>key+'-field-surface-'+obj.name;
    }

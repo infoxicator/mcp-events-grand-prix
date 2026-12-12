@@ -1145,7 +1145,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
      if(haze){lampPose.position.copy(light.position);lampPose.position.y-=2.45;lampPose.updateMatrix();haze.setMatrixAt(i,lampPose.matrix);}
     }
     light.angle=box!==null?1.34:1.22;
-    light.intensity=box!==null?470:i>=4?floodlightCandela*.46:floodlightCandela*fixtureGains[i]*(1-T.MathUtils.smoothstep(i<2?travel:1-travel,.59,1));
+    light.intensity=box!==null?185:i>=4?floodlightCandela*.46:floodlightCandela*fixtureGains[i]*(1-T.MathUtils.smoothstep(i<2?travel:1-travel,.59,1));
    });
    if(haze){
     if(moved){haze.instanceMatrix.needsUpdate=true;haze.computeBoundingSphere();}
@@ -1265,7 +1265,18 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    // trackside anchors, leader-swap jumps or gap-triggered zoom changes.
    const rig=mode==='helicopter'?aerial:mode==='chase'?chase:side;
    const pose=rig.update(track,race.cars.a,race.cars.b,circuit.heightAt,now);
-   camera.position.copy(pose.position);target.copy(pose.target);camera.lookAt(target);camera.fov=rig.lens.fov;
+   camera.position.copy(pose.position);target.copy(pose.target);camera.fov=rig.lens.fov;
+   if(mode==='chase'){
+    const isolation=T.MathUtils.smoothstep(Math.abs(race.cars.a.distance-race.cars.b.distance),42,92);
+    if(isolation>0){
+     const behind=pointAt(c.distance-6.25,c.offset);
+     const ahead=pointAt(c.distance+3,c.offset);
+     camera.position.lerp(desired.set(behind.x,circuit.heightAt(c.distance-6.25)+1.34,behind.z),isolation);
+     target.lerp(desired.set(ahead.x,circuit.heightAt(c.distance+3)+.34,ahead.z),isolation);
+     camera.fov-=9*isolation;
+    }
+   }
+   camera.lookAt(target);
    cameraLabel=mode==='helicopter'?'AERIAL / HELICAM':mode==='chase'?'CHASE / STABILISED':'SIDE / STABILISED';
   }
   // The cockpit lens resolves the wheel centimetres away. From the aircraft
@@ -1302,7 +1313,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   const weatherStation=mode==='eau-rouge'||mode==='radar'?805:mode==='pouhon'?3580:mode==='fanzone'&&spa?1225:mode==='pits'?0:track.wrap(c.distance);
   const localWater=spa?circuit.sectorWater.value.getComponent(weatherStation<track.SECTORS[1]?0:weatherStation<track.SECTORS[2]?1:2):surfaceWater.value;
   const rainfall=weather.update(race,camera,mode,elapsed,reducedMotion.matches,renderer.domElement.height,localWater);
-  hemisphere.intensity=fillPower*(1+rainfall*.26);scene.environmentIntensity=(night?.82:.65)*(1-rainfall*.19);
+  hemisphere.intensity=fillPower*(1+rainfall*.38);scene.environmentIntensity=(night?.82:.65)*(1-rainfall*.12);
   sun.intensity=drySun*(1-rainfall*(night?.16:.78));
   scene.fog!.color.copy(dryFog).lerp(rainFog,rainfall);
   const mist=valley?Math.max(0,1-Math.hypot(camera.position.x-valley.x,camera.position.z-valley.z)/320)*circuit.sectorWater.value.x:0;
@@ -1454,7 +1465,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   panStep.value.set(0,0);panSubject=focus;
   panSpeed=composer&&!reducedMotion.matches&&(mode==='side'||mode==='trackside')?Math.max(0,c.speed-14):0;
   beauty.scene=scene;
-  if(bloom)bloom.strength=night?.37:.08;
+  if(bloom)bloom.strength=night?(mode==='pits'?.13:.23+.06*rainfall):.08;
   const rival=cars[focus==='a'?'b':'a'].root,rivalVisible=rival.visible;
   if(!highQuality&&rivalVisible){
    carBounds.center.copy(rival.position);carBounds.center.y+=.55;

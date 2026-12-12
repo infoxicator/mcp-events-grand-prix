@@ -523,7 +523,8 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
        diffuseColor.rgb*=.91-.17*rubber-.23*oil;
        float jamb=abs(bay.y-.5)*2.;
        float recess=smoothstep(.03,.93,slab.x);
-       float led=exp(-55.*pow(bay.y-.5,2.))*exp(-16.*pow(slab.x-.47,2.));
+       vec2 stripOffset=vec2(slab.x-.47,bay.y-.5);
+       float led=exp(-dot(stripOffset*stripOffset,vec2(16.,55.)));
        diffuseColor.rgb*=1.-.44*recess-.19*pow(jamb,4.);
        diffuseColor.rgb+=vec3(.024,.031,.041)*led;
        roughnessFactor-=.18*oil+.24*led;`);
@@ -537,9 +538,16 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
       shader.vertexShader='varying vec2 matMetres;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nmatMetres=vec2(uv.x,1.-uv.y)*3.;');
       shader.fragmentShader='varying vec2 matMetres;\n'+shader.fragmentShader.replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
        float lane=step(10.,abs(matMetres.x)),along=mod(matMetres.y-${box.toFixed(3)}+14.,28.)-14.;
-       float led=exp(-.51*along*along)*exp(-.25*pow(matMetres.x+22.,2.))*lane;
-       diffuseColor.rgb+=led*vec3(.047,.054,.064);
-       roughnessFactor-=.15*led;`);
+       float across=abs(matMetres.x)-23.;
+       float led=exp(-.51*along*along-.25*across*across)*lane;
+       float trackWear=abs(abs(across)-.82);
+       float scuff=(1.-smoothstep(.08,.24,trackWear))*(.75+.25*sin(along*16.+across*23.));
+       float grip=sin(matMetres.x*226.)*cos(along*219.)*(1.-smoothstep(.005,.018,fwidth(along)));
+       diffuseColor.rgb*=1.+lane*(.06*grip-.30*scuff);
+       diffuseColor.rgb+=led*vec3(.018,.022,.028);
+       roughnessFactor=mix(roughnessFactor,.66-.12*scuff-.06*led,lane);`)
+       .replace('#include <metalnessmap_fragment>',`#include <metalnessmap_fragment>
+        metalnessFactor=mix(metalnessFactor,.04,lane);`);
      };
     }
     if(m.name.startsWith('PitExit')){
@@ -629,6 +637,12 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
       m.customProgramCacheKey=()=>'stand-apron-verge';
      }
     }
+    if(m.name==='VegasStandGlass'){
+     m.roughness=.105;m.metalness=.34;m.envMapIntensity=1.24;
+    }
+    if(m.name==='RoofSheet'){
+     m.roughness=.48;m.metalness=.51;
+    }
     if(m.name.startsWith('StandFinish')){
      // UV strip IDs select the finish within a single instanced draw. Blender
      // supplies face-projected metres and the baked directional/canopy shading.
@@ -667,7 +681,12 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
        .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
         roughnessFactor=finishID<.5?.91:finishID<1.5?.48:finishID<2.5?.46+.08*sin(floor(st.x*.68)*2.7):finishID<3.5?.105:.84;`)
        .replace('#include <metalnessmap_fragment>',`#include <metalnessmap_fragment>
-        metalnessFactor=finishID>.5&&finishID<2.5?.59:finishID>2.5&&finishID<3.5?.23:0.;`);
+        metalnessFactor=finishID>.5&&finishID<2.5?.59:finishID>2.5&&finishID<3.5?.23:0.;`)
+       .replace('#include <lights_fragment_end>',`#include <lights_fragment_end>
+        float overhead=dot(normal,viewMatrix[1].xyz);
+        float soffit=1.-smoothstep(-.84,.14,overhead);
+        reflectedLight.indirectDiffuse*=mix(vec3(1.),vec3(.55,.60,.64),soffit);
+        reflectedLight.indirectSpecular*=1.-.48*soffit;`);
      };
      m.customProgramCacheKey=()=>'stand-surface-metres';
     }
@@ -774,7 +793,20 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
      // Constructor numbers and names sit on the live bay board above this backing.
      m.map=null;m.emissiveMap=null;m.color.set('#24272a');m.emissive.set('#090a0b');
     }
-    if(m.name==='Concrete'){m.color.set(track.night?'#aaa8a1':'#b8b8b0');m.bumpMap=m.map;m.bumpScale=.003;m.roughness=.89;m.metalness=0;m.envMapIntensity=.55;}
+    if(m.name==='Concrete'){
+     m.color.set(track.night?'#aaa8a1':'#b8b8b0');m.bumpMap=m.map;m.bumpScale=.003;m.roughness=.89;m.metalness=0;m.envMapIntensity=.55;
+     if(m.map&&!embedded){
+      m.onBeforeCompile=shader=>{
+       shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
+        vec3 pores=texture2D(map,mat2(.74,.67,-.67,.74)*vMapUv*3.8).rgb;
+        diffuseColor.rgb=mix(diffuseColor.rgb,diffuse*pores,.45);
+        vec2 jointUV=abs(fract(vMapUv+.5)-.5);
+        float reveal=1.-smoothstep(.001,.006+fwidth(vMapUv.x),jointUV.x);
+        float resolved=1.-smoothstep(.006,.035,fwidth(vMapUv.x));
+        diffuseColor.rgb*=1.-.28*reveal*resolved;`);
+      };
+     }
+    }
     if(m.name==='Asphalt'||m.name==='RepairCourse'){
      m.color.set(m.name==='RepairCourse'?(track.night?'#62676b':'#5f6263'):(track.night?'#7f8081':'#777b7c'));m.normalMap=normal;m.normalScale.setScalar(track.night?.26:.42);
      m.roughness=m.name==='RepairCourse'?.68:track.night?.445:.88;m.metalness=.015;m.envMapIntensity=track.night?1.15:.74;
@@ -898,9 +930,13 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
         vec2 projected=puddleClip.xy/puddleClip.w+ripple+(normal.xy-nonPerturbedNormal.xy)*vec2(.035,.085);
         float lod=.38+1.85*(1.-pool)+1.4*smoothstep(8.,120.,vViewPosition.z);
         vec2 bounds=min(projected,1.-projected);
-        float coverage=smoothstep(0.,.035,min(bounds.x,bounds.y))*smoothstep(.45,.78,${silverstone?'edgeWater':'basin'}+.22*surfaceWater);
+        float coverage=smoothstep(0.,.035,min(bounds.x,bounds.y))*smoothstep(.25,.76,pool+.32*surfaceWater);
         float fresnel=.09+.83*grazing;
-        outgoingLight=mix(outgoingLight,textureLod(puddleMap,projected,lod).rgb,film*coverage*fresnel);
+        vec3 reflected=textureLod(puddleMap,projected,lod).rgb;
+        vec2 smear=vec2(0.,.006+.014*(1.-pool)+.008*puddleRain);
+        vec3 streak=(textureLod(puddleMap,projected+smear,lod+.7).rgb+textureLod(puddleMap,projected-smear,lod+.7).rgb)*.5;
+        reflected=mix(reflected,streak,.46);
+        outgoingLight=mix(outgoingLight,reflected,film*coverage*fresnel);
        }`:''}
        #include <opaque_fragment>`);
       if(track.id==='monza')shader.fragmentShader=shader.fragmentShader.replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
@@ -926,7 +962,8 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
        float pool=(station-45.*floor(station/45.+.5))/15.;
        float lane=pool*pool;
        float axial=exp(-lane);
-       float lateral=exp(-pow((abs(metres.x)-7.5)/10.,2.));
+       float crossLane=(abs(metres.x)-7.5)/10.;
+       float lateral=exp(-crossLane*crossLane);
        float streak=exp(-.15*abs(abs(metres.x)-5.9))*exp(-.23*lane);
        float glancing=pow(1.-abs(dot(normalize(vViewPosition),normalize(cross(dFdx(vViewPosition),dFdy(vViewPosition))))),3.);
        vec3 signSpill=mix(vec3(.11,.018,.062),vec3(.013,.083,.12),.5+.5*sin(station*.024));

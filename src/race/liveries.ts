@@ -300,7 +300,13 @@ export function applyLivery(material:T.MeshStandardMaterial,atlas:T.Texture,wate
     .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
      float wetPaint=paintWater*(.56+.44*max(0.,face.y));
      roughnessFactor=mix(mix(.55,.305,lacquer),.16,wetPaint);
-     diffuseColor.rgb*=1.-.09*wetPaint;`)
+     float shoulder=smoothstep(.18,.54,abs(wrapPoint.x));
+     float gap=abs(wrapPoint.z+.74+.08*wrapPoint.y);
+     float gapPixel=fwidth(gap);
+     float jointMask=shoulder*(1.-smoothstep(.001,.003+gapPixel,gap))*(1.-smoothstep(.004,.018,gapPixel));
+     float skirtShade=mix(.68,1.,smoothstep(.06,.43,wrapPoint.y));
+     diffuseColor.rgb*=skirtShade*(1.-.09*wetPaint-.43*jointMask);
+     roughnessFactor+=.14*jointMask;`)
     .replace('#include <metalnessmap_fragment>','#include <metalnessmap_fragment>\nmetalnessFactor=mix(.065,.35,smoothstep(.70,1.,lacquer));')
     .replace('#include <lights_physical_fragment>',`#include <lights_physical_fragment>
      #ifdef USE_CLEARCOAT

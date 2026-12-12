@@ -182,6 +182,27 @@ function cullRigidCarPart(mesh:T.Mesh){
   return true;
  };
 }
+function rearFacingOptics(){
+ const positions:number[]=[],indices:number[]=[];
+ for(const side of [-1,1]){
+  for(let row=0;row<21;row++){
+   const height=.748+.1674*row/20,depth=-2.6971+.0171*row/20;
+   const start=positions.length/3;
+   for(const vertical of [-1,1]){
+    for(const across of [-1,0,1]){
+     positions.push(side*.799+.005*across,height+vertical*.0033,depth-(across===0?.008:.004));
+    }
+   }
+   for(const base of [start,start+1])indices.push(base,base+3,base+1,base+1,base+3,base+4);
+  }
+ }
+ const geometry=new T.BufferGeometry();
+ geometry.setAttribute('position',new T.Float32BufferAttribute(positions,3));geometry.setIndex(indices);
+ const lenses=new T.Mesh(geometry,new T.MeshBasicMaterial());
+ lenses.name='Rear wing rain LEDs';lenses.visible=false;
+ return lenses;
+}
+
 export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMorph:(source:T.BufferGeometry)=>T.BufferGeometry,surfaceWater={value:0},reviewPose?:string,progress=1,batchHardware=false,viewHeight=()=>0){
  const lift={front:0,rear:0,dropBounce:0};
  const suspension=new Suspension(),inverseBody=new T.Quaternion();
@@ -233,6 +254,8 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
  const wireSurfaces:T.Mesh[]=[];
  const usesShell=(mesh:T.Mesh)=>!!shell&&(mesh.name==='Chassis_TwoToneCover'||mesh.parent?.name==='Chassis_TwoToneCover');
  const rainLights=new Set<T.MeshPhysicalMaterial>();
+ const rearLEDs=import.meta.env.MCP_APP==='true'||reviewPose?null:rearFacingOptics();
+ if(rearLEDs)chassis.add(rearLEDs);
  const wheelSurface=(mesh:T.Mesh)=>/^(Front|Rear)[LR]_(SlickRubber|Rubber|WheelDish)$/.test(mesh.name);
  const isPrint=(mesh:T.Mesh)=>/^(ConformalDecals|Number[AB])_|_(VisorInk|MarkWhite|BrandBlue|BrandGold|CompoundInk)$/.test(mesh.name);
  const originals=new Map<T.Mesh,T.Material|T.Material[]>(),wireLines:T.LineSegments[]=[];
@@ -1018,10 +1041,15 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
   }
   jackLift(c,lift);
   const liftHeight=(lift.front+lift.rear)*.5;
-  if(contact){contact.visible=!studio&&highQuality;contact.material.uniforms.strength.value=.80*(1.-T.MathUtils.clamp(liftHeight/.12,0,1));}
+  if(contact){contact.visible=!studio&&!onboard;contact.material.uniforms.strength.value=.82*(1.-T.MathUtils.clamp(liftHeight/.12,0,1));}
   setInspection(studio);
   const flashing=!studio&&(surfaceWater.value>.08||c.instruction?.ers==='harvest'||(c.ersPowerKw??0)<0||(c.ers??90)<1||(c.pit&&c.pit!=='none')||(c.acceleration??0)<-10);
-  for(const light of rainLights)light.emissiveIntensity=flashing?(now%250<115?4.6:.06):light.name==='TailOptic'?.90:.26;
+  const pulse=flashing&&now%250<115;
+  for(const light of rainLights)light.emissiveIntensity=flashing?(pulse?9.5:.12):light.name==='TailOptic'?.90:.26;
+  if(rearLEDs){
+   rearLEDs.visible=flashing&&!onboard&&!c.damage?.[2]&&!c.damage?.[3];
+   rearLEDs.material.color.setRGB(1,.024,.009).multiplyScalar(pulse?13:.28);
+  }
   // Three selects the LOD during the draw, after the camera has moved. A cut to
   // onboard must hide the head in either LOD before that first draw.
   for(const {helmet} of rigNodes)if(helmet){

@@ -131,10 +131,16 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
       shader.uniforms.crewStripe=stripe;
       shader.vertexShader='varying vec3 shell;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nshell=position;');
       shader.fragmentShader='uniform vec3 crewStripe;varying vec3 shell;\n'+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
-       if(shell.y>.185){
-        float stripe=1.-smoothstep(.012,.016,abs(abs(shell.x)-.047));
-        diffuseColor.rgb=mix(diffuseColor.rgb,crewStripe,stripe);
-       }`);
+       float crown=smoothstep(.18,.19,shell.y);
+       float band=abs(abs(shell.x)-.047);
+       float width=max(.0005,fwidth(shell.x));
+       float stripe=1.-smoothstep(.010,.012+width,band);
+       float keyline=1.-smoothstep(.001,.002+width,abs(band-.016));
+       diffuseColor.rgb=mix(diffuseColor.rgb,crewStripe,crown*stripe);
+       diffuseColor.rgb*=1.-.78*crown*keyline;
+       diffuseColor.rgb=mix(vec3(.008,.009,.012),diffuseColor.rgb,smoothstep(.054,.065,shell.y));`)
+       .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
+        roughnessFactor=mix(.82,.31,smoothstep(.054,.065,shell.y));`);
      };material.customProgramCacheKey=()=>'constructor-helmet-stripe';
     }
     material.roughness=o.name==='Helmet'?.24:.85;
@@ -186,7 +192,7 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
      material.iridescence=.36;material.iridescenceIOR=1.38;material.iridescenceThicknessRange=[270,360];
      material.envMapIntensity=1.32;
     }
-    const batch=new T.InstancedMesh(o.geometry,o.name==='ReleaseLens'?new T.MeshBasicMaterial({toneMapped:false}):material,48);batch.name=team+' pit '+o.name;
+    const batch=new T.InstancedMesh(o.geometry,o.name==='ReleaseLens'?new T.MeshBasicMaterial({toneMapped:false}):material,o.name==='SoleContact'?88:48);batch.name=team+' pit '+o.name;
     batch.setColorAt(0,new T.Color(0xffffff));batch.count=0;batch.boundingSphere=new T.Sphere(V(2,1,0),10);
     batch.matrixAutoUpdate=false;batch.instanceMatrix.setUsage(T.DynamicDrawUsage);
     batch.castShadow=['Helmet','Boot','JackFoot','JackHandle','SpareWheel','ServiceNose'].includes(o.name);
@@ -203,9 +209,10 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
      batch.castShadow=false;batch.receiveShadow=false;material.transparent=true;
      material.depthWrite=false;material.polygonOffset=true;material.polygonOffsetFactor=-2;
      material.onBeforeCompile=shader=>{
-      shader.fragmentShader=shader.fragmentShader.replace('#include <opaque_fragment>',`
+      shader.vertexShader='varying float contactWeight;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\ncontactWeight=instanceColor.r;');
+      shader.fragmentShader='varying float contactWeight;\n'+shader.fragmentShader.replace('#include <opaque_fragment>',`
        outgoingLight=vec3(.002,.003,.004);
-       diffuseColor.a=min(.84,1.38*diffuseColor.a);
+       diffuseColor.a=min(.84,1.38*diffuseColor.a)*contactWeight;
        #include <opaque_fragment>`);
      };
     }
@@ -423,6 +430,10 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
   const head=rotation().setFromEuler(euler.set(T.MathUtils.clamp(headPitch*.65,.10,.79),headYaw+.023*breath,.035*Math.sin(phase),'YXZ'));
   if(phase===25)head.copy(dir);
   actor.core(hips,pelvis,chest,torso,neck,head);
+  if(!compactHardware){
+   const floor=Math.abs(hips.x)>1.89||Math.abs(hips.z)>3.5?-.019:0;
+   put(kit,'SoleContact',scratch(hips.x,.007+floor,hips.z),dir,scratch(3.6,1,2.6),'#929292');
+  }
   eye.add(scratch(0,.025*size,.012*size).applyQuaternion(head));
   put(kit,'Helmet',eye,head,actor.scale);put(kit,'PitVisor',eye,head,actor.scale);put(kit,'HelmetHardware',eye,head,actor.scale);
   for(let i=0;i<2;i++){

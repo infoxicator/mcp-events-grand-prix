@@ -324,7 +324,10 @@ export function tracksideMotion(night:boolean,circuit:string,zones:readonly numb
      #else
      float canopy=clamp((length(instanceMatrix[2].xyz)/length(instanceMatrix[1].xyz)-1.)/.075,0.,1.);
      #endif
-     vColor.rgb*=mix(vec3(1.),${night?'vec3(1.18,1.13,1.07)':'vec3(.55,.59,.65)'},smoothstep(0.,1.,canopy));
+     float rowLight=smoothstep(0.,1.,canopy);
+     float headLight=smoothstep(.22,.66,position.y);
+     vColor.rgb*=mix(vec3(1.),${night?'vec3(.78,.84,.96)':'vec3(.53,.59,.68)'},rowLight);
+     vColor.rgb*=mix(.72,1.12,headLight);
      if(region>2.5&&region<3.5&&tone>.95){float flash=smoothstep(.996,.999,sin(actorTime*1.71+tone*85.));vColor.rgb+=vec3(2.8)*flash;}
     #endif`);
   };
