@@ -1,24 +1,22 @@
-import spaSurvey from './assets/circuits/spa-francorchamps-manifest.json';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {batchCircuit,batchDistantInstances} from './embedded-batches';
 import {MeshResources} from './mesh-resources';
 import {pavementTexture} from './pavement-texture';
 import {plantWoodland} from './woodland';
 import {kerbContacts,kerbFinish,mapStreetKerbs} from './kerb';
+import {impactFinish,printedPanel,unwrapImpactFaces} from './trackside-finish';
 import {constructors} from './grid';
 import {pitBox,type Constructor} from './pit-service';
 import {wetRoad} from './wet-road';
 import {circuitSignals} from './circuit-signals';
 import {createArdennesShow} from './ardennes-show';
 import {createBritishShow} from './british-show';
-import britishSurvey from './assets/circuits/silverstone-manifest.json';
 import spaMcp from './assets/circuits/spa-francorchamps-mcp.glb.gz?url';
 import spaURL from './assets/circuits/spa-francorchamps.glb.gz?url';
 import spaLight from './assets/circuits/spa-francorchamps-canopy-light.png?url';
 import britishMcp from './assets/circuits/silverstone-mcp.glb.gz?url';
 import britishURL from './assets/circuits/silverstone.glb.gz?url';
 import britishLight from './assets/circuits/silverstone-canopy-light.png?url';
-import vegasSurvey from './assets/circuits/las-vegas-manifest.json';
 import rakedURL from './assets/circuits/raked-normal.jpg?url';
 import waterURL from './assets/circuits/water-normal.jpg?url';
 import * as T from 'three';
@@ -33,8 +31,7 @@ import monzaMcp from './assets/circuits/monza-mcp.glb.gz?url';
 import vegasMcp from './assets/circuits/las-vegas-mcp.glb.gz?url';
 import monzaURL from './assets/circuits/monza.glb.gz?url';
 import vegasURL from './assets/circuits/las-vegas.glb.gz?url';
-import {circuitHeight} from './elevation';
-import monzaSurvey from './assets/circuits/monza-manifest.json';
+import {circuitHeight,spaSurvey,britishSurvey,vegasSurvey,monzaSurvey} from './elevation';
 import canopyLightURL from './assets/circuits/monza-canopy-light.png?url';
 import gritURL from './assets/circuits/paint-grit.jpg?url';
 import litterURL from './assets/circuits/woodland-litter.jpg?url';
@@ -262,6 +259,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
   circuitRoot=gltf.scene;
   // Partition Blender EXT_mesh_gpu_instancing by spatial tile for culling and shadows.
   gltf.scene.updateMatrixWorld(true);
+  const joints=!embedded&&unwrapImpactFaces(gltf.scene);
   const woodland=new T.Group();
   if(!embedded&&!track.night)plantWoodland(gltf.scene,track,woodland);
   if(reduceGeometry){
@@ -759,7 +757,12 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
        vec2 bolt=vec2(4.*(fract(rail.x+.48)-.5),mod(rail.y-.17,.155)-.0775);
        float head=1.-smoothstep(.019,.028+fwidth(rail.y),length(bolt));
        float zinc=.047*sin(rail.x*4.2+sin(rail.y*9.));
-       diffuseColor.rgb*=mix(vec3(1.),vec3(.69,.65,.53),dirt)*(1.+zinc-.22*joint+.34*head);`);
+       diffuseColor.rgb*=mix(vec3(1.),vec3(.69,.65,.53),dirt)*(1.+zinc-.22*joint+.34*head);
+       ${embedded?'':`float lip=1.-smoothstep(.001,.008+fwidth(rail.y),abs(length(bolt)-.032));
+       float drain=exp(-17.*abs(bolt.x))*(1.-smoothstep(-.06,.02,bolt.y));
+       float resolved=1.-smoothstep(.012,.068,fwidth(rail.x));
+       diffuseColor.rgb*=1.-resolved*(.29*lip+.17*drain+.15*joint);
+       diffuseColor.rgb*=.84+.11*smoothstep(.07,.82,rail.y);`}`);
      };
     }
     if(m.name==='Water'){m.normalMap=terrainNormal;m.normalScale.set(.23,.23);}
@@ -794,6 +797,17 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
       shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',T.ShaderChunk.map_fragment.replace('texture2D( map, vMapUv )','texture2D( map, vMapUv, -.42 )'));
      };m.customProgramCacheKey=()=>key+'-printed-mips';
     }
+    if(!embedded&&grit&&/^Impact(Red|Ivory)$/.test(m.name))impactFinish(m,grit,surfaceWater);
+    if(!embedded&&m.map&&/^(BarrierPrint|Sponsor[0-3]|BridgeFascia|StripBridge)$/.test(m.name)){
+     m.map.anisotropy=printAnisotropy;
+     printedPanel(m,surfaceWater);
+    }
+    // The fixed marshal screens face the opposite way to the portable
+    // boards sharing their canvas. Flip only this material's two samplers.
+    if(m.name==='MarshalLED')m.onBeforeCompile=shader=>{
+     shader.vertexShader=shader.vertexShader.replace('#include <uv_vertex>',
+      '#include <uv_vertex>\nvMapUv.x=1.-vMapUv.x;vEmissiveMapUv.x=1.-vEmissiveMapUv.x;');
+    };
     if(track.night&&m.name==='Steel'){m.envMapIntensity=.92;m.roughness=.48;m.metalness=.55;}
     if(['KerbBlock','ApronStripe','White','Concrete','RunoffPaint','Red','Green','PitTarget','Armco'].includes(m.name))drySurfaces.add(m);
     if(m.name==='GarageFascia'){
@@ -898,6 +912,11 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
         }
         float stationMetres=metres.y,lateralMetres=metres.x;
         ${localFilm}
+        ${track.night?`// Dark fines and broken wet streaks collect below the street barriers.
+        float gutter=abs(metres.x)-6.;
+        float silt=smoothstep(.52,1.78,gutter+.44*(grit-.5))*(1.-smoothstep(1.93,2.4,gutter));
+        diffuseColor.rgb*=1.-silt*(.26+.42*bed.a);
+        roughnessFactor+=silt*.08;`:''}
         vec4 course=texture2D(courseLine,vec2(fract(${courseStation}),.5));
         float lineDistance=abs(lateralMetres-(course.r*32.-16.));
         vec2 clagUV=metres*vec2(17.,13.);
@@ -1234,6 +1253,14 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
        float dry=smoothstep(.10,.82,broad+.24*sin(ground.x*.19+ground.y*.082));
        diffuseColor.rgb*=mix(vec3(.94,1.01,.92),vec3(1.24,1.05,.74),dry);
        diffuseColor.rgb*=mix(vec3(1.),vec3(.80,.68,.52),wear);
+       ${!embedded?`// Survey verge coordinates encode the rail setback at each station.
+       float setback=vergeMetres.y-abs(vergeMetres.x);
+       float cut=abs(vergeMetres.x)-6.7;
+       float fibre=texture2D(map,ground*.63).g;
+       float dusty=1.-smoothstep(.04,.92,abs(cut+.46*(fibre-.45)+.17*broad));
+       float toe=1.-smoothstep(.18,1.67,abs(setback-.68+.21*(fibre-.4)));
+       diffuseColor.rgb*=mix(vec3(1.),vec3(1.19,.81,.48),dusty);
+       diffuseColor.rgb*=(.88+.38*fibre)*(1.-.45*toe);`:''}
        float blade=dot(ground,vec2(67.,31.))+2.7*sin(ground.y*29.+ground.x*13.);
        diffuseColor.rgb*=1.+.11*sin(blade)*sin(ground.y*47.)*(1.-smoothstep(.2,2.,fwidth(blade)));
        float pass=dot(ground,vec2(.89,.456))*.56+.29*sin(ground.y*.017);
@@ -1257,7 +1284,10 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
        float rut=(1.-smoothstep(.11,.42,abs(tracks-.81)))*smoothstep(-.35,.7,broad);
        float moisture=.55*sin(ground.x*.16+ground.y*.07+.81*sin(ground.y*.11))
           +.45*cos(ground.y*.23-ground.x*.06);
-       diffuseColor.rgb*=1.+.095*moisture+.045*broad-.13*rut;`}
+       diffuseColor.rgb*=1.+.095*moisture+.045*broad-.13*rut;
+       ${embedded?'':`float fines=texture2D(map,ground*.79).r;
+       float settled=smoothstep(.26,.66,fines+.10*moisture);
+       diffuseColor.rgb*=(.76+.50*fines)*mix(vec3(.86,.82,.76),vec3(1.),settled);`}`}
       `);
       if(litter&&m.name==='Grass'){
        shader.uniforms.litterMap={value:litter};
@@ -1331,9 +1361,22 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
       vec3 plane=cross(dFdx(vViewPosition),dFdy(vViewPosition));
       float angle=abs(dot(plane,normalize(vViewPosition)))/max(length(plane),.000001);
       float close=1.-smoothstep(12.,80.,vViewPosition.z);
-      diffuseColor.a*=mix(.62,.95,smoothstep(.025,.38,angle))*mix(1.,smoothstep(.12,.83,diffuseColor.a),close*.62);`);};
+      diffuseColor.a*=mix(.62,.95,smoothstep(.025,.38,angle))*mix(1.,smoothstep(.12,.83,diffuseColor.a),close*.62);
+      ${embedded?'':`// Galvanised binding strips alongside the eight-metre posts.
+      float post=abs(fract(vMapUv.x*.125+.5)-.5)*8.;
+      float clampBand=close*(1.-smoothstep(.027,.046+min(.015,fwidth(vMapUv.x)),post));
+      diffuseColor.a=max(diffuseColor.a,.86*clampBand);
+      diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.14,.15,.16),clampBand);`}`);};
     }
-    if(m.name==='Astroturf')m.color.set('#449264');
+    if(m.name==='Astroturf'){
+     m.color.set('#416e50');
+     if(!embedded&&m.map)m.onBeforeCompile=shader=>{
+      shader.fragmentShader=shader.fragmentShader.replace('#include <map_fragment>',`#include <map_fragment>
+       vec3 nap=texture2D(map,vMapUv*vec2(8.,2.)).rgb;
+       float edge=abs(abs(vMapUv.x)*3.-7.40);
+       diffuseColor.rgb*=(.77+nap.g*.69)*(1.-.31*smoothstep(.16,.29,edge));`);
+     };
+    }
     if(m.name==='GridNumber'){m.transparent=false;m.alphaTest=.45;m.depthWrite=true;}
     if(m.name==='GravelMargin'){
      if(m.map)m.map.wrapS=T.ClampToEdgeWrapping;
@@ -1475,6 +1518,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
   });
   for(const pair of metalPairs.values())if(pair.far&&pair.near)pair.far.visible=false;
   if(woodland.children.length)gltf.scene.add(woodland);
+  if(joints)gltf.scene.add(joints);
   const contacts=!embedded&&kerbContacts(track,heightAt);
   if(contacts)gltf.scene.add(contacts);
   const active=new MeshResources().collect(gltf.scene);
