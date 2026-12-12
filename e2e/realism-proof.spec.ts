@@ -33,7 +33,7 @@ for(const circuit of ['las-vegas','monza','silverstone','spa-francorchamps'] as 
    if(message.type==='ping')socket.send(JSON.stringify({type:'pong',sent:message.sent}));
   }));
   await page.setViewportSize({width:1280,height:800});
-  await page.addInitScript(checkWoodland=>{
+  await page.addInitScript(({checkWoodland,profile})=>{
    const probe=(window as any).__THREE_DEVTOOLS__=new EventTarget();
    const frames:number[]=[];
    (window as any).__raceFrames=frames;
@@ -41,6 +41,25 @@ for(const circuit of ['las-vegas','monza','silverstone','spa-francorchamps'] as 
     const renderer=(event as CustomEvent).detail;
     if(!renderer.isWebGLRenderer)return;
     const render=renderer.render;
+    if(profile){
+     const totals=(window as any).__cost={passes:{},materials:{}} as Record<string,Record<string,number>>;
+     const draw=renderer.renderBufferDirect;
+     renderer.renderBufferDirect=function(...args:any[]){
+      const start=renderer.info.render.triangles;
+      const result=draw.apply(this,args);
+      const key=(args[0].name||'other')+'/'+(args[3].name||args[3].type);
+      totals.materials[key]=(totals.materials[key]||0)+renderer.info.render.triangles-start;
+      return result;
+     };
+     renderer.render=function(scene:unknown,camera:{name:string}){
+      const key=(camera.name||'other')+'/'+renderer.getRenderTarget()?.width;
+      const start=performance.now();
+      const result=render.call(this,scene,camera);
+      totals.passes[key]=(totals.passes[key]||0)+performance.now()-start;
+      return result;
+     };
+    }
+    const measured=renderer.render;
     if(checkWoodland){
      const draw=renderer.renderBufferDirect;
      renderer.renderBufferDirect=function(...args:any[]){
@@ -54,10 +73,10 @@ for(const circuit of ['las-vegas','monza','silverstone','spa-francorchamps'] as 
      if(camera.name==='Race camera'&&renderer.getRenderTarget()?.width===renderer.domElement.width&&document.timeline.currentTime!==lastFrame){
       lastFrame=document.timeline.currentTime;frames.push(performance.now());
      }
-     return render.call(this,scene,camera);
+     return measured.call(this,scene,camera);
     };
    });
-  },backdrop&&!track.night);
+  },{checkWoodland:backdrop&&!track.night,profile:process.env.REALISM_PROFILE==='1'});
   const timing=[];
   const seats={monza:310,silverstone:565,'spa-francorchamps':565,'las-vegas':track.LENGTH-250};
   const views=grid?[['pack','chase'],['rain','chase'],['wet','detail']] as const:
@@ -114,13 +133,15 @@ for(const circuit of ['las-vegas','monza','silverstone','spa-francorchamps'] as 
    const sample=await page.evaluate(async()=>{
     const frames:number[]=(window as any).__raceFrames;
     frames.length=0;
+    const costs=(window as any).__cost;
+    if(costs){costs.passes={};costs.materials={};}
     const deadline=performance.now()+12000;
     while(frames.length<91&&performance.now()<deadline)await new Promise(resolve=>requestAnimationFrame(resolve));
     if(frames.length<91)throw Error('Not enough race frames: '+frames.length);
     const intervals=frames.slice(1,91).map((time,index)=>time-frames[index]);
     const mean=intervals.reduce((sum,value)=>sum+value,0)/intervals.length;
     const {calls,triangles,modelError,cameraLabel,sprayPackets,reflectionWidth}= (window as any).__renderStats;
-    return {mean,fps:1000/mean,p95:intervals.sort((left,right)=>left-right)[85],calls,triangles,modelError,cameraLabel,sprayPackets,reflectionWidth};
+    return {mean,fps:1000/mean,p95:intervals.sort((left,right)=>left-right)[85],calls,triangles,modelError,cameraLabel,sprayPackets,reflectionWidth,costs};
    });
    expect(sample.modelError).toBeFalsy();
    if(service)expect(sample.cameraLabel).toContain('PIT BOX');

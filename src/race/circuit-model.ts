@@ -1491,6 +1491,10 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
    // Apply the same transition hysteresis without modifying authored ranges.
    const view=camera.matrixWorld.elements,main=camera.name==='Race camera';
    const projectionScale=viewHeight?viewHeight*camera.zoom/(2*Math.tan(camera.fov*Math.PI/360)):Infinity;
+   // In a spray-filled pack the main eye already requests a reduced detail
+   // range. Apply it to the pixel thresholds too, without shortening the
+   // stand's visibility range or changing the reflection camera's choices.
+   const crowdScale=projectionScale*(main&&cullCrowds&&!embedded&&silverstone?detail:1);
    const crowdLimit=1.7*projectionScale/3;
    // At the nominal near switch a seated body is 0.85 m high. Below about
    // twenty-four pixels the articulated mid mesh preserves the silhouette.
@@ -1543,11 +1547,13 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
       // The compact rig differs by at most 0.375 screen pixels in 192
       // silhouette comparisons at a twelve-pixel adult height. Use projected
       // height here so a long lens keeps its detail at any camera distance.
-      if(i===3&&i<end&&lod.userData.spectator)cutoff=projectionScale*1.7*1.125/15;
+      if(i===2&&i<end&&lod.userData.spectator&&crowdScale<projectionScale)
+       cutoff=Math.min(cutoff,crowdScale*(lod.userData.poseHeight??1.7)*1.125/20);
+      if(i===3&&i<end&&lod.userData.spectator)cutoff=crowdScale*1.7*1.125/15;
       // Keep all twelve poses for the most distant rows. The simpler mesh
       // takes over when even a standing fan occupies twelve pixels or less.
-      if(i===4&&i<end&&lod.userData.spectator)cutoff=projectionScale*(lod.userData.poseHeight??1.7)*1.125/12;
-      if(i===5&&i<end&&lod.userData.poseHeight)cutoff=projectionScale*lod.userData.poseHeight*1.125/8;
+      if(i===4&&i<end&&lod.userData.spectator)cutoff=crowdScale*(lod.userData.poseHeight??1.7)*1.125/12;
+      if(i===5&&i<end&&lod.userData.poseHeight)cutoff=crowdScale*lod.userData.poseHeight*1.125/8;
       // The distant stand keeps each seat, the canopy and all exterior rails.
       // Switch when the 10 cm deck thickness projects to one pixel.
       if(i===1&&cullCrowds&&lod.userData.stand)cutoff=Math.min(cutoff,projectionScale*.10);
