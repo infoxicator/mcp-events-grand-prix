@@ -1127,7 +1127,8 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    // The elevated T-cam has a separate telemetry overlay. Under iframe
    // pressure, skip the small dashboard and fittings behind the helmet.
    const dash=cockpit||(mode===`tcam-${id}`&&(embedded?embeddedTier===0:!balanced))||mode==='detail';
-   cars[id].update(c,cockpit,false,now,dash,flag,!embedded&&!balanced&&!(inTraffic&&mode==='chase'&&carWater[id].value>.7));}
+   const batchInRain=inTraffic&&carWater[id].value>.7;
+   cars[id].update(c,cockpit,false,now,dash,flag,!embedded&&!balanced&&!batchInRain);}
   const onboard=mode.startsWith('cockpit')||mode.startsWith('tcam');
   const playerCam=onboard||mode.startsWith('chase-')||mode.startsWith('nose-');
   const leader=race.cars.a.distance>=race.cars.b.distance?'a':'b';

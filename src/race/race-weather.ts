@@ -334,17 +334,25 @@ function tyreSpray(scene:T.Scene,track:Track,heightAt:(station:number)=>number,n
  const profiles=new T.InstancedBufferAttribute(new Float32Array(budget*4),4).setUsage(T.DynamicDrawUsage);
  geometry.setAttribute('centreRadius',centers);geometry.setAttribute('profile',profiles);
  const turbulence=sprayNoise();
- const material=new T.ShaderMaterial({transparent:true,depthWrite:false,uniforms:{turbulence:{value:turbulence},mist:{value:new T.Color(night?'#a4b3c6':'#d0d4d5')},lamp:{value:lights[0]?.position??new T.Vector3()}},
+ const material=new T.ShaderMaterial({transparent:true,depthWrite:false,uniforms:{turbulence:{value:turbulence},crowded:{value:false},mist:{value:new T.Color(night?'#a4b3c6':'#d0d4d5')},lamp:{value:lights[0]?.position??new T.Vector3()}},
   vertexShader:`
    attribute vec4 centreRadius,profile;
-   varying float scatter;uniform vec3 lamp;
+   varying float scatter;uniform vec3 lamp;uniform bool crowded;
    varying vec2 patchUV;
    varying vec2 density,eddy;
    void main(){
     vec4 eye=viewMatrix*vec4(centreRadius.xyz,1.);
     // Fade oversized billboards as the camera enters a wake. Lens beads
     // still use the physical immersion at the camera position.
-    float fade=smoothstep(.85,3.1,-eye.z)*(1.-smoothstep(.28,.88,centreRadius.w/max(.1,-eye.z)));
+    float radius=centreRadius.w/max(.1,-eye.z);
+    float fade=smoothstep(.85,3.1,-eye.z)*(1.-smoothstep(.28,.88,radius));
+    if(crowded){
+     // A nearby wake can cover the lens many times. Thin only large
+     // overlapping splats, fading each by its stable seed as it grows.
+     float keep=1.-.68*smoothstep(.055,.25,radius*projectionMatrix[1][1]);
+     float rank=fract(abs(profile.z)*7.13);
+     fade*=smoothstep(rank-.07,rank+.07,keep)/keep;
+    }
     vec3 lightDir=${night?'normalize(lamp-centreRadius.xyz)':'normalize(vec3(-80.,89.,-50.))'};
     scatter=pow(max(0.,dot(normalize(centreRadius.xyz-cameraPosition),lightDir)),3.);
     eye.xy+=position.xy*centreRadius.w*vec2(1.,profile.x)*step(.001,fade*profile.y);
@@ -373,6 +381,7 @@ function tyreSpray(scene:T.Scene,track:Track,heightAt:(station:number)=>number,n
  let immersion=0;
  function clear(){immersion=0;sheets.begin(0,0);glows.begin(0);while(live.length)free.push(live.pop()!);sources.clear();geometry.instanceCount=0;mesh.visible=false;}
  function update(race:RenderRace,camera:T.Vector3,water:number,seconds:number,inTraffic:boolean){
+  material.uniforms.crowded.value=inTraffic;
   const time=race.time;
   const delta=time-(lastTime??time);
   const dt=delta>0&&delta<=2?delta:0;
