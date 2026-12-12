@@ -69,7 +69,7 @@ vi.mock('../src/race/liveries',async importOriginal=>{
  const actual=await importOriginal<typeof import('../src/race/liveries')>();
  return {...actual,liveryAtlas:()=>new T.Texture(),helmetLivery:()=>new T.Texture()};
 });
-vi.mock('../src/race/race-weather',()=>({createRaceWeather:()=>({update:gpu.weatherUpdates,renderLens:gpu.lensDraws,dispose(){}})}));
+vi.mock('../src/race/race-weather',()=>({rainLayer:5,createRaceWeather:()=>({update:gpu.weatherUpdates,renderLens:gpu.lensDraws,dispose(){}})}));
 
 class FakePath {
  static created=0;
@@ -472,7 +472,12 @@ describe('circuits and effects',()=>{
   const map=wetRoad(),world=new T.Scene(),camera=new T.PerspectiveCamera(),centre=new T.Vector3();
   const renderer=new T.WebGLRenderer(),fake=gpu.renderers[0];
   camera.position.set(0,2,6);camera.lookAt(centre);camera.updateMatrixWorld();
+  camera.layers.enable(5);renderer.domElement.height=720;
   map.update(renderer,world,camera,centre,0,.8,true,.48);
+  expect(fake.render.mock.calls[0][1].layers.mask).toBe(1);
+  expect((fake.render.mock.calls[0][1] as T.PerspectiveCamera).zoom).toBeCloseTo(.4);
+  expect(camera.zoom).toBe(1);
+  expect(camera.layers.isEnabled(5)).toBe(true);
   expect(map.rain.value).toBe(.48);
   map.update(renderer,world,camera,centre,35,.8,false,0);
   expect(map.rain.value).toBe(0);
@@ -480,6 +485,10 @@ describe('circuits and effects',()=>{
   camera.position.z-=2;camera.updateMatrixWorld();
   map.update(renderer,world,camera,centre,48,.8,false,0);
   expect(fake.render).toHaveBeenCalledTimes(2);
+  map.update(renderer,world,camera,centre,130,.8,false,0);
+  expect(fake.render).toHaveBeenCalledTimes(2);
+  map.update(renderer,world,camera,centre,150,.8,false,0);
+  expect(fake.render).toHaveBeenCalledTimes(3);
   map.dispose();
  });
 

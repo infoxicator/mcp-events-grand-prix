@@ -12,12 +12,20 @@ export function wetRoad(){
   if(disposed)return;
   clock.value=now*.001;rain.value=rainfall;
   if(water<.075||camera.getWorldPosition(eye).y<=centre.y){reset();return;}
-  const interval=eye.distanceToSquared(lastEye)>1.44?32:68;
+  const travel=eye.distanceToSquared(lastEye);
+  const interval=travel>1.44?32:travel>.01?68:100;
   if(!cut&&now>=last&&now-last<interval)return;
   last=now;lastEye.copy(eye);
   if(!plane){plane=new Reflector(new T.PlaneGeometry(1,1),{textureWidth:512,textureHeight:288,clipBias:.0025,multisample:0});plane.rotation.x=-Math.PI/2;
    const texture=plane.getRenderTarget().texture;texture.generateMipmaps=true;texture.minFilter=T.LinearMipmapLinearFilter;}
   plane.position.copy(centre);plane.updateMatrixWorld();
+  const reflected=plane.getReflectionCamera(camera);
+  reflected.name='Wet pavement';reflected.layers.set(0);
+  if(reflected instanceof T.PerspectiveCamera&&camera instanceof T.PerspectiveCamera){
+   const targetHeight=plane.getRenderTarget().height;
+   const pixelRatio=targetHeight/Math.max(targetHeight,renderer.domElement.height);
+   reflected.zoom=camera.zoom*T.MathUtils.clamp(pixelRatio,.32,1);
+  }
   const material=plane.material as T.ShaderMaterial;
   visible.value=0;image.value=null;
   plane.onBeforeRender(renderer,scene,camera,plane.geometry,material,null!);

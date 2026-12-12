@@ -294,42 +294,70 @@ export function applyLivery(material:T.MeshStandardMaterial,atlas:T.Texture,wate
    float excess=max(0.,peak-.76);
    outgoingLight*=(min(peak,.76)+excess/(1.+excess/1.26))/max(.0001,peak);
    #include <opaque_fragment>`);
-  if(!endplate){
-   shader.uniforms.paintWater=water;
-   shader.fragmentShader='uniform float paintWater;\n'+shader.fragmentShader
-    .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
-     float wetPaint=paintWater*(.56+.44*max(0.,face.y));
-     roughnessFactor=mix(mix(.55,.305,lacquer),.16,wetPaint);
-     float shoulder=smoothstep(.18,.54,abs(wrapPoint.x));
-     float gap=abs(wrapPoint.z+.74+.08*wrapPoint.y);
-     float gapPixel=fwidth(gap);
-     float jointMask=shoulder*(1.-smoothstep(.001,.003+gapPixel,gap))*(1.-smoothstep(.004,.018,gapPixel));
-     float skirtShade=mix(.68,1.,smoothstep(.06,.43,wrapPoint.y));
-     diffuseColor.rgb*=skirtShade*(1.-.09*wetPaint-.43*jointMask);
-     roughnessFactor+=.14*jointMask;`)
-    .replace('#include <metalnessmap_fragment>','#include <metalnessmap_fragment>\nmetalnessFactor=mix(.065,.35,smoothstep(.70,1.,lacquer));')
-    .replace('#include <lights_physical_fragment>',`#include <lights_physical_fragment>
-     #ifdef USE_CLEARCOAT
-      material.clearcoat=mix(material.clearcoat,1.,wetPaint);
-      material.clearcoatRoughness=mix(material.clearcoatRoughness,.075,wetPaint);
-     #endif`);
-   if(!instanced)shader.fragmentShader=shader.fragmentShader.replace('#include <clearcoat_normal_fragment_maps>',`#include <clearcoat_normal_fragment_maps>
-    #ifdef USE_CLEARCOAT
-     vec2 skinUV=vec2(wrapPoint.z,wrapPoint.x+wrapPoint.y)*vec2(80.,128.);
-     vec2 pixelSpan=fwidth(skinUV);
-     float resolvedBeads=1.-smoothstep(.18,.64,max(pixelSpan.x,pixelSpan.y));
-     vec2 cellId=floor(skinUV);
-     vec3 grainSeed=fract(cellId.xyx*vec3(.1031,.1030,.0973));
-     grainSeed+=dot(grainSeed,grainSeed.yzx+33.33);
-     vec2 jitter=fract((grainSeed.xx+grainSeed.yz)*grainSeed.zy)-.5;
-     vec2 bead=fract(skinUV)-.5-jitter*.56;
-     float height=wetPaint*resolvedBeads*.00068*max(0.,1.-dot(bead,bead)*(32.+27.*jitter.y));
-     vec3 dxPaint=dFdx(-vViewPosition),dyPaint=dFdy(-vViewPosition);
-     vec3 slope=cross(dyPaint,clearcoatNormal)*dFdx(height)+cross(clearcoatNormal,dxPaint)*dFdy(height);
-     float areaPaint=dot(dxPaint,cross(dyPaint,clearcoatNormal));
-     clearcoatNormal=normalize(clearcoatNormal-sign(areaPaint)*slope/max(abs(areaPaint),1.e-9));
-    #endif`);
-  }
+  if(!endplate)finishPaint(shader,water,instanced,false);
  };
  material.customProgramCacheKey=()=>oldKey+'-side-paint-'+rows+'-'+(instanced?'grid':row)+(endplate?'wing':fieldFlap?'flap':'body')+frontFace;
+}
+
+export function finishPaint(shader:Parameters<T.Material['onBeforeCompile']>[0],water:{value:number},instanced:boolean,authored:boolean){
+ shader.uniforms.paintWater=water;
+ shader.fragmentShader='uniform float paintWater;\n'+shader.fragmentShader
+  .replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
+   vec3 panelPoint=${authored?'paintRest':'wrapPoint'};
+   float wetPaint=paintWater*(.56+.44*max(0.,${authored?'paintUp':'face.y'}));
+   roughnessFactor=mix(${authored?'roughnessFactor':'mix(.55,.305,lacquer)'},.16,wetPaint);
+   float shoulder=smoothstep(.18,.54,abs(panelPoint.x));
+   float gap=abs(panelPoint.z+.74+.08*panelPoint.y);
+   float gapPixel=fwidth(gap);
+   float jointMask=shoulder*(1.-smoothstep(.001,.003+gapPixel,gap))*(1.-smoothstep(.004,.018,gapPixel));
+   float skirtShade=mix(.68,1.,smoothstep(.06,.43,panelPoint.y));
+   diffuseColor.rgb*=skirtShade*(1.-.09*wetPaint-.43*jointMask);
+   roughnessFactor+=.14*jointMask;`)
+  .replace('#include <metalnessmap_fragment>',authored?'#include <metalnessmap_fragment>':'#include <metalnessmap_fragment>\nmetalnessFactor=mix(.065,.35,smoothstep(.70,1.,lacquer));')
+  .replace('#include <lights_physical_fragment>',`#include <lights_physical_fragment>
+   #ifdef USE_CLEARCOAT
+    material.clearcoat=mix(material.clearcoat,1.,wetPaint);
+    material.clearcoatRoughness=mix(material.clearcoatRoughness,.075,wetPaint);
+   #endif`);
+ if(!instanced)shader.fragmentShader=shader.fragmentShader.replace('#include <clearcoat_normal_fragment_maps>',`#include <clearcoat_normal_fragment_maps>
+  #ifdef USE_CLEARCOAT
+   if(paintWater>0.){
+   vec2 skinUV=vec2(panelPoint.z,panelPoint.x+panelPoint.y)*vec2(80.,128.);
+   vec2 pixelSpan=fwidth(skinUV);
+   float resolvedBeads=1.-smoothstep(.18,.64,max(pixelSpan.x,pixelSpan.y));
+   vec2 cellId=floor(skinUV);
+   vec3 grainSeed=fract(cellId.xyx*vec3(.1031,.1030,.0973));
+   grainSeed+=dot(grainSeed,grainSeed.yzx+33.33);
+   vec2 jitter=fract((grainSeed.xx+grainSeed.yz)*grainSeed.zy)-.5;
+   vec2 bead=fract(skinUV)-.5-jitter*.56;
+   float height=wetPaint*resolvedBeads*.00068*max(0.,1.-dot(bead,bead)*(32.+27.*jitter.y));
+   vec3 dxPaint=dFdx(-vViewPosition),dyPaint=dFdy(-vViewPosition);
+   vec3 slope=cross(dyPaint,clearcoatNormal)*dFdx(height)+cross(clearcoatNormal,dxPaint)*dFdy(height);
+   float areaPaint=dot(dxPaint,cross(dyPaint,clearcoatNormal));
+   clearcoatNormal=normalize(clearcoatNormal-sign(areaPaint)*slope/max(abs(areaPaint),1.e-9));
+   }
+  #endif`);
+}
+
+export function rearFlapFinish(entry:GridEntry){
+ const canvas=document.createElement('canvas');canvas.width=1024;canvas.height=192;
+ const ink=canvas.getContext('2d')!,[base,accent]=paints(entry);
+ ink.fillStyle=base;ink.fillRect(0,0,1024,192);
+ ink.fillStyle='#15181b';ink.fillRect(0,0,1024,12);ink.fillRect(0,174,1024,18);
+ for(const edge of [0,984]){
+  ink.fillRect(edge,0,40,192);
+  ink.fillStyle=accent;ink.fillRect(edge===0?40:978,12,6,162);ink.fillStyle='#15181b';
+ }
+ ink.fillStyle=entry.constructorId==='Mercedes'?'#131a1e':'#f6f3ed';ink.font='italic 900 116px Arial';ink.textAlign='center';
+ ink.fillText(brandingMode==='unbranded'?'MCP GP':profiles[entry.constructorId].wing,512,133,532);
+ const map=new T.CanvasTexture(canvas);map.colorSpace=T.SRGBColorSpace;map.anisotropy=8;
+ const finish=new T.MeshPhysicalMaterial({map,side:T.DoubleSide,metalness:.17,roughness:.34,clearcoat:.68,clearcoatRoughness:.21});
+ finish.name='Rear flap paint';
+ finish.onBeforeCompile=shader=>{
+  shader.vertexShader=shader.vertexShader.replace('#include <uv_vertex>',`#include <uv_vertex>
+   float span=position.x/.785;
+   float chord=.283*(1.-.12*span*span);
+   vMapUv=vec2(.5-.5*span,.5-(position.z+.114+.021*span*span)/chord);`);
+ };
+ return finish;
 }

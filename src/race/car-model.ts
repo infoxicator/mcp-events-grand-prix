@@ -8,7 +8,7 @@ import {compoundColors} from './grid';
 import {posedGeometry,type InspectionPoses} from './inspection-pose';
 import posesURL from './assets/inspection-poses.json.gz?url';
 import {inspectionWire,shellGeometry,type InspectionShell} from './inspection-wire';
-import {applyLivery,liveryAtlas} from './liveries';
+import {applyLivery,finishPaint,liveryAtlas,rearFlapFinish} from './liveries';
 import {grid,playerEntry} from './grid';
 import {bindBodyDamage} from './damaged-body';
 import {damageLevel} from './crashes';
@@ -254,6 +254,7 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
  const wireSurfaces:T.Mesh[]=[];
  const usesShell=(mesh:T.Mesh)=>!!shell&&(mesh.name==='Chassis_TwoToneCover'||mesh.parent?.name==='Chassis_TwoToneCover');
  const rainLights=new Set<T.MeshPhysicalMaterial>();
+ let rearFlap:T.MeshPhysicalMaterial|undefined;
  const rearLEDs=import.meta.env.MCP_APP==='true'||reviewPose?null:rearFacingOptics();
  if(rearLEDs)chassis.add(rearLEDs);
  const wheelSurface=(mesh:T.Mesh)=>/^(Front|Rear)[LR]_(SlickRubber|Rubber|WheelDish)$/.test(mesh.name);
@@ -455,9 +456,10 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
     // The paint and carbon return share a continuous mask over the voxel-fused
     // sidepod. Evaluate its edge in rest metres, including during panel damage.
     p.onBeforeCompile=shader=>{
-     shader.vertexShader='varying vec3 paintRest;\n'+shader.vertexShader.replace('#include <begin_vertex>',
-      '#include <begin_vertex>\npaintRest=position;');
-     shader.fragmentShader='varying vec3 paintRest;\n'+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
+     const panel='varying vec3 paintRest;varying float paintUp;\n';
+     shader.vertexShader=panel+shader.vertexShader.replace('#include <begin_vertex>',
+      '#include <begin_vertex>\npaintRest=position;paintUp=normal.y;');
+     shader.fragmentShader=panel+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
       float flank=abs(paintRest.x);
       float sweep=clamp((flank-.55)/.25,-1.,1.);
       float returnEdge=paintRest.z-(.483-.101*sweep*sweep+.28*(paintRest.y-.61));
@@ -467,6 +469,7 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
       diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.014,.017,.020),
         coverage*smoothstep(-.0006,.0006+fwidth(returnEdge),returnEdge));
      `);
+     if(!unbranded)finishPaint(shader,surfaceWater,false,true);
     };
    }
    if(p.name==='Ivory'&&team==='b'){p.color.set('#20292c');p.metalness=.48;p.roughness=.46;
@@ -698,6 +701,11 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
    }
    p.aoMap=['HelmetVisor','Mirror','MarkWhite','BankInk','BodyInk','FlapInk','VisorInk','GloveFabric','GlovePanel','GloveSuede','GloveStitch','Sleeve'].includes(p.name)?null:aoMap;p.aoMapIntensity=p.name==='HelmetPaint'?.10:p.name==='WheelDish'||wheelRubber||wheelRotor?.22:p.name==='PortRecess'||p.name==='Cockpit liner'||p.name==='SeatFoam'?.26:.65;p.side=T.DoubleSide;m=p;owned.material(p);if(!wheelRubber&&!wheelRotor)materials.set(original,m);
   }return m;};o.material=Array.isArray(o.material)?o.material.map(m=>make(m as T.MeshStandardMaterial)):make(o.material as T.MeshStandardMaterial);o.castShadow=!(Array.isArray(o.material)?o.material:[o.material]).every(m=>bakedDetailShadow.has(m.name));o.receiveShadow=!(o.name==='Helmet_HelmetPaint');originals.set(o,o.material);}});
+  const flap=model.getObjectByName('DRS_Carbon');
+  if(flap instanceof T.Mesh&&!reviewPose){
+   rearFlap??=rearFlapFinish(playerEntry(team));
+   flap.material=rearFlap;originals.set(flap,rearFlap);
+  }
   model.updateMatrixWorld(true);
   model.traverse(node=>{
    if(!(node instanceof T.Mesh))return;
@@ -1045,10 +1053,10 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
   setInspection(studio);
   const flashing=!studio&&(surfaceWater.value>.08||c.instruction?.ers==='harvest'||(c.ersPowerKw??0)<0||(c.ers??90)<1||(c.pit&&c.pit!=='none')||(c.acceleration??0)<-10);
   const pulse=flashing&&now%250<115;
-  for(const light of rainLights)light.emissiveIntensity=flashing?(pulse?9.5:.12):light.name==='TailOptic'?.90:.26;
+  for(const light of rainLights)light.emissiveIntensity=flashing?(pulse?9.5:.85):light.name==='TailOptic'?.90:.26;
   if(rearLEDs){
    rearLEDs.visible=flashing&&!onboard&&!c.damage?.[2]&&!c.damage?.[3];
-   rearLEDs.material.color.setRGB(1,.024,.009).multiplyScalar(pulse?13:.28);
+   rearLEDs.material.color.setRGB(1,.024,.009).multiplyScalar(pulse?13:1.25);
   }
   // Three selects the LOD during the draw, after the camera has moved. A cut to
   // onboard must hide the head in either LOD before that first draw.
