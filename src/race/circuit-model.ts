@@ -2,6 +2,7 @@ import spaSurvey from './assets/circuits/spa-francorchamps-manifest.json';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {batchCircuit,batchDistantInstances} from './embedded-batches';
 import {MeshResources} from './mesh-resources';
+import {pavementTexture} from './pavement-texture';
 import {constructors} from './grid';
 import {pitBox,type Constructor} from './pit-service';
 import {wetRoad} from './wet-road';
@@ -117,6 +118,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
   map.wrapS=map.wrapT=T.RepeatWrapping;map.anisotropy=anisotropy;return map;
  };
  const grit=track.night?null:tile(gritURL,T.NoColorSpace);
+ const pavementMap=embedded?null:pavementTexture(anisotropy);
  const litter=track.id==='monza'?tile(litterURL,T.SRGBColorSpace):null;
  const limestone=track.night?tile(limestoneURL,T.SRGBColorSpace):null;
  const venue=venueFiles[track.id];
@@ -214,7 +216,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
   circuitRoot.removeFromParent();
   const assets=(sourceResources??new MeshResources()).collect(circuitRoot);
   for(const batch of batches){assets.geometries.delete(batch.geometry);batch.dispose();}
-  for(const texture of [lineMap,terrainNormal,normal,grit,litter,limestone,canopyLight,...signals.textures])if(texture)assets.textures.delete(texture);
+  for(const texture of [lineMap,terrainNormal,normal,grit,pavementMap,litter,limestone,canopyLight,...signals.textures])if(texture)assets.textures.delete(texture);
   assets.dispose();circuitRoot.clear();circuitRoot=undefined;sourceResources=undefined;
   batches=[];distantInstances=undefined;britishShow=undefined;sphereShow=undefined;
   distant.length=casters.length=highCasters.length=receivers.length=detailProps.length=surveyRanges.length=0;
@@ -853,41 +855,32 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
      }else m.onBeforeCompile=shader=>{
       const planar=import.meta.env.MCP_APP!=='true';
       if(planar)Object.assign(shader.uniforms,{puddleMatrix:puddles.matrix,puddleMap:puddles.image,puddleVisible:puddles.visible,puddleTime:puddles.clock,puddleRain:puddles.rain});
+      shader.uniforms.pavementMap={value:pavementMap};
       if(spa)shader.uniforms.sectorWater=sectorWater;else shader.uniforms.surfaceWater=surfaceWater;
       shader.uniforms.courseLine={value:lineMap};
       shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nuniform mat4 puddleMatrix;varying vec4 puddleClip;varying vec2 pavementUV;')
        .replace('#include <begin_vertex>','#include <begin_vertex>\npavementUV=uv;puddleClip=puddleMatrix*modelMatrix*vec4(transformed,1.);');
       shader.fragmentShader=shader.fragmentShader.replace('#include <common>',`#include <common>
        varying vec4 puddleClip;uniform float puddleVisible,puddleTime,puddleRain;${waterUniform}uniform sampler2D puddleMap,courseLine;
-       varying vec2 pavementUV;
+       varying vec2 pavementUV;uniform sampler2D pavementMap;
        float pavementHash(vec2 p){return fract(sin(dot(p,vec2(127.1,311.7)))*43758.5453);}
-       float pavementNoise(vec2 p){
-        vec2 cell=floor(p),f=fract(p);f=f*f*(3.-2.*f);
-        return mix(mix(pavementHash(cell),pavementHash(cell+vec2(1,0)),f.x),
-          mix(pavementHash(cell+vec2(0,1)),pavementHash(cell+1.),f.x),f.y);
-       }
-       float resolvedNoise(vec2 p){
-        vec2 footprint=fwidth(p);
-        float span=max(footprint.x,footprint.y);
-        if(span>=1.)return .5;
-        return mix(pavementNoise(p),.5,smoothstep(.35,1.,span));
-       }
        // Pixel coverage of a narrow joint, including oblique views.
        float pavementJoint(float d,float halfWidth,float footprint){
         float w=max(footprint,.001);
         return clamp((min(d+.5*w,halfWidth)-max(d-.5*w,-halfWidth))/w,0.,1.);
        }`).replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
-        float binder=resolvedNoise(pavementUV*vec2(1.1,.13));
-        float grit=resolvedNoise(pavementUV*vec2(7.7,.62));
         vec2 metres=pavementUV*3.;
+        vec4 bed=texture2D(pavementMap,metres*vec2(.0625,${(Math.round(track.LENGTH/96)/track.LENGTH).toFixed(9)}));
+        float binder=bed.r,grit=bed.g;
         // A rotated second footprint breaks the axial repetition of the chip bed.
         float chip=texture2D(map,mat2(.82,.57,-.57,.82)*vMapUv*2.37).g;
         diffuseColor.rgb*=.66+3.4*chip;
         float seamDistance=abs(metres.x-2.9+.058*sin(metres.y*.089)+.018*sin(metres.y*.81));
         float px=max(fwidth(metres.x),.004);
         float joint=pavementJoint(seamDistance,.020,px);
-        float aged=smoothstep(.18,.57,pavementNoise(vec2(metres.y*.027,3.)));
-        diffuseColor.rgb*=(.86+.20*binder+.08*grit)*(1.-joint*aged*.57);
+        float aged=smoothstep(.18,.57,binder);
+        float resurfaced=smoothstep(.57,.64,binder+.14*(grit-.5));
+        diffuseColor.rgb*=(.91+.21*binder+.26*(grit-.5)-.16*resurfaced)*(1.-joint*aged*.57);
         roughnessFactor-=joint*aged*.10;
         roughnessFactor=clamp(roughnessFactor+.09*(binder-.5)+.48*(chip-.1),.40,1.);
         // Water settles unevenly across the existing course and binder texture.
@@ -908,10 +901,14 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
         float clag=(1.-smoothstep(.14,.41,length(scatter*vec2(1.,1.7))))*step(.72,grain)
           *smoothstep(2.6,5.6,lineDistance)*(1.-smoothstep(.22,1.1,max(fwidth(clagUV.x),fwidth(clagUV.y))));
         diffuseColor.rgb*=1.-.64*clag;
-        float rubber=(.29*exp(-.20*lineDistance*lineDistance)+exp(-5.*(lineDistance-.77)*(lineDistance-.77)))*(.46+.62*course.g);
-        diffuseColor.rgb*=1.-.43*rubber;roughnessFactor-=.085*rubber;
+        // The two polished paths wander within the wider rubber deposit.
+        float belt=lineDistance-.83+.17*(binder-.5);
+        float scrub=exp(-12.*belt*belt)*(.55+.9*bed.a);
+        float rubber=(.29*exp(-.20*lineDistance*lineDistance)+.64*exp(-4.*belt*belt)+.38*scrub)*(.46+.62*course.g);
+        diffuseColor.rgb*=1.-.48*rubber-.12*scrub;
+        roughnessFactor=clamp(roughnessFactor-.12*rubber-.07*scrub-.065*resurfaced,.24,1.);
         ${silverstone?silverstoneFilm:`
-        float basin=surfaceWater>0.?resolvedNoise(metres*vec2(.43,.12))*.72+.28*binder:0.;
+        float basin=bed.b*.72+.28*binder;
         float film=(1.-.58*rubber)*surfaceWater*(.46+.54*smoothstep(.60-surfaceWater*.38,.81-surfaceWater*.38,basin));
         roughnessFactor=mix(roughnessFactor,.12+.15*(1.-basin),film);`}
        `);
@@ -952,7 +949,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
        float shoulderWear=exp(-stripe*stripe/1.75)*(.07+.10*brakingLoad);
        float brakingRubber=shoulderWear+exp(-stripe*stripe/.36)*(.17+.13*grit);
        float edge=smoothstep(4.7,7.3,abs(metres.x));
-       float flecks=smoothstep(.73,.92,resolvedNoise(pavementUV*58.))*edge;
+       float flecks=smoothstep(.73,.92,texture2D(pavementMap,pavementUV*vec2(9.7,14.5)).r)*edge;
        float jointDistance=min(abs(station-801.+metres.x*.06),abs(station-903.-metres.x*.045));
        float transverse=pavementJoint(jointDistance,.036,fwidth(station));
        diffuseColor.rgb=mix(diffuseColor.rgb,wearingCourse*(1.-brakingRubber-.22*rubber-.26*transverse+.13*flecks-.50*clag),braking);
@@ -1580,5 +1577,6 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
   }
  },dispose:()=>{if(disposed)return;disposed=true;loadingAssets.abort();
   ready=false;disposeCircuitRoot();
+  pavementMap?.dispose();
   garageEnvironment?.dispose();garageMaterials.clear();bayProbe.dispose();people.dispose();puddles.dispose();signals.dispose();lineMap.dispose();terrainNormal.dispose();normal.dispose();grit?.dispose();litter?.dispose();limestone?.dispose();canopyLight?.dispose();if(reflection){reflection.removeFromParent();reflection.geometry.dispose();reflection.dispose();reflection=undefined;}}};
 }
