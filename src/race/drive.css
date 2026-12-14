@@ -1922,7 +1922,30 @@ dialog.drive-overlay::backdrop{background:#070b12a6}
  grid-template-columns:repeat(2,minmax(0,1fr));
  gap:8px;
 }
-#drive-lobby.race-setup-stage #lobby-circuit-seg > button {min-height:clamp(52px,11vh,92px)}
+#drive-lobby.race-setup-stage #lobby-circuit-seg > button {
+ display:flex;
+ flex-direction:column;
+ align-items:center;
+ justify-content:center;
+ min-height:clamp(64px,13vh,110px);
+}
+.drive-circuit-outline {
+ order:-1;
+ width:clamp(58px,12vw,120px);
+ height:clamp(26px,6vh,50px);
+ margin-bottom:4px;
+ color:#a1b2c7;
+}
+.drive-circuit-outline path {
+ fill:none;
+ stroke:currentColor;
+ stroke-width:1.65;
+ stroke-linecap:round;
+ stroke-linejoin:round;
+ vector-effect:non-scaling-stroke;
+}
+.drive-circuit-outline circle {fill:var(--accent)}
+.selected .drive-circuit-outline {color:#fff}
 #drive-lobby.race-setup-stage .drive-setup-summary {
  margin:0;
  padding:12px;

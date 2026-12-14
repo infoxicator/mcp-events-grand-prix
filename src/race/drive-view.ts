@@ -6,6 +6,7 @@ import {isAiDriver,JEV_PROVIDER_COPY,submitDriverKey} from './driver-key';
 import {connectionNeedsAttention,webTopbar} from './web-topbar';
 import {bindJoinInvitation,joinInvitationDisclosure,renderInvitations} from './web-invitations';
 import {bindSetupSteps,setupStepNavigation} from './setup-steps';
+import {circuitOutline,drawCircuit} from './circuit-outline';
 import './drive.css';
 import {bindEngineerHelp,engineerHelp,type EngineerRaceStart} from './engineer-invite';
 import {damageLevel} from './crashes';
@@ -90,6 +91,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  const initialDriverParam = embedded ? null : params.get('driver');
  const initialEngineerParam = embedded ? null : params.get('engineer');
  const webSetup = !embedded && !room.live;
+ const circuitIcon = webSetup ? '<svg class="drive-circuit-outline" aria-hidden="true"><path/><circle/></svg>' : '';
  const launchPad = webSetup && options.launchPad;
  const engineerControls = Boolean(params.has('engineer') || room.live) && !embedded;
  let selectedAiDriver: 'jev' | 'luna' | undefined;
@@ -388,10 +390,10 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
       <div class="drive-group">
        <div class="drive-group-label">Circuit</div>
        <div class="drive-seg" id="lobby-circuit-seg" role="group" aria-label="Circuit">
-        <button type="button" data-circuit="monza" class="selected">Monza <small>Day</small></button>
-        <button type="button" data-circuit="spa-francorchamps">Spa-Francorchamps <small>Day</small></button>
-        <button type="button" data-circuit="silverstone">Silverstone <small>Day</small></button>
-        <button type="button" data-circuit="las-vegas">Las Vegas <small>Night</small></button>
+        <button type="button" data-circuit="monza" class="selected">Monza <small>Day</small>${circuitIcon}</button>
+        <button type="button" data-circuit="spa-francorchamps">Spa-Francorchamps <small>Day</small>${circuitIcon}</button>
+        <button type="button" data-circuit="silverstone">Silverstone <small>Day</small>${circuitIcon}</button>
+        <button type="button" data-circuit="las-vegas">Las Vegas <small>Night</small>${circuitIcon}</button>
        </div>
       </div>
       ${webSetup?`<div class="drive-group">
@@ -906,6 +908,10 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  }
 
  // Circuit switcher (owner)
+ for(const icon of el('lobby-circuit-seg').querySelectorAll<SVGSVGElement>('.drive-circuit-outline')){
+  const circuit=icon.closest('button')?.dataset.circuit;
+  if(isCircuit(circuit))drawCircuit(icon,circuitOutline(getTrack(circuit)));
+ }
  bindSeg('lobby-circuit-seg', (val) => {
   if(isCircuit(val)&&!promotingRoom){
    conn.send({type:'circuit',circuit:val});

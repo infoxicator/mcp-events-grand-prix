@@ -92,6 +92,15 @@ for(const viewport of [{width:1280,height:900},{width:320,height:570}]){
   await expect(circuit.locator('small')).toHaveText(['Day','Day','Day','Night']);
   await page.evaluate(()=>document.fonts.ready);
 
+  const maps=circuit.locator('svg.drive-circuit-outline');
+  await expect(maps).toHaveCount(4);
+  const paths=await maps.locator('path').evaluateAll(paths=>paths.map(path=>path.getAttribute('d')));
+  expect(new Set(paths).size).toBe(4);
+  for(const [i,path] of paths.entries()){
+   expect(path).toMatch(/^M.+Z$/);
+   await expect(maps.nth(i)).toBeVisible();
+  }
+
   const circuitLabels=await circuit.getByRole('button').evaluateAll(buttons=>buttons.map(button=>{
    const name=button.firstChild!;
    const range=document.createRange();
