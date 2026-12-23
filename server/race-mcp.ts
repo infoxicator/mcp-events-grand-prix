@@ -6,6 +6,8 @@ import {replayRaceName,type ReplayRace} from '../src/race/replay';
 import {eventInput,radioInput,type LiveStrategyRead,type RadioInput} from './strategy-events';
 import type {CircuitId} from '../src/race/track';
 import {McpServer} from '@modelcontextprotocol/server';
+import {NO_RACE,RACE_SOURCE,TELEMETRY_URI,voiceExtension,type VoiceEngineer} from './voice-engineer';
+import {withRealtimeReference} from '@mcp-realtime/ext-realtime/protocol';
 import {registerAppTool,registerAppResource,RESOURCE_MIME_TYPE} from '@modelcontextprotocol/ext-apps/server';
 import {z} from 'zod';
 import type {RaceState,StrategyDriver,Team} from '../src/race/types';
@@ -30,6 +32,8 @@ export interface RaceGateway {
  branding?:BrandingMode;
  sepEvents?:boolean;
  eventsDisabled?:boolean;
+ /** The driver's view and telemetry for a voice host, which then acts as the race engineer. */
+ realtime?:VoiceEngineer;
  replayCatalog?:()=>Promise<ReplayRace[]>;
  startReplay?:(input:StartReplayInput)=>Promise<ReplayBenchmarkAccess>;
  liveAvailable?:boolean;
@@ -41,6 +45,7 @@ export interface RaceGateway {
  watchLive?:(invitation:LiveInvitation)=>Promise<RaceState|null>;
 }
 
+const VOICE_ENGINEER='You are the race engineer of the driver, who talks to you by voice during the race. The realtime source has what they see and their live telemetry. The host may show you both in one video. Read the telemetry again before every answer, because it changes twice a second. Trust its numbers over what you see on the track. Speak like team radio: one or two short sentences, numbers first. Give a clear call, such as to pit, push, defend or save fuel. The driver acts on it with the car. To pit, they press P, or the Pit button, before the pit entry, and T changes the next tyres. The car then turns in by itself. If the telemetry says that the car is on autopilot, the user watches with you, and an automatic engineer makes the calls: explain them and discuss the strategy. To give an order yourself, use submit_grand_prix_radio, and say that you sent it only after that tool confirms it. If you cannot see the telemetry, say so and do not guess.';
 const toolError=(text:string)=>({isError:true,content:[{type:'text' as const,text}]});
 const invalidInvite=()=>({isError:true,content:[{type:'text' as const,text:'Invalid or expired race invitation.'}]});
 const normalizeReplayQuery=(value:string)=>value.normalize('NFD').replace(/\p{M}/gu,'').toLowerCase().replace(/[^a-z0-9]+/g,' ').trim().replace(/\bgp\b/g,'grand prix');
@@ -81,7 +86,8 @@ export function createRaceMcp(origin:string,gateway:RaceGateway){
  const setupCapabilities={liveAvailable:!eventsDisabled&&gateway.liveAvailable===true,liveOptions:eventsDisabled?undefined:gateway.liveOptions,
   chatStrategyAvailable:Boolean(gateway.startChatPractice)};
  const server=new McpServer({name:title,version:'1.2.0'},{
-  instructions:eventsDisabled
+  ...(gateway.realtime?{extensions:[voiceExtension(gateway.realtime)]}:{}),
+  instructions:gateway.realtime?VOICE_ENGINEER+' Use open_grand_prix to open a race for the user to drive.':eventsDisabled
    ?`Use open_grand_prix_replay to watch and explore a ${clean?'practice':'recorded'} race by name, circuit, or ID. Use open_grand_prix to open a strategy practice room, join Team B, or watch a race. Once the practice race starts, call get_grand_prix_strategy_event for current telemetry and submit_grand_prix_radio to issue orders when the user asks or delegates strategy. Pass the room and your team. If a driver asks a question in chat with an event_id, reply with submit_grand_prix_radio using that ID, action=hold, and a short spoken radio line.`
    :`Use open_grand_prix_replay to open a ${clean?'practice':'recorded'} race in chat by name, circuit, or ID. Use the default mode replay to watch and explore. Use mode benchmark for pit-strategy decisions and subscribe with its event_filter. `+(clean
    ?'Help the user run a simulated MCP GP race or compare pit strategy against an original simulated benchmark. Explain that strategy orders change the simulation. Read telemetry for the active race when asked and send radio orders when the user requests or delegates race strategy. When the host supports events and the user enables live strategy, subscribe to grand_prix.strategy_required for the active race. Use the latest event ID for checkpoint decisions.'
@@ -199,7 +205,11 @@ export function createRaceMcp(origin:string,gateway:RaceGateway){
    const result=strategySeatResult(origin,{
     ...created,circuit:joined?.circuit??circuit,laps:created.laps??laps,driver:created.driver??driver,
    },joined?'b':'a',multiplayer,gateway.sepEvents,mode,eventsDisabled);
-   return {...result,_meta:{...setupCapabilities,...result._meta}};
+   const opened={...result,_meta:{...setupCapabilities,...result._meta}};
+   if(!gateway.realtime)return opened;
+   return withRealtimeReference({...opened,content:[...opened.content,{type:'text' as const,text:VOICE_ENGINEER}]},{
+    sourceId:RACE_SOURCE.id,params:{room:created.room,key:created.strategyKey},
+   });
   }catch(error){return toolError(raceServiceErrorMessage(error,'Unable to open a strategy seat.'));}
  }
 
@@ -211,7 +221,7 @@ export function createRaceMcp(origin:string,gateway:RaceGateway){
   inputSchema:z.strictObject({
    circuit:strategySettingsInput.shape.circuit.default('monza'),
    laps:strategySettingsInput.shape.laps.optional(),
-   driver:(directoryRelease?z.enum(['autopilot','human']).describe('Drive with autopilot or take manual control.'):strategySettingsInput.shape.driver).default('autopilot'),
+   driver:(directoryRelease?z.enum(['autopilot','human']).describe('Drive with autopilot or take manual control.'):strategySettingsInput.shape.driver).default(gateway.realtime?'human':'autopilot'),
    multiplayer:(clean?z.boolean().describe('Invite a second strategist to Team B.'):strategySettingsInput.shape.multiplayer).default(false),
    invite:z.string().max(2048).optional().describe('A Team B strategy invitation or a live spectator invitation.'),
   }),
@@ -233,7 +243,10 @@ export function createRaceMcp(origin:string,gateway:RaceGateway){
   }catch{return invalidInvite();}
  });
  for(const uri of clean||eventsDisabled?[resourceUri]:[resourceUri,...LEGACY_RACE_RESOURCES]){
-  registerAppResource(server,title+' pit wall',uri,{mimeType:RESOURCE_MIME_TYPE},async()=>{
+  const voice=gateway.realtime;
+ if(voice)server.registerResource('Race telemetry',TELEMETRY_URI,{description:'Telemetry of the car the user drives now.',mimeType:'text/plain'},
+  async uri=>({contents:[{uri:uri.href,mimeType:'text/plain',text:await voice.describe()??NO_RACE}]}));
+ registerAppResource(server,title+' pit wall',uri,{mimeType:RESOURCE_MIME_TYPE},async()=>{
    // Vite's relative base keeps imports inside the asset bundle relative to
    // the module URL. The template itself runs on the MCP host's sandbox origin.
    const html=await gateway.html().catch(()=>{throw new Error('The race widget is unavailable.');});

@@ -5,6 +5,7 @@ import type {ConnectOptions, Connection} from './network';
 import {createRace, dryCompoundRuleSatisfied, event, FIA_MIN_FUEL_KG, humanInputToControls, stepRace, type DriverControls} from './physics';
 import {applyHazard, compounds, parseHazard, wetnessBand} from './race-control';
 import {pitCommitmentPoint} from './strategy-calls';
+import {canOrderPit,compoundName,driverCallStands,keepDriverCall,pitOrder,type DriverPitCall} from './pit-call';
 import {projectFuelAtFlag, sectorGaps} from './strategy-observation';
 import {strategistDue} from './strategy-radio';
 import {getTrack, isCircuit} from './track';
@@ -16,6 +17,7 @@ import {
  type EngineerControlMode,
  type HostedRoom,
  type HumanControlInput,
+ type Compound,
  type Instruction,
  type Race,
  type RaceState,
@@ -103,6 +105,7 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
  let lastSector: Partial<Record<Team, number>> = {};
  let engineerWindow: Partial<Record<Team, {lap: number; change: string; controlRevision?: number}>> = {};
  let pendingBox: Partial<Record<Team, {lap: number; instruction: Instruction; source:'mock'|'live'}>> = {};
+ let driverPit: Partial<Record<Team, DriverPitCall>> = {};
  let manualUntil = {a: 0, b: 0};
  let sequence = 0;
  let logSequence = 0;
@@ -170,7 +173,9 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
   const car = race.cars[t], track = getTrack(race.circuit);
   const position = track.wrap(car.distance);
   const late = race.phase === 'racing' && car.distance >= 0 && car.pit === 'none' && position > pitCommitmentPoint(track.PIT_ENTRY);
-  delete pendingBox[t];
+  const driverCall = driverPit[t];
+  if (driverCallStands(car, driverCall)) instruction = keepDriverCall(instruction, car, driverCall);
+  if (!driverCallStands(car, driverCall) || driverCall.lap <= car.lap) delete pendingBox[t];
   let applied = instruction.energy ? {...instruction, energy: {...instruction.energy, startJoules: car.ersDeployed ?? 0}} : instruction;
   if (late && instruction.box !== car.instruction.box) {
    if (instruction.box && car.lap + 1 < race.laps) pendingBox[t] = {lap: car.lap + 1, instruction: structuredClone(instruction), source};
@@ -196,6 +201,20 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
   event(race, 'radio', t, applied.line);
   log(t, {kind: 'radio', speaker: transmission.speaker, source, text: transmission.text, responseMs: 0, instruction: applied});
   return transmission;
+ };
+
+ const callPit = (t: Team, box: boolean, tyre: Compound) => {
+  const car = race.cars[t], queued = pendingBox[t];
+  if (!canOrderPit(race, car) || (box && car.tyreSets && car.tyreSets[tyre] <= 0)) return;
+  delete driverPit[t];
+  if (box && (car.instruction.box || queued)) {
+   // The stop is already ordered, so only its tyres change.
+   Object.assign(queued?.instruction ?? car.instruction, {tyre, line: pitOrder(car, true, tyre).line});
+   event(race, 'radio', t, `NEXT TYRES · ${compoundName(tyre).toUpperCase()}`);
+  } else radio(t, pitOrder(car, box, tyre));
+  const waiting = pendingBox[t];
+  if (waiting || car.instruction.box === box) driverPit[t] = {lap: waiting?.lap ?? car.lap, stops: car.stops, box, tyre};
+  publish();
  };
 
  const applyIntent = (t: Team, decision: Decision) => {
@@ -261,6 +280,7 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
   lastSector = {};
   engineerWindow = {};
   pendingBox = {};
+  driverPit = {};
   manualUntil = {a: 0, b: 0};
   history = [];
   replay = [];
@@ -422,12 +442,17 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
     }
     return;
    }
+   if (msg.type === 'pit-call') {
+    if (localTeam && role !== 'engineer' && driverMode[localTeam] === 'human' && typeof msg.box === 'boolean' && compounds.includes(msg.tyre)) callPit(localTeam, msg.box, msg.tyre);
+    return;
+   }
    if (msg.type === 'radio') {
     if(!localTeam)return;
     const t = localTeam;
     const i = msg.instruction;
     if (i && ['push', 'balanced', 'manage'].includes(i.pace) && ['deploy', 'balanced', 'harvest'].includes(i.ers) && compounds.includes(i.tyre) && ['attack', 'defend', 'hold'].includes(i.tactic) && typeof i.box === 'boolean' && typeof i.line === 'string' && i.line.length <= 180) {
      manualUntil[t] = Date.now() + 3000;
+     delete driverPit[t];
      radio(t, {pace: i.pace, ers: i.ers, box: i.box, tyre: i.tyre, tactic: i.tactic, line: i.line}, role==='engineer'||engineerMode[t] === 'joined' ? 'live' : 'mock');
      publish();
     }

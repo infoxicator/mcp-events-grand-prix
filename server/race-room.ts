@@ -6,8 +6,10 @@ import {strategistDue} from '../src/race/strategy-radio';
 import {pitCommitmentPoint} from '../src/race/strategy-calls';
 import {getTrack,isCircuit,type CircuitId} from '../src/race/track';
 import {createRace,dryCompoundRuleSatisfied,DT,FIA_MIN_FUEL_KG,stepRace,event,other,humanInputToControls,type DriverControls} from '../src/race/physics';
-import {TEAMS,isStrategyDriver,type Team,type Race,type RaceState,type Radio,type DriverConsultRadio,type Decision,type RoomLinks,type Instruction,type ClientMessage,type ServerMessage,type DriverControlMode,type EngineerControlMode,type PeerRole,type HumanControlInput,type StrategyDriver,type JevProvider} from '../src/race/types';
+import {describeTelemetry} from '../src/race/race-telemetry';
+import {TEAMS,isStrategyDriver,type Team,type Race,type RaceState,type Radio,type DriverConsultRadio,type Decision,type RoomLinks,type Compound,type Instruction,type ClientMessage,type ServerMessage,type DriverControlMode,type EngineerControlMode,type PeerRole,type HumanControlInput,type StrategyDriver,type JevProvider} from '../src/race/types';
 import {mockDriver,mockEngineer,autopilotIntent} from '../src/race/brains';
+import {canOrderPit,compoundName,driverCallStands,keepDriverCall,pitOrder,type DriverPitCall} from '../src/race/pit-call';
 import {StrategyEvents,driverQuestionRequestId,radioInstruction,strategySummary,type LiveStrategyRead,type RadioInput} from './strategy-events';
 import {createRaceDriver,createRaceEngineer,providerConfig} from './race-brains';
 import {createLunaDriver,lunaConfig} from './luna';
@@ -18,12 +20,14 @@ import {applyHazard,compounds,parseHazard,wetnessBand} from '../src/race/race-co
 import {driverActions,type RaceLogData,type RaceLogEntry,type RaceLogKind,type RaceLogUpdate} from '../src/race/event-log';
 import {RAW_BRAKE,RAW_STEER,RAW_THROTTLE,type AiControl,type AiControlStyle} from '../src/race/ai-controls';
 import {DRIVER_RADIO_TEXT_LIMIT,WEBHOOK_STRATEGY_RESPONSE_MS,type StrategyEventNotice} from '../src/race/strategy-events';
-export interface Peer{send:(m:ServerMessage,raw?:string)=>void;team:Team|null;role?:PeerRole;owner:boolean;joined:boolean;eventLog?:boolean;lastSeen:number;lastDecision:number;sequence:number;accepted:number;busy:boolean;request?:AbortController;disconnect?:()=>void;}
+export interface Peer{send:(m:ServerMessage,raw?:string)=>void;team:Team|null;role?:PeerRole;owner:boolean;joined:boolean;eventLog?:boolean;/** The driver's page can connect to a voice assistant, or is connected to one. */voice?:'ready'|'connected';lastSeen:number;lastDecision:number;sequence:number;accepted:number;busy:boolean;request?:AbortController;disconnect?:()=>void;}
 const LOG_LIMIT:Record<RaceLogKind,number>={strategy:60,driver:120,radio:60};
 const RIVAL_PIT_COOLDOWN_S=20;
 const STRATEGY_COALESCE_S=15;
 const PENDING_LAP_REFRESH_S=25;
 const CONSULT_RADIO_LIMIT=12;
+const VOICE_ANSWER_MS=8000;
+export const NO_DRIVER='Nobody is driving. Open the race first, keep it open, and attach again.';
 const STEP_LOCK_TICKS=12;
 const STEP_LOCK_TIMEOUT_MS=3500;
 const EXPERIMENT_INTERVAL_MS={
@@ -46,6 +50,8 @@ export class RaceRoom {
  strategyWebhook?:RaceState['strategyWebhook'];
  guestStrategyWebhook?:RaceState['strategyWebhook'];
  strategyOnDemand?:boolean;
+ private voiceEngineers:Partial<Record<Team,boolean>>={};
+ private voiceCalls=new Map<string,{peer:Peer;settle:(answer:string|Error)=>void}>();
  strategyEvents?:StrategyEvents;
  guestStrategyEvents?:StrategyEvents;
  private nextDrive={a:0,b:0};
@@ -67,6 +73,7 @@ export class RaceRoom {
  private lastRivalPitEventAt:Partial<Record<Team,number>>={};
  private lastStrategyOfferAt:Partial<Record<Team,number>>={};
  private pendingBox:Partial<Record<Team,{lap:number;instruction:Instruction;source:'mock'|'live'|'fallback';responseMs:number;strategist?:'chatgpt'}>>={};
+ private driverPit:Partial<Record<Team,DriverPitCall>>={};
  private awaitingChatReply=new Set<Team>();
  private radioRevision={a:0,b:0};private manualUntil={a:0,b:0};private engineering:Partial<Record<Team,AbortController>>={};private generation=0;private sequence=0;private jevDriver;private lunaDriver:ReturnType<typeof createLunaDriver>|null=null;private customDrivers:Partial<Record<Team,{engine:'jev'|'luna';controlStyle:AiControlStyle;decide:ReturnType<typeof createRaceDriver>}>>={};private engineer;mode:'mock'|'mixed'|'live';players:Record<Team,DriverInfo>;
  driverMode:Record<Team,DriverControlMode>={a:'jev',b:'jev'};
@@ -166,6 +173,7 @@ export class RaceRoom {
    delete this.humanInputs[team];
   }
   this.driverMode[team]=driver;
+  if(this.voiceEngineers[team])this.seatVoiceEngineer(team);
   this.drive=this.driverMode.a==='human'||this.driverMode.b==='human';
   if(driver==='autopilot'||driver==='human'||(this.customDrivers[team]&&this.customDrivers[team].engine!==driver)){
    this.clearCustomDriver(team);
@@ -175,10 +183,47 @@ export class RaceRoom {
    this.recomputeMode();
   }
  }
- private reset(){this.cancelPendingWork();this.clearCustomDrivers();this.race=createRace(this.race.laps,this.race.circuit);this.decisions={a:null,b:null};this.intents={a:0,b:0};this.engineerCalls={a:0,b:0};this.engineerWindow={};this.lastRivalPitEventAt={};this.lastStrategyOfferAt={};this.gapHistory={a:[],b:[]};this.observedFieldStops={a:new Map(),b:new Map()};this.lastSector={};this.pendingBox={};this.radioRevision={a:0,b:0};this.awaitingChatReply.clear();this.latestChatRadio=undefined;this.driverConsultRadio=undefined;this.strategyEvents?.clearDriverQuestion();this.guestStrategyEvents?.clearDriverQuestion();this.history=[];this.replay=[];this.bestReplayScore=0;this.manualUntil={a:0,b:0};this.humanInputs={};this.captureUntil=0;this.clearEventLog();this.broadcast();}
+ private reset(){this.cancelPendingWork();this.clearCustomDrivers();this.race=createRace(this.race.laps,this.race.circuit);this.decisions={a:null,b:null};this.intents={a:0,b:0};this.engineerCalls={a:0,b:0};this.engineerWindow={};this.lastRivalPitEventAt={};this.lastStrategyOfferAt={};this.gapHistory={a:[],b:[]};this.observedFieldStops={a:new Map(),b:new Map()};this.lastSector={};this.pendingBox={};this.driverPit={};this.radioRevision={a:0,b:0};this.awaitingChatReply.clear();this.latestChatRadio=undefined;this.driverConsultRadio=undefined;this.strategyEvents?.clearDriverQuestion();this.guestStrategyEvents?.clearDriverQuestion();this.history=[];this.replay=[];this.bestReplayScore=0;this.manualUntil={a:0,b:0};this.humanInputs={};this.captureUntil=0;this.clearEventLog();this.broadcast();}
 
  connected(){if(this.live||this.watchMode)return {a:true,b:true};let a=false,b=this.solo;for(const p of this.peers){if(p.role==='engineer')continue;if(p.team==='a')a=true;else if(p.team==='b')b=true;if(a&&b)break;}return {a,b};}
- engineerConnected(){let a=false,b=false;for(const p of this.peers){if(p.role!=='engineer')continue;if(p.team==='a')a=true;else if(p.team==='b')b=true;}return {a,b};}
+ engineerConnected(){let a=false,b=false;for(const p of this.peers){if(p.role!=='engineer')continue;if(p.team==='a')a=true;else if(p.team==='b')b=true;}return {a:a||this.voiceEngineers.a===true,b:b||this.voiceEngineers.b===true};}
+ /** A person or model that talks to the driver outside the game takes the seat, so the automatic engineer stays quiet. */
+ setVoiceEngineer(team:Team,connected:boolean){
+  if(connected===Boolean(this.voiceEngineers[team])||(connected&&this.engineerConnected()[team]))return;
+  this.voiceEngineers[team]=connected;
+  this.seatVoiceEngineer(team);
+  this.broadcast();
+ }
+ /** Only a person can act on a voice. On autopilot, the automatic engineer must still run the car. */
+ private voiceDecides(team:Team){return this.voiceEngineers[team]===true&&this.driverMode[team]==='human';}
+ private seatVoiceEngineer(team:Team){
+  if(this.voiceDecides(team)){this.engineerMode[team]='joined';this.cancelEngineer(team);}
+  else if(this.engineerMode[team]==='joined'){this.engineerMode[team]='mock';this.manualUntil[team]=0;delete this.engineerWindow[team];}
+ }
+ /** The driver whose page can take a call. A key selects the seat that it belongs to. */
+ voiceDriver(key?:string):Peer|undefined{
+  let driver:Peer|undefined;
+  for(const p of this.peers){
+   if(!p.voice||!p.team)continue;
+   if(key===undefined||sameCredential(key,(this.live?this.strategyDriverKeys:this.tokens)?.[p.team]))driver=p;
+  }
+  return driver;
+ }
+ describeDrive(){const team=this.voiceDriver()?.team;return team?describeTelemetry(this.race,team,this.driverMode[team]):null;}
+ callDriver(offer:string,key?:string,iceServers?:RTCIceServer[]):Promise<string>{
+  const peer=this.voiceDriver(key);
+  if(!peer)return Promise.reject(new Error(NO_DRIVER));
+  return new Promise((resolve,reject)=>{
+   const id=crypto.randomUUID();
+   const settle=(answer:string|Error)=>{
+    clearTimeout(timer);this.voiceCalls.delete(id);
+    if(typeof answer==='string')resolve(answer);else reject(answer);
+   };
+   const timer=setTimeout(()=>settle(new Error('The race did not answer. Keep its window visible, and attach again.')),VOICE_ANSWER_MS);
+   this.voiceCalls.set(id,{peer,settle});
+   peer.send({type:'voice-offer',id,sdp:offer,...(iceServers?{iceServers}:{})});
+  });
+ }
  state():RaceState{
   const aiControlStyle:NonNullable<RaceState['aiControlStyle']>={};
   for(const team of TEAMS){const driver=this.customDrivers[team];if(driver)aiControlStyle[team]=driver.controlStyle;}
@@ -187,7 +232,7 @@ export class RaceRoom {
   // Current pit walls use the snapshot's webhook status as their start-readiness signal.
   const strategyWebhook=this.strategyOnDemand&&this.strategyEvents?'connected':this.strategyWebhook;
   const guestStrategyWebhook=this.strategyOnDemand&&this.guestStrategyEvents?'connected':this.guestStrategyWebhook;
-  return {aiControlStyle,stepLockWaiting,type:'state',room:this.id,race:this.race,replayAvailable:this.history.length>0,connected:this.connected(),decisions:this.decisions,intents:this.intents,engineerCalls:this.engineerCalls,driverStats:this.driverStats,matchup:this.matchup,players:this.players,mode:this.mode,serverTime:Date.now(),physicsHz:120,snapshotHz:30,speed:this.speed,paidCalls:this.paidCalls,...(this.watchMode?{watch:true}:{}),...(this.solo?{solo:true}:{}),...(this.drive||this.driverMode.a!=='jev'||this.driverMode.b!=='jev'||this.engineerMode.a!=='mock'||this.engineerMode.b!=='mock'||engineerConnected.a||engineerConnected.b?{drive:this.drive,driverMode:{...this.driverMode},engineerMode:{...this.engineerMode},engineerConnected}:{}),live:this.live,strategyPractice:this.strategyPractice,strategyWebhook,chatStrategy:this.chatStrategy,latestChatRadio:this.latestChatRadio,driverConsultRadio:this.driverConsultRadio,guestJoined:this.strategyPractice?Boolean(this.strategyDriverKeys?.b):undefined,guestChatStrategy:this.guestChatStrategy,guestStrategyWebhook};}
+  return {aiControlStyle,stepLockWaiting,type:'state',room:this.id,race:this.race,...(this.pendingBox.a||this.pendingBox.b?{pitQueue:{a:this.pendingBox.a?.instruction.tyre,b:this.pendingBox.b?.instruction.tyre}}:{}),replayAvailable:this.history.length>0,connected:this.connected(),decisions:this.decisions,intents:this.intents,engineerCalls:this.engineerCalls,driverStats:this.driverStats,matchup:this.matchup,players:this.players,mode:this.mode,serverTime:Date.now(),physicsHz:120,snapshotHz:30,speed:this.speed,paidCalls:this.paidCalls,...(this.watchMode?{watch:true}:{}),...(this.solo?{solo:true}:{}),...(this.drive||this.driverMode.a!=='jev'||this.driverMode.b!=='jev'||this.engineerMode.a!=='mock'||this.engineerMode.b!=='mock'||engineerConnected.a||engineerConnected.b?{drive:this.drive,driverMode:{...this.driverMode},engineerMode:{...this.engineerMode},engineerConnected}:{}),live:this.live,strategyPractice:this.strategyPractice,strategyWebhook,chatStrategy:this.chatStrategy,latestChatRadio:this.latestChatRadio,driverConsultRadio:this.driverConsultRadio,guestJoined:this.strategyPractice?Boolean(this.strategyDriverKeys?.b):undefined,guestChatStrategy:this.guestChatStrategy,guestStrategyWebhook};}
  info(authorization?:string|null){return {room:this.id,expiresAt:this.expiresAt,canShareLinks:sameCredential(authorization,`Bearer ${this.tokens.owner}`)};}
  links():RoomLinks{const root=`${this.origin}/?room=${this.id}`;return {room:this.id,expiresAt:this.expiresAt,owner:`${root}#token=${this.tokens.owner}`,a:`${root}&team=a#token=${this.tokens.a}`,b:this.solo?'':`${root}&team=b#token=${this.tokens.b}`,spectator:`${root}&spectate`};}
  invitation(team:Team){return invitationCode(this.id,team,this.tokens[team]);}
@@ -196,6 +241,8 @@ export class RaceRoom {
   if(!this.peers.delete(p))return;
   p.request?.abort();
   if(this.audible===p)this.audible=null;
+  for(const call of this.voiceCalls.values())if(call.peer===p)call.settle(new Error('The driver left the race.'));
+  if(p.voice==='connected'&&p.team)this.setVoiceEngineer(p.team,false);
   if(!p.joined)return;
   if(p.team){
    if(p.role==='engineer'){
@@ -269,6 +316,11 @@ export class RaceRoom {
    position>pitCommitmentPoint(track.PIT_ENTRY);
   this.radioRevision[team]++;
   this.awaitingChatReply.delete(team);
+  const driverCall=this.driverPit[team];
+  if(driverCallStands(car,driverCall)){
+   instruction=keepDriverCall(instruction,car,driverCall);
+   if(driverCall.lap>car.lap)keepQueuedPit=true;
+  }
   if(!keepQueuedPit)delete this.pendingBox[team];
   let applied=instruction.energy
    ? {...instruction,energy:{...instruction.energy,startJoules:car.ersDeployed??0}}
@@ -298,6 +350,22 @@ export class RaceRoom {
   this.log(team,{kind:'radio',speaker:transmission.speaker,source,text:transmission.text,responseMs,strategist,instruction:applied,
    ...(instruction.line!==applied.line?{submittedText:instruction.line}:{})});
   return transmission;
+ }
+ /** The person in the car has the last word on a stop. Their call also holds against later automatic orders. */
+ private callPit(team:Team,box:boolean,tyre:Compound){
+  const car=this.race.cars[team],queued=this.pendingBox[team];
+  if(!canOrderPit(this.race,car)||(box&&car.tyreSets&&car.tyreSets[tyre]<=0))return;
+  delete this.driverPit[team];
+  if(box&&(car.instruction.box||queued)){
+   // The stop is already ordered, so only its tyres change.
+   const order=queued?.instruction??car.instruction;
+   Object.assign(order,{tyre,line:pitOrder(car,true,tyre).line});
+   this.radioRevision[team]++;
+   event(this.race,'radio',team,`NEXT TYRES · ${compoundName(tyre).toUpperCase()}`);
+  }else this.radio(team,pitOrder(car,box,tyre),'mock');
+  const waiting=this.pendingBox[team];
+  if(waiting||car.instruction.box===box)this.driverPit[team]={lap:waiting?.lap??car.lap,stops:car.stops,box,tyre};
+  this.broadcast();
  }
  private async think(team:Team,window:{lap:number;change:string;controlRevision:number},reason:string){
   if(this.engineering[team]||(this.live&&this.live!=='running'))return;
@@ -469,6 +537,7 @@ export class RaceRoom {
   delete this.lastRivalPitEventAt.b;
   delete this.lastStrategyOfferAt.b;
   delete this.pendingBox.b;
+  delete this.driverPit.b;
   this.broadcast();
  }
 
@@ -695,6 +764,8 @@ export class RaceRoom {
   const responseMs=Math.max(0,Date.now()-issuedAt);
   events.consume(consumedId); // Consume before broadcasting the authoritative order.
   this.updateChatState(team,'applied');
+  // A new pit order from the strategist replaces the driver's call. Any other order leaves it alone.
+  if(input.box!==undefined||['box','cover','extend'].includes(input.action))delete this.driverPit[team];
   const queueNextLap=input.box_lap==='next-lap'&&Boolean(input.tyre)&&(input.action==='box'||input.action==='cover'||input.box===true)&&car.lap+1<this.race.laps;
   if(queueNextLap){
    this.pendingBox[team]={lap:car.lap+1,instruction:structuredClone({...instruction,box:true,tyre:input.tyre!}),source:'live',responseMs,strategist:'chatgpt'};
@@ -716,7 +787,7 @@ export class RaceRoom {
   const {event,window}=pending,car=this.race.cars[event.team];
   if(event.observation.raceControl.revision!==(this.race.control?.revision??0))return;
   if(car.finishTime!==null||car.pit!=='none'||car.lap!==window.lap||this.radioRevision[event.team]!==window.revision)return;
-  if(this.isChatConnected(event.team))return;
+  if(this.isChatConnected(event.team)||this.voiceDecides(event.team))return;
   this.updateChatState(event.team,'fallback');
   const instruction=mockEngineer(this.race,event.team,true,this.gapHistory[event.team]);
   this.radio(event.team,instruction,'fallback');
@@ -996,6 +1067,15 @@ export class RaceRoom {
    if(p.eventLog)p.send({type:'event-log',reset:true,entries:Object.values(this.eventLog).flat().sort((a,b)=>a.id-b.id)});
    return;
   }
+  if(msg.type==='voice-line'){
+   if(p.team&&p.role==='driver'){p.voice=msg.connected?'connected':'ready';this.setVoiceEngineer(p.team,msg.connected);}
+   return;
+  }
+  if(msg.type==='voice-answer'){
+   const call=this.voiceCalls.get(msg.id);
+   if(call?.peer===p)call.settle(msg.sdp??new Error(msg.error));
+   return;
+  }
   if(msg.type==='audio'){
    if(msg.claim===true){
     if(!this.audible)this.audible=p;p.send({type:'audio',granted:this.audible===p});
@@ -1009,6 +1089,11 @@ export class RaceRoom {
     for(const team of TEAMS)this.updateStrategy(team);
     this.broadcast();
    }
+   return;
+  }
+  if(msg.type==='pit-call'){
+   if(p.team&&p.role!=='engineer'&&this.driverMode[p.team]==='human'&&(!this.live||(this.strategyPractice&&this.live==='running'))
+    &&typeof msg.box==='boolean'&&compounds.includes(msg.tyre))this.callPit(p.team,msg.box,msg.tyre);
    return;
   }
   if(this.live){
@@ -1070,6 +1155,7 @@ export class RaceRoom {
     this.decisions[team]=null;
     p.request?.abort();
     if(msg.mode!=='human')delete this.humanInputs[team];
+    if(this.voiceEngineers[team])this.seatVoiceEngineer(team);
     if(this.race.phase==='racing'){
      const label=msg.mode==='human'?'MANUAL CONTROL · YOU ARE DRIVING':msg.mode==='jev'?'JEV IN CONTROL':'AUTOPILOT ENGAGED';
      event(this.race,'radio',team,label);
@@ -1107,7 +1193,7 @@ export class RaceRoom {
    }
    return;
   }
-  if(msg.type==='radio'&&p.team){const i=msg.instruction;if(i&&['push','balanced','manage'].includes(i.pace)&&['deploy','balanced','harvest'].includes(i.ers)&&compounds.includes(i.tyre)&&['attack','defend','hold'].includes(i.tactic)&&typeof i.box==='boolean'&&typeof i.line==='string'&&i.line.length<=180){this.manualUntil[p.team]=Date.now()+3000;this.radio(p.team,{pace:i.pace,ers:i.ers,box:i.box,tyre:i.tyre,tactic:i.tactic,line:i.line},p.role==='engineer'||'joined'===this.engineerMode[p.team]?'live':'mock');this.broadcast();}return;}
+  if(msg.type==='radio'&&p.team){const i=msg.instruction;if(i&&['push','balanced','manage'].includes(i.pace)&&['deploy','balanced','harvest'].includes(i.ers)&&compounds.includes(i.tyre)&&['attack','defend','hold'].includes(i.tactic)&&typeof i.box==='boolean'&&typeof i.line==='string'&&i.line.length<=180){this.manualUntil[p.team]=Date.now()+3000;delete this.driverPit[p.team];this.radio(p.team,{pace:i.pace,ers:i.ers,box:i.box,tyre:i.tyre,tactic:i.tactic,line:i.line},p.role==='engineer'||'joined'===this.engineerMode[p.team]?'live':'mock');this.broadcast();}return;}
   if(!p.team||p.role==='engineer')return;const team=p.team;
   if(this.hasCustomDriver(team)&&(msg.type==='decide'||msg.type==='intent'))return;
   if(msg.type==='decide'&&this.driverMode[team]==='jev'&&!p.busy&&Date.now()-p.lastDecision>=150&&this.race.phase==='racing'){

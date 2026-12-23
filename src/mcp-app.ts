@@ -493,6 +493,16 @@ const sendDriverQuestion:SendDriverQuestion=async({room,team,event_id,text})=>{
  if(result.isError)throw new Error('The host declined the radio message. Press Send to retry.');
 };
 
+/** From the tool result that opened the app. Later results, such as a new setup, do not repeat it. */
+let realtimeSource:string|undefined;
+/**
+ * ChatGPT has no `realtime` support. A Chrome extension adds it, and offers to connect Voice to this race.
+ * The key opens the driver's seat, so only ChatGPT's own page may read the message.
+ */
+function offerVoiceEngineer(channelId:string,room:string,key:string){
+ window.top?.postMessage({__mcpRealtime:true,type:'realtime/request-open',relay:false,serverUrl:origin+'/mcp/realtime',channelId,params:{room,key}},'https://chatgpt.com');
+}
+
 async function showLive(revision:number,invite:LiveInvitation,phase:LivePhase='running',strategyKey?:string,settings?:{
  practice:boolean;seat?:Team;guestInvitation?:string;circuit?:CircuitId;laps?:number;driver?:StrategyDriver;multiplayer?:boolean;collapseMenu?:boolean;autoStart?:boolean;
 }){
@@ -546,13 +556,16 @@ async function showLive(revision:number,invite:LiveInvitation,phase:LivePhase='r
    startCommand.run(()=>view?.connection.send({type:'start',startKey:strategyKey,withoutEngineer}));
   };
 
+  const source=realtimeSource;
+  const onVoiceLine=source&&strategyKey?()=>offerVoiceEngineer(source,invite.room,strategyKey):undefined;
   if(driverView&&strategySeat&&strategyKey){
    const driverRoom={room:invite.room,token:strategyKey,links:null,origin,live:true};
-   view=driverView.mountDrive(driverRoom,{team:strategySeat,circuit:settings?.circuit,embedded:true,openLink,spectatorURL:liveSpectatorURL(origin,invite),sendDriverQuestion:chatRadio,canStart,startReady,onStart,engineerPrompt:subscribePrompt});
+   view=driverView.mountDrive(driverRoom,{team:strategySeat,circuit:settings?.circuit,embedded:true,openLink,spectatorURL:liveSpectatorURL(origin,invite),sendDriverQuestion:chatRadio,canStart,startReady,onStart,engineerPrompt:subscribePrompt,
+    onVoiceLine});
   }else{
    const radioSeat=nextKey?strategySeat:undefined;
    const broadcastRoom={room:invite.room,token:radioSeat&&nextKey?nextKey:invite.key,links:null,origin,live:true};
-   view=mountRace(broadcastRoom,{team:null,controller:false,openLink,telemetry,strategySeat:radioSeat,sendDriverQuestion:chatRadio,onCleanBroadcastChange:syncBroadcastDisplay,canStart,startReady,onStart,engineerPrompt:subscribePrompt});
+   view=mountRace(broadcastRoom,{team:null,controller:false,openLink,telemetry,strategySeat:radioSeat,sendDriverQuestion:chatRadio,onCleanBroadcastChange:syncBroadcastDisplay,canStart,startReady,onStart,engineerPrompt:subscribePrompt,onVoiceLine});
   }
  }
  setMenuOpen(!collapseMenu);
@@ -611,6 +624,7 @@ async function applyResult(revision:number,result:Result,options:{collapseMenu?:
  if(!liveInvite)throw new Error('Could not connect to the race. Reopen the app and try again.');
  origin=raceOrigin(String(result._meta?.origin));
  const meta=result._meta!;
+ realtimeSource=(meta['io.modelcontextprotocol/realtime'] as {sourceId?:string}|undefined)?.sourceId??realtimeSource;
  const structured=result.structuredContent as {circuit?:unknown;laps?:unknown;driver?:unknown;multiplayer?:unknown}|undefined;
  const circuit=isCircuit(structured?.circuit)?structured.circuit:undefined;
  const laps=typeof meta.laps==='number'?meta.laps:typeof structured?.laps==='number'?structured.laps:undefined;

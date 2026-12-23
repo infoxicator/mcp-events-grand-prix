@@ -89,6 +89,12 @@ export function mockEngineer(s:Race,team:Team,planAtLapStart=false, history:Retu
  if(gap<0&&gap>-1)return {pace:team==='b'?'push':'balanced',ers:'balanced',box:false,tyre:c.compound,tactic:'defend',line:'Car behind is close. Cover the inside. Keep it clean.'};
  return {pace:team==='b'?'push':'balanced',ers:c.ers<30?'harvest':'balanced',box:false,tyre:c.compound,tactic:'hold',line:team==='a'?'Good rhythm. Hit the apexes. Let the strategy come to us.':'You have clear air. Keep the pressure on.'};
 }
+/** The tyre to fit at the next stop, when nobody chose one. */
+export function nextTyre(s:Race,team:Team):Compound{
+ const c=s.cars[team],plan=mockEngineer(s,team,true);
+ const weather=weatherTyre(s.control,c.compound);
+ return plan.box?plan.tyre:isWetTyre(weather)&&(c.tyreSets?.[weather]??1)>0?weather:pickDryCompound(c,Math.max(0,s.laps-1-c.lap),team==='a'?'hard':'soft');
+}
 export function mockDriver(s:Race,team:Team):DriverIntent{
  const c=s.cars[team],candidate=nearbyRival(s,team),instruction=c.instruction;
  const rival=activeRival(candidate)?candidate:strategyRivals(s,team).ahead;

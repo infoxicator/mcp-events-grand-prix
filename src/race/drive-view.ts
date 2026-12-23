@@ -12,7 +12,7 @@ import {bindEngineerHelp,engineerHelp,type EngineerRaceStart} from './engineer-i
 import {damageLevel} from './crashes';
 import {damageRepairSeconds, drsAllowed, DT} from './physics';
 import {formatLap, type GearboxMode, type TractionControl} from './drive-physics';
-import {blocksRaceHotkey,createDriveControls} from './drive-controls';
+import {blocksRaceHotkey,createDriveControls,type DriveActionCallbacks} from './drive-controls';
 import {createDriveAudio} from './drive-audio';
 import {bindMusicToggle} from './audio/preferences';
 import {createScene, type CameraMode} from './scene';
@@ -21,6 +21,9 @@ import {copyInvitation} from '../clipboard';
 import {connect, createInterpolator, type Connection} from './network';
 import {mountEventLog} from './event-log-view';
 import {mountDriverRadio, type SendDriverQuestion} from './driver-radio';
+import {createVoiceLine} from './voice-line';
+import {nextTyre} from './brains';
+import {compoundName, pitCard} from './pit-call';
 import {radioOverlay} from './radio-overlay';
 import {blendRace} from './presentation-motion';
 import {getTrack, isCircuit, type CircuitId} from './track';
@@ -80,6 +83,8 @@ export interface DriveMountOptions extends EngineerRaceStart {
  sendDriverQuestion?: SendDriverQuestion;
  openLink?: (url:string)=>void;
  spectatorURL?:string;
+ /** A voice assistant can now connect to this seat. */
+ onVoiceLine?:()=>void;
 }
 
 export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {connection: Connection; suspend3D: () => void; dispose: () => void} {
@@ -111,6 +116,9 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  let manualDrs = false;
  let localErsMode: ErsMode | undefined;
  let nextCompound: Compound = seat === 'a' ? 'hard' : 'soft';
+ let tyrePicked = false;
+ let declinedPitLap = -1;
+ let pitCardAt = 0;
  let mfdTab: 'car' | 'pit' | 'room' = 'car';
  let menuOpen = false;
  let disposed = false;
@@ -137,6 +145,8 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   role: 'driver',
   shouldDecide: (s) => !embedded && !s.aiControlStyle?.[seat] && (s.driverMode?.[seat] ?? 'jev') === 'jev',
  });
+ const voiceLine = createVoiceLine({team: seat, state: () => conn.state, status: () => conn.status,
+  send: (message) => conn.send(message)});
  let promotingRoom: Promise<HostedRoom> | null = null;
  let promoteForEngineer=false;
  let promotedStart=false;
@@ -191,6 +201,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
 
     <div class="drive-quick-actions">
      ${embedded?pitWallButton:''}
+     <button type="button" class="drive-chip-btn" id="drive-pit-btn" title="Request or cancel a pit stop (P)">Pit <b id="drive-pit-tyre"></b> <kbd>P</kbd></button>
      <button type="button" class="drive-chip-btn" id="drive-cam-btn" title="Cycle camera (C)">${embedded?'':'Cam '}<b id="drive-cam-label">T-CAM</b> <kbd>C</kbd></button>
      ${embedded?lineButton:''}
      ${embedded?followUpButtons:''}
@@ -204,8 +215,15 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
      ${embedded?`<span class="dst-tag"><span>Pace</span> <b id="dst-pace">Balanced</b></span>
      <span class="dst-tag"><span>ERS</span> <b id="dst-ers">Balanced</b></span>`:''}
      <span class="dst-tag" id="dst-tactic" hidden>Hold</span>
-     <span class="dst-box" id="dst-box" hidden>BOX THIS LAP</span>
     </div>
+    <section class="drive-pit-card" id="drive-pit-card" aria-label="Pit call" hidden>
+     <b id="pit-card-title" role="status"></b>
+     <span id="pit-card-detail"></span>
+     <div class="drive-pit-card-actions" id="pit-card-actions">
+      <button type="button" id="pit-card-box"><span id="pit-card-action"></span> <kbd>P</kbd></button>
+      <button type="button" id="pit-card-tyre" aria-label="Change the next tyres">Tyres <kbd>T</kbd></button>
+     </div>
+    </section>
 
     <section class="radio-overlay" id="drive-radio-banner" aria-label="Race radio" hidden></section>
     <div id="radio-announcement" class="radio-announcement" role="status" aria-atomic="true"></div>
@@ -285,7 +303,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
 
      <div class="drive-mfd-page" id="mfd-pit" hidden>
       <div class="drive-mfd-row"><span>Tyres</span><b id="mfd-cur-tyre">SOFT</b></div>
-      <div class="drive-mfd-row"><span>Next tyres</span><b id="mfd-next-tyre">HARD</b></div>
+      <div class="drive-mfd-row"><span>Next tyres</span><b id="mfd-next-tyre">HARD</b> <kbd>T</kbd></div>
       <div class="drive-compound-picks" id="mfd-compound-picks">
        ${COMPOUNDS.map((c) => `<button type="button" data-c="${c}" class="${c === nextCompound ? 'selected' : ''}">${COMPOUND_SHORT[c]}</button>`).join('')}
       </div>
@@ -508,7 +526,8 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
         <span class="drive-shortcut"><span class="drive-keycaps"><kbd>G</kbd></span> Switch Driver</span>
         <span class="drive-shortcut"><span class="drive-keycaps"><kbd>C</kbd></span> Camera</span>
         <span class="drive-shortcut"><span class="drive-keycaps"><kbd>B</kbd></span> Rear View</span>
-        <span class="drive-shortcut"><span class="drive-keycaps"><kbd>P</kbd></span> Box</span>
+        <span class="drive-shortcut"><span class="drive-keycaps"><kbd>P</kbd></span> Pit / Stay Out</span>
+        <span class="drive-shortcut"><span class="drive-keycaps"><kbd>T</kbd></span> Next Tyres</span>
         <span class="drive-shortcut"><span class="drive-keycaps"><kbd>Esc</kbd></span> Menu</span>
        </div>
       </details>
@@ -650,7 +669,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  const tcam = mountTcamTelemetry(viewport);
  let latestGamepadName: string | null = null;
  let haloVisible = true;
- const controls = createDriveControls({
+ const controlCallbacks: DriveActionCallbacks = {
   onCamera: () => cycleCamera(),
   onMenu: () => setMenu(!menuOpen),
   onMfdCycle: () => {
@@ -659,10 +678,13 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   },
   onBoxToggle: () => togglePitBox(),
   onCompoundCycle: () => {
-   const idx = (COMPOUNDS.indexOf(nextCompound) + 1) % COMPOUNDS.length;
-   nextCompound = COMPOUNDS[idx];
-   el("mfd-compound-picks").querySelectorAll<HTMLButtonElement>("button").forEach((b) => b.classList.toggle("selected", b.dataset.c === nextCompound));
-   el("mfd-next-tyre").textContent = nextCompound.toUpperCase();
+   if (menuOpen) return;
+   // Rain tyres are one key press away only when it rains. The PIT page always has them.
+   const control = conn.state?.race.control;
+   const wet = Boolean(control && (control.wetness > .05 || control.rain !== 'dry'));
+   const idx = COMPOUNDS.indexOf(nextCompound);
+   const next = [...COMPOUNDS.slice(idx + 1), ...COMPOUNDS.slice(0, idx)].find((c) => hasTyres(c) && (wet || !['intermediate', 'wet'].includes(c)));
+   if (next) pickTyre(next);
   },
   onErsMode: (dir) => {
    const cur = localErsMode ?? conn.state?.race.cars[seat].instruction.ers ?? "balanced";
@@ -674,7 +696,8 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   onHaloToggle: () => { haloVisible = !haloVisible; },
   onRacingLineToggle: () => cycleRacingLine(),
   onAudioToggle: () => toggleAudio(),
- });
+ };
+ const controls = createDriveControls(controlCallbacks);
 
  let sceneFailed=false;
  const hidden=()=>embedded&&(document.hidden||document.documentElement.dataset.mcpHidden==='true');
@@ -1157,29 +1180,62 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   const btn = (ev.target as HTMLElement).closest('button');
   const c = btn?.dataset.c as Compound | undefined;
   if (!c) return;
-  nextCompound = c;
-  el('mfd-compound-picks').querySelectorAll('button').forEach((b) => b.classList.toggle('selected', b === btn));
-  el('mfd-next-tyre').textContent = c.toUpperCase();
+  pickTyre(c);
  });
+ const hasTyres = (c: Compound) => (conn.state?.race.cars[seat].tyreSets?.[c] ?? 1) > 0;
+ const pitOrdered = () => Boolean(conn.state && (conn.state.race.cars[seat].instruction.box || conn.state.pitQueue?.[seat]));
+ function pickTyre(c: Compound) {
+  if (!hasTyres(c)) return;
+  nextCompound = c;
+  tyrePicked = true;
+  if (canRequestPit() && pitOrdered()) conn.send({type: 'pit-call', box: true, tyre: c});
+  showAlert(`Next tyres: ${compoundName(c)}`, 'info', 1400);
+  pitCardAt = 0;
+ }
 
  function togglePitBox() {
   const car = conn.state?.race.cars[seat];
   if(!canRequestPit()||!car||menuOpen)return;
-  const box = !car.instruction.box;
-  conn.send({
-   type: 'radio',
-   instruction: {
-    ...car.instruction,
-    box,
-    tyre: box ? nextCompound : car.compound,
-    line: box ? `Box this lap for ${nextCompound} tyres.` : 'Stay out. Cancelling pit request.',
-   },
-  });
-  showAlert(box?'Pit request sent':'Pit cancellation sent','info',1800);
+  const box = !pitOrdered();
+  if(box&&!hasTyres(nextCompound))return;
+  declinedPitLap = box ? -1 : car.lap;
+  conn.send({type: 'pit-call', box, tyre: nextCompound});
+  showAlert(box?'Pit request sent':'Staying out','info',1800);
  }
- el('mfd-box-btn').onclick = () => togglePitBox();
+ // Space is a driving control, so a clicked button must not keep the focus.
+ for (const [id, act] of [['mfd-box-btn', togglePitBox], ['drive-pit-btn', togglePitBox], ['pit-card-box', togglePitBox], ['pit-card-tyre', () => controlCallbacks.onCompoundCycle()]] as const)
+  el(id).onclick = () => { act(); el(id).blur(); };
 
- const canRequestPit=()=>conn.team===seat&&conn.status==='CONNECTED'&&conn.state?.race.phase==='racing'&&!conn.state.live&&!replayActive;
+ function updatePitCall(s: RaceState, now: number) {
+  const car = s.race.cars[seat], queued = s.pitQueue?.[seat];
+  const manual = currentDriverMode(s) === 'human' && !replayActive;
+  if (car.instruction.box) nextCompound = car.instruction.tyre;
+  else if (queued) nextCompound = queued;
+  else if (car.pit !== 'none') tyrePicked = false;
+  if (now - pitCardAt >= 250) {
+   pitCardAt = now;
+   if (!tyrePicked && !pitOrdered() && s.race.phase === 'racing') nextCompound = nextTyre(s.race, seat);
+   const card = replayActive ? null : pitCard(s.race, seat, {next: nextCompound, queued, declined: declinedPitLap === car.lap, manual, pitAssist});
+   const box = el('drive-pit-card');
+   box.hidden = !card;
+   if (card) {
+    setAttributeIfChanged(box, 'data-state', card.state);
+    setTextIfChanged(el('pit-card-title'), card.title);
+    setTextIfChanged(el('pit-card-detail'), card.detail);
+    el('pit-card-actions').hidden = !card.action || !canRequestPit();
+    setTextIfChanged(el('pit-card-action'), card.action ?? '');
+   }
+  }
+  el('drive-pit-btn').hidden = !canRequestPit() || car.pit !== 'none';
+  el('drive-pit-btn').classList.toggle('active', pitOrdered());
+  setTextIfChanged(el('drive-pit-tyre'), nextCompound);
+  el('mfd-compound-picks').querySelectorAll<HTMLButtonElement>('button').forEach((b) => {
+   b.classList.toggle('selected', b.dataset.c === nextCompound);
+   b.disabled = !hasTyres(b.dataset.c as Compound);
+  });
+ }
+
+ const canRequestPit=()=>conn.team===seat&&conn.status==='CONNECTED'&&conn.state?.race.phase==='racing'&&currentDriverMode(conn.state)==='human'&&!replayActive;
  const canControlRace=()=>!replayActive&&conn.status==='CONNECTED'&&conn.state?.race.phase==='racing'&&
   Boolean(conn.state.drive&&conn.canReset&&!conn.state.live);
  const raceControls=el('mfd-room').querySelector<HTMLElement>('.drive-mfd-rc')!;
@@ -1240,6 +1296,8 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  }
 
  function attachConnection(target: typeof conn) {
+ target.onJoined = () => {if(target===conn&&target.team===seat){voiceLine.announce();options.onVoiceLine?.();}};
+ target.onVoiceOffer = (offer) => {if(target===conn)void voiceLine.answer(offer);};
  if (driverRadio) {
   target.onQuestionAccepted = driverRadio.onAccepted;
   target.onQuestionError = driverRadio.onError;
@@ -1579,12 +1637,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   const tactic = el('dst-tactic');
   tactic.hidden = car.instruction.tactic === 'hold';
   setTextIfChanged(tactic,car.instruction.tactic);
-  const boxBadge = el('dst-box');
-  const liveCar=s.race.cars[seat];
-  boxBadge.hidden = !liveCar.instruction.box && liveCar.pit === 'none';
-  if (!boxBadge.hidden) {
-   setTextIfChanged(boxBadge,liveCar.pit !== 'none' ? `IN PIT LANE · ${liveCar.pit.toUpperCase()}` : `BOX THIS LAP · ${liveCar.instruction.tyre.toUpperCase()}`);
-  }
+  updatePitCall(s, now);
   if (now > alertUntil) el('drive-alert').hidden = true;
 
   // Tachometer & Pedals
@@ -1652,14 +1705,14 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   setTextIfChanged(el('mfd-cur-tyre'),car.compound.toUpperCase());
   setTextIfChanged(el('mfd-next-tyre'),nextCompound.toUpperCase());
   const boxBtn=el('mfd-box-btn') as HTMLButtonElement;
-  const confirmed=s.race.cars[seat].instruction.box;
+  const confirmed=pitOrdered();
   if(boxBtn.dataset.confirmed!==String(confirmed)){
    boxBtn.classList.toggle('armed',confirmed);
    boxBtn.dataset.confirmed=String(confirmed);
    boxBtn.innerHTML=confirmed?'Cancel box <kbd>P</kbd>':'Box this lap <kbd>P</kbd>';
   }
   boxBtn.disabled=!canRequestPit();
-  boxBtn.title=s.live?'Pit calls come from your strategist.':'';
+  boxBtn.title=dMode==='human'?'':'Take manual control to make your own pit calls.';
   raceControls.hidden=!canControlRace();
   const sc=s.race.control;
   scButton.disabled=Boolean(sc?.safetyCarInLap)||(Boolean(sc?.safetyCar)&&nextSafetyCarLap(s.race,track)>s.race.laps);
@@ -1802,6 +1855,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
     const desiredCam=resolveSceneCamera();
     if(scene.activeCamera!==desiredCam)scene.setMode(desiredCam);
     scene.render(renderedRace,now);
+    voiceLine.show(scene.canvas,now);
    }catch(error){
     sceneFailed=true;scene.dispose();scene=undefined;presentedScene=undefined;
     console.warn('Could not draw the cockpit view',error);
@@ -1861,6 +1915,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
    audio.dispose();
    tcam.dispose();radio.dispose();driverRadio?.dispose();replayFrames.length=0;
    Reflect.deleteProperty(window,'__raceState');Reflect.deleteProperty(window,'__driveDebug');
+   voiceLine.hangUp();
    conn.close();
    scene?.dispose();scene=undefined;app.replaceChildren();elements.clear();
    document.body.classList.remove('drive-active');

@@ -1507,7 +1507,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   renderer.setSize(w,h,false);composer?.setSize(w,h);sizeBloom(w,h);camera.aspect=w/h;camera.updateProjectionMatrix();
  }
  const resize=new ResizeObserver(sizeScene);resize.observe(container);sizeScene();
- return {render,get activeCamera(){return activeMode;},get audioPose(){
+ return {render,canvas,get activeCamera(){return activeMode;},get audioPose(){
   const right=camera.matrixWorld.elements;
   return {position:camera.position,right:{x:right[0],y:right[1],z:right[2]}};
  },audioElevation:(distance:number)=>circuit.heightAt(distance),get ready(){return presentationReady;},get contextLost(){return contextLost||gl.isContextLost();},get startupError(){return warmupError??cars.a.error??cars.b.error??circuit.error??(!embedded?(crew?.error??field.error):undefined)??(contextLost||gl.isContextLost()?'WebGL context lost':null);},setMode:(next:CameraMode)=>{

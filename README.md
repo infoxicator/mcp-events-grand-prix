@@ -139,7 +139,8 @@ Choose **Manual** under **Who’s driving** in the MCP Race menu—or open `/?dr
 | `A` / `D` | Steer |
 | `Space` | DRS (when eligible in DRS zones) |
 | `Shift` | ERS Overtake Boost |
-| `P` | Request Pit Stop (Box) |
+| `P` | Pit this lap, or stay out if a stop is already called |
+| `T` | Next tyres, also after the stop is called |
 | `C` / `V` | Cycle Camera / Rear View |
 | `G` | Switch Driver Mode (Manual / Autopilot) |
 | `Esc` | Cockpit Menu |
@@ -176,6 +177,34 @@ The widget configures a lobby and stops a practice race over `POST /api/rooms/:i
 ### MCP Apps endpoint
 
 Connect a standard MCP Apps host to [`POST /mcp/app`](https://f1.mcp-events.workers.dev/mcp/app) for the pit wall, strategy practice rooms, and historical replays. The endpoint is public, accepts cross-origin requests, and supports Streamable HTTP clients using `2025-03-26`, `2025-06-18`, or `2026-07-28`. It exposes live telemetry and team radio on demand and has no event subscriptions. Use `/mcp` or `/mcp/sep-events` for pit-strategy benchmarks.
+
+### Realtime endpoint: talk to your race engineer
+
+`POST /mcp/realtime` uses the experimental [MCP `realtime` extension](https://github.com/infoxicator/mcp-ext-realtime) instead of events. You drive, and ChatGPT Voice is your race engineer. It gets your view of the track as video, and the state of your car twice a second: position, gaps, tyres, fuel, battery, pit options, weather, flags, damage and the most urgent calls.
+
+ChatGPT has no `realtime` support, so this uses the Chrome extension from that repository. Voice takes one video and no text, so the extension draws the telemetry next to the race view. Load `extensions/chatgpt-channels-polyfill` in `chrome://extensions`, and refresh chatgpt.com.
+
+**Drive inside ChatGPT** (needs a deployed Worker):
+
+1. Deploy a preview with `npm run build && npx wrangler deploy --env realtime`.
+2. In ChatGPT developer mode, add `https://f1-realtime-preview.<your-subdomain>.workers.dev/mcp/realtime` as an MCP server without authentication.
+3. Ask ChatGPT to open a Grand Prix for you to drive.
+4. **MCP Channels** at the bottom right shows that the app asks for a connection. Click **Attach**.
+5. Start **Voice** and say: "You are my race engineer. My view and live telemetry are in my video. Keep it short, like team radio."
+
+**Drive in a window next to ChatGPT:** run `npm run chatgpt`, and follow the steps that it prints. Use the `/?drive&online` link. The plain `/?drive` link runs in the browser only, so nothing can connect to it.
+
+**To pit:** press `P`, or the **Pit** button, before the pit entry. The card at the top right shows the distance, the next tyres and how to stay out (`P` again). `T` changes the tyres. The car turns in by itself. While Voice is your engineer, the automatic engineer is quiet, so a stop needs your `P` or a radio order from ChatGPT.
+
+How it works:
+
+- The video and the telemetry go straight from the race page to ChatGPT's page over WebRTC. The server only passes on the offer and the answer, so this also runs on Cloudflare Workers.
+- A race in chat gives the extension its own seat. In a separate window, the endpoint finds the newest race that is driven from the same network address. On a shared network, that can be somebody else's race.
+- Open the race before you attach, and attach again after you reload it. Keep it visible: a hidden race sends no new data, and tells the engineer so.
+- To connect across networks that block direct connections, set the Worker secrets `CF_TURN_KEY_ID` and `CF_TURN_API_TOKEN` from a Cloudflare TURN key: `npx wrangler secret put CF_TURN_KEY_ID --env realtime`.
+- When you drive, Voice takes the engineer's seat: the automatic engineer is quiet, and the cockpit shows **Engineer connected**. On autopilot, the automatic engineer keeps running the car, and the telemetry says who drives and what the last order was. You can switch during a race.
+- ChatGPT answers when you speak, and does not call you by itself.
+- The Worker has this endpoint only when `REALTIME` is `1`. `vendor/` has the `realtime` library, which is not on npm yet.
 
 ### SEP-3415 Events endpoint
 
