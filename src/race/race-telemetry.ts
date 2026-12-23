@@ -50,7 +50,7 @@ export function callsToMake(race:Race,o:Observation):EngineerCall[]{
  if(gaps.ahead!==null&&gaps.ahead<1)add('ahead',telemetry.drsAvailable?'DRS is available. Attack.':'Car ahead is within a second. Get close for DRS.');
  if(telemetry.warnings)add('limits',`${telemetry.warnings} track limits warning${telemetry.warnings===1?'':'s'}. Keep it inside the lines.`);
  if(mustStop&&o.lapsRemaining>2)add('must-stop',mustStop);
- return calls.slice(0,3);
+ return calls;
 }
 
 /** The whole state on one screen. A host may draw it as a picture, so the lines are short and labelled. */
@@ -100,6 +100,6 @@ export function describeTelemetry(race:Race,team:Team,driverMode:DriverControlMo
   `Weather: ${wet}. Outlook ${weather.outlook==='dry'?'dry':weather.outlook+' rain'}`,
   `Flag: ${flag}${raceControl.speedLimitKph?`, limit ${raceControl.speedLimitKph} km/h`:''}`,
   `Damage: ${damage?`${damage}%${panels.length?`, ${panels.join(', ')}`:', minor'}`:'none'}${telemetry.penaltySeconds?`. Penalty ${seconds(telemetry.penaltySeconds)}`:''}`,
-  `CALL NOW: ${calls.map(({text})=>text).join(' ')||'Nothing urgent.'}`,
+  `CALL NOW: ${calls.slice(0,3).map(({text})=>text).join(' ')||'Nothing urgent.'}`,
  ].join('\n');
 }

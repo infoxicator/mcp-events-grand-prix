@@ -64,6 +64,8 @@ export function createVoiceLine({team,state,status,send,briefed:inChat}:VoiceLin
    const told=inChat?inChat():false;
    if(told)briefed=true;
    else if(told===false&&!briefed){briefed=true;say({text:engineerBrief(race,team,mode),brief:true,ttlMs:60_000});}
+   // The instructions come first, and the chat may still refuse them.
+   if(told===undefined)return;
    const update=nextUpdate(race);
    if(update)say(update);
   };

@@ -41,7 +41,10 @@ export function createEngineerUpdates(team:Team){
 
  return function next(race:Race):EngineerPrompt|null{
   const car=race.cars[team];
-  if(race.phase==='lobby'||race.phase==='lights'){seen=undefined;return null;}
+  if(race.phase==='lobby'||race.phase==='lights'){
+   seen=moved=undefined;lastAt=-Infinity;said.clear();waiting.clear();
+   return null;
+  }
   const o=observeStrategy(race,team),now=race.time,{telemetry,gaps,tyres,raceControl}=o;
   const position=telemetry.position,done=car.finishTime!==null||race.phase==='finished';
   const current={phase:race.phase,lap:car.lap,pit:car.pit,flag:raceControl.flag,box:car.instruction.box,position};
@@ -75,8 +78,9 @@ export function createEngineerUpdates(team:Team){
   }
   seen={...current,position:car.pit==='none'?seen.position:position};
 
-  if(car.pit==='none')for(const {kind,text} of callsToMake(race,o)){
-   const key=kind==='limits'?`${kind} ${telemetry.warnings}`:kind,before=said.get(key);
+  const calls=car.pit==='none'?callsToMake(race,o).map(call=>({...call,key:call.kind==='limits'?`limits ${telemetry.warnings}`:call.kind})):[];
+  for(const {kind,key,text} of calls){
+   const before=said.get(key);
    if(before!==undefined){
     // A call that still holds is not news. It comes back only after it was away for a while.
     if(ONCE.has(kind)||kind==='limits'||now-before<REPEAT_S){said.set(key,Math.max(before,now-REPEAT_S/2));continue;}
@@ -84,6 +88,11 @@ export function createEngineerUpdates(team:Team){
    add(key,`${text} ${place()}. Make the call as my race engineer.`,URGENT.has(kind));
   }
   for(const [kind,{at}] of waiting)if(now-at>(kind==='lap'?25:12))waiting.delete(kind);
+  // Old news misleads, such as a yellow flag that is gone, or a stop that the driver cancelled.
+  const holds=new Set<string>(calls.map(({key})=>key));
+  if(current.box)holds.add('box');
+  if(current.flag==='green')holds.add('green');
+  for(const kind of waiting.keys())if(!['start','lap','out','position'].includes(kind)&&!holds.has(kind))waiting.delete(kind);
   // The lap summary has the place and the gaps too, so it comes before the rest.
   const [kind,news]=[...waiting].find(([,entry])=>entry.urgent)??[...waiting].find(([name])=>name==='lap')??[...waiting][0]??[];
   if(!kind||!news||now-lastAt<(news.urgent?GAP.urgent:GAP.normal))return null;

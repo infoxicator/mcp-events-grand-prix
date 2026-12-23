@@ -199,7 +199,7 @@ ChatGPT has no `realtime` support, so this uses the Chrome extension from that r
 
 **The instructions:** when a race starts, the MCP App sends them as a chat message (`ui/message`). If the chat refuses it, or you drive in a separate window, the extension gives them to Voice instead.
 
-**When it speaks first:** ChatGPT Voice never starts to talk by itself. So the game sends short `RACE UPDATE` messages into the chat, and Voice answers them out loud: at the start, after each lap, for safety cars, flags, damage, wrong or worn tyres, lost and gained places, close fights, stops and the finish. It sends one at most every 22 seconds, or 6 for urgent news. The extension waits until nobody is talking, and drops an update that is too old. The words are in [engineer-prompts.ts](src/race/engineer-prompts.ts).
+**When it speaks first:** ChatGPT Voice never starts to talk by itself. So the game sends short `RACE UPDATE` messages into the chat, and Voice answers them out loud: at the start, after each lap, for safety cars, flags, damage, wrong or worn tyres, lost and gained places, close fights, stops and the finish. It sends one at most every 22 seconds, or 6 for urgent news. The finish comes at once. The extension waits until nobody is talking, and drops an update that is too old. The words are in [engineer-prompts.ts](src/race/engineer-prompts.ts).
 
 How it works:
 

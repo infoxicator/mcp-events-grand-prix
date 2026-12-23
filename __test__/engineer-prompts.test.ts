@@ -46,6 +46,25 @@ it('calls out new trouble at once, and does not repeat it',()=>{
  expect(later.join('\n')).not.toContain('Damage');
 });
 
+it('forgets news that is no longer true, and starts again after a reset',()=>{
+ const race=createRace(5,'monza'),next=createEngineerUpdates('a'),car=race.cars.a;
+ const at=(time:number)=>{race.time=time;return next(race)?.text;};
+ race.phase='racing';car.distance=2000;car.compoundsUsed=['soft','hard'];
+ expect(at(0)).toContain('The race has started');
+ car.instruction.box=true;
+ expect(at(1)).toBeUndefined();
+ car.instruction.box=false;
+ expect(at(7)).toBeUndefined();
+ race.time=300;race.phase='finished';
+ expect(next(race)?.text).toContain('The race is over');
+ race.phase='lobby';
+ expect(at(0)).toBeUndefined();
+ race.phase='racing';
+ expect(at(0)).toContain('The race has started');
+ race.phase='finished';
+ expect(at(9)).toContain('The race is over');
+});
+
 it('tells the model who drives, and that the updates do not come from the driver',()=>{
  const race=createRace(5,'monza');
  const brief=engineerBrief(race,'a');

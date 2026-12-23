@@ -504,27 +504,30 @@ function offerVoiceEngineer(channelId:string,room:string,key:string){
  window.top?.postMessage({__mcpRealtime:true,type:'realtime/request-open',relay:false,serverUrl:origin+'/mcp/realtime',channelId,params:{room,key}},'https://chatgpt.com');
 }
 
-let briefing:'waiting'|'sending'|'sent'|'failed'='waiting';
+let briefing:{room:string;status:'waiting'|'sending'|'sent'|'failed'}={room:'',status:'waiting'};
 /** Asks ChatGPT to be the race engineer, with a message in the chat. It also counts for Voice in that chat. */
 async function briefEngineer(race:Race){
- if(!realtimeSource||!strategySeat||briefing!=='waiting'||!app.getHostCapabilities()?.message)return;
- briefing='sending';
+ if(!realtimeSource||!strategySeat||briefing.status!=='waiting'||!app.getHostCapabilities()?.message)return;
+ // A slow answer must not count for a race that opened later.
+ const current=briefing;
+ current.status='sending';
  try{
   const {engineerBrief}=await import('./race/engineer-prompts');
   const result=await app.sendMessage({role:'user',content:[{type:'text',text:engineerBrief(race,strategySeat,strategyDriver)}]});
-  briefing=result.isError?'failed':'sent';
- }catch{briefing='failed';}
+  current.status=result.isError?'failed':'sent';
+ }catch{current.status='failed';}
 }
 /** Without the message in the chat, the Chrome extension can still give it to Voice. */
 function engineerBriefed(){
- if(briefing==='sent')return true;
+ const {status}=briefing;
+ if(status==='sent')return true;
  const starting=view?.connection.state?.race.phase==='lobby'&&Boolean(app.getHostCapabilities()?.message);
- return briefing==='sending'||(briefing==='waiting'&&starting)?undefined:false;
+ return status==='sending'||(status==='waiting'&&starting)?undefined:false;
 }
 
 // Its message to Voice can move the keyboard to ChatGPT's message box, while the driver holds the throttle.
 window.addEventListener('message',({source,origin:sender,data})=>{
- if(source===window.top&&sender==='https://chatgpt.com'&&data?.__mcpRealtime===true&&data.type==='realtime/focus'&&strategyDriver==='human')window.focus();
+ if(source===window.top&&sender==='https://chatgpt.com'&&data?.__mcpRealtime===true&&data.type==='realtime/focus'&&strategySeat&&view?.connection.state?.driverMode?.[strategySeat]==='human')window.focus();
 });
 
 async function showLive(revision:number,invite:LiveInvitation,phase:LivePhase='running',strategyKey?:string,settings?:{
@@ -583,7 +586,7 @@ async function showLive(revision:number,invite:LiveInvitation,phase:LivePhase='r
   };
 
   const source=realtimeSource;
-  briefing='waiting';
+  if(briefing.room!==invite.room)briefing={room:invite.room,status:'waiting'};
   const onVoiceLine=source&&strategyKey?()=>offerVoiceEngineer(source,invite.room,strategyKey):undefined;
   if(driverView&&strategySeat&&strategyKey){
    const driverRoom={room:invite.room,token:strategyKey,links:null,origin,live:true};
