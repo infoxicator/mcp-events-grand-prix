@@ -139,7 +139,8 @@ Choose **Manual** under **Who’s driving** in the MCP Race menu—or open `/?dr
 | `A` / `D` | Steer |
 | `Space` | DRS (when eligible in DRS zones) |
 | `Shift` | ERS Overtake Boost |
-| `P` | Request Pit Stop (Box) |
+| `P` | Pit this lap, or stay out if a stop is already called |
+| `T` | Next tyres, also after the stop is called |
 | `C` / `V` | Cycle Camera / Rear View |
 | `G` | Switch Driver Mode (Manual / Autopilot) |
 | `Esc` | Cockpit Menu |
@@ -192,6 +193,8 @@ ChatGPT has no `realtime` support, so this uses the Chrome extension from that r
 5. Start **Voice** and say: "You are my race engineer. My view and live telemetry are in my video. Keep it short, like team radio."
 
 **Drive in a window next to ChatGPT:** run `npm run chatgpt`, and follow the steps that it prints. Use the `/?drive&online` link. The plain `/?drive` link runs in the browser only, so nothing can connect to it.
+
+**To pit:** press `P`, or the **Pit** button, before the pit entry. The card at the top right shows the distance, the next tyres and how to stay out (`P` again). `T` changes the tyres. The car turns in by itself. While Voice is your engineer, the automatic engineer is quiet, so a stop needs your `P` or a radio order from ChatGPT.
 
 How it works:
 

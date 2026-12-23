@@ -1464,19 +1464,42 @@ body.drive-active {
 .dst-tag > span { color: #a6b2c3; }
 .dst-tag b, #dst-tactic, #drive-line-label { text-transform: capitalize; }
 .dst-tag b { color: #fff; }
-.dst-box {
- padding: 3px 9px;
- border-radius: 5px;
- background: rgba(245, 158, 11, 0.92);
- color: #161004;
- font-family: Oxanium, sans-serif;
- font-size: 10px;
- font-weight: 800;
- letter-spacing: 0.08em;
- animation: drbPulse 1s ease-in-out infinite;
+.drive-pit-card {
+ display: grid;
+ gap: 5px;
+ width: min(100%, 250px);
+ box-sizing: border-box;
+ padding: 9px 11px;
+ border: 1px solid #f59e0b;
+ border-left-width: 4px;
+ border-radius: 6px;
+ background: rgba(24, 17, 6, 0.94);
+ color: #fff;
+ pointer-events: auto;
 }
-.dst-box[hidden] { display: none; }
-@keyframes drbPulse { 0%,100% { opacity: 1; } 50% { opacity: 0.65; } }
+.drive-pit-card[hidden], .drive-pit-card-actions[hidden] { display: none; }
+.drive-pit-card b { font-family: Oxanium, sans-serif; font-size: 14px; }
+.drive-pit-card > b::first-letter { text-transform: uppercase; }
+.drive-pit-card > span { font-size: 12px; color: #fde9c4; font-variant-numeric: tabular-nums; }
+.drive-pit-card[data-state="ordered"] { background: #f59e0b; color: #161004; }
+.drive-pit-card[data-state="ordered"] > span { color: #2b1d04; }
+.drive-pit-card[data-state="lane"] { border-color: #60a5fa; background: rgba(10, 18, 30, 0.94); }
+.drive-pit-card[data-state="lane"] > span { color: #cfe1f8; }
+.drive-pit-card-actions { display: flex; gap: 6px; margin-top: 2px; }
+.drive-pit-card-actions button {
+ min-height: 32px;
+ padding: 4px 9px;
+ border: 0;
+ border-radius: 5px;
+ background: #10151d;
+ color: #fff;
+ font-size: 12px;
+ font-weight: 700;
+}
+.drive-pit-card-actions button:first-child { flex: 1; }
+.drive-pit-card-actions button:hover { background: #2a3443; }
+.drive-pit-card-actions kbd { padding: 1px 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.2); font-size: 10px; }
+#drive-pit-tyre { text-transform: capitalize; }
 .drive-radio-stack > .radio-overlay {
  width: min(100%, clamp(158px, 12.9cqw, 220px));
  max-height: min(240px, 45dvh);

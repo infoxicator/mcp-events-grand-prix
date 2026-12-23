@@ -261,13 +261,15 @@ export function createDriveControls(callbacks: DriveActionCallbacks): DriveContr
     padShiftDown = edgeButton(pad, 4); // LB / L1
     if (edgeButton(pad, 8)) callbacks.onCamera(); // Back / Share
     if (edgeButton(pad, 1)) callbacks.onMfdCycle(); // B / Circle
+    if (edgeButton(pad, 2)) callbacks.onBoxToggle(); // X / Square
+    if (edgeButton(pad, 10)) callbacks.onCompoundCycle(); // L3
     if (edgeButton(pad, 12)) callbacks.onErsMode(1); // D-Pad Up
     if (edgeButton(pad, 13)) callbacks.onErsMode(-1); // D-Pad Down
     if (edgeButton(pad, 14)) callbacks.onBrakeBias(-1); // D-Pad Left
     if (edgeButton(pad, 15)) callbacks.onBrakeBias(1); // D-Pad Right
    } else {
     // Still track button state so releasing while unpausing doesn't misfire
-    for (const idx of [1, 3, 4, 5, 8, 12, 13, 14, 15]) edgeButton(pad, idx);
+    for (const idx of [1, 2, 3, 4, 5, 8, 10, 12, 13, 14, 15]) edgeButton(pad, idx);
    }
 
    padThrottle = clamp(pad.buttons[7]?.value ?? 0, 0, 1); // RT / R2

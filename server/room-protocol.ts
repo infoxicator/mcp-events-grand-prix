@@ -38,6 +38,8 @@ export function asClientMessage(value:unknown):ClientMessage|null{
    return typeof msg.claim==='boolean'?value as ClientMessage:null;
   case 'strategy-question':
    return msg.delivery===undefined||msg.delivery==='chat'?value as ClientMessage:null;
+  case 'pit-call':
+   return typeof msg.box==='boolean'&&typeof msg.tyre==='string'?value as ClientMessage:null;
   case 'voice-line':
    return typeof msg.connected==='boolean'?value as ClientMessage:null;
   case 'voice-answer':

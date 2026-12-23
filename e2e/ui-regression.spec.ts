@@ -170,7 +170,7 @@ for(const viewport of [{width:1280,height:900},{width:320,height:570}]){
    y:item.getBoundingClientRect().top,
    overflow:item.scrollWidth-item.clientWidth,
   })));
-  expect(shortcuts).toHaveLength(10);
+  expect(shortcuts).toHaveLength(11);
   expect(shortcuts.every(item=>item.overflow===0)).toBe(true);
   if(viewport.width===320)expect(new Set(shortcuts.map(item=>item.y)).size).toBeGreaterThan(1);
 
@@ -222,8 +222,9 @@ for(const [driver,mode] of [['Manual','human'],['Autopilot','autopilot']])test(`
  await expect(hud.locator('#drive-mfd')).toBeVisible();
  await expect(page.locator('.tcam-timing')).toBeHidden();
  const actions=hud.locator('.drive-quick-actions');
- await expect(actions.getByRole('button')).toHaveCount(4);
- for(const name of [/^Cam /,/^Menu/,/^Sound/,/^Music/])await expect(actions.getByRole('button',{name})).toBeVisible();
+ const names=[...(mode==='human'?[/^Pit /]:[]),/^Cam /,/^Menu/,/^Sound/,/^Music/];
+ await expect(actions.getByRole('button')).toHaveCount(names.length);
+ for(const name of names)await expect(actions.getByRole('button',{name})).toBeVisible();
  await expect(hud.locator('#drive-mode-switcher,.dst-tag:visible')).toHaveCount(0);
  await expect(page.locator('#drive-conn-pill')).toBeHidden();
  await hud.locator('#drive-menu-btn').click();

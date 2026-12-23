@@ -74,7 +74,7 @@ export function describeTelemetry(race:Race,team:Team,driverMode:DriverControlMo
  };
  const panels=damagedPanels(o.damage),damage=Math.round(damageLevel(o.damage)*100);
  const pitState=pit.phase==='none'
-  ?`${pit.stops} stop${pit.stops===1?'':'s'} so far. Stopping now costs ${seconds(pit.pitLossSeconds)}, rejoin about P${Math.max(telemetry.position,pit.estimatedRejoinPosition)}. ${pit.pastCommitment?'Too late for this lap.':`Entry in ${pit.distanceToCommitmentM} m.`}${pit.plannedCompound?` Stop requested for ${pit.plannedCompound}.`:''}`
+  ?`${pit.stops} stop${pit.stops===1?'':'s'} so far. Stopping now costs ${seconds(pit.pitLossSeconds)}, rejoin about P${Math.max(telemetry.position,pit.estimatedRejoinPosition)}. ${pit.pastCommitment?'Too late for this lap.':`Entry in ${pit.distanceToCommitmentM} m.`}${pit.plannedCompound?` Stop called for this lap, ${pit.plannedCompound} tyres. The car turns in by itself. P cancels it.`:driverMode==='human'?' The driver presses P to stop.':''}`
   :`${pit.phase==='stopped'?'In the box':pit.phase==='entry'?'Entering the pit lane':'Leaving the pits'}, ${pit.plannedCompound??tyres.compound} tyres.`;
  const wet=weather.wetness>.05?`track ${percent(weather.wetness)} wet, by sector ${weather.sectorWetness.map(percent).join(' ')}`:'dry track';
  const flag={green:'green',yellow:'YELLOW','safety-car':'SAFETY CAR'}[raceControl.flag];

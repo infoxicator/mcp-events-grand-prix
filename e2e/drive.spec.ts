@@ -145,11 +145,11 @@ test.describe('Local-First Drive Mode with On-Demand Room Promotion', () => {
    await engPage.screenshot({path: 'test-results/engineer-pitwall.png'});
   }
 
-  // Driver cockpit HUD receives the live Strategy Engineer radio call & flashing BOX THIS LAP badge
+  // Driver cockpit HUD receives the live Strategy Engineer radio call & the pit call card
   await expect(radio).toBeVisible({timeout: 8000});
   await expect(radio.locator('.radio-speaker')).toHaveText('Engineer · Live');
   await expect(radio.locator('.radio-transcript')).toContainText('Hard tyres');
-  await expect(page.locator('#dst-box')).toBeVisible();
+  await expect(page.locator('#pit-card-title')).toContainText('Box this lap');
 
   if (process.env.CAPTURE_DRIVE_SHOTS) {
    await page.screenshot({path: 'test-results/drive-live-radio.png'});
