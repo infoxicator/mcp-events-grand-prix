@@ -1,5 +1,6 @@
+import {createEngineerUpdates,engineerBrief,type EngineerPrompt} from './engineer-prompts';
 import {describeTelemetry} from './race-telemetry';
-import type {ClientMessage,RaceState,ServerMessage,Team} from './types';
+import type {ClientMessage,DriverControlMode,Race,RaceState,ServerMessage,Team} from './types';
 
 const VIEW={width:960,height:540,fps:15,bitrate:2_000_000};
 // From the MCP `realtime` extension. Its library would add a schema validator to this page.
@@ -15,13 +16,15 @@ interface VoiceLineOptions{
  state:()=>RaceState|null;
  status:()=>string;
  send:(message:ClientMessage)=>void;
+ /** Whether the chat already has the engineer's instructions. Undefined while that can still happen. */
+ briefed?:()=>boolean|undefined;
 }
 
 /**
  * The driver's end of a line to a voice assistant, which is the race engineer. The server only passes on
  * the offer and the answer. The view of the track and the telemetry go straight from this page to the host.
  */
-export function createVoiceLine({team,state,status,send}:VoiceLineOptions){
+export function createVoiceLine({team,state,status,send,briefed:inChat}:VoiceLineOptions){
  let line:{peer:RTCPeerConnection;channel?:RTCDataChannel;timer?:ReturnType<typeof setInterval>}|undefined;
  let view:{context:CanvasRenderingContext2D;track:MediaStreamTrack}|undefined;
  let connected=false,drawnAt=0;
@@ -53,10 +56,25 @@ export function createVoiceLine({team,state,status,send}:VoiceLineOptions){
 
  function startTelemetry(opened:NonNullable<typeof line>,channel:RTCDataChannel){
   let seq=0,last='';
+  const nextUpdate=createEngineerUpdates(team);
+  /** A host that lets this race speak first gives it to the model as a message. Another host ignores it. */
+  const say=({text,brief,ttlMs}:EngineerPrompt)=>channel.send(JSON.stringify({kind:'app',payload:{type:'voice:say',text,...(brief?{brief}:{}),ttlMs}}));
+  let briefed=false;
+  const speak=(race:Race,mode?:DriverControlMode)=>{
+   const told=inChat?inChat():false;
+   if(told)briefed=true;
+   else if(told===false&&!briefed){briefed=true;say({text:engineerBrief(race,team,mode),brief:true,ttlMs:60_000});}
+   // The instructions come first, and the chat may still refuse them.
+   if(told===undefined)return;
+   const update=nextUpdate(race);
+   if(update)say(update);
+  };
   const report=()=>{
    const current=state(),race=current?.race;
    if(line!==opened||channel.readyState!=='open'||!race)return;
-   const text=OFFLINE.includes(status())&&race.phase!=='finished'?PAUSED:describeTelemetry(race,team,current.driverMode?.[team]);
+   const paused=OFFLINE.includes(status())&&race.phase!=='finished';
+   if(!paused)speak(race,current.driverMode?.[team]);
+   const text=paused?PAUSED:describeTelemetry(race,team,current.driverMode?.[team]);
    if(text===last)return;
    last=text;
    channel.send(JSON.stringify({kind:'observation',seq:++seq,content:[{type:'text',text}]}));

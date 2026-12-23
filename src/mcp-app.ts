@@ -8,7 +8,7 @@ import {prepareEmbeddedRace} from './race/scene';
 import {mountRace} from './race/ui';
 import type {SendDriverQuestion} from './race/driver-radio';
 import type {Connection} from './race/network';
-import {PERSONAS,isJevProvider,isStrategyDriver,type JevProvider,type RaceState,type StrategyDriver,type Team} from './race/types';
+import {PERSONAS,isJevProvider,isStrategyDriver,type JevProvider,type Race,type RaceState,type StrategyDriver,type Team} from './race/types';
 import {AI_CONTROL_LABELS,isAiControlStyle,type AiControlStyle} from './race/ai-controls';
 import {CIRCUITS,getTrack,isCircuit,type CircuitId,type Track} from './race/track';
 import {copyField} from './clipboard';
@@ -381,6 +381,7 @@ function updateStatus(){
     expectedLobby=null;
     const key=practiceKey;
     startCommand.run(()=>connection?.send({type:'start',startKey:key}));
+    void briefEngineer(race);
    }
   }
  }
@@ -503,6 +504,32 @@ function offerVoiceEngineer(channelId:string,room:string,key:string){
  window.top?.postMessage({__mcpRealtime:true,type:'realtime/request-open',relay:false,serverUrl:origin+'/mcp/realtime',channelId,params:{room,key}},'https://chatgpt.com');
 }
 
+let briefing:{room:string;status:'waiting'|'sending'|'sent'|'failed'}={room:'',status:'waiting'};
+/** Asks ChatGPT to be the race engineer, with a message in the chat. It also counts for Voice in that chat. */
+async function briefEngineer(race:Race){
+ if(!realtimeSource||!strategySeat||briefing.status!=='waiting'||!app.getHostCapabilities()?.message)return;
+ // A slow answer must not count for a race that opened later.
+ const current=briefing;
+ current.status='sending';
+ try{
+  const {engineerBrief}=await import('./race/engineer-prompts');
+  const result=await app.sendMessage({role:'user',content:[{type:'text',text:engineerBrief(race,strategySeat,strategyDriver)}]});
+  current.status=result.isError?'failed':'sent';
+ }catch{current.status='failed';}
+}
+/** Without the message in the chat, the Chrome extension can still give it to Voice. */
+function engineerBriefed(){
+ const {status}=briefing;
+ if(status==='sent')return true;
+ const starting=view?.connection.state?.race.phase==='lobby'&&Boolean(app.getHostCapabilities()?.message);
+ return status==='sending'||(status==='waiting'&&starting)?undefined:false;
+}
+
+// Its message to Voice can move the keyboard to ChatGPT's message box, while the driver holds the throttle.
+window.addEventListener('message',({source,origin:sender,data})=>{
+ if(source===window.top&&sender==='https://chatgpt.com'&&data?.__mcpRealtime===true&&data.type==='realtime/focus'&&strategySeat&&view?.connection.state?.driverMode?.[strategySeat]==='human')window.focus();
+});
+
 async function showLive(revision:number,invite:LiveInvitation,phase:LivePhase='running',strategyKey?:string,settings?:{
  practice:boolean;seat?:Team;guestInvitation?:string;circuit?:CircuitId;laps?:number;driver?:StrategyDriver;multiplayer?:boolean;collapseMenu?:boolean;autoStart?:boolean;
 }){
@@ -554,18 +581,21 @@ async function showLive(revision:number,invite:LiveInvitation,phase:LivePhase='r
    if(seq!==mountSequence)return;
    pendingAutoStart=false;expectedLobby=null;
    startCommand.run(()=>view?.connection.send({type:'start',startKey:strategyKey,withoutEngineer}));
+   const race=view?.connection.state?.race;
+   if(race)void briefEngineer(race);
   };
 
   const source=realtimeSource;
+  if(briefing.room!==invite.room)briefing={room:invite.room,status:'waiting'};
   const onVoiceLine=source&&strategyKey?()=>offerVoiceEngineer(source,invite.room,strategyKey):undefined;
   if(driverView&&strategySeat&&strategyKey){
    const driverRoom={room:invite.room,token:strategyKey,links:null,origin,live:true};
    view=driverView.mountDrive(driverRoom,{team:strategySeat,circuit:settings?.circuit,embedded:true,openLink,spectatorURL:liveSpectatorURL(origin,invite),sendDriverQuestion:chatRadio,canStart,startReady,onStart,engineerPrompt:subscribePrompt,
-    onVoiceLine});
+    onVoiceLine,engineerBriefed});
   }else{
    const radioSeat=nextKey?strategySeat:undefined;
    const broadcastRoom={room:invite.room,token:radioSeat&&nextKey?nextKey:invite.key,links:null,origin,live:true};
-   view=mountRace(broadcastRoom,{team:null,controller:false,openLink,telemetry,strategySeat:radioSeat,sendDriverQuestion:chatRadio,onCleanBroadcastChange:syncBroadcastDisplay,canStart,startReady,onStart,engineerPrompt:subscribePrompt,onVoiceLine});
+   view=mountRace(broadcastRoom,{team:null,controller:false,openLink,telemetry,strategySeat:radioSeat,sendDriverQuestion:chatRadio,onCleanBroadcastChange:syncBroadcastDisplay,canStart,startReady,onStart,engineerPrompt:subscribePrompt,onVoiceLine,engineerBriefed});
   }
  }
  setMenuOpen(!collapseMenu);
