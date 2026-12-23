@@ -18,12 +18,12 @@ const ONCE=new Set<EngineerCall['kind']>(['must-stop']);
 const URGENT=new Set<EngineerCall['kind']>(['safety-car','yellow','damage','wrong-tyre','last-stop']);
 const seconds=(value:number)=>Math.abs(value).toFixed(1)+' s';
 
-/** Makes ChatGPT the engineer. It is sent as the driver's own message, so it speaks as the driver. */
+/** Makes ChatGPT the engineer. The app sends it into the chat when the race starts, so it speaks as the driver. */
 export function engineerBrief(race:Race,team:Team,driverMode:DriverControlMode='human'):string{
  const driver=playerEntry(team),car=race.cars[team],driving=driverMode==='human';
  return [
   `You are my Formula 1 race engineer on team radio for this whole race. ${driving?'I am driving':'The car drives itself and I watch with you, as'} ${driver.name}, car ${driver.number}, at ${getTrack(race.circuit).name}, ${race.laps} laps, on ${compoundName(car.compound)} tyres.`,
-  'Your video shows my view with live telemetry next to it. Read it again before every call, and trust its numbers.',
+  'In ChatGPT Voice, your video shows my view with live telemetry next to it. Read it again before every call, and trust its numbers.',
   `You have two jobs. First, answer my questions at once. Second, do not wait for questions: the game sends messages that start with "${PREFIX.trim()}". They come from the game, not from me. Turn each one into a radio call that tells me what matters and what to do now.`,
   'Sound like a real engineer: calm, direct, one or two short sentences, the key number first. For example: "Gap behind zero point eight. Defend into turn one." Never read out lists or the update itself, do not repeat a call, and do not end with a question unless you need my decision.',
   driving?'Give me a clear yes or no on pit stops. I press P to pit and T to change the tyres, and the car turns in by itself.':'An automatic engineer orders the stops. Explain its calls and what comes next.',
@@ -50,7 +50,7 @@ export function createEngineerUpdates(team:Team){
   if(!seen){
    // A host can join in the middle of a race. It gets only what is new from then on.
    seen=current;
-   if(now<20)add('start',`The race has started. ${place()}. Give me the first call.`,true);
+   if(now<20)add('start',`The race has started. ${place()}. You are my race engineer. Give me the first call.`,true);
   }
   if(done){
    if(seen.phase==='racing'&&!said.has('finish')){
@@ -61,7 +61,7 @@ export function createEngineerUpdates(team:Team){
   }
   if(current.lap>seen.lap&&current.lap>0){
    const left=race.laps-car.lap;
-   add('lap',`Lap ${car.lap} done in ${lapTime(car.lastLap)}${car.lapTimes.length>1?`, best ${lapTime(car.bestLap)}`:''}. ${left===1?'This is the last lap':`${left} laps left`}. ${place()}. ${tyres.compound} tyres ${Math.round(tyres.wear*100)}% worn. Tell me the one thing to do on this lap.`);
+   add('lap',`Lap ${car.lap} done in ${lapTime(car.lastLap)}${car.lapTimes.length>1?`, best ${lapTime(car.bestLap)}`:''}. ${left===1?'This is the last lap':`${left} laps left`}. ${place()}. ${tyres.compound} tyres ${Math.round(tyres.wear*100)}% worn. As my race engineer, tell me the one thing to do on this lap.`);
   }
   if(current.box&&!seen.box&&car.pit==='none')add('box',`A stop is called for this lap, ${compoundName(car.instruction.tyre)} tyres. Confirm it and tell me what to do on the in-lap.`,true);
   if(current.pit==='none'&&seen.pit==='exit')add('out',`Out of the pits on ${compoundName(car.compound)} tyres. ${place()}. Tell me how to use them.`,true);
@@ -81,7 +81,7 @@ export function createEngineerUpdates(team:Team){
     // A call that still holds is not news. It comes back only after it was away for a while.
     if(ONCE.has(kind)||kind==='limits'||now-before<REPEAT_S){said.set(key,Math.max(before,now-REPEAT_S/2));continue;}
    }
-   add(key,`${text} ${place()}. Make the call.`,URGENT.has(kind));
+   add(key,`${text} ${place()}. Make the call as my race engineer.`,URGENT.has(kind));
   }
   for(const [kind,{at}] of waiting)if(now-at>(kind==='lap'?25:12))waiting.delete(kind);
   // The lap summary has the place and the gaps too, so it comes before the rest.

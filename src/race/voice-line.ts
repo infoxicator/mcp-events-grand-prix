@@ -16,13 +16,15 @@ interface VoiceLineOptions{
  state:()=>RaceState|null;
  status:()=>string;
  send:(message:ClientMessage)=>void;
+ /** Whether the chat already has the engineer's instructions. Undefined while that can still happen. */
+ briefed?:()=>boolean|undefined;
 }
 
 /**
  * The driver's end of a line to a voice assistant, which is the race engineer. The server only passes on
  * the offer and the answer. The view of the track and the telemetry go straight from this page to the host.
  */
-export function createVoiceLine({team,state,status,send}:VoiceLineOptions){
+export function createVoiceLine({team,state,status,send,briefed:inChat}:VoiceLineOptions){
  let line:{peer:RTCPeerConnection;channel?:RTCDataChannel;timer?:ReturnType<typeof setInterval>}|undefined;
  let view:{context:CanvasRenderingContext2D;track:MediaStreamTrack}|undefined;
  let connected=false,drawnAt=0;
@@ -59,7 +61,9 @@ export function createVoiceLine({team,state,status,send}:VoiceLineOptions){
   const say=({text,brief,ttlMs}:EngineerPrompt)=>channel.send(JSON.stringify({kind:'app',payload:{type:'voice:say',text,...(brief?{brief}:{}),ttlMs}}));
   let briefed=false;
   const speak=(race:Race,mode?:DriverControlMode)=>{
-   if(!briefed){briefed=true;say({text:engineerBrief(race,team,mode),brief:true,ttlMs:60_000});}
+   const told=inChat?inChat():false;
+   if(told)briefed=true;
+   else if(told===false&&!briefed){briefed=true;say({text:engineerBrief(race,team,mode),brief:true,ttlMs:60_000});}
    const update=nextUpdate(race);
    if(update)say(update);
   };

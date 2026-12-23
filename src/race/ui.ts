@@ -36,7 +36,7 @@ const rcIcons={
  moderate:rcSvg('<path d="M6.5 14.8h10.8a3.7 3.7 0 0 0 .5-7.35 5.2 5.2 0 0 0-10-1.45A3.8 3.8 0 0 0 6.5 14.8Z" fill="currentColor" fill-opacity=".16"/><path d="M9.5 17.8l-.8 3M14.8 17.8l-.8 3"/>'),
  heavy:rcSvg('<path d="M6.5 14.2h10.8a3.7 3.7 0 0 0 .5-7.35 5.2 5.2 0 0 0-10-1.45A3.8 3.8 0 0 0 6.5 14.2Z" fill="currentColor" fill-opacity=".2"/><path d="M8 17.2l-1 3.3M12.2 17.2l-1 3.3M16.4 17.2l-1 3.3"/>'),
 };
-export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|null;controller?:boolean;telemetry?:boolean;strategySeat?:Team;onVoiceLine?:()=>void;openLink?:(url:string)=>void;sendDriverQuestion?:SendDriverQuestion;onCleanBroadcastChange?:(clean:boolean)=>void}={}){
+export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|null;controller?:boolean;telemetry?:boolean;strategySeat?:Team;onVoiceLine?:()=>void;engineerBriefed?:()=>boolean|undefined;openLink?:(url:string)=>void;sendDriverQuestion?:SendDriverQuestion;onCleanBroadcastChange?:(clean:boolean)=>void}={}){
  const nodes=new Map<string,HTMLElement>();
  const el=(id:string)=>{
   const cached=nodes.get(id);if(cached)return cached;
@@ -53,7 +53,7 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
  const showEventLog=Boolean(options.openLink||room.live||params.has('events'));
  const c=strategySeat?connect(strategySeat,room,{role:'driver',shouldDecide:()=>false})
   :connect(options.controller===false?null:team,room,isEngineer?{role:'engineer'}:undefined);
- const voiceLine=strategySeat?createVoiceLine({team:strategySeat,state:()=>c.state,status:()=>c.status,send:message=>c.send(message)}):undefined;
+ const voiceLine=strategySeat?createVoiceLine({team:strategySeat,state:()=>c.state,status:()=>c.status,send:message=>c.send(message),briefed:options.engineerBriefed}):undefined;
  if(voiceLine){
   c.onJoined=()=>{if(c.team===strategySeat){voiceLine.announce();options.onVoiceLine?.();}};
   c.onVoiceOffer=offer=>void voiceLine.answer(offer);

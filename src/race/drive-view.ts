@@ -85,6 +85,7 @@ export interface DriveMountOptions extends EngineerRaceStart {
  spectatorURL?:string;
  /** A voice assistant can now connect to this seat. */
  onVoiceLine?:()=>void;
+ engineerBriefed?:()=>boolean|undefined;
 }
 
 export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {connection: Connection; suspend3D: () => void; dispose: () => void} {
@@ -146,7 +147,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   shouldDecide: (s) => !embedded && !s.aiControlStyle?.[seat] && (s.driverMode?.[seat] ?? 'jev') === 'jev',
  });
  const voiceLine = createVoiceLine({team: seat, state: () => conn.state, status: () => conn.status,
-  send: (message) => conn.send(message)});
+  send: (message) => conn.send(message), briefed: options.engineerBriefed});
  let promotingRoom: Promise<HostedRoom> | null = null;
  let promoteForEngineer=false;
  let promotedStart=false;
