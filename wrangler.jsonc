@@ -50,6 +50,25 @@
     "head_sampling_rate": 0.1
   },
   "env": {
+    "realtime": {
+      "name": "f1-realtime-preview",
+      "workers_dev": true,
+      "vars": {"REALTIME": "1"},
+      "assets": {
+        "directory": "./dist",
+        "binding": "ASSETS",
+        "run_worker_first": ["/api/*", "/mcp", "/mcp/app", "/mcp/sep-events", "/mcp/realtime", "/owner/*", "/health", "/internal*", "/", "/index.html", "/mcp/mcp-app.html", "/replays/*"]
+      },
+      "durable_objects": {
+        "bindings": [{"name": "ROOMS", "class_name": "GameRoom"}]
+      },
+      "migrations": [{"tag": "v1", "new_sqlite_classes": ["GameRoom"]}],
+      "ratelimits": [
+        {"name": "ROOM_CREATION", "namespace_id": "1794564605", "simple": {"limit": 10, "period": 60}},
+        {"name": "MCP_ROOM_CREATION", "namespace_id": "1794564606", "simple": {"limit": 60, "period": 60}}
+      ],
+      "observability": {"enabled": true}
+    },
     "directory": {
       "name": "mcp-gp-directory",
       "vars": {"CHATGPT_DIRECTORY": "1", "BRANDING_MODE": "unbranded"},

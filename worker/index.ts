@@ -13,7 +13,9 @@ import {createMcpHandler,isLegacyRequest,WebStandardStreamableHTTPServerTranspor
 import {ReplayBenchmark,isReplayAuthorization,replayControlHeaders,startReplayInput,type ReplayBenchmarkAccess,type ReplayStrategyEvent,type SavedReplay} from '../server/replay-benchmark';
 import {isArchiveReplay,isReplayId,replayCatalog,type ReplayRace,type ReplayTiming} from '../src/race/replay';
 import {archiveRequest,archivedTiming,serveArchive} from '../server/replay-archive';
-import {RaceRoom,type Peer} from '../server/race-room';
+import {NO_DRIVER,RaceRoom,type Peer} from '../server/race-room';
+import {MCP_REALTIME_PATH,type VoiceSeat} from '../server/voice-engineer';
+import {turnServers,voiceCaller,voiceEnabled,VOICE_LINE_TTL_MS,type VoiceBindings} from './voice-line';
 import {createRaceMcp,MCP_APP_PATH,strategySeatResult,type StrategySeatAccess} from '../server/race-mcp';
 import {isCircuit,type CircuitId} from '../src/race/track';
 import {isMatchup,type Matchup} from '../src/race/matchup';
@@ -30,7 +32,7 @@ const EXPIRED_ROOM_CACHE_TTL_MS=10*60_000;
 const EXPIRED_ROOM_CACHE_MAX=2000;
 const expiredResponse=()=>Response.json({error:'Race expired'},{status:404,headers:{...privateHeaders,'X-Race-Expired':'1'}});
 
-export interface Env extends LiveBindings, SepEventsBindings {
+export interface Env extends LiveBindings, SepEventsBindings, VoiceBindings {
  ASSETS: Fetcher;
  ROOMS: DurableObjectNamespace<GameRoom>;
  ROOM_CREATION: RateLimit;
@@ -102,9 +104,10 @@ export function createWorker(fetchKeys:typeof fetch=fetch): ExportedHandler<Env>
    const isDrive=path==='/api/rooms'&&searchParams.has('drive');const isWatch=path==='/api/rooms'&&searchParams.has('watch')&&!isDrive;const lapsParam=Number(searchParams.get('laps'));const laps=Number.isFinite(lapsParam)&&lapsParam>=1&&lapsParam<=20?Math.round(lapsParam):3;const created=await create(env,origin,matchup,circuit,isWatch||isDrive?1:4,path==='/api/rooms'&&(searchParams.has('solo')||(isDrive&&!searchParams.has('multiplayer'))),isDrive,laps,isWatch);expiredRooms.delete(created.links.room);return json(created.links);
   }
 
-  if(path==='/mcp'||path===MCP_APP_PATH||path===SEP_EVENTS_PATH){
-   const sep=path===SEP_EVENTS_PATH;
-   const eventsDisabled=path===MCP_APP_PATH;
+  if(path===MCP_REALTIME_PATH&&!voiceEnabled(env))return json({error:'Not found'},404);
+  if(path==='/mcp'||path===MCP_APP_PATH||path===SEP_EVENTS_PATH||path===MCP_REALTIME_PATH){
+   const sep=path===SEP_EVENTS_PATH,realtime=path===MCP_REALTIME_PATH;
+   const eventsDisabled=path===MCP_APP_PATH||realtime;
    if(sep&&!sepEventsEnabled(env))return json({error:'Not found'},404);
    const requestOrigin=req.headers.get('Origin');
    if(sep&&requestOrigin&&requestOrigin!==origin)return json({error:'Invalid MCP origin'},403);
@@ -148,7 +151,29 @@ export function createWorker(fetchKeys:typeof fetch=fetch): ExportedHandler<Env>
    }
    const credentialHeaders=authenticated?{Authorization:`Bearer ${env.SEP_EVENTS_AUTH_TOKEN}`}:undefined;
    const strategyQuery=sep?'?sep=1':eventsDisabled?'?app=1':'';
+   const drivenRoom=async()=>{
+    const response=await roomStub(env,await voiceCaller(req.headers)).fetch(new Request(`${origin}/internal-voice-line`));
+    return response.ok?(await response.json<{room:string}>()).room:null;
+   };
    const factory=()=>createRaceMcp(origin,{
+    realtime:realtime?{
+     call:async(offer:string,seat?:VoiceSeat)=>{
+      const room=seat?.room??await drivenRoom();
+      if(!room)throw new Error(NO_DRIVER);
+      const response=await roomStub(env,room).fetch(new Request(`${origin}/internal-voice-call`,{method:'POST',body:JSON.stringify({offer,key:seat?.key})}));
+      const {answer,error}=await response.json<{answer?:string;error?:string}>();
+      if(!answer)throw new Error(response.status===404?NO_DRIVER:error);
+      return answer;
+     },
+     describe:async()=>{
+      const room=await drivenRoom();
+      if(!room)return null;
+      const response=await roomStub(env,room).fetch(new Request(`${origin}/internal-voice-telemetry`));
+      return response.ok?(await response.json<{text:string|null}>()).text:null;
+     },
+     // Relays cost money, so only for somebody who drives.
+     iceServers:async()=>env.CF_TURN_KEY_ID&&await drivenRoom()?turnServers(env):undefined,
+    }:undefined,
     sepEvents:sep,eventsDisabled,
     directoryRelease,branding,
     replayCatalog:async()=>{
@@ -328,8 +353,8 @@ function parseJson(text:string):unknown{
 }
 
 interface SavedStrategySeat {key:string;subscriptionKey?:string;webhook?:StrategyWebhook;sep?:true;sepWebhook?:SepStrategyWebhook}
-type PeerAttachment=Pick<Peer,'team'|'role'|'owner'|'joined'|'eventLog'> & {connectedAt?:number;lastSeen?:number};
-type RoomSocket={peer:Peer;connectedAt:number;windowStart:number;messages:number};
+type PeerAttachment=Pick<Peer,'team'|'role'|'owner'|'joined'|'eventLog'|'voice'> & {connectedAt?:number;lastSeen?:number;caller?:string};
+type RoomSocket={peer:Peer;caller?:string;connectedAt:number;windowStart:number;messages:number};
 interface StrategySeat extends SavedStrategySeat {
  webhookVerification?:{url:string};
  webhookAbort?:AbortController;
@@ -475,10 +500,12 @@ export class GameRoom extends DurableObject<Env> {
    peer.owner=meta.owner;
    peer.joined=meta.joined;
    peer.eventLog=meta.eventLog;
+   peer.voice=meta.voice;
+   if(peer.team&&peer.voice==='connected')this.room!.setVoiceEngineer(peer.team,true);
    peer.lastSeen=meta.lastSeen??meta.connectedAt??Date.now();
   }
   const now=Date.now();
-  const socket={peer,connectedAt:meta?.connectedAt??now,windowStart:now,messages:0};
+  const socket:RoomSocket={peer,caller:meta?.caller,connectedAt:meta?.connectedAt??now,windowStart:now,messages:0};
   this.peers.set(ws,socket);
   const sweep=meta?now:now+SOCKET_JOIN_TIMEOUT_MS;
   this.peerSweepAt=Math.min(this.peerSweepAt||Infinity,sweep);
@@ -486,8 +513,8 @@ export class GameRoom extends DurableObject<Env> {
   return socket;
  }
 
- private savePeer(ws:WebSocket,{peer:{team,role,owner,joined,eventLog,lastSeen},connectedAt}:RoomSocket){
-  const attachment:PeerAttachment={team,role,owner,joined,eventLog,connectedAt,lastSeen};
+ private savePeer(ws:WebSocket,{peer:{team,role,owner,joined,eventLog,voice,lastSeen},caller,connectedAt}:RoomSocket){
+  const attachment:PeerAttachment={team,role,owner,joined,eventLog,voice,caller,connectedAt,lastSeen};
   ws.serializeAttachment(attachment);
  }
 
@@ -1011,6 +1038,16 @@ export class GameRoom extends DurableObject<Env> {
  private async internal(req:Request,url:URL){
   const path=url.pathname;
   if(path==='/internal-sep-verify'&&req.method==='POST')return this.verifySepCallback(req);
+  if(path==='/internal-voice-line'){
+   // This object is addressed by network, and holds no race of its own.
+   if(req.method==='POST'){
+    await this.ctx.storage.put('voice-room',(await req.json<{room:string}>()).room);
+    await this.ctx.storage.setAlarm(Date.now()+VOICE_LINE_TTL_MS);
+    return json({ok:true});
+   }
+   const driven=await this.ctx.storage.get<string>('voice-room');
+   return driven?json({room:driven}):json({error:'Nobody is driving'},404);
+  }
   if(this.replay)return url.searchParams.get('app')==='1'?json({error:'This strategy race is unavailable.'},404):this.replay.handle(req);
   if(path==='/internal-replay-create'&&req.method==='POST')return this.createReplay(req,url);
   if(path==='/internal-chat-practice'&&req.method==='POST')return this.startChatPractice(url);
@@ -1053,6 +1090,13 @@ export class GameRoom extends DurableObject<Env> {
   }
   const current=this.room;
   if(!current||current.expiresAt<=Date.now())return json({error:'Race expired'},404);
+  if(path==='/internal-voice-telemetry')return json({text:current.describeDrive()});
+  if(path==='/internal-voice-call'&&req.method==='POST'){
+   const {offer,key}=await req.json<{offer:string;key?:string}>();
+   if(!current.voiceDriver(key))return json({error:NO_DRIVER},409);
+   try{return json({answer:await current.callDriver(offer,key,await turnServers(this.env))});}
+   catch(error){return json({error:(error as Error).message},409);}
+  }
   if(current.live){
    const matchingStrategyEndpoint=Boolean(this.strategySeats.a?.sep)===(url.searchParams.get('sep')==='1')&&
     Boolean(current.strategyOnDemand)===(url.searchParams.get('app')==='1');
@@ -1111,10 +1155,13 @@ export class GameRoom extends DurableObject<Env> {
    // Private viewers authenticate in the first frame. The capability never enters the upgrade URL.
    if(this.peers.size>=ROOM_PEER_LIMIT)return json({error:'Room connection limit'},429);
    if(!room.live&&req.headers.get('Origin')!==url.origin&&!sameCredential(url.searchParams.get('mcp_token'),room.mcpToken))return json({error:'Invalid origin capability'},403);
+   const caller=voiceEnabled(this.env)?await voiceCaller(req.headers):undefined;
    const pair=new WebSocketPair();
    this.ctx.acceptWebSocket(pair[1]);
    const previousSweep=this.peerSweepAt;
-   this.savePeer(pair[1],this.attach(pair[1]));
+   const socket=this.attach(pair[1]);
+   socket.caller=caller;
+   this.savePeer(pair[1],socket);
    if(this.peerSweepAt!==previousSweep)this.ctx.waitUntil(this.scheduleAlarm());
    return new Response(null,{status:101,webSocket:pair[0]});
   }
@@ -1225,7 +1272,10 @@ export class GameRoom extends DurableObject<Env> {
    const team=peer.team??'a',beforeDriver=room.driverMode[team],beforeEngineer=room.engineerMode[team];
    await room.message(peer,message);
    if(this.room!==room||!this.peers.has(ws))return;
-   if(message.type==='join'||message.type==='event-log')this.savePeer(ws,socket);
+   if(message.type==='join'||message.type==='event-log'||message.type==='voice-line')this.savePeer(ws,socket);
+   if(message.type==='voice-line'&&peer.voice&&socket.caller){
+    await roomStub(this.env,socket.caller).fetch(new Request(`${room.origin}/internal-voice-line`,{method:'POST',body:JSON.stringify({room:room.id})}));
+   }
    const configChanged=beforeRace!==room.race||(message.type==='start'&&beforePhase!==room.race.phase)||
     (message.type==='driver-mode'&&beforeDriver!==room.driverMode[team])||
     (message.type==='engineer-mode'&&beforeEngineer!==room.engineerMode[team])||

@@ -25,7 +25,7 @@ export interface ConnectOptions{
  reconnectMaxMs?:number;
  maxReconnectAttempts?:number;
 }
-export interface Connection{onSnapshot?:(s:RaceState,received:number)=>void;onAudioLost?:()=>void;onEventLog?:(log:RaceLogUpdate)=>void;onQuestionAccepted?:(message:DriverQuestionAccepted)=>void;onQuestionError?:(message:string,requestId?:string)=>void;subscribeEventLog:(subscribe:boolean)=>void;claimAudio:()=>Promise<boolean>;releaseAudio:()=>void;state:RaceState|null;team:Team|null;role?:PeerRole;canReset:boolean;status:string;latency:number;received:number;onReplay:(frames:Race[])=>void;send:(msg:ClientMessage)=>void;close:()=>void;}
+export interface Connection{onJoined?:()=>void;onVoiceOffer?:(offer:Extract<ServerMessage,{type:'voice-offer'}>)=>void;onSnapshot?:(s:RaceState,received:number)=>void;onAudioLost?:()=>void;onEventLog?:(log:RaceLogUpdate)=>void;onQuestionAccepted?:(message:DriverQuestionAccepted)=>void;onQuestionError?:(message:string,requestId?:string)=>void;subscribeEventLog:(subscribe:boolean)=>void;claimAudio:()=>Promise<boolean>;releaseAudio:()=>void;state:RaceState|null;team:Team|null;role?:PeerRole;canReset:boolean;status:string;latency:number;received:number;onReplay:(frames:Race[])=>void;send:(msg:ClientMessage)=>void;close:()=>void;}
 
 function isHidden(){
  return typeof document !== 'undefined' && (document.hidden || document.documentElement?.dataset?.mcpHidden === 'true');
@@ -254,6 +254,7 @@ export function connect(team:Team|null,room:HostedRoom,options?:ConnectOptions):
      pendingAfterReopen=null;
      if(queued.type!=='reset'||c.canReset)transmit(queued);
     }
+    c.onJoined?.();
    }
    if(m.type==='state'){
     if(m.room!==room.room||!m.race)return;
@@ -273,6 +274,7 @@ export function connect(team:Team|null,room:HostedRoom,options?:ConnectOptions):
    if(m.type==='decision'){awaiting=false;nextDecisionAt=performance.now()+(m.decision.retryAfterMs??0);c.send({type:'intent',sequence:m.decision.sequence});}
    if(m.type==='pong'){const sent=m.sent??lastPingSent;if(sent>0)c.latency=Math.round(performance.now()-sent);}
    if(m.type==='replay')c.onReplay(m.frames);
+   if(m.type==='voice-offer')c.onVoiceOffer?.(m);
    if(m.type==='event-log'&&eventLog)c.onEventLog?.(m);
    if(m.type==='strategy-question-accepted')c.onQuestionAccepted?.(m);
    if(m.type==='error'){

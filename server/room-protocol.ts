@@ -38,6 +38,10 @@ export function asClientMessage(value:unknown):ClientMessage|null{
    return typeof msg.claim==='boolean'?value as ClientMessage:null;
   case 'strategy-question':
    return msg.delivery===undefined||msg.delivery==='chat'?value as ClientMessage:null;
+  case 'voice-line':
+   return typeof msg.connected==='boolean'?value as ClientMessage:null;
+  case 'voice-answer':
+   return typeof msg.id==='string'&&(typeof msg.sdp==='string'||typeof msg.error==='string')?value as ClientMessage:null;
   case 'laps':
    return msg.laps===3||msg.laps===5||msg.laps===10?value as ClientMessage:null;
   case 'control':case 'driver-mode':case 'engineer-mode':case 'race-control':

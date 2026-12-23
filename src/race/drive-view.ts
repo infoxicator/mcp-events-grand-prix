@@ -21,6 +21,7 @@ import {copyInvitation} from '../clipboard';
 import {connect, createInterpolator, type Connection} from './network';
 import {mountEventLog} from './event-log-view';
 import {mountDriverRadio, type SendDriverQuestion} from './driver-radio';
+import {createVoiceLine} from './voice-line';
 import {radioOverlay} from './radio-overlay';
 import {blendRace} from './presentation-motion';
 import {getTrack, isCircuit, type CircuitId} from './track';
@@ -80,6 +81,8 @@ export interface DriveMountOptions extends EngineerRaceStart {
  sendDriverQuestion?: SendDriverQuestion;
  openLink?: (url:string)=>void;
  spectatorURL?:string;
+ /** A voice assistant can now connect to this seat. */
+ onVoiceLine?:()=>void;
 }
 
 export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {connection: Connection; suspend3D: () => void; dispose: () => void} {
@@ -137,6 +140,8 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   role: 'driver',
   shouldDecide: (s) => !embedded && !s.aiControlStyle?.[seat] && (s.driverMode?.[seat] ?? 'jev') === 'jev',
  });
+ const voiceLine = createVoiceLine({team: seat, state: () => conn.state,
+  paused: () => ['PAUSED','RECONNECTING','DISCONNECTED','RACE EXPIRED','CONNECTING'].includes(conn.status), send: (message) => conn.send(message)});
  let promotingRoom: Promise<HostedRoom> | null = null;
  let promoteForEngineer=false;
  let promotedStart=false;
@@ -1240,6 +1245,8 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  }
 
  function attachConnection(target: typeof conn) {
+ target.onJoined = () => {if(target===conn&&target.team===seat){voiceLine.announce();options.onVoiceLine?.();}};
+ target.onVoiceOffer = (offer) => {if(target===conn)void voiceLine.answer(offer);};
  if (driverRadio) {
   target.onQuestionAccepted = driverRadio.onAccepted;
   target.onQuestionError = driverRadio.onError;
@@ -1802,6 +1809,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
     const desiredCam=resolveSceneCamera();
     if(scene.activeCamera!==desiredCam)scene.setMode(desiredCam);
     scene.render(renderedRace,now);
+    voiceLine.show(scene.canvas,now);
    }catch(error){
     sceneFailed=true;scene.dispose();scene=undefined;presentedScene=undefined;
     console.warn('Could not draw the cockpit view',error);
@@ -1861,6 +1869,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
    audio.dispose();
    tcam.dispose();radio.dispose();driverRadio?.dispose();replayFrames.length=0;
    Reflect.deleteProperty(window,'__raceState');Reflect.deleteProperty(window,'__driveDebug');
+   voiceLine.hangUp();
    conn.close();
    scene?.dispose();scene=undefined;app.replaceChildren();elements.clear();
    document.body.classList.remove('drive-active');

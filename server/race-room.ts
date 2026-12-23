@@ -6,6 +6,7 @@ import {strategistDue} from '../src/race/strategy-radio';
 import {pitCommitmentPoint} from '../src/race/strategy-calls';
 import {getTrack,isCircuit,type CircuitId} from '../src/race/track';
 import {createRace,dryCompoundRuleSatisfied,DT,FIA_MIN_FUEL_KG,stepRace,event,other,humanInputToControls,type DriverControls} from '../src/race/physics';
+import {describeTelemetry} from '../src/race/race-telemetry';
 import {TEAMS,isStrategyDriver,type Team,type Race,type RaceState,type Radio,type DriverConsultRadio,type Decision,type RoomLinks,type Instruction,type ClientMessage,type ServerMessage,type DriverControlMode,type EngineerControlMode,type PeerRole,type HumanControlInput,type StrategyDriver,type JevProvider} from '../src/race/types';
 import {mockDriver,mockEngineer,autopilotIntent} from '../src/race/brains';
 import {StrategyEvents,driverQuestionRequestId,radioInstruction,strategySummary,type LiveStrategyRead,type RadioInput} from './strategy-events';
@@ -18,12 +19,14 @@ import {applyHazard,compounds,parseHazard,wetnessBand} from '../src/race/race-co
 import {driverActions,type RaceLogData,type RaceLogEntry,type RaceLogKind,type RaceLogUpdate} from '../src/race/event-log';
 import {RAW_BRAKE,RAW_STEER,RAW_THROTTLE,type AiControl,type AiControlStyle} from '../src/race/ai-controls';
 import {DRIVER_RADIO_TEXT_LIMIT,WEBHOOK_STRATEGY_RESPONSE_MS,type StrategyEventNotice} from '../src/race/strategy-events';
-export interface Peer{send:(m:ServerMessage,raw?:string)=>void;team:Team|null;role?:PeerRole;owner:boolean;joined:boolean;eventLog?:boolean;lastSeen:number;lastDecision:number;sequence:number;accepted:number;busy:boolean;request?:AbortController;disconnect?:()=>void;}
+export interface Peer{send:(m:ServerMessage,raw?:string)=>void;team:Team|null;role?:PeerRole;owner:boolean;joined:boolean;eventLog?:boolean;/** The driver's page can connect to a voice assistant, or is connected to one. */voice?:'ready'|'connected';lastSeen:number;lastDecision:number;sequence:number;accepted:number;busy:boolean;request?:AbortController;disconnect?:()=>void;}
 const LOG_LIMIT:Record<RaceLogKind,number>={strategy:60,driver:120,radio:60};
 const RIVAL_PIT_COOLDOWN_S=20;
 const STRATEGY_COALESCE_S=15;
 const PENDING_LAP_REFRESH_S=25;
 const CONSULT_RADIO_LIMIT=12;
+const VOICE_ANSWER_MS=8000;
+export const NO_DRIVER='Nobody is driving. Open the race first, keep it open, and attach again.';
 const STEP_LOCK_TICKS=12;
 const STEP_LOCK_TIMEOUT_MS=3500;
 const EXPERIMENT_INTERVAL_MS={
@@ -46,6 +49,8 @@ export class RaceRoom {
  strategyWebhook?:RaceState['strategyWebhook'];
  guestStrategyWebhook?:RaceState['strategyWebhook'];
  strategyOnDemand?:boolean;
+ private voiceEngineers:Partial<Record<Team,boolean>>={};
+ private voiceCalls=new Map<string,{peer:Peer;settle:(answer:string|Error)=>void}>();
  strategyEvents?:StrategyEvents;
  guestStrategyEvents?:StrategyEvents;
  private nextDrive={a:0,b:0};
@@ -178,7 +183,39 @@ export class RaceRoom {
  private reset(){this.cancelPendingWork();this.clearCustomDrivers();this.race=createRace(this.race.laps,this.race.circuit);this.decisions={a:null,b:null};this.intents={a:0,b:0};this.engineerCalls={a:0,b:0};this.engineerWindow={};this.lastRivalPitEventAt={};this.lastStrategyOfferAt={};this.gapHistory={a:[],b:[]};this.observedFieldStops={a:new Map(),b:new Map()};this.lastSector={};this.pendingBox={};this.radioRevision={a:0,b:0};this.awaitingChatReply.clear();this.latestChatRadio=undefined;this.driverConsultRadio=undefined;this.strategyEvents?.clearDriverQuestion();this.guestStrategyEvents?.clearDriverQuestion();this.history=[];this.replay=[];this.bestReplayScore=0;this.manualUntil={a:0,b:0};this.humanInputs={};this.captureUntil=0;this.clearEventLog();this.broadcast();}
 
  connected(){if(this.live||this.watchMode)return {a:true,b:true};let a=false,b=this.solo;for(const p of this.peers){if(p.role==='engineer')continue;if(p.team==='a')a=true;else if(p.team==='b')b=true;if(a&&b)break;}return {a,b};}
- engineerConnected(){let a=false,b=false;for(const p of this.peers){if(p.role!=='engineer')continue;if(p.team==='a')a=true;else if(p.team==='b')b=true;}return {a,b};}
+ engineerConnected(){let a=false,b=false;for(const p of this.peers){if(p.role!=='engineer')continue;if(p.team==='a')a=true;else if(p.team==='b')b=true;}return {a:a||this.voiceEngineers.a===true,b:b||this.voiceEngineers.b===true};}
+ /** A person or model that talks to the driver outside the game takes the seat, so the automatic engineer stays quiet. */
+ setVoiceEngineer(team:Team,connected:boolean){
+  if(connected===Boolean(this.voiceEngineers[team])||(connected&&this.engineerConnected()[team]))return;
+  this.voiceEngineers[team]=connected;
+  this.engineerMode[team]=connected?'joined':'mock';
+  if(connected)this.cancelEngineer(team);
+  this.broadcast();
+ }
+ /** The driver whose page can take a call. A key selects the seat that it belongs to. */
+ voiceDriver(key?:string):Peer|undefined{
+  let driver:Peer|undefined;
+  for(const p of this.peers){
+   if(!p.voice||!p.team)continue;
+   if(key===undefined||sameCredential(key,(this.live?this.strategyDriverKeys:this.tokens)?.[p.team]))driver=p;
+  }
+  return driver;
+ }
+ describeDrive(){const team=this.voiceDriver()?.team;return team?describeTelemetry(this.race,team):null;}
+ callDriver(offer:string,key?:string,iceServers?:RTCIceServer[]):Promise<string>{
+  const peer=this.voiceDriver(key);
+  if(!peer)return Promise.reject(new Error(NO_DRIVER));
+  return new Promise((resolve,reject)=>{
+   const id=crypto.randomUUID();
+   const settle=(answer:string|Error)=>{
+    clearTimeout(timer);this.voiceCalls.delete(id);
+    if(typeof answer==='string')resolve(answer);else reject(answer);
+   };
+   const timer=setTimeout(()=>settle(new Error('The race did not answer. Keep its window visible, and attach again.')),VOICE_ANSWER_MS);
+   this.voiceCalls.set(id,{peer,settle});
+   peer.send({type:'voice-offer',id,sdp:offer,...(iceServers?{iceServers}:{})});
+  });
+ }
  state():RaceState{
   const aiControlStyle:NonNullable<RaceState['aiControlStyle']>={};
   for(const team of TEAMS){const driver=this.customDrivers[team];if(driver)aiControlStyle[team]=driver.controlStyle;}
@@ -196,6 +233,8 @@ export class RaceRoom {
   if(!this.peers.delete(p))return;
   p.request?.abort();
   if(this.audible===p)this.audible=null;
+  for(const call of this.voiceCalls.values())if(call.peer===p)call.settle(new Error('The driver left the race.'));
+  if(p.voice==='connected'&&p.team)this.setVoiceEngineer(p.team,false);
   if(!p.joined)return;
   if(p.team){
    if(p.role==='engineer'){
@@ -716,7 +755,7 @@ export class RaceRoom {
   const {event,window}=pending,car=this.race.cars[event.team];
   if(event.observation.raceControl.revision!==(this.race.control?.revision??0))return;
   if(car.finishTime!==null||car.pit!=='none'||car.lap!==window.lap||this.radioRevision[event.team]!==window.revision)return;
-  if(this.isChatConnected(event.team))return;
+  if(this.isChatConnected(event.team)||this.voiceEngineers[event.team])return;
   this.updateChatState(event.team,'fallback');
   const instruction=mockEngineer(this.race,event.team,true,this.gapHistory[event.team]);
   this.radio(event.team,instruction,'fallback');
@@ -994,6 +1033,15 @@ export class RaceRoom {
   if(msg.type==='event-log'){
    p.eventLog=msg.subscribe===true;
    if(p.eventLog)p.send({type:'event-log',reset:true,entries:Object.values(this.eventLog).flat().sort((a,b)=>a.id-b.id)});
+   return;
+  }
+  if(msg.type==='voice-line'){
+   if(p.team&&p.role==='driver'){p.voice=msg.connected?'connected':'ready';this.setVoiceEngineer(p.team,msg.connected);}
+   return;
+  }
+  if(msg.type==='voice-answer'){
+   const call=this.voiceCalls.get(msg.id);
+   if(call?.peer===p)call.settle(msg.sdp??new Error(msg.error));
    return;
   }
   if(msg.type==='audio'){

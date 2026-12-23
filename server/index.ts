@@ -22,7 +22,8 @@ import {WebSocketServer,WebSocket} from 'ws';
 import {NodeStreamableHTTPServerTransport,toNodeHandler,toWebRequest} from '@modelcontextprotocol/node';
 import {createMcpHandler,isLegacyRequest} from '@modelcontextprotocol/server';
 import {isMatchup,type Matchup} from '../src/race/matchup';
-import {RaceRoom} from './race-room';
+import {NO_DRIVER,RaceRoom} from './race-room';
+import {MCP_REALTIME_PATH} from './voice-engineer';
 import {createRaceMcp,MCP_APP_PATH,strategySeatResult,type RaceGateway,type StrategyDriver} from './race-mcp';
 import {roomControlHeaders,STRATEGY_CONTROL_BODY_LIMIT,parseStrategyControl} from './strategy-room-http';
 if(Number(process.versions.node.split('.')[0])<22)throw new Error('Node.js 22+ is required.');
@@ -169,6 +170,16 @@ const raceGateway=(eventsDisabled=false):RaceGateway=>({
 const gateway=raceGateway(),appGateway=raceGateway(true);
 const modernMcp=createMcpHandler(()=>createRaceMcp(origin,gateway),{legacy:'reject'});
 const handleModernMcpApp=toNodeHandler(createMcpHandler(()=>createRaceMcp(origin,appGateway),{legacy:'reject'}));
+/** Without a seat, the newest race with a driver. This server is for people on one computer. */
+const drivenRoom=()=>[...rooms.values()].filter(room=>room.expiresAt>Date.now()&&room.voiceDriver()).at(-1);
+const handleRealtimeMcp=toNodeHandler(createMcpHandler(()=>createRaceMcp(origin,{...appGateway,realtime:{
+ call:async(offer,seat)=>{
+  const room=seat?rooms.get(seat.room):drivenRoom();
+  if(!room)throw new Error(NO_DRIVER);
+  return room.callDriver(offer,seat?.key);
+ },
+ describe:async()=>drivenRoom()?.describeDrive()??null,
+}}),{legacy:'stateless'}));
 const handleModernMcp=toNodeHandler({
  async fetch(request,options){
   const response=await modernMcp.fetch(request,options);
@@ -194,6 +205,18 @@ async function handleHttp(req:import('node:http').IncomingMessage,res:import('no
  const url=URL.parse(req.url??'/',origin),path=url?.pathname;const json=(v:unknown,status=200)=>{res.writeHead(status,{'Content-Type':'application/json','Cache-Control':'no-store','Referrer-Policy':'no-referrer'});res.end(JSON.stringify(v));};
  if(!url||!path){json({error:'Invalid request URL'},400);return;}
  if(!validHost(req.headers.host)){json({error:'Invalid Host'},403);return;}
+ if(path===MCP_REALTIME_PATH){
+  res.setHeader('Access-Control-Allow-Origin','*');
+  res.setHeader('Access-Control-Allow-Headers','Content-Type, MCP-Protocol-Version, MCP-Session-Id, Mcp-Method, Mcp-Name');
+  res.setHeader('Access-Control-Allow-Methods','POST, OPTIONS');
+  if(req.method==='OPTIONS'){res.writeHead(204);res.end();return;}
+  if(req.method!=='POST'){json({error:'Use POST'},405);return;}
+  let body;
+  try{body=await readNodeJson(req,MCP_BODY_LIMIT);}
+  catch(error){json({jsonrpc:'2.0',id:null,error:{code:-32700,message:'Invalid MCP request body.'}},error instanceof BodyTooLarge?413:400);return;}
+  await handleRealtimeMcp(req,res,body);
+  return;
+ }
  if(path==='/mcp'||path===MCP_APP_PATH){
   const eventsDisabled=path===MCP_APP_PATH;
   if(eventsDisabled){
