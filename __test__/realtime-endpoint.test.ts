@@ -37,7 +37,7 @@ afterAll(()=>{server.kill('SIGTERM');});
 it('lists the race to clients without the modern protocol, such as the ChatGPT polyfill',async()=>{
  const {result:{sources}}=await rpc('realtime/list',{});
  expect(sources).toEqual([expect.objectContaining({
-  id:'grand-prix-race',profiles:['webrtc'],media:[{kind:'video',direction:'server-to-host'}],data:['observations'],stateResource:'grand-prix://telemetry',
+  id:'grand-prix-race',profiles:['webrtc'],media:[{kind:'video',direction:'server-to-host'}],data:['observations','app'],stateResource:'grand-prix://telemetry',
  })]);
  const {result:{contents}}=await rpc('resources/read',{uri:'grand-prix://telemetry'});
  expect(contents[0].text).toContain('Nobody is driving yet');

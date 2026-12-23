@@ -190,11 +190,14 @@ ChatGPT has no `realtime` support, so this uses the Chrome extension from that r
 2. In ChatGPT developer mode, add `https://f1-realtime-preview.<your-subdomain>.workers.dev/mcp/realtime` as an MCP server without authentication.
 3. Ask ChatGPT to open a Grand Prix for you to drive.
 4. **MCP Channels** at the bottom right shows that the app asks for a connection. Click **Attach**.
-5. Start **Voice** and say: "You are my race engineer. My view and live telemetry are in my video. Keep it short, like team radio."
+5. In the same panel, tick **Let ChatGPT speak first**. This is needed once.
+6. Start **Voice**. The game tells ChatGPT to be your race engineer, and you get a radio check. Ask it anything while you drive.
 
 **Drive in a window next to ChatGPT:** run `npm run chatgpt`, and follow the steps that it prints. Use the `/?drive&online` link. The plain `/?drive` link runs in the browser only, so nothing can connect to it.
 
 **To pit:** press `P`, or the **Pit** button, before the pit entry. The card at the top right shows the distance, the next tyres and how to stay out (`P` again). `T` changes the tyres. The car turns in by itself. While Voice is your engineer, the automatic engineer is quiet, so a stop needs your `P` or a radio order from ChatGPT.
+
+**When it speaks first:** ChatGPT Voice never starts to talk by itself. So the game sends short `RACE UPDATE` messages into the chat, and Voice answers them out loud: at the start, after each lap, for safety cars, flags, damage, wrong or worn tyres, lost and gained places, close fights, stops and the finish. It sends one at most every 22 seconds, or 6 for urgent news. The extension waits until nobody is talking, and drops an update that is too old. The words are in [engineer-prompts.ts](src/race/engineer-prompts.ts).
 
 How it works:
 

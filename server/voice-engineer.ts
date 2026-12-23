@@ -8,7 +8,7 @@ export const NO_RACE='RACE ENGINEER\nStatus: Nobody is driving yet. Telemetry st
 export const RACE_SOURCE:RealtimeSource={
  id:'grand-prix-race',title:'Race view and telemetry',
  description:'What the driver sees, and live telemetry of their car, for a race engineer who talks to them by voice.',
- profiles:['webrtc'],media:[{kind:'video',direction:'server-to-host'}],data:['observations'],stateResource:TELEMETRY_URI,
+ profiles:['webrtc'],media:[{kind:'video',direction:'server-to-host'}],data:['observations','app'],stateResource:TELEMETRY_URI,
 };
 
 /** Which race a host wants. Without it, the race that the same person drives in another window. */

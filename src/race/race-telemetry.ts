@@ -23,28 +23,33 @@ function bestWetTyre({weather,tyres}:Observation){
   .reduce((best,entry)=>entry[1]>best[1]?entry:best);
 }
 
+export interface EngineerCall {
+ kind:'safety-car'|'yellow'|'damage'|'wrong-tyre'|'last-stop'|'fuel'|'tyres'|'behind'|'ahead'|'limits'|'must-stop';
+ text:string;
+}
 /** What an engineer would raise now, most urgent first. The model still decides. */
-function callsToMake(race:Race,o:Observation):string[]{
+export function callsToMake(race:Race,o:Observation):EngineerCall[]{
  const {tyres,pit,fuel,weather,raceControl,gaps,telemetry}=o;
- const calls:string[]=[],panels=damagedPanels(o.damage);
+ const calls:EngineerCall[]=[],panels=damagedPanels(o.damage);
+ const add=(kind:EngineerCall['kind'],text:string)=>{calls.push({kind,text});};
  const canStop=pit.phase==='none'&&!(pit.pastCommitment&&o.lapsRemaining<=1);
  const mustStop=canStop&&!tyres.dryCompoundRuleSatisfied
   ?`Must still use a second dry tyre (${dryCompounds.filter(c=>c!==tyres.compound&&tyres.availableSets[c]>0).join(' or ')||'none left'}).`:'';
  // Races of ten laps or more also need a fuel sample at the end.
  const shortOfFuel=(race.laps>=10?fuel.fiaMinimumSampleKg:0)-fuel.projectedAtFlagKg;
- if(raceControl.flag==='safety-car')calls.push('Safety car is out. A stop costs less now.');
- if(raceControl.flag==='yellow')calls.push('Yellow flag. Slow down and do not overtake.');
- if(panels.length)calls.push(`Damage at the ${panels.join(', ')}. Repair adds ${seconds(pit.estimatedRepairSeconds)} to a stop.`);
+ if(raceControl.flag==='safety-car')add('safety-car','Safety car is out. A stop costs less now.');
+ if(raceControl.flag==='yellow')add('yellow','Yellow flag. Slow down and do not overtake.');
+ if(panels.length)add('damage',`Damage at the ${panels.join(', ')}. Repair adds ${seconds(pit.estimatedRepairSeconds)} to a stop.`);
  const [tyre,grip]=bestWetTyre(o);
  if(canStop&&weather.wetness>.05&&tyre!==tyres.compound&&grip-weather.wetGripByCompound[tyres.compound]>.08)
-  calls.push(`Wrong tyre for this track. The ${tyre} has more grip.`);
- if(mustStop&&o.lapsRemaining<=2)calls.push(`${mustStop} ${o.lapsRemaining===1?'Stop this lap':'Stop this lap or next'}, or take a 30 s penalty.`);
- if(shortOfFuel>0)calls.push(`Short of fuel by ${shortOfFuel.toFixed(1)} kg. Lift and coast.`);
- if(canStop&&tyres.estimatedLapsToCliff<1)calls.push('Tyres are nearly finished. Pit soon or manage them.');
- if(gaps.behind!==null&&gaps.behind<1)calls.push('Car behind is within a second. Defend, and use battery on the straight.');
- if(gaps.ahead!==null&&gaps.ahead<1)calls.push(telemetry.drsAvailable?'DRS is available. Attack.':'Car ahead is within a second. Get close for DRS.');
- if(telemetry.warnings)calls.push(`${telemetry.warnings} track limits warning${telemetry.warnings===1?'':'s'}. Keep it inside the lines.`);
- if(mustStop&&o.lapsRemaining>2)calls.push(mustStop);
+  add('wrong-tyre',`Wrong tyre for this track. The ${tyre} has more grip.`);
+ if(mustStop&&o.lapsRemaining<=2)add('last-stop',`${mustStop} ${o.lapsRemaining===1?'Stop this lap':'Stop this lap or next'}, or take a 30 s penalty.`);
+ if(shortOfFuel>0)add('fuel',`Short of fuel by ${shortOfFuel.toFixed(1)} kg. Lift and coast.`);
+ if(canStop&&tyres.estimatedLapsToCliff<1)add('tyres','Tyres are nearly finished. Pit soon or manage them.');
+ if(gaps.behind!==null&&gaps.behind<1)add('behind','Car behind is within a second. Defend, and use battery on the straight.');
+ if(gaps.ahead!==null&&gaps.ahead<1)add('ahead',telemetry.drsAvailable?'DRS is available. Attack.':'Car ahead is within a second. Get close for DRS.');
+ if(telemetry.warnings)add('limits',`${telemetry.warnings} track limits warning${telemetry.warnings===1?'':'s'}. Keep it inside the lines.`);
+ if(mustStop&&o.lapsRemaining>2)add('must-stop',mustStop);
  return calls.slice(0,3);
 }
 
@@ -95,6 +100,6 @@ export function describeTelemetry(race:Race,team:Team,driverMode:DriverControlMo
   `Weather: ${wet}. Outlook ${weather.outlook==='dry'?'dry':weather.outlook+' rain'}`,
   `Flag: ${flag}${raceControl.speedLimitKph?`, limit ${raceControl.speedLimitKph} km/h`:''}`,
   `Damage: ${damage?`${damage}%${panels.length?`, ${panels.join(', ')}`:', minor'}`:'none'}${telemetry.penaltySeconds?`. Penalty ${seconds(telemetry.penaltySeconds)}`:''}`,
-  `CALL NOW: ${calls.join(' ')||'Nothing urgent.'}`,
+  `CALL NOW: ${calls.map(({text})=>text).join(' ')||'Nothing urgent.'}`,
  ].join('\n');
 }

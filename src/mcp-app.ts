@@ -503,6 +503,11 @@ function offerVoiceEngineer(channelId:string,room:string,key:string){
  window.top?.postMessage({__mcpRealtime:true,type:'realtime/request-open',relay:false,serverUrl:origin+'/mcp/realtime',channelId,params:{room,key}},'https://chatgpt.com');
 }
 
+// Its message to Voice can move the keyboard to ChatGPT's message box, while the driver holds the throttle.
+window.addEventListener('message',({source,origin:sender,data})=>{
+ if(source===window.top&&sender==='https://chatgpt.com'&&data?.__mcpRealtime===true&&data.type==='realtime/focus'&&strategyDriver==='human')window.focus();
+});
+
 async function showLive(revision:number,invite:LiveInvitation,phase:LivePhase='running',strategyKey?:string,settings?:{
  practice:boolean;seat?:Team;guestInvitation?:string;circuit?:CircuitId;laps?:number;driver?:StrategyDriver;multiplayer?:boolean;collapseMenu?:boolean;autoStart?:boolean;
 }){
