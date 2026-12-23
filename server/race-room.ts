@@ -171,6 +171,7 @@ export class RaceRoom {
    delete this.humanInputs[team];
   }
   this.driverMode[team]=driver;
+  if(this.voiceEngineers[team])this.seatVoiceEngineer(team);
   this.drive=this.driverMode.a==='human'||this.driverMode.b==='human';
   if(driver==='autopilot'||driver==='human'||(this.customDrivers[team]&&this.customDrivers[team].engine!==driver)){
    this.clearCustomDriver(team);
@@ -188,9 +189,14 @@ export class RaceRoom {
  setVoiceEngineer(team:Team,connected:boolean){
   if(connected===Boolean(this.voiceEngineers[team])||(connected&&this.engineerConnected()[team]))return;
   this.voiceEngineers[team]=connected;
-  this.engineerMode[team]=connected?'joined':'mock';
-  if(connected)this.cancelEngineer(team);
+  this.seatVoiceEngineer(team);
   this.broadcast();
+ }
+ /** Only a person can act on a voice. On autopilot, the automatic engineer must still run the car. */
+ private voiceDecides(team:Team){return this.voiceEngineers[team]===true&&this.driverMode[team]==='human';}
+ private seatVoiceEngineer(team:Team){
+  if(this.voiceDecides(team)){this.engineerMode[team]='joined';this.cancelEngineer(team);}
+  else if(this.engineerMode[team]==='joined'){this.engineerMode[team]='mock';this.manualUntil[team]=0;delete this.engineerWindow[team];}
  }
  /** The driver whose page can take a call. A key selects the seat that it belongs to. */
  voiceDriver(key?:string):Peer|undefined{
@@ -201,7 +207,7 @@ export class RaceRoom {
   }
   return driver;
  }
- describeDrive(){const team=this.voiceDriver()?.team;return team?describeTelemetry(this.race,team):null;}
+ describeDrive(){const team=this.voiceDriver()?.team;return team?describeTelemetry(this.race,team,this.driverMode[team]):null;}
  callDriver(offer:string,key?:string,iceServers?:RTCIceServer[]):Promise<string>{
   const peer=this.voiceDriver(key);
   if(!peer)return Promise.reject(new Error(NO_DRIVER));
@@ -755,7 +761,7 @@ export class RaceRoom {
   const {event,window}=pending,car=this.race.cars[event.team];
   if(event.observation.raceControl.revision!==(this.race.control?.revision??0))return;
   if(car.finishTime!==null||car.pit!=='none'||car.lap!==window.lap||this.radioRevision[event.team]!==window.revision)return;
-  if(this.isChatConnected(event.team)||this.voiceEngineers[event.team])return;
+  if(this.isChatConnected(event.team)||this.voiceDecides(event.team))return;
   this.updateChatState(event.team,'fallback');
   const instruction=mockEngineer(this.race,event.team,true,this.gapHistory[event.team]);
   this.radio(event.team,instruction,'fallback');
@@ -1118,6 +1124,7 @@ export class RaceRoom {
     this.decisions[team]=null;
     p.request?.abort();
     if(msg.mode!=='human')delete this.humanInputs[team];
+    if(this.voiceEngineers[team])this.seatVoiceEngineer(team);
     if(this.race.phase==='racing'){
      const label=msg.mode==='human'?'MANUAL CONTROL · YOU ARE DRIVING':msg.mode==='jev'?'JEV IN CONTROL':'AUTOPILOT ENGAGED';
      event(this.race,'radio',team,label);

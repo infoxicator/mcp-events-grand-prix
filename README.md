@@ -199,7 +199,8 @@ How it works:
 - A race in chat gives the extension its own seat. In a separate window, the endpoint finds the newest race that is driven from the same network address. On a shared network, that can be somebody else's race.
 - Open the race before you attach, and attach again after you reload it. Keep it visible: a hidden race sends no new data, and tells the engineer so.
 - To connect across networks that block direct connections, set the Worker secrets `CF_TURN_KEY_ID` and `CF_TURN_API_TOKEN` from a Cloudflare TURN key: `npx wrangler secret put CF_TURN_KEY_ID --env realtime`.
-- While Voice is attached, the automatic engineer is quiet and the cockpit shows **Engineer connected**. ChatGPT answers when you speak, and does not call you by itself.
+- When you drive, Voice takes the engineer's seat: the automatic engineer is quiet, and the cockpit shows **Engineer connected**. On autopilot, the automatic engineer keeps running the car, and the telemetry says who drives and what the last order was. You can switch during a race.
+- ChatGPT answers when you speak, and does not call you by itself.
 - The Worker has this endpoint only when `REALTIME` is `1`. `vendor/` has the `realtime` library, which is not on npm yet.
 
 ### SEP-3415 Events endpoint

@@ -11,7 +11,12 @@ async function race(){
  const offers=()=>inbox.filter(message=>message.type==='voice-offer');
  return {room,driver,offers,ready:()=>room.message(driver,{type:'voice-line',connected:false})};
 }
-const spoken=(room:RaceRoom)=>room.race.radio.filter(({team,speaker})=>team==='a'&&speaker==='ENGINEER').length;
+/** Runs the race, and counts how often the automatic engineer made a call. */
+async function automaticCalls(room:RaceRoom,seconds:number){
+ const before=room.engineerCalls.a;
+ for(let second=0;second<seconds;second++){room.advance(120);await vi.advanceTimersByTimeAsync(20);}
+ return room.engineerCalls.a-before;
+}
 
 describe('the line between a voice host and the driver',()=>{
  beforeEach(()=>{vi.useFakeTimers();});
@@ -73,11 +78,31 @@ describe('the line between a voice host and the driver',()=>{
   expect(room.state().engineerConnected?.a).toBe(true);
   expect(room.engineerMode.a).toBe('joined');
   await room.message(driver,{type:'start'});
-  const before=spoken(room);
-  room.advance(120*60);
-  expect(spoken(room)).toBe(before);
+  expect(await automaticCalls(room,20)).toBe(0);
   await room.message(driver,{type:'voice-line',connected:false});
   expect(room.state().engineerConnected?.a).toBe(false);
+  expect(room.engineerMode.a).toBe('mock');
+  expect(await automaticCalls(room,20)).toBeGreaterThan(0);
+ });
+
+ it('keeps the automatic engineer working on autopilot, also after a switch during the race',async()=>{
+  const {room,driver}=await race();
+  await room.message(driver,{type:'driver-mode',mode:'autopilot'});
+  await room.message(driver,{type:'voice-line',connected:true});
+  expect(room.state().engineerConnected?.a).toBe(true);
+  expect(room.engineerMode.a).toBe('mock');
+  await room.message(driver,{type:'start'});
+  expect(await automaticCalls(room,20)).toBeGreaterThan(0);
+  await room.message(driver,{type:'voice-line',connected:true});
+  await room.message(driver,{type:'driver-mode',mode:'human'});
+  expect(room.engineerMode.a).toBe('joined');
+  await room.message(driver,{type:'driver-mode',mode:'autopilot'});
+  expect(room.engineerMode.a).toBe('mock');
+  expect(room.describeDrive()).toContain('Driver: autopilot. The user watches.');
+  // Races that open in a chat change the driver this way.
+  room.setStrategyDriverMode('a','human');
+  expect(room.engineerMode.a).toBe('joined');
+  room.setStrategyDriverMode('a','autopilot');
   expect(room.engineerMode.a).toBe('mock');
  });
 

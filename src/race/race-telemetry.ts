@@ -3,7 +3,7 @@ import {playerEntry} from './grid';
 import {dryCompounds} from './race-control';
 import {observeStrategy} from './strategy-observation';
 import {getTrack} from './track';
-import type {Compound,PanelDamage,Race,Team} from './types';
+import type {Compound,DriverControlMode,PanelDamage,Race,Team} from './types';
 
 type Observation=ReturnType<typeof observeStrategy>;
 
@@ -49,11 +49,12 @@ function callsToMake(race:Race,o:Observation):string[]{
 }
 
 /** The whole state on one screen. A host may draw it as a picture, so the lines are short and labelled. */
-export function describeTelemetry(race:Race,team:Team):string{
+export function describeTelemetry(race:Race,team:Team,driverMode:DriverControlMode='human'):string{
  const car=race.cars[team],track=getTrack(race.circuit),o=observeStrategy(race,team);
  const {telemetry,tyres,fuel,energy,pit,weather,raceControl,gaps}=o;
  const driver=playerEntry(team);
- const title=`RACE ENGINEER · ${driver.name} #${driver.number} · ${track.name}`;
+ const order=car.instruction.line;
+ const title=`RACE ENGINEER · ${driver.name} #${driver.number} · ${track.name}`+(driverMode==='human'?'':`\nDriver: ${driverMode==='autopilot'?'autopilot':'AI'}. The user watches.${order?` Last order: ${order}`:''}`);
  if(race.phase==='lobby')return `${title}\nStatus: On the grid, ${race.laps} laps. The driver has not started the race yet.\nTyres: ${tyres.compound}`;
  if(race.phase==='lights')return `${title}\nStatus: Start lights are on, ${race.laps} laps. Starting P${telemetry.position} on ${tyres.compound} tyres.`;
 

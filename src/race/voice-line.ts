@@ -6,13 +6,14 @@ const VIEW={width:960,height:540,fps:15,bitrate:2_000_000};
 const DATA_CHANNEL_LABEL='mcp-realtime';
 const TELEMETRY_MS=500;
 const GATHER_MS=1500;
+// The page gets no new state then, for example because its window is hidden.
+const OFFLINE=['PAUSED','RECONNECTING','DISCONNECTED','RACE EXPIRED','CONNECTING'];
 const PAUSED='RACE ENGINEER\nStatus: No live telemetry now. The race window is hidden or lost its connection. Do not use earlier numbers.';
 
 interface VoiceLineOptions{
  team:Team;
  state:()=>RaceState|null;
- /** The page gets no new state, for example because its window is hidden. */
- paused:()=>boolean;
+ status:()=>string;
  send:(message:ClientMessage)=>void;
 }
 
@@ -20,7 +21,7 @@ interface VoiceLineOptions{
  * The driver's end of a line to a voice assistant, which is the race engineer. The server only passes on
  * the offer and the answer. The view of the track and the telemetry go straight from this page to the host.
  */
-export function createVoiceLine({team,state,paused,send}:VoiceLineOptions){
+export function createVoiceLine({team,state,status,send}:VoiceLineOptions){
  let line:{peer:RTCPeerConnection;channel?:RTCDataChannel;timer?:ReturnType<typeof setInterval>}|undefined;
  let view:{context:CanvasRenderingContext2D;track:MediaStreamTrack}|undefined;
  let connected=false,drawnAt=0;
@@ -32,8 +33,9 @@ export function createVoiceLine({team,state,paused,send}:VoiceLineOptions){
   line=undefined;
   clearInterval(timer);
   if(channel?.readyState==='open')try{channel.send(JSON.stringify({kind:'ended',reason:'source_ended'}));}catch{/* The host sees the connection close. */}
-  peer.close();
   view?.track.stop();view=undefined;
+  // Closing at once would drop the message.
+  setTimeout(()=>peer.close(),200);
   if(connected){connected=false;announce();}
  }
 
@@ -52,9 +54,9 @@ export function createVoiceLine({team,state,paused,send}:VoiceLineOptions){
  function startTelemetry(opened:NonNullable<typeof line>,channel:RTCDataChannel){
   let seq=0,last='';
   const report=()=>{
-   const race=state()?.race;
+   const current=state(),race=current?.race;
    if(line!==opened||channel.readyState!=='open'||!race)return;
-   const text=paused()&&race.phase!=='finished'?PAUSED:describeTelemetry(race,team);
+   const text=OFFLINE.includes(status())&&race.phase!=='finished'?PAUSED:describeTelemetry(race,team,current.driverMode?.[team]);
    if(text===last)return;
    last=text;
    channel.send(JSON.stringify({kind:'observation',seq:++seq,content:[{type:'text',text}]}));

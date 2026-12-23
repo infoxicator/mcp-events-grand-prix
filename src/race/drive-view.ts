@@ -140,8 +140,8 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   role: 'driver',
   shouldDecide: (s) => !embedded && !s.aiControlStyle?.[seat] && (s.driverMode?.[seat] ?? 'jev') === 'jev',
  });
- const voiceLine = createVoiceLine({team: seat, state: () => conn.state,
-  paused: () => ['PAUSED','RECONNECTING','DISCONNECTED','RACE EXPIRED','CONNECTING'].includes(conn.status), send: (message) => conn.send(message)});
+ const voiceLine = createVoiceLine({team: seat, state: () => conn.state, status: () => conn.status,
+  send: (message) => conn.send(message)});
  let promotingRoom: Promise<HostedRoom> | null = null;
  let promoteForEngineer=false;
  let promotedStart=false;

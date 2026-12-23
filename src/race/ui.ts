@@ -10,6 +10,7 @@ import '@fontsource/space-grotesk/400.css';import '@fontsource/space-grotesk/500
 import './style.css';
 import {bindEngineerHelp,engineerHelp,type EngineerRaceStart} from './engineer-invite';
 import {createScene,type CameraMode} from './scene';
+import {createVoiceLine} from './voice-line';
 import {connect,createInterpolator,type Connection} from './network';
 import {blendRace} from './presentation-motion';
 import {createWebRoom,escapeHtml,httpLink,pendingRaceCommand,watchURL,webURL} from './web-links';
@@ -35,7 +36,7 @@ const rcIcons={
  moderate:rcSvg('<path d="M6.5 14.8h10.8a3.7 3.7 0 0 0 .5-7.35 5.2 5.2 0 0 0-10-1.45A3.8 3.8 0 0 0 6.5 14.8Z" fill="currentColor" fill-opacity=".16"/><path d="M9.5 17.8l-.8 3M14.8 17.8l-.8 3"/>'),
  heavy:rcSvg('<path d="M6.5 14.2h10.8a3.7 3.7 0 0 0 .5-7.35 5.2 5.2 0 0 0-10-1.45A3.8 3.8 0 0 0 6.5 14.2Z" fill="currentColor" fill-opacity=".2"/><path d="M8 17.2l-1 3.3M12.2 17.2l-1 3.3M16.4 17.2l-1 3.3"/>'),
 };
-export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|null;controller?:boolean;telemetry?:boolean;strategySeat?:Team;openLink?:(url:string)=>void;sendDriverQuestion?:SendDriverQuestion;onCleanBroadcastChange?:(clean:boolean)=>void}={}){
+export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|null;controller?:boolean;telemetry?:boolean;strategySeat?:Team;onVoiceLine?:()=>void;openLink?:(url:string)=>void;sendDriverQuestion?:SendDriverQuestion;onCleanBroadcastChange?:(clean:boolean)=>void}={}){
  const nodes=new Map<string,HTMLElement>();
  const el=(id:string)=>{
   const cached=nodes.get(id);if(cached)return cached;
@@ -52,6 +53,11 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
  const showEventLog=Boolean(options.openLink||room.live||params.has('events'));
  const c=strategySeat?connect(strategySeat,room,{role:'driver',shouldDecide:()=>false})
   :connect(options.controller===false?null:team,room,isEngineer?{role:'engineer'}:undefined);
+ const voiceLine=strategySeat?createVoiceLine({team:strategySeat,state:()=>c.state,status:()=>c.status,send:message=>c.send(message)}):undefined;
+ if(voiceLine){
+  c.onJoined=()=>{if(c.team===strategySeat){voiceLine.announce();options.onVoiceLine?.();}};
+  c.onVoiceOffer=offer=>void voiceLine.answer(offer);
+ }
  const interpolate=createInterpolator();let camera:CameraMode=isEngineer?'broadcast':team?`cockpit-${team}`:'broadcast',disposed=false,frameId=0,lastUi=0,lastEvent='',replay:Race[]=[],replayStart=0,replayActive=false,graph:number[]=[],lastTick=-1,lastFrame=performance.now(),fps=60;
  const requests=new AbortController(),startCommand=pendingRaceCommand(),replayCommand=pendingRaceCommand(),resetCommand=pendingRaceCommand();
  const raceStatus='<div class="top-status"><i></i><span id="connection" role="status">CONNECTING</span><span class="mock-badge" id="mode">AUTOPILOT</span></div>';
@@ -792,6 +798,7 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
   }
   if(scene)try{
    scene.render(race,now);
+  voiceLine?.show(scene.canvas,now);
   }catch(error){
    renderFailed=true;
    scene.dispose();scene=undefined;
@@ -828,6 +835,6 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
   document.removeEventListener('visibilitychange',onVisibility);document.removeEventListener('mcp-visibility',onVisibility);
   eventLog?.dispose();radio.dispose();driverRadio?.dispose();tcam.dispose();replay.length=0;
   Reflect.deleteProperty(window,'__raceState');Reflect.deleteProperty(window,'__renderStats');
-  presentation.dispose();stopFrame();c.close();scene?.dispose();scene=undefined;el('app').replaceChildren();nodes.clear();
+  presentation.dispose();stopFrame();voiceLine?.hangUp();c.close();scene?.dispose();scene=undefined;el('app').replaceChildren();nodes.clear();
  }};
 }
