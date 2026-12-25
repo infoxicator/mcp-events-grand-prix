@@ -2,6 +2,16 @@
  * SI throughout: kg, m/s, N, W. Combined tyre force is bounded by a friction ellipse. */
 export const VEHICLE={dryMass:800,wheelbase:3.6,tyreRadius:.36,airDensity:1.225,dragArea:1.1,downforceArea:6.2,enginePower:570000,ersPower:120000,batteryJoules:4000000,cgHeight:.3,frontWeight:.455,rollingCoefficient:.014,mu:1.9,maxBrakeG:4.85};
 export const gearboxRatioTenths: readonly number[]=[0,135,102,82,69,60,53,47,42];
+const shiftSpeeds = [26, 36, 46, 56, 66, 76, 86];
+export function automaticGear(speed: number) {
+ let gear = 1;
+ for (const threshold of shiftSpeeds) if (speed > threshold) gear++;
+ return gear;
+}
+export function engineRpm(speed: number, gear: number) {
+ const rpm = speed / (2 * Math.PI * VEHICLE.tyreRadius) * 60 * gearboxRatioTenths[gear] / 10;
+ return Math.min(13000, Math.max(4000, rpm));
+}
 export function forces(speed:number,mass:number,grip:number,drs=false,tow=0,dirtyAir=0,damage=0){
  const q=.5*VEHICLE.airDensity*speed*speed;
  const drag=q*VEHICLE.dragArea*(drs?.77:1)*(1-tow*.18)*(1+.65*damage);

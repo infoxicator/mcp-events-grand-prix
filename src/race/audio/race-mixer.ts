@@ -1,7 +1,8 @@
 import type {FieldCar} from '../grid';
+import {serviceClock} from '../pit-service';
 import type {Track} from '../track';
 import type {Car, Race, Team} from '../types';
-import {VEHICLE} from '../vehicle';
+import {automaticGear, engineRpm, VEHICLE} from '../vehicle';
 import {createMastering, type Bus} from './mastering';
 import {cameraProfile, clamp, engineBands, kerbFrequency, spatialMix, startLights, still, type ListenerPose, type Vector} from './mix';
 import {createMusic} from './music';
@@ -21,9 +22,9 @@ export interface AudioFrame {
 
 const near: PositionMix = {distance: 0, gain: 1, pitch: 1, cutoff: 16000, pan: 0};
 const effects: EffectSample[] = ['impact', 'kerb', 'pit-gun', 'pit-jack', 'pit-release', 'flutter', 'pop',
- 'red-light', 'lights-out', 'radio-on', 'radio-off', 'drs', 'rewind'];
-const layers: LoopSample[] = ['gearbox', 'turbo', 'inverter', 'tyre', 'brakes', 'gravel', 'grass', 'skid',
- 'wind', 'crowd', 'spray', 'radio-static'];
+ 'red-light', 'lights-out', 'radio-on', 'radio-off', 'drs', 'shift-up', 'shift-down', 'tyre-pickup', 'rewind'];
+const layers: LoopSample[] = ['gearbox', 'turbo', 'inverter', 'tyre', 'tyre-roll', 'brakes', 'gravel', 'grass', 'skid',
+ 'wind', 'crowd', 'rain', 'spray', 'radio-static'];
 const cues: Sample[] = ['music-grid', 'music-race', 'music-lights', 'music-finish'];
 
 export function createRaceMixer(context: AudioContext, volume: number, musicEnabled: boolean, drive: boolean) {
@@ -33,21 +34,27 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
  score.enable(musicEnabled);
  const fallback = fallbackMotor(context);
  const own = createPowerUnit(context, samples, mix, fallback, 0, true);
- const rival = !drive && createPowerUnit(context, samples, mix, fallback, 9, true);
- const field = drive ? [] : [16, 25].map(seed => createPowerUnit(context, samples, mix, fallback, seed, false));
+ const rival = createPowerUnit(context, samples, mix, fallback, 9, !drive);
+ const field = (drive ? [16, 25] : [16, 25, 34]).map(seed => ({
+  index: -1,
+  engine: createPowerUnit(context, samples, mix, fallback, seed, false),
+ }));
  const surfacePan = context.createStereoPanner();
  surfacePan.connect(mix.buses.surface);
  const tyre = loopLayer(context, samples, 'tyre', surfacePan, 2);
+ const rolling = loopLayer(context, samples, 'tyre-roll', surfacePan, 5);
  const brakes = loopLayer(context, samples, 'brakes', surfacePan, 4);
- const gravel = loopLayer(context, samples, 'gravel', surfacePan, 6);
- const grass = loopLayer(context, samples, 'grass', surfacePan, 7);
+ const runoffPan = context.createStereoPanner();
+ runoffPan.connect(mix.buses.surface);
+ const gravel = loopLayer(context, samples, 'gravel', runoffPan, 6);
+ const grass = loopLayer(context, samples, 'grass', runoffPan, 7);
  const skid = loopLayer(context, samples, 'skid', surfacePan, 8);
  const wind = loopLayer(context, samples, 'wind', mix.buses.aeroWeather);
  const windFilter = context.createBiquadFilter();
  windFilter.type = 'lowpass';
  windFilter.connect(mix.buses.aeroWeather);
  const spray = loopLayer(context, samples, 'spray', windFilter, 2);
- const rain = loopLayer(context, samples, 'spray', mix.buses.aeroWeather, 6);
+ const rain = loopLayer(context, samples, 'rain', mix.buses.aeroWeather, 6);
  const crowd = loopLayer(context, samples, 'crowd', mix.buses.aeroWeather, 1);
  const staticBed = loopLayer(context, samples, 'radio-static', mix.buses.radioUi, 3);
 
@@ -55,6 +62,7 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
  let service = -1, lastFlutter = -1, lights = -1, lastPhase: Race['phase'] | undefined, previousTeam: Team | undefined;
  let previousTick = -1, wasReplay = false, previousTime = 0;
  let wheelPhase = 0, previousSurfaceTime = 0;
+ let roughTrack: {since: number; side: number} | undefined;
  let duckUntil = 0, transientDuck = 0, radio = false, disposed = false, musicReady = musicEnabled;
  const kerbNext = [0, 0];
  const heard: Record<Team, number> = {a: -1, b: -1};
@@ -85,12 +93,13 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
  function cue(id: EffectSample, amount = .22, bus: Bus = 'fx', rate = 1, pan = 0, delay = 0) {
   if (disposed || !visibility || amount <= .002) return;
   const buffer = samples.get(id);
-  if (buffer) playBuffer(buffer, bus, amount, rate, pan, delay, bus === 'radioUi');
+  const dry = bus === 'radioUi' || bus === 'drivetrain';
+  if (buffer) playBuffer(buffer, bus, amount, rate, pan, delay, dry);
   else {
    const expires = performance.now() + 210, generation = cueGeneration;
    void samples.load(id).then(ready => {
     if (ready && !disposed && visibility && generation === cueGeneration && performance.now() < expires)
-     playBuffer(ready, bus, amount, rate, pan, delay, bus === 'radioUi');
+     playBuffer(ready, bus, amount, rate, pan, delay, dry);
    });
   }
  }
@@ -148,19 +157,33 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
   previousSurfaceTime = now;
   const flat = flatSpots[team] * speed * (.22 + .78 * Math.sin(wheelPhase * Math.PI) ** 4);
   const shoulder = sample.runoff === 'asphalt' ? .06 * speed : 0;
-  tyre((grip ** 1.45 * .29 + .083 * flat + shoulder) * level * clamp((sample.speed + sample.wheelspin * 12) / 25),
+  const onPavement = sample.runoff !== 'gravel' && sample.runoff !== 'grass';
+  const runoffSpread = profile.spatial ? .23 : .46;
+  if (!onPavement) {
+   const roughPan = position.pan + sample.runoffSide * runoffSpread;
+   target(runoffPan.pan, clamp(roughPan, -.92, .92), now);
+   roughTrack ??= {since: now, side: sample.runoffSide};
+  } else if (roughTrack) {
+   if (sample.pit === 'none' && sample.speed > 15 && now - roughTrack.since >= .12) {
+    const pan = position.pan + roughTrack.side * runoffSpread;
+    cue('tyre-pickup', (.24 + speed * .29) * level, 'surface', (.92 + speed * .22) * position.pitch, pan);
+   }
+   roughTrack = undefined;
+  }
+  rolling(onPavement ? speed ** .8 * .24 * (1 - .75 * sample.wetness) * level : 0, (.66 + speed * .65) * position.pitch);
+  tyre(onPavement ? (grip ** 1.45 * .29 + .083 * flat + shoulder) * level * clamp((sample.speed + sample.wheelspin * 12) / 25) : 0,
    (.82 + .35 * grip) * position.pitch, flat > .015 ? .017 : .05);
   brakes(sample.brake ** 2 * (.094 + sample.lockup * .083) * clamp((sample.speed - 12) / 40) * level, (.78 + speed * .37) * position.pitch);
-  gravel(sample.runoff === 'gravel' ? speed ** .65 * .35 * level : 0, .66 + speed * .55);
-  grass(sample.runoff === 'grass' ? speed ** .73 * .29 * level : 0, .69 + speed * .48);
+  gravel(sample.runoff === 'gravel' ? speed ** .65 * .35 * level : 0, (.66 + speed * .55) * position.pitch);
+  grass(sample.runoff === 'grass' ? speed ** .73 * .29 * level : 0, (.69 + speed * .48) * position.pitch);
   skid(sample.sparks * .26 * level, .87 + speed * .43);
   wind(speed ** 1.85 * profile.wind * .26 * (drive ? 1 : .75), .79 + speed * .35);
   target(windFilter.frequency, 2200 + speed * 10200, now, .08);
-  spray(sample.wetness * speed ** 1.30 * .40 * level, .69 + speed * .53);
+  spray(onPavement ? sample.wetness * speed ** 1.30 * .40 * level : 0, .69 + speed * .53);
   kerbs(sample, position);
  }
 
- function carEffects(sample: DriveAudioSample, position: PositionMix) {
+ function carEffects(sample: DriveAudioSample, position: PositionMix, pitClock: number) {
   const now = context.currentTime, {gain: level, pan, pitch} = position;
   if (throttle > .64 && sample.throttle < .27 && sample.rpm > 7100 && now - lastFlutter > .42) {
    cue('flutter', .23 * level, 'fx', pitch, pan);
@@ -169,7 +192,7 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
   }
   if (sample.drs && !drs && drive) cue('drs', .18, 'radioUi');
   if (sample.pit === 'stopped') {
-   const next = sample.pitTime < .31 ? 0 : sample.pitTime < 1.36 ? 1 : sample.pitTime < 2.19 ? 2 : 3;
+   const next = pitClock < .31 ? 0 : pitClock < 1.50 ? 1 : pitClock < 2.17 ? 2 : 3;
    if (next !== service) {
     if (next === 0) cue('pit-jack', .31 * level, 'fx', 1.13, pan);
     if (next === 1 || next === 2) {
@@ -192,12 +215,16 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
 
  function quietCars() {
   own.quiet();
-  if (rival) rival.quiet();
-  for (const voice of field) voice.quiet();
-  tyre.stop(); brakes.stop(); gravel.stop(); grass.stop(); skid.stop(); wind.stop(); spray.stop();
+  rival.quiet();
+  for (const slot of field) {
+   slot.engine.quiet();
+   slot.index = -1;
+  }
+  tyre.stop(); rolling.stop(); brakes.stop(); gravel.stop(); grass.stop(); skid.stop(); wind.stop(); spray.stop();
   kerbNext.fill(0);
   wheelPhase = 0;
   previousSurfaceTime = 0;
+  roughTrack = undefined;
   throttle = 0;
   pit = 'none';
   service = -1;
@@ -261,8 +288,12 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
   lastPhase = race.phase;
   const car = race.cars[team], sample = carAudioSample(car, race, track);
   const profile = cameraProfile(frame.camera);
-  rain(visibility ? sample.rain * .19 : 0, .77 + .26 * sample.rain);
-  crowd(visibility ? (profile.spatial ? .13 : .033) * (race.phase === 'finished' ? 1.35 : 1) : 0);
+  rain(visibility ? sample.rain * (profile.spatial ? .27 : .19) : 0, .91 + .14 * sample.rain);
+  const station = track.wrap(car.distance);
+  const pitStraight = Math.min(station, track.LENGTH - station);
+  const grandstand = clamp(1 - pitStraight / 460);
+  const crowdLevel = profile.spatial ? .045 + .13 * grandstand : .018 + .065 * grandstand;
+  crowd(visibility ? crowdLevel * (race.phase === 'finished' ? 1.35 : 1) : 0, 1, .24);
   if (!playing) { quietCars(); previousListener = undefined; return; }
 
   const elevation = frame.elevation;
@@ -273,11 +304,22 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
   const tangent = track.tangentAt(car.distance);
   const mapPosition = {x: carPosition.x - tangent.x * 17 + tangent.z * 16, y: carPosition.y + 9,
    z: carPosition.z - tangent.z * 17 - tangent.x * 16};
-  const listener = frame.listener ?? {position: profile.spatial ? mapPosition : carPosition, right: {x: tangent.z, y: 0, z: -tangent.x}};
+  const yaw = car.heading || 0;
+  const forward = profile.spatial ? {x: carPosition.x - mapPosition.x, z: carPosition.z - mapPosition.z}
+   : {x: tangent.x * Math.cos(yaw) + tangent.z * Math.sin(yaw), z: tangent.z * Math.cos(yaw) - tangent.x * Math.sin(yaw)};
+  const horizontal = Math.hypot(forward.x, forward.z);
+  const listener = frame.listener ?? {position: profile.spatial ? mapPosition : carPosition,
+   right: {x: -forward.z / horizontal, y: 0, z: forward.x / horizontal}};
   const now = context.currentTime;
   const elapsed = now - (previousListener?.time ?? now);
-  let listenerVelocity = still;
-  if (previousListener && previousListener.camera === frame.camera && elapsed > .005 && elapsed < .17) {
+  function velocityOf(c: FieldCar, direction = track.tangentAt(c.distance)): Vector {
+   const lateral = c.lateralVelocity ?? 0;
+   const y = elevation ? (elevation(c.distance + 4) - elevation(c.distance - 4)) / 8 * c.speed : 0;
+   return {x: direction.x * c.speed - direction.z * lateral, y, z: direction.z * c.speed + direction.x * lateral};
+  }
+  const onboard = !profile.spatial;
+  let listenerVelocity = onboard ? velocityOf(car, tangent) : still;
+  if (!onboard && previousListener && previousListener.camera === frame.camera && elapsed > .005 && elapsed < .17) {
    const prior = previousListener.position;
    const delta = {x: listener.position.x - prior.x, y: listener.position.y - prior.y, z: listener.position.z - prior.z};
    if (Math.hypot(delta.x, delta.y, delta.z) < 120 * elapsed) {
@@ -288,15 +330,17 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
    previousListener = {camera: frame.camera, position: {...listener.position}, time: now};
   }
   function positionFor(c: FieldCar, position = location(c)) {
-   const t = track.tangentAt(c.distance), lateral = c.lateralVelocity ?? 0;
-   const y = elevation ? (elevation(c.distance + 4) - elevation(c.distance - 4)) / 8 * c.speed : 0;
-   return spatialMix(listener, position, {x: t.x * c.speed - t.z * lateral, y, z: t.z * c.speed + t.x * lateral}, listenerVelocity);
+   return spatialMix(listener, position, velocityOf(c), listenerVelocity);
   }
   const spatial = profile.spatial ? positionFor(car, carPosition) : near;
   const street = track.id === 'las-vegas';
-  own.update(sample, profile, spatial, street);
+  const gearChange = own.update(sample, profile, spatial, street);
+  if (gearChange && onboard && race.phase === 'racing' && sample.speed > 10 && sample.pit === 'none') {
+   const force = gearChange === 'up' ? .24 + sample.throttle * .25 : .27 + sample.brake * .26;
+   cue(gearChange === 'up' ? 'shift-up' : 'shift-down', force * profile.drivetrain, 'drivetrain');
+  }
   surface(sample, profile, spatial, team);
-  carEffects(sample, spatial);
+  carEffects(sample, spatial, serviceClock(car));
 
   function impact(car: Car, position: PositionMix) {
    const time = car.lastImpact?.time ?? -1;
@@ -309,31 +353,53 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
   }
   impact(car, spatial);
   const otherCar = race.cars[team === 'a' ? 'b' : 'a'];
-  if (rival) {
-   const otherSpatial = positionFor(otherCar);
-   rival.update(carAudioSample(otherCar, race, track), profile, otherSpatial, street, .65);
-   impact(otherCar, otherSpatial);
-  }
+  const otherSpatial = positionFor(otherCar);
+  const neighbourRange = drive ? 95 : 170;
+  const externalProfile = onboard ? {...profile, spatial: true, exhaust: .91, drivetrain: .43,
+   cutoff: Math.min(9300, profile.cutoff * 1.35), cabin: profile.cabin * .52, world: .16} : profile;
+  if (otherSpatial.distance < neighbourRange) {
+   const weight = (drive ? .53 : .65) * clamp((neighbourRange - otherSpatial.distance) / 24);
+   rival.update(carAudioSample(otherCar, race, track), externalProfile, otherSpatial, street, weight);
+  } else rival.quiet();
+  impact(otherCar, otherSpatial);
   previousTime = race.time;
-  if (!field.length) return;
-  let first: {car: FieldCar; position: Vector; metres: number} | undefined;
-  let second: typeof first;
-  for (const candidate of race.field) {
-   if (candidate.speed < 8) continue;
-   const position = location(candidate);
+  type FieldVoice = {index: number; car: FieldCar; position: Vector; metres: number; order: number};
+  const candidates: FieldVoice[] = [];
+  for (const [index, car] of race.field.entries()) {
+   if (car.finishTime !== null && car.speed < 3) continue;
+   const position = location(car);
    const metres = Math.hypot(position.x - listener.position.x, position.y - listener.position.y, position.z - listener.position.z);
-   if (metres > 170) continue;
-   if (!first || metres < first.metres) { second = first; first = {car: candidate, position, metres}; }
-   else if (!second || metres < second.metres) second = {car: candidate, position, metres};
+   if (metres > neighbourRange) continue;
+   // Keep an audible car on its own voice when two cars briefly exchange distance order.
+   const order = metres - (field.some(slot => slot.index === index) ? 9 : 0);
+   candidates.push({index, car, position, metres, order});
   }
-  [first, second].forEach((entry, index) => {
-   if (!entry) { field[index].quiet(); return; }
-   const fieldCar = entry.car;
-   const speed = fieldCar.speed, gear = clamp(1 + Math.floor((speed - 16) / 10), 1, 8);
-   const rpm = 5000 + clamp(speed / 87) * 6700;
-   field[index].update({speed, gear, rpm, throttle: fieldCar.harvesting ? .2 : .73,
-    ersPower: 0, onRevLimiter: false, pitLimit: false}, profile, positionFor(fieldCar, entry.position), street, index ? .45 : .66);
-  });
+  const closest = candidates.sort((a, b) => a.order - b.order).slice(0, field.length);
+  function updateField(slot: typeof field[number], entry: FieldVoice) {
+   slot.index = entry.index;
+   const {speed, harvesting, pit} = entry.car;
+   const gear = automaticGear(speed);
+   const waiting = race.phase === 'lights';
+   const rpm = waiting ? 5250 + (entry.index % 5) * 420 : engineRpm(speed, gear);
+   const throttle = waiting ? .8 : pit === 'stopped' ? .04 : harvesting ? .2 : .73;
+   const weight = (drive ? .57 : .69) * clamp((neighbourRange - entry.metres) / 24);
+   slot.engine.update({speed, gear, rpm, throttle, ersPower: 0, onRevLimiter: false, pitLimit: false},
+    externalProfile, positionFor(entry.car, entry.position), street, weight);
+  }
+  for (const slot of field) {
+   const match = closest.findIndex(entry => entry.index === slot.index);
+   if (match >= 0) updateField(slot, closest.splice(match, 1)[0]);
+   else if (slot.index >= 0) {
+    slot.engine.quiet();
+    slot.index = -1;
+   }
+  }
+  for (const slot of field) {
+   if (slot.index !== -1) continue;
+   const next = closest.shift();
+   if (!next) break;
+   updateField(slot, next);
+  }
  }
 
  return {

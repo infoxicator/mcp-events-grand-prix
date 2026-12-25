@@ -6,7 +6,7 @@ import {FIELD_STEP_TICKS, classification, opponents, gridSlot, playerEntry, star
 import {advanceField,clearRacingLine,trafficAhead} from './field-physics';
 import {pitBox,pitRoute,teammateInBox,STACK_GAP} from './pit-service';
 import {getTrack,type Track,type CircuitId} from './track';
-import {VEHICLE,brakeCapacity,cornerLimit,drivetrain,gearboxRatioTenths} from './vehicle';
+import {VEHICLE,automaticGear,brakeCapacity,cornerLimit,drivetrain,engineRpm} from './vehicle';
 import {dryCompounds,followNeutralisedQueue,neutralisedQueue,sectorWetnessOf,speedRestriction,startingRaceControl,stepRaceControl,wetGrip} from './race-control';
 import { TEAMS,type Team,type Race,type Car,type Instruction,type DriverIntent,type Compound,type PanelDamage,type ErsMode,type HumanControlInput } from './types';
 import {AI_LANES,type AiControl,type AiPedal} from './ai-controls';
@@ -354,10 +354,8 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
   }
   const wall=hitBarrier(c,track,before);if(wall)crash(c,wall);
   if(c.pit==='none'&&Math.abs(c.offset)>trackHalfWidth(c.distance)+1){c.speed=Math.max(0,c.speed-4*DT);c.wear=clamp(c.wear+.002*DT*wearScale,0,1);}
-  const thresholds=[26,36,46,56,66,76,86];let gear=1;for(const threshold of thresholds)if(c.speed>threshold)gear++;
-  if(inputs?.gear!==undefined)gear=clamp(Math.round(inputs.gear),1,8);
-  c.gear=gear;
-  c.rpm=clamp(c.speed/(2*Math.PI*VEHICLE.tyreRadius)*60*gearboxRatioTenths[gear]/10,4000,13000);
+  c.gear=inputs?.gear!==undefined?clamp(Math.round(inputs.gear),1,8):automaticGear(c.speed);
+  c.rpm=engineRpm(c.speed,c.gear);
   if(inputs?.gear!==undefined&&c.rpm>=12950&&c.acceleration>0){c.speed=Math.max(0,c.speed-c.acceleration*DT*.85);}
   const chargeBefore=c.ers;
   if(boostPower>0&&c.throttle>0){const used=boostPower*DT*c.throttle;c.ersUsed+=used;c.ersDeployed=(c.ersDeployed??0)+used;c.ers=clamp(c.ers-used/VEHICLE.batteryJoules*100,0,100);}

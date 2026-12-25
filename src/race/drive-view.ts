@@ -1863,8 +1863,10 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
    }
 
    audio.update(renderedRace, seat, track, {
-    camera: cameraKind, visible: !document.hidden, connected: conn.status === 'CONNECTED',
+    camera: scene?.ready ? scene.activeCamera : cameraKind, visible: !document.hidden, connected: conn.status === 'CONNECTED',
     replay: replayActive, paused: menuOpen,
+    listener: scene?.ready ? scene.audioPose : undefined,
+    elevation: scene?.ready ? scene.audioElevation : undefined,
    });
    if (renderedRace.phase === 'racing' && !menuOpen && currentDriverMode(s) === 'human') {
     const car = renderedRace.cars[seat];

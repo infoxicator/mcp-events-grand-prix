@@ -10,6 +10,7 @@ export type DriveAudioSample = Pick<Car, 'rpm' | 'speed' | 'throttle' | 'brake' 
  lockup: number;
  lateralSlip: number;
  runoff: 'gravel' | 'grass' | 'asphalt' | undefined;
+ runoffSide: -1 | 0 | 1;
  kerbLeft: number;
  kerbRight: number;
  ersPower: number;
@@ -32,8 +33,9 @@ export function carAudioSample(car: Car, race: Race, track: Track): DriveAudioSa
  const angle = car.heading || 0;
  const cos = Math.cos(angle), sin = Math.sin(angle);
  const heights = pit === 'none' && speed > 1 ? wheelStations.map(({x, z}) =>
-  kerbHeight(track, distance + z * cos - x * sin, offset + x * cos + z * sin)) : [0, 0, 0, 0];
- const kerbLeft = Math.max(heights[0], heights[2]), kerbRight = Math.max(heights[1], heights[3]);
+  // The wheel stations are model coordinates. A positive model X points toward the negative track offset.
+  kerbHeight(track, distance + z * cos - x * sin, offset - x * cos - z * sin)) : [0, 0, 0, 0];
+ const kerbLeft = Math.max(heights[1], heights[3]), kerbRight = Math.max(heights[0], heights[2]);
  const verge = Math.abs(offset) - track.trackHalfWidth(distance);
  const offTrack = pit === 'none' && verge > .9 && Math.max(kerbLeft, kerbRight) < .012;
  const runoff = offTrack
@@ -43,6 +45,7 @@ export function carAudioSample(car: Car, race: Race, track: Track): DriveAudioSa
   + Math.max(0, Math.abs(car.lateralG ?? 0) - 2.25) * .19);
  return {
   rpm, speed, throttle, brake, gear, pit, pitTime, drs, lateralSlip, runoff, kerbLeft, kerbRight,
+  runoffSide: offTrack ? (offset < 0 ? -1 : 1) : 0,
   wheelspin: car.wheelspin ?? 0, lockup: car.lockup ?? 0, ersPower: car.ersPowerKw ?? 0,
   onRevLimiter: throttle > .82 && rpm >= 12900,
   pitLimit: (pit === 'entry' || pit === 'exit') && speed >= track.PIT_LIMIT * .94 && throttle > .12,

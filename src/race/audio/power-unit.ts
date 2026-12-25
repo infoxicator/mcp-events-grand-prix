@@ -97,10 +97,13 @@ export function createPowerUnit(context: AudioContext, bank: SampleBank, master:
    target(circuit.gain, streetCircuit ? 0 : profile.world, now, .18);
    target(street.gain, streetCircuit ? profile.world * 1.26 : 0, now, .18);
 
+   let gearChange: 'up' | 'down' | undefined;
    if (lastGear && gear > 0 && lastGear !== gear && now - lastCut > .044) {
+    gearChange = gear > lastGear ? 'up' : 'down';
+    const cut = gearChange === 'up' ? .041 : .025;
     shift.gain.cancelScheduledValues(now);
-    shift.gain.setTargetAtTime(.13, now, .004);
-    shift.gain.setTargetAtTime(1, now + .041, .009);
+    shift.gain.setTargetAtTime(gearChange === 'up' ? .13 : .46, now, .004);
+    shift.gain.setTargetAtTime(1, now + cut, .009);
     lastCut = now;
    }
    lastGear = gear;
@@ -127,6 +130,7 @@ export function createPowerUnit(context: AudioContext, bank: SampleBank, master:
    turbo && turbo(mechanicalLevel * boost * .070, (.45 + boost * .98) * spatial.pitch);
    inverter && inverter(mechanicalLevel * (.013 + clamp(Math.abs(ersPower) / 120) * .068) * clamp(speed / 22),
     (.63 + ratio * .63 + clamp(ersPower / 160, -.26, .31)) * spatial.pitch);
+   return gearChange;
   },
  };
 }

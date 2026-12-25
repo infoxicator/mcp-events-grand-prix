@@ -1,10 +1,10 @@
 import {clamp} from './mix';
 
 export type LoopSample = 'engine-idle' | 'engine-low' | 'engine-mid' | 'engine-high' | 'engine-overrun'
- | 'gearbox' | 'turbo' | 'inverter' | 'tyre' | 'gravel' | 'grass' | 'brakes' | 'skid'
- | 'wind' | 'spray' | 'crowd' | 'radio-static';
+ | 'gearbox' | 'turbo' | 'inverter' | 'tyre' | 'tyre-roll' | 'gravel' | 'grass' | 'brakes' | 'skid'
+ | 'wind' | 'rain' | 'spray' | 'crowd' | 'radio-static';
 export type EffectSample = 'kerb' | 'impact' | 'pit-gun' | 'pit-jack' | 'pit-release' | 'flutter' | 'pop'
- | 'radio-on' | 'radio-off' | 'red-light' | 'lights-out' | 'drs' | 'shift' | 'rewind';
+ | 'radio-on' | 'radio-off' | 'red-light' | 'lights-out' | 'drs' | 'shift-up' | 'shift-down' | 'tyre-pickup' | 'rewind';
 export type Sample = LoopSample | EffectSample | 'music-grid' | 'music-lights' | 'music-race' | 'music-finish';
 
 const urls = import.meta.glob<string>('../assets/audio/*.mp3', {eager: true, import: 'default', query: '?url&no-inline'});

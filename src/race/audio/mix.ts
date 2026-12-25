@@ -34,14 +34,14 @@ const profiles = {
  trackside: {cutoff: 9700, exhaust: 1, drivetrain: .48, wind: .20, cabin: 0, world: .39, spatial: true},
  aerial: {cutoff: 4100, exhaust: .86, drivetrain: .23, wind: .17, cabin: 0, world: .25, spatial: true},
  broadcast: {cutoff: 7400, exhaust: 1, drivetrain: .51, wind: .28, cabin: 0, world: .30, spatial: true},
-} as const;
+};
 
 export function cameraProfile(camera: string) {
  const mode = camera.split('-')[0];
  switch (mode) {
  case 'cockpit': case 'tcam': case 'nose': case 'chase': return profiles[mode];
- case 'side': case 'trackside': case 'pits': case 'maggotts': case 'fanzone': return profiles.trackside;
- case 'helicopter': case 'flythrough': case 'sphere': case 'strip': case 'wing': return profiles.aerial;
+ case 'side': case 'trackside': case 'pits': case 'maggotts': case 'fanzone': case 'eau': case 'pouhon': return profiles.trackside;
+ case 'helicopter': case 'flythrough': case 'sphere': case 'strip': case 'wing': case 'radar': return profiles.aerial;
  default: return profiles.broadcast;
  }
 }

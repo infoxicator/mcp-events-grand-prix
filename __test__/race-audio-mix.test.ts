@@ -11,6 +11,35 @@ import {getTrack} from '../src/race/track';
 
 afterEach(() => vi.unstubAllGlobals());
 
+function audioDeviceStub() {
+ const oneShots: string[] = [], loops: string[] = [], stops: string[] = [];
+ const pans: number[] = [];
+ const param = () => ({value: 0, cancelScheduledValues() {}, setTargetAtTime() {}});
+ const node = () => ({connect<T>(output: T) { return output; }, disconnect() {}});
+ const compressor = () => ({...node(), threshold: param(), knee: param(), ratio: param(), attack: param(), release: param()});
+ const device = {
+  currentTime: 1, sampleRate: 8000, destination: node(),
+  createGain: () => ({...node(), gain: param()}),
+  createDynamicsCompressor: compressor,
+  createWaveShaper: node,
+  createConvolver: node,
+  createStereoPanner: () => ({...node(), pan: {...param(), setTargetAtTime(value: number) { pans.push(value); }}}),
+  createBiquadFilter: () => ({...node(), frequency: param(), Q: param(), gain: param()}),
+  createBuffer: (_channels: number, frames: number) => ({getChannelData: () => new Float32Array(frames)}),
+  createBufferSource: () => ({
+   ...node(), playbackRate: param(), loop: false, buffer: undefined as {id: string} | undefined,
+   start() { if (this.buffer?.id) (this.loop ? loops : oneShots).push(this.buffer.id); },
+   stop() { if (this.buffer?.id) stops.push(this.buffer.id); },
+  }),
+  decodeAudioData: async (data: ArrayBuffer) => ({id: new TextDecoder().decode(data), duration: 1}),
+ };
+ vi.stubGlobal('fetch', async (url: string) => ({
+  ok: true,
+  arrayBuffer: async () => new TextEncoder().encode(url.split('/').at(-1)!.replace(/\.mp3.*/, '')).buffer,
+ }));
+ return {device, context: device as unknown as AudioContext, oneShots, loops, stops, pans};
+}
+
 describe('racing audio mix', () => {
  it('crossfades neighboring engine bands at equal power and shifts to the overrun stem on lift', () => {
   const rpm = 7250;
@@ -38,37 +67,15 @@ describe('racing audio mix', () => {
   expect(gearboxPitch(48, 4)).toBeGreaterThan(gearboxPitch(48, 6));
  });
 
- it.each([true, false])('plays no gear-change pop or shift beep (drive: %s)', async drive => {
-  const oneShots: string[] = [];
-  const param = () => ({value: 0, cancelScheduledValues() {}, setTargetAtTime() {}});
-  const node = () => ({connect<T>(output: T) { return output; }, disconnect() {}});
-  const compressor = () => ({...node(), threshold: param(), knee: param(), ratio: param(), attack: param(), release: param()});
-  const device = {
-   currentTime: 1, sampleRate: 8000, destination: node(),
-   createGain: () => ({...node(), gain: param()}),
-   createDynamicsCompressor: compressor,
-   createWaveShaper: node,
-   createConvolver: node,
-   createStereoPanner: () => ({...node(), pan: param()}),
-   createBiquadFilter: () => ({...node(), frequency: param(), Q: param(), gain: param()}),
-   createBuffer: (_channels: number, frames: number) => ({getChannelData: () => new Float32Array(frames)}),
-   createBufferSource: () => ({
-    ...node(), playbackRate: param(), loop: false, buffer: undefined as {id: string} | undefined,
-    start() { if (!this.loop && this.buffer) oneShots.push(this.buffer.id); },
-    stop() {},
-   }),
-   decodeAudioData: async (data: ArrayBuffer) => ({id: new TextDecoder().decode(data), duration: 1}),
-  };
-  vi.stubGlobal('fetch', async (url: string) => ({
-   ok: true,
-   arrayBuffer: async () => new TextEncoder().encode(url.split('/').at(-1)!.replace(/\.mp3.*/, '')).buffer,
-  }));
-  const mixer = createRaceMixer(device as unknown as AudioContext, .5, false, drive);
+ it.each([true, false])('uses mechanical shifts and keeps throttle-lift cues separate (drive: %s)', async drive => {
+  const {device, context, oneShots} = audioDeviceStub();
+  const mixer = createRaceMixer(context, .5, false, drive);
   try {
    const race = createRace(), track = getTrack('monza');
    const frame = {camera: 'cockpit-a', visible: true, connected: true, replay: false};
    const car = Object.assign(race.cars.a, {distance: 100, offset: 0, speed: 52, gear: 4, rpm: 12000, throttle: .9});
    race.phase = 'racing';
+   await new Promise<void>(resolve => setImmediate(resolve));
    mixer.update(race, 'a', track, frame);
    device.currentTime += .1;
    Object.assign(car, {gear: 5, rpm: 10000});
@@ -76,13 +83,93 @@ describe('racing audio mix', () => {
    device.currentTime += .1;
    Object.assign(car, {gear: 4, rpm: 11500});
    mixer.update(race, 'a', track, frame);
-   await new Promise<void>(resolve => setImmediate(resolve));
-   expect(oneShots).toEqual([]);
+   expect(oneShots).toEqual(['shift-up', 'shift-down']);
 
    device.currentTime += .1;
    car.throttle = .1;
    mixer.update(race, 'a', track, frame);
-   expect(oneShots).toEqual(['flutter', 'pop']);
+   expect(oneShots).toEqual(['shift-up', 'shift-down', 'flutter', 'pop']);
+   device.currentTime += .1;
+   car.gear = 5;
+   mixer.update(race, 'a', track, {...frame, camera: 'trackside'});
+   expect(oneShots).toEqual(['shift-up', 'shift-down', 'flutter', 'pop']);
+  } finally {
+   mixer.dispose();
+  }
+ });
+
+ it('adds a nearby rival and distinct surface layers to the cockpit mix', async () => {
+  const {context, loops, stops, pans} = audioDeviceStub();
+  const mixer = createRaceMixer(context, .5, false, true);
+  try {
+   const race = createRace(), track = getTrack('monza');
+   const frame = {camera: 'cockpit-a', visible: true, connected: true, replay: false};
+   race.phase = 'racing';
+   race.field = [];
+   race.control = {revision: 1, change: 'Rain', rain: 'heavy', wetness: .7};
+   Object.assign(race.cars.a, {distance: 100, offset: 0, speed: 52, rpm: 12000, throttle: .9});
+   Object.assign(race.cars.b, {distance: 100, offset: 3, speed: 48, rpm: 3600});
+   await new Promise<void>(resolve => setImmediate(resolve));
+   mixer.update(race, 'a', track, frame);
+   expect(loops).toEqual(expect.arrayContaining(['engine-idle', 'engine-high', 'tyre-roll', 'rain', 'spray']));
+   expect(pans).toContain(.94);
+
+   race.cars.b.distance += 420;
+   mixer.update(race, 'a', track, frame);
+   expect(stops).toContain('engine-idle');
+   expect(stops).not.toContain('engine-high');
+  } finally {
+   mixer.dispose();
+  }
+ });
+
+ it('keeps neighbouring engine voices across distance-order changes', async () => {
+  const {device, context, loops, stops} = audioDeviceStub();
+  const mixer = createRaceMixer(context, .5, false, true);
+  try {
+   const race = createRace(), track = getTrack('monza');
+   const frame = {camera: 'cockpit-a', visible: true, connected: true, replay: false};
+   race.phase = 'racing';
+   Object.assign(race.cars.a, {distance: 100, offset: 0, speed: 52, rpm: 9600, throttle: .9});
+   race.cars.b.distance = 1000;
+   const [first, second] = race.field;
+   Object.assign(first, {distance: 108, offset: -3, speed: 8});
+   Object.assign(second, {distance: 125, offset: 3, speed: 76});
+   race.field = [first, second];
+   await new Promise<void>(resolve => setImmediate(resolve));
+   mixer.update(race, 'a', track, frame);
+   expect(loops).toEqual(expect.arrayContaining(['engine-idle', 'engine-high']));
+   const started = loops.length;
+   first.distance = 125;
+   second.distance = 108;
+   device.currentTime += .1;
+   mixer.update(race, 'a', track, frame);
+   expect(loops).toHaveLength(started);
+   expect(stops).toEqual([]);
+  } finally {
+   mixer.dispose();
+  }
+ });
+
+ it('plays a single debris cue on rejoining after sustained runoff contact', async () => {
+  const {device, context, oneShots, loops} = audioDeviceStub();
+  const mixer = createRaceMixer(context, .5, false, true);
+  try {
+   const race = createRace(), track = getTrack('monza');
+   const frame = {camera: 'cockpit-a', visible: true, connected: true, replay: false};
+   race.phase = 'racing';
+   const distance = track.CORNERS[0].d;
+   const car = Object.assign(race.cars.a, {distance, offset: track.trackHalfWidth(distance) + 8, speed: 37, throttle: .3});
+   await new Promise<void>(resolve => setImmediate(resolve));
+   mixer.update(race, 'a', track, frame);
+   expect(loops).toContain('gravel');
+   expect(oneShots).toEqual([]);
+   car.offset = 0;
+   device.currentTime += .4;
+   mixer.update(race, 'a', track, frame);
+   device.currentTime += .1;
+   mixer.update(race, 'a', track, frame);
+   expect(oneShots).toEqual(['tyre-pickup']);
   } finally {
    mixer.dispose();
   }

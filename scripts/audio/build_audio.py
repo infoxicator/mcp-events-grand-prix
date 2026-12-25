@@ -23,9 +23,8 @@ FFMPEG = os.environ.get("FFMPEG", "ffmpeg")
 FFPROBE = os.environ.get("FFPROBE", "ffprobe")
 ENGINE_RPM = {"idle": 3600, "low": 5500, "mid": 9000, "high": 12500, "overrun": 8100}
 MACHINES = ("gearbox", "turbo", "inverter")
-BACKGROUND = ("tyre", "wind", "gravel", "grass", "brakes", "skid", "radio-static")
-EFFECTS = ("kerb", "impact", "pit-jack", "pit-release", "flutter", "radio-on", "radio-off",
-           "red-light", "lights-out", "drs", "shift", "rewind")
+BACKGROUND = ("wind", "brakes", "skid", "radio-static")
+EFFECTS = ("pit-release", "radio-on", "radio-off", "red-light", "lights-out", "rewind")
 SYNTHETIC = (*MACHINES, *BACKGROUND, *EFFECTS)
 
 
@@ -38,6 +37,7 @@ class Recording:
     channels: int = 1
     overlap: float = 0
     filters: str = ""
+    rms_db: float | None = None
 
 
 @dataclass(frozen=True)
@@ -60,25 +60,42 @@ ENGINES = {
     "overrun": EngineCapture(BLOWN_EXHAUST, 5.63, 1.41, (410, 556), 1, 3.50),
 }
 RECORDINGS = {
-    "pop": Recording(BLOWN_EXHAUST, 5.62, .24, "96k", filters="highpass=f=61,lowpass=f=5300"),
-    "pit-gun": Recording("Pneumatic_drill_-_The_Cleveland_Pneumatic_Tool_Company.ogg", .005, .56, "104k",
-                         filters="highpass=f=100,lowpass=f=7300"),
-    "crowd": Recording("F1-Race-Crowd-Applause-Air-Horns.wav", 9.70, 7.0, "128k", 2, .30,
-                       "highpass=f=105,lowpass=f=8300"),
-    "spray": Recording("Heavy_rain_in_Glenshaw,_PA.ogg", 33, 8, "96k", overlap=.25,
-                       filters="highpass=f=520,lowpass=f=11600"),
+    "rain": Recording("Heavy_rain_in_Glenshaw,_PA.ogg", 33, 8, "96k", overlap=.25,
+                      filters="highpass=f=520,lowpass=f=11600"),
     "music-grid": Recording("Undaunted_(ISRC_USUAN1400025).mp3", 11.6, 47, "128k", 2, .40),
     "music-lights": Recording("Volatile_Reaction_(ISRC_USUAN1400039).mp3", 14, 12.5, "128k", 2),
     "music-race": Recording("Movement_Proposition_(ISRC_USUAN1100778).mp3", 13.6, 55, "128k", 2, .40),
     "music-finish": Recording("Heroic_Age_(ISRC_USUAN1100848).mp3", 0, 21.5, "128k", 2),
 }
+SOUND = {
+    "crowd": Recording("crowd.wav", .75, 7.1, "96k", overlap=.36, filters="highpass=f=125,lowpass=f=6500"),
+    "tyre-roll": Recording("surface.wav", 1.15, 2.20, "96k", overlap=.22, filters="highpass=f=44,lowpass=f=4800"),
+    "gravel": Recording("surface.wav", 4.65, 2.95, "96k", overlap=.24, filters="highpass=f=105,lowpass=f=8200"),
+    "grass": Recording("surface.wav", 9.00, 3.35, "96k", overlap=.24, filters="highpass=f=95,lowpass=f=5200"),
+    "tyre": Recording("surface.wav", 13.55, 2.80, "96k", overlap=.25,
+                      filters="highpass=f=430,lowpass=f=6000", rms_db=-18.5),
+    "spray": Recording("wet.wav", 2.65, 4.1, "96k", overlap=.32,
+                       filters="highpass=f=260,lowpass=f=11200", rms_db=-18.5),
+    "kerb": Recording("effects.wav", .198, .091, "96k", filters="highpass=f=60,lowpass=f=3700"),
+    "pit-gun": Recording("effects.wav", 6.222, .31, "104k", filters="highpass=f=110,lowpass=f=8100", rms_db=-20.5),
+    "pit-jack": Recording("effects.wav", 9.217, .34, "96k", filters="highpass=f=67,lowpass=f=7800"),
+    "drs": Recording("effects.wav", 12.194, .17, "96k", filters="highpass=f=125,lowpass=f=7500"),
+    "flutter": Recording("effects.wav", 18.195, .41, "96k", filters="highpass=f=195,lowpass=f=5100"),
+    "pop": Recording("effects.wav", 21.247, .18, "96k", filters="highpass=f=66,lowpass=f=6900"),
+    "impact": Recording("crash.wav", .181, 1.14, "104k", filters="highpass=f=45,lowpass=f=9600", rms_db=-20.0),
+    "shift-up": Recording("shift-up.wav", .282, .207, "112k",
+                          filters="highpass=f=73,lowpass=f=10300", rms_db=-19.5),
+    "shift-down": Recording("shift-down.wav", .228, .252, "112k",
+                            filters="highpass=f=64,lowpass=f=10300", rms_db=-19.5),
+    "tyre-pickup": Recording("tyre-pickup.wav", .472, .55, "112k", filters="highpass=f=155,lowpass=f=11500"),
+}
 REAL = {f"engine-{name}": capture.file for name, capture in ENGINES.items()} | {
     name: recording.file for name, recording in RECORDINGS.items()
 }
 LOOPS = {f"engine-{name}" for name in ENGINES} | set(MACHINES) | set(BACKGROUND) | {
-    name for name, recording in RECORDINGS.items() if recording.overlap
+    name for name, recording in (RECORDINGS | SOUND).items() if recording.overlap
 }
-STEREO = {"wind", "impact"} | {name for name, recording in RECORDINGS.items() if recording.channels == 2}
+STEREO = {"wind"} | {name for name, recording in (RECORDINGS | SOUND).items() if recording.channels == 2}
 
 
 def run(*args, **kwargs):
@@ -132,25 +149,21 @@ def machine(rng, name):
 
 
 def background(rng, name):
-    t = time(6.275 if name == "tyre" else 7.1)
-    low, high = {"tyre": (345, 4940), "wind": (48, 2250), "gravel": (105, 5200),
-                 "grass": (250, 3950), "brakes": (1180, 5050),
+    t = time(7.1)
+    low, high = {"wind": (48, 2250), "brakes": (1180, 5050),
                  "skid": (880, 9100), "radio-static": (380, 3300)}[name]
     texture = noise(rng, t, low, high)
     movement = unit(noise(rng, t, .6, 12))
     x = texture * (.52 + .38 * movement)
-    if name in ("tyre", "brakes"):
-        centers = (840, 1430, 2110) if name == "tyre" else (1960, 2830, 3820)
+    if name == "brakes":
+        centers = (1960, 2830, 3820)
         singing = sum(a * unit(spectrum_filter(texture, lambda f: resonator(f, center, 11)))
                       for a, center in zip((.25, .16, .075), centers))
         x = .46 * x + singing * (.60 + .36 * unit(noise(rng, t, .7, 37)))
-    if name in ("gravel", "skid"):
-        droplets = rng.random(len(t)) < {"gravel": .029, "skid": .016}[name]
+    if name == "skid":
+        droplets = rng.random(len(t)) < .016
         transients = spectrum_filter(droplets * rng.standard_normal(len(t)), lambda f: resonator(f, high * .48, .8))
         x = x * .58 + 2.4 * transients
-    if name == "grass":
-        brush = np.maximum(0, unit(noise(rng, t, 3, 43)))**1.25
-        x = x * (.41 + brush) + .61 * noise(rng, t, 50, 370) * (.44 + .55 * brush)
     if name == "wind":
         bass = noise(rng, t, 33, 270)
         x = .45 * x + bass * (.80 + .25 * movement)
@@ -171,32 +184,13 @@ def body(t, start, hz, decay):
 
 
 def effect(rng, name):
-    lengths = {"kerb": .088, "impact": 1.25, "pit-jack": .38, "pit-release": .41,
-               "flutter": .42, "radio-on": .17, "radio-off": .19, "red-light": .22,
-               "lights-out": .42, "drs": .25, "shift": .13, "rewind": .67}
+    lengths = {"pit-release": .41, "radio-on": .17, "radio-off": .19, "red-light": .22,
+               "lights-out": .42, "rewind": .67}
     t = time(lengths[name])
-    if name == "kerb":
-        x = .72 * body(t, 0, 91, .015) + .24 * body(t, .003, 156, .010)
-        x += .69 * strike(rng, t, 0, .009, 90, 1600) + .30 * strike(rng, t, .015, .014, 460, 3100)
-    elif name == "impact":
-        center = .72 * body(t, 0, 53, .10) + .46 * body(t, 0, 101, .057)
-        center += 1.15 * strike(rng, t, 0, .037, 70, 5200) + .57 * strike(rng, t, .032, .10, 670, 8800)
-        for beginning in (.10, .145, .227, .31, .49, .63, .77, .92):
-            center += (.48 - .39 * beginning) * strike(rng, t, beginning, .013, 500, 9300)
-        side = strike(rng, t, .044, .24, 410, 7100) * .28
-        x = np.tanh(unit(np.column_stack((center + side, center - np.roll(side, 101)))) * 2.6)
-    elif name == "pit-jack":
-        x = .73 * body(t, .006, 67, .058) + .67 * strike(rng, t, .008, .041, 67, 1800)
-        x += .42 * body(t, .12, 118, .026) + .48 * strike(rng, t, .12, .035, 325, 3600)
-    elif name == "pit-release":
+    if name == "pit-release":
         hiss = noise(rng, t, 550, 4700)
         envelope = np.clip((t - .025) / .025, 0, 1) * np.exp(-5.4 * t)
         x = hiss * envelope + .49 * body(t, .007, 103, .061) + .50 * strike(rng, t, .007, .026, 90, 2800)
-    elif name == "flutter":
-        x = np.zeros_like(t)
-        for i, pulse in enumerate((0, .047, .104, .177, .264)):
-            x += .72**i * (strike(rng, t, pulse, .021 + .002 * i, 280 - 29 * i, 4200 - i * 570)
-                          + .32 * body(t, pulse, 168 - 13 * i, .015))
     elif name.startswith("radio-"):
         hz = 930 if name == "radio-on" else 670
         chirp = np.sin(2 * np.pi * (hz * t - 1490 * t**2)) * np.clip((.056 - t) / .034, 0, 1)
@@ -207,8 +201,7 @@ def effect(rng, name):
         reverse = np.flip(strike(rng, t, .045, .18, 175, 3800))
         x = (.23 * sweep + reverse) * np.sin(np.pi * t / t[-1])**2 + .51 * strike(rng, t, .54, .028, 65, 1380)
     else:
-        notes = {"red-light": ((0, 665),), "lights-out": ((0, 882), (.084, 1176)),
-                 "drs": ((0, 1070), (.072, 1430)), "shift": ((0, 1640),)}
+        notes = {"red-light": ((0, 665),), "lights-out": ((0, 882), (.084, 1176))}
         x = np.zeros_like(t)
         for start, hz in notes[name]:
             attack = np.clip((t - start) / .008, 0, 1)
@@ -276,9 +269,9 @@ def level_engine(x):
     return x * np.interp(np.arange(len(x)), starts + n / 2, gain)
 
 
-def master_engine(x):
+def master_level(x, rms_db):
     knee, maximum = .49, .78
-    target_rms = 10**(-13.05 / 20)  # Leave room for the encoder's level change.
+    target_rms = 10**(rms_db / 20)
     for _ in range(5):
         x *= target_rms / rms(x)
         magnitude = np.abs(x)
@@ -306,7 +299,8 @@ def engine_loop(raw, name, capture):
     candidates = range(len(x) - margin - n, len(x) - n + 1)
     start = max(candidates, key=lambda offset: np.dot(head, x[offset:offset + n]) /
                 max(1e-9, np.linalg.norm(x[offset:offset + n])))
-    segment = master_engine(seam(x[:start + n], .095))
+    # Leave room for the encoder's level change.
+    segment = master_level(seam(x[:start + n], .095), -13.05)
     return np.tile(segment, max(1, round(capture.length * RATE / len(segment))))
 
 
@@ -338,27 +332,35 @@ def render_synthetic(output):
             encode(path, background(rng, name), .67 if name in ("wind", "brakes") else .73,
                    "128k" if name == "wind" else "96k")
         else:
-            encode(path, effect(rng, name), .68 if name == "impact" else .72,
-                   "128k" if name == "impact" else "96k")
+            encode(path, effect(rng, name), .72, "96k")
 
 
-def render_recordings(output, raw):
-    missing = sorted(file for file in set(REAL.values()) if not (raw / file).is_file())
+def require_sources(raw, files):
+    missing = sorted(file for file in set(files) if not (raw / file).is_file())
     if missing:
-        raise ValueError("Missing original recordings in --raw-dir:\n" + "\n".join(missing))
-    for name, capture in ENGINES.items():
-        encode(output / f"engine-{name}.mp3", engine_loop(raw, name, capture), None, "112k")
-    for name, recording in RECORDINGS.items():
+        raise ValueError(f"Missing files in {raw}:\n" + "\n".join(missing))
+
+
+def render_clips(output, raw, recordings):
+    for name, recording in recordings.items():
         x = decode(raw / recording.file, recording.channels, recording.start, recording.duration, recording.filters)
         if recording.overlap:
             x = seam(x, recording.overlap, equal_power=True)
         else:
-            fades = (.10, .45) if name.startswith("music-") else (.006, .030)
-            if name == "pop":
-                x *= np.exp(-2.2 * time(recording.duration)[:len(x)] / recording.duration)
-                fades = (.004, .062)
+            fades = (.10, .45) if name.startswith("music-") else (.004, .030)
             fade_edges(x, *fades)
-        encode(output / f"{name}.mp3", x, .76 if name.startswith("music-") else .72, recording.bitrate)
+        peak = .76 if name.startswith("music-") else .72
+        if recording.rms_db is not None:
+            x = master_level(x, recording.rms_db)
+            peak = None
+        encode(output / f"{name}.mp3", x, peak, recording.bitrate)
+
+
+def render_recordings(output, raw):
+    require_sources(raw, REAL.values())
+    for name, capture in ENGINES.items():
+        encode(output / f"engine-{name}.mp3", engine_loop(raw, name, capture), None, "112k")
+    render_clips(output, raw, RECORDINGS)
 
 
 def verify_asset(path):
@@ -405,7 +407,10 @@ def verify_attribution(inventory):
                          doc, re.MULTILINE)
     documented = {}
     for name, target, _description, source, size in matches:
-        if name in documented or name != target or ((source == "Original offline synthesis") != (Path(name).stem in SYNTHETIC)):
+        stem = Path(name).stem
+        if (name in documented or name != target
+                or ((source == "Original offline synthesis") != (stem in SYNTHETIC))
+                or ((source == "OpenAI Sound") != (stem in SOUND))):
             raise ValueError(f"Incorrect attribution inventory row for {name}")
         documented[name] = int(size.replace(",", ""))
     if documented != inventory or f"**{sum(inventory.values()):,} bytes**" not in doc:
@@ -424,7 +429,7 @@ def verify_attribution(inventory):
 
 def verify(output):
     paths = sorted(output.glob("*.mp3"))
-    expected = set(SYNTHETIC) | REAL.keys()
+    expected = set(SYNTHETIC) | REAL.keys() | SOUND.keys()
     present = {path.stem for path in paths}
     if present != expected:
         raise ValueError(f"Audio inventory mismatch. Missing {sorted(expected - present)}, extra {sorted(present - expected)}")
@@ -441,18 +446,22 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--verify", action="store_true", help="verify the bank and attribution without writing any files")
     mode.add_argument("--raw-dir", type=Path, help="rebuild only the credited assets from local Wikimedia originals")
+    mode.add_argument("--sound-dir", type=Path, help="rebuild only the Sound effects from local original WAVs")
     parser.add_argument("--output-dir", type=Path, default=OUT, help="alternate output or verification directory")
     args = parser.parse_args()
     if args.verify:
         verify(args.output_dir)
         return
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    names = REAL if args.raw_dir else SYNTHETIC
+    names = REAL if args.raw_dir else SOUND if args.sound_dir else SYNTHETIC
     # Stage and validate the entire selection before replacing any existing stem.
     with tempfile.TemporaryDirectory(prefix=".audio-build-", dir=args.output_dir) as temp:
         staging = Path(temp)
         if args.raw_dir:
             render_recordings(staging, args.raw_dir)
+        elif args.sound_dir:
+            require_sources(args.sound_dir, (clip.file for clip in SOUND.values()))
+            render_clips(staging, args.sound_dir, SOUND)
         else:
             render_synthetic(staging)
         for name in sorted(names):
