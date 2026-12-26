@@ -29,6 +29,8 @@ The engine, crowd, collision, pit tools, kerb, DRS and road-contact effects tagg
 
 The other mechanical and interface effects use offline synthesis.
 
+The engineer voice recordings in `audio/radio/` were generated with OpenAI Sound in Codex from the game's stock radio scripts. These recordings use a light radio bandpass and compression and are encoded as 24 kHz mono MP3s. The mixer adds the carrier noise and key clicks in game.
+
 ### External audio sources
 
 | Local file(s) | Source | Author | Licence |
@@ -55,7 +57,7 @@ python3 scripts/audio/build_audio.py --verify
 
 Append `--output-dir /path/to/staging` to render to a separate directory. Each build validates its generated MP3s before replacing the selected files. Verification checks the full bank and this inventory, so update the byte counts when changing an excerpt or encoding settings. The engine RPM labels are the game's playback anchors for the retuned recordings.
 
-All files are 44.1 kHz MPEG Layer III. The score and wind are stereo. The remaining stems are mono for positioning in the mixer.
+The stems listed below are 44.1 kHz MPEG Layer III. The score and wind are stereo. The remaining stems are mono for positioning in the mixer.
 
 | File | Sound | Source | Bytes |
 | --- | --- | --- | ---: |
@@ -96,4 +98,4 @@ All files are 44.1 kHz MPEG Layer III. The score and wind are stereo. The remain
 | [tyre.mp3](audio/tyre.mp3) | Tyre scrub and lockup | OpenAI Sound | 31,390 |
 | [wind.mp3](audio/wind.mp3) | Aero and cockpit wind | Original offline synthesis | 113,310 |
 
-Total compressed audio size **3,457,975 bytes**.
+The stems listed above total **3,457,975 bytes**. The engineer radio clips add **1,035,828 bytes**.

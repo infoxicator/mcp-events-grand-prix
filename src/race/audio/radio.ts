@@ -1,60 +1,76 @@
+import {findRadioClip} from './radio-clips';
+import {gain, retireSource, source, type SampleBank} from './samples';
+
 export interface RadioSpeech {
  start: () => void;
- word: (charIndex: number) => void;
  end: () => void;
 }
 
-export function createRadioVoice(gate: (open: boolean) => void) {
- let current: {utterance: SpeechSynthesisUtterance; end: () => void} | undefined;
- let burst: ReturnType<typeof setTimeout> | undefined;
+interface Transmission {
+ callbacks: RadioSpeech;
+ open: boolean;
+ timer?: ReturnType<typeof setTimeout>;
+ stopClip?: () => void;
+}
+
+const loadDeadlineMs = 850;
+const squelchMs = 260;
+
+export function createRadioVoice(context: AudioContext, output: AudioNode,
+ samples: Pick<SampleBank, 'get' | 'load'>, gate: (open: boolean) => void) {
+ let current: Transmission | undefined;
 
  function stop(notify = true) {
-  if (burst !== undefined) {
-   clearTimeout(burst);
-   burst = undefined;
-   gate(false);
-  }
-  if (!current) return;
-  const {end} = current;
+  const call = current;
+  if (!call) return;
   current = undefined;
-  window.speechSynthesis?.cancel();
-  gate(false);
-  if (notify) end();
+  clearTimeout(call.timer);
+  call.stopClip?.();
+  if (call.open) gate(false);
+  if (notify) call.callbacks.end();
  }
 
- function speak(line: string, callbacks: RadioSpeech, volume: number) {
-  if (volume <= 0) return;
-  const synthesis = window.speechSynthesis;
-  const voice = synthesis?.getVoices().find(entry => entry.localService && entry.lang.startsWith('en'));
+ function begin(call: Transmission) {
+  call.open = true;
+  gate(true);
+  call.callbacks.start();
+ }
+
+ function squelch(call: Transmission) {
+  if (current !== call || call.open) return;
+  clearTimeout(call.timer);
+  call.timer = setTimeout(() => { if (current === call) stop(); }, squelchMs);
+  begin(call);
+ }
+
+ function play(call: Transmission, buffer: AudioBuffer) {
+  if (current !== call || call.open) return;
+  clearTimeout(call.timer);
+  const level = gain(context, .9);
+  level.connect(output);
+  const node = source(context, buffer, level, false, context.currentTime);
+  node.onended = () => {
+   node.disconnect();
+   level.disconnect();
+   if (current !== call) return;
+   call.stopClip = undefined;
+   stop();
+  };
+  call.stopClip = () => retireSource(node, level, context.currentTime, .008);
+  begin(call);
+ }
+
+ function speak(line: string, callbacks: RadioSpeech) {
   stop();
-  if (!synthesis || !voice || !window.SpeechSynthesisUtterance) {
-   gate(true);
-   burst = setTimeout(() => { burst = undefined; gate(false); }, 260);
-   return;
-  }
-  const utterance = new SpeechSynthesisUtterance(line);
-  utterance.voice = voice;
-  utterance.volume = volume;
-  utterance.rate = 1.14;
-  const reply = current = {utterance, end: callbacks.end};
-  const finish = () => {
-   if (current !== reply) return;
-   current = undefined;
-   gate(false);
-   callbacks.end();
-  };
-  utterance.onstart = () => {
-   if (current !== reply) return;
-   gate(true);
-   callbacks.start();
-  };
-  utterance.onboundary = event => {
-   if (current === reply && event.name === 'word') callbacks.word(event.charIndex);
-  };
-  utterance.onend = finish;
-  utterance.onerror = finish;
-  try { synthesis.speak(utterance); } catch { current = undefined; return; }
-  return () => { if (current === reply) stop(false); };
+  const call: Transmission = current = {callbacks, open: false};
+  const clip = findRadioClip(line);
+  const buffer = clip && samples.get(clip);
+  if (buffer) play(call, buffer);
+  else if (clip) {
+   call.timer = setTimeout(() => squelch(call), loadDeadlineMs);
+   void samples.load(clip).then(ready => ready ? play(call, ready) : squelch(call));
+  } else squelch(call);
+  return () => { if (current === call) stop(false); };
  }
 
  return {speak, stop};

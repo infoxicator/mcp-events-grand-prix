@@ -2,6 +2,7 @@ import {isLiveKey,isRoomId,ROOM_EXPIRED_CLOSE_CODE} from './live';
 import {createLocalConnection} from './local-room';
 import type {HostedRoom,Team,RaceState,ClientMessage,ServerMessage,Race,PeerRole,DriverQuestionAccepted} from './types';
 import type {RaceLogUpdate} from './event-log';
+import type {DriveDifficulty} from './feel-tuning';
 
 export const PING_INTERVAL_MS = 10_000;
 export const DECIDE_INTERVAL_MS = 400;
@@ -25,7 +26,7 @@ export interface ConnectOptions{
  reconnectMaxMs?:number;
  maxReconnectAttempts?:number;
 }
-export interface Connection{onJoined?:()=>void;onVoiceOffer?:(offer:Extract<ServerMessage,{type:'voice-offer'}>)=>void;onSnapshot?:(s:RaceState,received:number)=>void;onAudioLost?:()=>void;onEventLog?:(log:RaceLogUpdate)=>void;onQuestionAccepted?:(message:DriverQuestionAccepted)=>void;onQuestionError?:(message:string,requestId?:string)=>void;subscribeEventLog:(subscribe:boolean)=>void;claimAudio:()=>Promise<boolean>;releaseAudio:()=>void;state:RaceState|null;team:Team|null;role?:PeerRole;canReset:boolean;status:string;latency:number;received:number;onReplay:(frames:Race[])=>void;send:(msg:ClientMessage)=>void;close:()=>void;}
+export interface Connection{onJoined?:()=>void;onVoiceOffer?:(offer:Extract<ServerMessage,{type:'voice-offer'}>)=>void;onSnapshot?:(s:RaceState,received:number)=>void;onAudioLost?:()=>void;onEventLog?:(log:RaceLogUpdate)=>void;onQuestionAccepted?:(message:DriverQuestionAccepted)=>void;onQuestionError?:(message:string,requestId?:string)=>void;subscribeEventLog:(subscribe:boolean)=>void;claimAudio:()=>Promise<boolean>;releaseAudio:()=>void;state:RaceState|null;team:Team|null;role?:PeerRole;canReset:boolean;status:string;latency:number;received:number;onReplay:(frames:Race[])=>void;send:(msg:ClientMessage)=>void;close:()=>void;stepLocal?:(nowMs?:number)=>Race|null;flashback?:()=>boolean;quickRestart?:()=>void;setLocalDriveOptions?:(opts:{difficulty?:DriveDifficulty;closeRacing?:boolean})=>void;}
 
 function isHidden(){
  return typeof document !== 'undefined' && (document.hidden || document.documentElement?.dataset?.mcpHidden === 'true');

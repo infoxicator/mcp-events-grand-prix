@@ -1,4 +1,5 @@
 import type {Compound, Race} from './types';
+import {FEEL} from './feel-tuning';
 import {opponents, playerEntry, type FieldCar} from './grid';
 import type {Track} from './track';
 import {pitBox,pitRoute,teammateInBox,STACK_GAP} from './pit-service';
@@ -33,7 +34,13 @@ export function trafficAhead(car:FieldCar,others:readonly FieldCar[],range:numbe
  }
  return closest;
 }
-export function advanceField(race:Race,track:Track,dt:number,queue?:ReturnType<typeof neutralisedQueue>){
+export interface FieldPacingOptions {
+ paceScale?: number;
+ focusDistance?: number;
+ closeRacing?: boolean;
+}
+
+export function advanceField(race:Race,track:Track,dt:number,queue?:ReturnType<typeof neutralisedQueue>,pacing?:FieldPacingOptions){
  const limits=speeds(track),finish=race.laps*track.LENGTH;
  const restriction=speedRestriction(race.control);
  const wearScale=race.laps<=4?1:4/race.laps;
@@ -52,7 +59,14 @@ export function advanceField(race:Race,track:Track,dt:number,queue?:ReturnType<t
   const car=race.field[i];
   const entry=opponents[i],station=track.wrap(car.distance),u=station/track.LENGTH*limits.length,index=Math.floor(u);
   const speedLimit=limits[index]+(limits[(index+1)%limits.length]-limits[index])*(u-index);
-  const pace=.92+(entry.number*13%23)*.003;
+  let pace=(.92+(entry.number*13%23)*.003)*(pacing?.paceScale??1);
+  if(pacing?.closeRacing&&FEEL.switches.closeRacing&&pacing.focusDistance!==undefined&&race.time>10&&car.pit!=='stopped'){
+   const delta=car.distance-pacing.focusDistance;
+   if(Math.abs(delta)>80){
+    const band=Math.min(1,(Math.abs(delta)-80)/180);
+    pace*=1-Math.sign(delta)*band*FEEL.closeRacingMaxPct;
+   }
+  }
   const current:Compound=car.compound??'medium',desiredTyre=weatherTyre(race.control,current);
   const sec=station<track.SECTORS[1]?0:station<track.SECTORS[2]?1:2;
   const sectorWet=sectorWetnessOf(race.control,sec);
@@ -123,15 +137,16 @@ export function advanceField(race:Race,track:Track,dt:number,queue?:ReturnType<t
   }
   const neutralisedLeader=!pitting?queue?.get(car):undefined;
   if(neutralisedLeader)target=Math.min(target,neutralisedLeader.speed+Math.max(0,neutralisedLeader.distance-car.distance-9)*.8);
-  const correction=Math.max(-2.4*dt,Math.min(2.4*dt,desiredOffset-car.offset));
+  const recoil=Math.abs(car.impactSideSpeed??0)>.25?.15:1;
+  const correction=Math.max(-2.4*dt,Math.min(2.4*dt,desiredOffset-car.offset))*recoil;
   const previousOffset=car.offset;
   car.offset+=correction;
-  if(car.impactYaw){car.impactYaw*=Math.exp(-3.4*dt);if(Math.abs(car.impactYaw)<.001)delete car.impactYaw;}
+  if(car.impactYaw){car.impactYaw*=Math.exp(-5.0*dt);if(Math.abs(car.impactYaw)<.001)delete car.impactYaw;}
   if(car.impactSideSpeed){
    if(!pitting){
     const shoulder=track.trackHalfWidth(car.distance)+.60;
     car.offset=Math.max(-shoulder,Math.min(shoulder,car.offset+car.impactSideSpeed*dt));
-    car.impactSideSpeed*=Math.exp(-4.2*dt);
+    car.impactSideSpeed*=Math.exp(-4.5*dt);
    }
    if(pitting||Math.abs(car.impactSideSpeed)<.03)delete car.impactSideSpeed;
   }

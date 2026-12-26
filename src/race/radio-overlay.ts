@@ -50,7 +50,7 @@ function playLine(transcript:HTMLElement,message:string,reducedMotion:boolean,sp
  let stopSpeech:(()=>void)|undefined;
  let voiceTimer:number|undefined;
  const startVoice=()=>{
-  stopSpeech=speak(message,{start:()=>onVoice(true),word:()=>onVoice(true),end:()=>onVoice(false)});
+  stopSpeech=speak(message,{start:()=>onVoice(true),end:()=>onVoice(false)});
   if(!stopSpeech)onVoice(true);
  };
  const voiceDelay=reducedMotion?0:Math.max(0,captionLeadMs-voiceLeadMs);

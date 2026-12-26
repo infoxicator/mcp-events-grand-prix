@@ -1,7 +1,7 @@
 import {clamp} from './audio/mix';
 import {readAudioPreference} from './audio/preferences';
-import {createRadioVoice, type RadioSpeech} from './audio/radio';
-import {createRaceMixer, type AudioFrame, type RaceMixer} from './audio/race-mixer';
+import type {RadioSpeech} from './audio/radio';
+import {createRaceMixer, type AudioFrame, type CockpitTone, type RaceMixer} from './audio/race-mixer';
 import {audioDevice, closeAudioDevice, type EffectSample} from './audio/samples';
 import type {Track} from './track';
 import type {Race, Team} from './types';
@@ -12,7 +12,6 @@ export function createDriveAudio() {
  let context: AudioContext | undefined, mixer: RaceMixer | undefined;
  let enabled = false, visible = true, disposed = false, volume = .46;
  let music = readAudioPreference('jev-music') !== '0';
- const voice = createRadioVoice(on => mixer?.radioGate(on));
 
  function unlock() {
   if (!enabled || !visible || disposed) return;
@@ -35,7 +34,6 @@ export function createDriveAudio() {
   const audible = enabled && visible;
   mixer?.setVolume(audible ? volume : 0);
   mixer?.setVisible(audible);
-  if (!audible || volume === 0) voice.stop();
  }
 
  function play(id: EffectSample, amount: number, bus: 'fx' | 'radioUi' = 'radioUi') {
@@ -55,17 +53,21 @@ export function createDriveAudio() {
    mixer?.update(race, team, track, {...frame, visible: frame.visible && visible && enabled});
   },
   speakRadio(line: string, speech: RadioSpeech) {
-   if (mixer && enabled && visible) return voice.speak(line, speech, volume);
+   if (enabled && visible) return mixer?.speakRadio(line, speech);
   },
   playStartBeep(lightsOut: boolean) { play(lightsOut ? 'lights-out' : 'red-light', .29); },
   playDrsBeep() { play('drs', .18); },
+  playTone(kind: CockpitTone) {
+   if (!enabled || !visible || disposed) return;
+   if (!context) unlock();
+   mixer?.tone(kind);
+  },
   playImpact(severity: number) { play('impact', clamp(severity, .2, 1), 'fx'); },
   playFlashback() { play('rewind', .30); },
   dispose() {
    if (disposed) return;
    disposed = true;
    mixer?.dispose();
-   voice.stop();
    mixer = undefined;
    if (context) closeAudioDevice(context);
    context = undefined;

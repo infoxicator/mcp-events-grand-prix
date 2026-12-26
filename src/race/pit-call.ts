@@ -1,5 +1,7 @@
 import {mockEngineer} from './brains';
+import {dryCompoundRuleSatisfied} from './physics';
 import {pitCommitmentPoint} from './strategy-calls';
+import {observeStrategy} from './strategy-observation';
 import {getTrack} from './track';
 import type {Car,Compound,Instruction,Race,Team} from './types';
 
@@ -52,5 +54,27 @@ export function pitCard(race:Race,team:Team,{next,queued,declined=false,manual=t
  if(!manual||declined||past)return null;
  const plan=mockEngineer(race,team,true);
  return plan.box?{state:'advised',title:`Pit stop advised · ${compoundName(next)}`,detail:`Pit entry in ${entry} m. Your call.`,action:'Box this lap'}:null;
+}
+
+export interface PitStrategyOdds {
+ rejoinText: string;
+ ruleText: string;
+ warning?: string;
+}
+
+/** Projected rejoin position, traffic, and mandatory compound rule status for the cockpit pit UI. */
+export function pitStrategyOdds(race: Race, team: Team): PitStrategyOdds | null {
+ if (race.phase !== 'racing') return null;
+ const car = race.cars[team];
+ if (car.finishTime !== null) return null;
+ const obs = observeStrategy(race, team);
+ const traffic = obs.pit.rejoinTrafficAhead && obs.pit.rejoinTrafficAhead.gapSeconds < 2.2
+  ? `behind ${obs.pit.rejoinTrafficAhead.code} (+${obs.pit.rejoinTrafficAhead.gapSeconds.toFixed(1)}s)`
+  : 'clear air';
+ const rejoinText = `Rejoin ~P${obs.pit.estimatedRejoinPosition} · ${traffic}`;
+ const ruleMet = dryCompoundRuleSatisfied(race, car);
+ const ruleText = race.wetRace ? 'Wet race · free tyres' : ruleMet ? '2-compound rule met' : '2nd dry compound required';
+ const warning = obs.pit.teammateInPitLane ? 'Double-stack risk · teammate in pit lane' : undefined;
+ return {rejoinText, ruleText, warning};
 }
 

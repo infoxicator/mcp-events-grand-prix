@@ -1466,39 +1466,69 @@ body.drive-active {
 .dst-tag b { color: #fff; }
 .drive-pit-card {
  display: grid;
- gap: 5px;
- width: min(100%, 250px);
+ gap: 4px;
+ width: min(100%, 248px);
  box-sizing: border-box;
- padding: 9px 11px;
- border: 1px solid #f59e0b;
- border-left-width: 4px;
+ padding: 7px 10px;
+ border: 1px solid rgba(255, 255, 255, 0.12);
+ border-left: 2px solid rgba(245, 201, 90, 0.85);
  border-radius: 6px;
- background: rgba(24, 17, 6, 0.94);
- color: #fff;
+ background: rgba(9, 13, 21, 0.72);
+ backdrop-filter: blur(10px);
+ -webkit-backdrop-filter: blur(10px);
+ box-shadow: 0 4px 16px rgba(0, 0, 0, 0.28);
+ color: #eef3fa;
  pointer-events: auto;
+ animation: drive-cue-in 200ms ease-out;
+}
+@keyframes drive-cue-in {
+ from { opacity: 0; transform: translateY(-4px); }
+ to { opacity: 1; transform: translateY(0); }
 }
 .drive-pit-card[hidden], .drive-pit-card-actions[hidden] { display: none; }
-.drive-pit-card b { font-family: Oxanium, sans-serif; font-size: 14px; }
-.drive-pit-card > b::first-letter { text-transform: uppercase; }
-.drive-pit-card > span { font-size: 12px; color: #fde9c4; font-variant-numeric: tabular-nums; }
-.drive-pit-card[data-state="ordered"] { background: #f59e0b; color: #161004; }
-.drive-pit-card[data-state="ordered"] > span { color: #2b1d04; }
-.drive-pit-card[data-state="lane"] { border-color: #60a5fa; background: rgba(10, 18, 30, 0.94); }
-.drive-pit-card[data-state="lane"] > span { color: #cfe1f8; }
+.drive-pit-card b {
+ display: flex;
+ align-items: center;
+ gap: 6px;
+ font-family: Oxanium, sans-serif;
+ font-size: 11px;
+ font-weight: 700;
+ letter-spacing: 0.05em;
+ text-transform: uppercase;
+ color: #f8fafc;
+}
+.drive-pit-card b::before {
+ content: '';
+ width: 6px;
+ height: 6px;
+ flex: 0 0 auto;
+ border-radius: 50%;
+ background: #f5c95a;
+ box-shadow: 0 0 8px rgba(245, 201, 90, 0.8);
+}
+.drive-pit-card > span { font-size: 11px; line-height: 1.35; color: #b9c7d8; font-variant-numeric: tabular-nums; }
+.drive-pit-card[data-state="ordered"] { border-left-color: #f5c95a; background: rgba(16, 17, 22, 0.78); }
+.drive-pit-card[data-state="ordered"] b { color: #fde68a; }
+.drive-pit-card[data-state="lane"] { border-left-color: #60a5fa; background: rgba(9, 15, 24, 0.76); }
+.drive-pit-card[data-state="lane"] b { color: #bfdbfe; }
+.drive-pit-card[data-state="lane"] b::before { background: #60a5fa; box-shadow: 0 0 8px rgba(96, 165, 250, 0.8); }
 .drive-pit-card-actions { display: flex; gap: 6px; margin-top: 2px; }
 .drive-pit-card-actions button {
- min-height: 32px;
- padding: 4px 9px;
- border: 0;
- border-radius: 5px;
- background: #10151d;
- color: #fff;
- font-size: 12px;
- font-weight: 700;
+ min-height: 24px;
+ padding: 2px 8px;
+ border: 1px solid rgba(255, 255, 255, 0.14);
+ border-radius: 4px;
+ background: rgba(255, 255, 255, 0.06);
+ color: #e2e8f0;
+ font-size: 10.5px;
+ font-weight: 600;
+ cursor: pointer;
+ transition: background 120ms ease, border-color 120ms ease;
 }
 .drive-pit-card-actions button:first-child { flex: 1; }
-.drive-pit-card-actions button:hover { background: #2a3443; }
-.drive-pit-card-actions kbd { padding: 1px 5px; border-radius: 3px; background: rgba(255, 255, 255, 0.2); font-size: 10px; }
+.drive-pit-card-actions button:hover { background: rgba(255, 255, 255, 0.14); border-color: rgba(255, 255, 255, 0.28); color: #fff; }
+.drive-pit-card-actions kbd { padding: 0 4px; border-radius: 3px; background: rgba(255, 255, 255, 0.12); font-size: 9.5px; color: #cbd5e1; }
+#drive-pit-btn.active { border-color: rgba(245, 201, 90, 0.65); color: #fde68a; }
 #drive-pit-tyre { text-transform: capitalize; }
 .drive-radio-stack > .radio-overlay {
  width: min(100%, clamp(158px, 12.9cqw, 220px));
@@ -1976,4 +2006,183 @@ dialog.drive-overlay::backdrop{background:#070b12a6}
  border:1px solid #364657;
  border-radius:3px;
  color:#eef3fa;
+}
+
+
+/* ======================== SECOND NATURE GAME FEEL HUD ======================== */
+.drive-impact-flash {
+ position: absolute;
+ inset: 0;
+ z-index: 12;
+ pointer-events: none;
+ opacity: 0;
+ box-shadow: inset 0 0 85px 18px rgba(237, 52, 70, 0.72);
+}
+.drive-impact-flash.active {
+ animation: drive-impact-pulse 0.36s ease-out forwards;
+}
+@keyframes drive-impact-pulse {
+ 0% { opacity: 1; }
+ 100% { opacity: 0; }
+}
+.drive-damage-pill {
+ display: inline-flex;
+ align-items: center;
+ padding: 3px 8px;
+ border-radius: 4px;
+ font-family: 'Oxanium', monospace;
+ font-size: 11px;
+ font-weight: 700;
+ letter-spacing: 0.05em;
+ background: rgba(245, 158, 11, 0.24);
+ border: 1px solid rgba(245, 158, 11, 0.7);
+ color: #fde68a;
+}
+.drive-damage-pill[data-tone="crit"] {
+ background: rgba(237, 52, 70, 0.32);
+ border-color: rgba(237, 52, 70, 0.85);
+ color: #fecaca;
+}
+.drive-pb-delta {
+ font-family: 'Oxanium', monospace;
+ font-size: 11px;
+ font-weight: 700;
+ font-variant-numeric: tabular-nums;
+ padding: 1px 5px;
+ border-radius: 3px;
+}
+.drive-pb-delta[data-sign="fast"] {
+ color: #4ade80;
+ background: rgba(34, 197, 94, 0.16);
+}
+.drive-pb-delta[data-sign="slow"] {
+ color: #fca5a5;
+ background: rgba(239, 68, 68, 0.16);
+}
+.drive-launch-meter {
+ position: relative;
+ width: 220px;
+ height: 10px;
+ margin: 6px auto 0;
+ border-radius: 5px;
+ overflow: hidden;
+ background: rgba(255, 255, 255, 0.14);
+ border: 1px solid rgba(255, 255, 255, 0.25);
+}
+.drive-launch-sweet {
+ position: absolute;
+ top: 0;
+ bottom: 0;
+ left: 57%;
+ width: 27%;
+ background: rgba(74, 222, 128, 0.32);
+ border-left: 1px solid rgba(74, 222, 128, 0.85);
+ border-right: 1px solid rgba(74, 222, 128, 0.85);
+}
+.drive-launch-fill {
+ position: relative;
+ height: 100%;
+ width: 0%;
+ background: #f5c95a;
+ transition: width 40ms linear;
+}
+.drive-launch-fill[data-state="optimal"] { background: #4ade80; }
+.drive-launch-fill[data-state="over"] { background: #ff3548; }
+.drive-ers-bar { position: relative; }
+.drive-ers-ghost {
+ position: absolute;
+ inset: 0;
+ width: 100%;
+ transform-origin: left center;
+ background: rgba(255, 255, 255, 0.42);
+ pointer-events: none;
+}
+.drive-life-bar {
+ position: relative;
+ height: 4px;
+ margin-top: 4px;
+ border-radius: 2px;
+ overflow: hidden;
+ background: rgba(255, 255, 255, 0.12);
+}
+.drive-life-ghost,
+.drive-life-fill {
+ position: absolute;
+ inset: 0;
+ width: 100%;
+ transform-origin: left center;
+}
+.drive-life-ghost { background: rgba(255, 255, 255, 0.45); }
+.drive-life-fill { background: #38e29d; }
+.drive-tyre-card[data-health="warn"] .drive-life-fill { background: #f5c95a; }
+.drive-tyre-card[data-health="crit"] .drive-life-fill { background: #ed3446; }
+.drive-pit-odds,
+.drive-mfd-odds {
+ display: block;
+ margin-top: 4px;
+ font-size: 11px;
+ line-height: 1.35;
+ color: #a7c5e3;
+}
+.drive-res-breakdown {
+ margin: 0 0 10px;
+ padding: 8px 10px;
+ border-radius: 5px;
+ background: rgba(255, 255, 255, 0.05);
+ border: 1px solid var(--border);
+ font-size: 12px;
+ color: #d5e1ee;
+}
+.drive-feel-panel {
+ margin-top: 10px;
+}
+.drive-toggle-checks {
+ flex-wrap: wrap;
+ gap: 10px;
+ font-size: 12px;
+}
+.drive-toggle-checks label {
+ display: inline-flex;
+ align-items: center;
+ gap: 5px;
+ cursor: pointer;
+}
+.drive-remap-panel {
+ margin-top: 8px;
+}
+.drive-remap-grid {
+ display: grid;
+ grid-template-columns: repeat(2, minmax(0, 1fr));
+ gap: 6px;
+ margin: 8px 0;
+}
+.drive-remap-row {
+ display: flex;
+ align-items: center;
+ justify-content: space-between;
+ gap: 6px;
+ padding: 4px 6px;
+ border-radius: 4px;
+ background: rgba(255, 255, 255, 0.04);
+ font-size: 11px;
+}
+.drive-remap-row button {
+ min-width: 58px;
+ padding: 3px 6px;
+ border: 1px solid var(--border);
+ border-radius: 4px;
+ background: #131c27;
+ color: #eef3fa;
+ font-family: 'Oxanium', monospace;
+ font-size: 11px;
+ cursor: pointer;
+}
+.drive-remap-row button.capturing {
+ border-color: #4ade80;
+ color: #4ade80;
+}
+@media (prefers-reduced-motion: reduce) {
+ .drive-impact-flash.active { animation: none; opacity: 0; }
+ .drive-launch-fill { transition: none; }
+ .drive-pit-card { animation: none; }
 }

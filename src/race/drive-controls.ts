@@ -1,4 +1,5 @@
 import type {PlayerInputs} from './drive-physics';
+import {DEFAULT_KEY_BINDINGS, FEEL, type KeyBindings} from './feel-tuning';
 
 export interface DriveActionCallbacks {
  onCamera: () => void;
@@ -11,7 +12,11 @@ export interface DriveActionCallbacks {
  onHaloToggle: () => void;
  onRacingLineToggle: () => void;
  onAudioToggle: () => void;
+ onFlashback?: () => void;
+ onQuickRestart?: () => void;
 }
+
+export type HapticEventKind = 'impact' | 'kerb' | 'offtrack' | 'lockup' | 'wheelspin' | 'shift' | 'drs' | 'pit-gun';
 
 export interface TouchInputState {
  throttle: number;
@@ -30,9 +35,19 @@ export interface DriveControlState {
  gamepadName: string | null;
 }
 
+export interface DriveControlOptions {
+ bindings?: KeyBindings;
+ ersToggle?: boolean;
+ rearViewToggle?: boolean;
+ touchAutoGas?: boolean;
+}
+
 export interface DriveControls {
  poll(dt: number, active: boolean): DriveControlState;
- rumble(strong: number, weak: number, durationMs?: number): void;
+ rumble(strong: number, weak: number, durationMs?: number, priority?: number): void;
+ haptic(kind: HapticEventKind, intensity?: number): void;
+ setOptions(opts: Partial<DriveControlOptions>): void;
+ setCapturingBind(capturing: boolean): void;
  readonly touch: TouchInputState;
  clearPulses(): void;
  dispose(): void;
@@ -55,17 +70,41 @@ function applyDeadzone(raw: number, deadzone = 0.07, linearity = 1.38): number {
  return Math.sign(raw) * Math.pow(clamp(norm, 0, 1), linearity);
 }
 
-export function createDriveControls(callbacks: DriveActionCallbacks): DriveControls {
+const HAPTIC_RECIPES: Record<HapticEventKind, {strong: number; weak: number; durationMs: number; priority: number}> = {
+ impact: {strong: 0.95, weak: 0.72, durationMs: 210, priority: 4},
+ 'pit-gun': {strong: 0.36, weak: 0.68, durationMs: 55, priority: 3},
+ drs: {strong: 0.14, weak: 0.42, durationMs: 36, priority: 2},
+ shift: {strong: 0.18, weak: 0.28, durationMs: 24, priority: 2},
+ kerb: {strong: 0.28, weak: 0.56, durationMs: 34, priority: 2},
+ lockup: {strong: 0.44, weak: 0.74, durationMs: 75, priority: 1},
+ offtrack: {strong: 0.52, weak: 0.36, durationMs: 85, priority: 1},
+ wheelspin: {strong: 0.16, weak: 0.48, durationMs: 55, priority: 1},
+};
+
+export function createDriveControls(callbacks: DriveActionCallbacks, initialOptions: DriveControlOptions = {}): DriveControls {
  const keys = new Set<string>();
  const ac = new AbortController();
  const {signal} = ac;
+
+ let bindings: KeyBindings = {...DEFAULT_KEY_BINDINGS, ...initialOptions.bindings};
+ let ersToggleMode = Boolean(initialOptions.ersToggle);
+ let rearViewToggleMode = Boolean(initialOptions.rearViewToggle);
+ let touchAutoGas = Boolean(initialOptions.touchAutoGas);
+ let capturingBind = false;
+
+ // Newest-direction-wins tracking for keyboard steering
+ let lastSteerKeyDir: 1 | -1 | 0 = 0;
+
+ // Toggle states when hold-or-toggle accessibility modes are enabled
+ let ersToggled = false;
+ let rearViewToggled = false;
 
  // Edge-triggered pulses consumed on the next physics poll
  let drsPulse = false;
  let shiftUpPulse = false;
  let shiftDownPulse = false;
 
- // Smooth digital keyboard ramps so keyboard driving feels responsive without harsh snapping
+ // Crisp single-stage keyboard ramps (fast response + rapid return/counter-steer)
  let keyThrottle = 0;
  let keyBrake = 0;
  let keySteer = 0;
@@ -75,6 +114,8 @@ export function createDriveControls(callbacks: DriveActionCallbacks): DriveContr
  let activeGamepadIndex: number | null = null;
  let activeGamepadName: string | null = null;
  let lastRumbleAt = 0;
+ let lastRumblePriority = 0;
+ let lastRumbleUntil = 0;
 
  const touch: TouchInputState = {
   throttle: 0,
@@ -89,10 +130,30 @@ export function createDriveControls(callbacks: DriveActionCallbacks): DriveContr
 
  function releaseInputs(){
   keys.clear();
+  lastSteerKeyDir = 0;
   keyThrottle=keyBrake=keySteer=0;
   touch.throttle=touch.brake=touch.steer=0;
   touch.ersOvertake=touch.lookBack=false;
   clearPulses();
+ }
+
+ function isSteerLeftCode(code: string) {
+  return code === bindings.steerLeft || (bindings.steerLeft === 'KeyA' && code === 'ArrowLeft');
+ }
+ function isSteerRightCode(code: string) {
+  return code === bindings.steerRight || (bindings.steerRight === 'KeyD' && code === 'ArrowRight');
+ }
+ function isThrottleCode(code: string) {
+  return code === bindings.throttle || (bindings.throttle === 'KeyW' && code === 'ArrowUp');
+ }
+ function isBrakeCode(code: string) {
+  return code === bindings.brake || (bindings.brake === 'KeyS' && code === 'ArrowDown');
+ }
+ function isErsCode(code: string) {
+  return code === bindings.ers || (bindings.ers === 'ShiftLeft' && (code === 'ShiftRight' || code === 'KeyO'));
+ }
+ function isRearViewCode(code: string) {
+  return code === bindings.rearView || (bindings.rearView === 'KeyB' && code === 'KeyN');
  }
 
  const PREVENT_CODES = new Set([
@@ -106,68 +167,64 @@ export function createDriveControls(callbacks: DriveActionCallbacks): DriveContr
  window.addEventListener(
   'keydown',
   e => {
+   if (capturingBind) return;
    if (blocksRaceHotkey(e)) return;
    if (e.code === 'Space' && e.target instanceof Element && e.target.closest('button, summary, [role="button"]')) return;
    if (PREVENT_CODES.has(e.code)) e.preventDefault();
 
    const firstPress = !e.repeat && !keys.has(e.code);
    keys.add(e.code);
+   if (firstPress) {
+    if (isSteerLeftCode(e.code)) lastSteerKeyDir = 1;
+    else if (isSteerRightCode(e.code)) lastSteerKeyDir = -1;
+   }
    if (!firstPress) return;
 
-   switch (e.code) {
-    case 'Escape':
-     e.preventDefault();
-     callbacks.onMenu();
-     break;
-    case 'Space':
-    case 'KeyF':
-     drsPulse = true;
-     break;
-    case 'KeyE':
-    case 'KeyX':
-    case 'PageUp':
-     shiftUpPulse = true;
-     break;
-    case 'KeyQ':
-    case 'KeyZ':
-    case 'PageDown':
-     shiftDownPulse = true;
-     break;
-    case 'KeyC':
-     callbacks.onCamera();
-     break;
-    case 'KeyM':
-     callbacks.onMfdCycle();
-     break;
-    case 'KeyP':
-     callbacks.onBoxToggle();
-     break;
-    case 'KeyT':
-     callbacks.onCompoundCycle();
-     break;
-    case 'Digit1':
-    case 'KeyJ':
-     callbacks.onErsMode(-1);
-     break;
-    case 'Digit2':
-    case 'KeyK':
-     callbacks.onErsMode(1);
-     break;
-    case 'BracketLeft':
-     callbacks.onBrakeBias(-1);
-     break;
-    case 'BracketRight':
-     callbacks.onBrakeBias(1);
-     break;
-    case 'KeyH':
-     callbacks.onHaloToggle();
-     break;
-    case 'KeyL':
-     callbacks.onRacingLineToggle();
-     break;
-    case 'KeyV':
-     callbacks.onAudioToggle();
-     break;
+   if (e.code === 'Escape') {
+    e.preventDefault();
+    callbacks.onMenu();
+    return;
+   }
+   if (ersToggleMode && isErsCode(e.code)) {
+    ersToggled = !ersToggled;
+    return;
+   }
+   if (rearViewToggleMode && isRearViewCode(e.code)) {
+    rearViewToggled = !rearViewToggled;
+    return;
+   }
+   if (e.code === bindings.drs || (bindings.drs === 'Space' && e.code === 'KeyF')) {
+    drsPulse = true;
+   } else if (e.code === bindings.shiftUp || (bindings.shiftUp === 'KeyE' && (e.code === 'KeyX' || e.code === 'PageUp'))) {
+    shiftUpPulse = true;
+   } else if (e.code === bindings.shiftDown || (bindings.shiftDown === 'KeyQ' && (e.code === 'KeyZ' || e.code === 'PageDown'))) {
+    shiftDownPulse = true;
+   } else if (e.code === bindings.camera) {
+    callbacks.onCamera();
+   } else if (e.code === 'KeyM') {
+    callbacks.onMfdCycle();
+   } else if (e.code === bindings.pit) {
+    callbacks.onBoxToggle();
+   } else if (e.code === bindings.tyre) {
+    callbacks.onCompoundCycle();
+   } else if (e.code === bindings.ersDown || (bindings.ersDown === 'Digit1' && e.code === 'KeyJ')) {
+    callbacks.onErsMode(-1);
+   } else if (e.code === bindings.ersUp || (bindings.ersUp === 'Digit2' && e.code === 'KeyK')) {
+    callbacks.onErsMode(1);
+   } else if (e.code === bindings.biasDown) {
+    callbacks.onBrakeBias(-1);
+   } else if (e.code === bindings.biasUp) {
+    callbacks.onBrakeBias(1);
+   } else if (e.code === 'KeyH') {
+    callbacks.onHaloToggle();
+   } else if (e.code === bindings.racingLine) {
+    callbacks.onRacingLineToggle();
+   } else if (e.code === bindings.audio) {
+    callbacks.onAudioToggle();
+   } else if (e.code === bindings.flashback) {
+    callbacks.onFlashback?.();
+   } else if (e.code === bindings.restart) {
+    callbacks.onQuickRestart?.();
    }
   },
   {signal},
@@ -241,7 +298,7 @@ export function createDriveControls(callbacks: DriveActionCallbacks): DriveContr
   const step = clamp(dt, 0.001, 0.05);
   const pad = findGamepad();
   const typing=isTypingTarget(document.activeElement);
-  active=active&&!typing;
+  active=active&&!typing&&!capturingBind;
 
   // Handle gamepad edge-triggered buttons even when paused (so Start unpauses)
   let padDrs = false;
@@ -267,17 +324,19 @@ export function createDriveControls(callbacks: DriveActionCallbacks): DriveContr
     if (edgeButton(pad, 13)) callbacks.onErsMode(-1); // D-Pad Down
     if (edgeButton(pad, 14)) callbacks.onBrakeBias(-1); // D-Pad Left
     if (edgeButton(pad, 15)) callbacks.onBrakeBias(1); // D-Pad Right
+    if (ersToggleMode && edgeButton(pad, 0)) ersToggled = !ersToggled;
+    if (rearViewToggleMode && edgeButton(pad, 11)) rearViewToggled = !rearViewToggled;
    } else {
     // Still track button state so releasing while unpausing doesn't misfire
-    for (const idx of [1, 2, 3, 4, 5, 8, 10, 12, 13, 14, 15]) edgeButton(pad, idx);
+    for (const idx of [0, 1, 2, 3, 4, 5, 8, 10, 11, 12, 13, 14, 15]) edgeButton(pad, idx);
    }
 
    padThrottle = clamp(pad.buttons[7]?.value ?? 0, 0, 1); // RT / R2
    padBrake = clamp(pad.buttons[6]?.value ?? 0, 0, 1); // LT / L2
    // Gamepad Left Stick X: left is -1, right is +1 -> negate so left is +1
    padSteer = applyDeadzone(-(pad.axes[0] ?? 0));
-   padOvertake = Boolean(pad.buttons[0]?.pressed); // A / Cross (hold)
-   padLookBack = Boolean(pad.buttons[11]?.pressed); // R3
+   padOvertake = ersToggleMode ? false : Boolean(pad.buttons[0]?.pressed); // A / Cross (hold)
+   padLookBack = rearViewToggleMode ? false : Boolean(pad.buttons[11]?.pressed); // R3
   }
 
   if(!active){
@@ -285,26 +344,47 @@ export function createDriveControls(callbacks: DriveActionCallbacks): DriveContr
    return {inputs:{throttle:0,brake:0,steer:0,ersOvertake:false,drsToggle:false,shiftUp:false,shiftDown:false},lookBack:false,gamepadName:activeGamepadName};
   }
 
-  // Digital keyboard inputs with fast, progressive ramp
-  const rawThrottle = keys.has('KeyW') || keys.has('ArrowUp') ? 1 : 0;
-  const rawBrake = keys.has('KeyS') || keys.has('ArrowDown') ? 1 : 0;
-  const steerLeft = keys.has('KeyA') || keys.has('ArrowLeft');
-  const steerRight = keys.has('KeyD') || keys.has('ArrowRight');
-  const rawSteer = (steerLeft ? 1 : 0) - (steerRight ? 1 : 0);
+  // Digital keyboard inputs with crisp single-stage ramp & newest-direction-wins steering
+  let rawThrottle = 0;
+  let rawBrake = 0;
+  let steerLeft = false;
+  let steerRight = false;
+  let keyErsHeld = false;
+  let keyRearHeld = false;
+  for (const code of keys) {
+   if (isThrottleCode(code)) rawThrottle = 1;
+   if (isBrakeCode(code)) rawBrake = 1;
+   if (isSteerLeftCode(code)) steerLeft = true;
+   if (isSteerRightCode(code)) steerRight = true;
+   if (isErsCode(code)) keyErsHeld = true;
+   if (isRearViewCode(code)) keyRearHeld = true;
+  }
 
-  const throttleRate = rawThrottle > keyThrottle ? 7.5 : 10.5;
+  let rawSteer = 0;
+  if (steerLeft && steerRight) {
+   rawSteer = FEEL.switches.newestDirectionWins && lastSteerKeyDir !== 0 ? lastSteerKeyDir : 0;
+  } else if (steerLeft) {
+   rawSteer = 1;
+   lastSteerKeyDir = 1;
+  } else if (steerRight) {
+   rawSteer = -1;
+   lastSteerKeyDir = -1;
+  }
+
+  const throttleRate = rawThrottle > keyThrottle ? 11.5 : 15.0;
   keyThrottle += (rawThrottle - keyThrottle) * Math.min(1, step * throttleRate);
   if (Math.abs(keyThrottle - rawThrottle) < 0.01) keyThrottle = rawThrottle;
 
-  const brakeRate = rawBrake > keyBrake ? 8.5 : 11.5;
+  const brakeRate = rawBrake > keyBrake ? 12.5 : 16.0;
   keyBrake += (rawBrake - keyBrake) * Math.min(1, step * brakeRate);
   if (Math.abs(keyBrake - rawBrake) < 0.01) keyBrake = rawBrake;
 
-  const steerRate = rawSteer === 0 ? 11.0 : Math.sign(rawSteer) !== Math.sign(keySteer) ? 13.0 : 6.4;
+  const steerRate = rawSteer === 0 ? 15.0 : Math.sign(rawSteer) !== Math.sign(keySteer) ? 19.0 : 10.5;
   keySteer += (rawSteer - keySteer) * Math.min(1, step * steerRate);
   if (Math.abs(keySteer - rawSteer) < 0.01) keySteer = rawSteer;
 
-  const throttle = clamp(Math.max(keyThrottle, padThrottle, touch.throttle), 0, 1);
+  const autoTouchThrottle = touchAutoGas && touch.brake < 0.05 && rawBrake < 0.05 ? 1 : 0;
+  const throttle = clamp(Math.max(keyThrottle, padThrottle, touch.throttle, autoTouchThrottle), 0, 1);
   const brake = clamp(Math.max(keyBrake, padBrake, touch.brake), 0, 1);
 
   const analogActive = Math.abs(padSteer) > 0.01 || Math.abs(touch.steer) > 0.01;
@@ -316,13 +396,11 @@ export function createDriveControls(callbacks: DriveActionCallbacks): DriveContr
       : clamp(keySteer, -1, 1);
 
   const ersOvertake =
-   keys.has('ShiftLeft') ||
-   keys.has('ShiftRight') ||
-   keys.has('KeyO') ||
+   (ersToggleMode ? ersToggled : keyErsHeld) ||
    padOvertake ||
    touch.ersOvertake;
 
-  const lookBack = keys.has('KeyB') || keys.has('KeyN') || padLookBack || touch.lookBack;
+  const lookBack = (rearViewToggleMode ? rearViewToggled : keyRearHeld) || padLookBack || touch.lookBack;
 
   const inputs: PlayerInputs = {
    throttle,
@@ -349,9 +427,12 @@ export function createDriveControls(callbacks: DriveActionCallbacks): DriveContr
   };
  }
 
- function rumble(strong: number, weak: number, durationMs = 70) {
+ function rumble(strong: number, weak: number, durationMs = 70, priority = 1) {
+  if (!FEEL.switches.haptics) return;
   const now = performance.now();
-  if (now - lastRumbleAt < 45) return;
+  // Higher-priority events (e.g., impacts) can preempt ongoing lower-priority rumble.
+  if (now < lastRumbleUntil && priority <= lastRumblePriority && now - lastRumbleAt < 45) return;
+  if (priority < lastRumblePriority && now < lastRumbleUntil) return;
   const pad = findGamepad() as (Gamepad & {
    vibrationActuator?: {
     playEffect?: (
@@ -370,6 +451,8 @@ export function createDriveControls(callbacks: DriveActionCallbacks): DriveContr
   const w = clamp(weak, 0, 1);
   if (s < 0.04 && w < 0.04) return;
   lastRumbleAt = now;
+  lastRumblePriority = priority;
+  lastRumbleUntil = now + durationMs;
   pad.vibrationActuator
    .playEffect('dual-rumble', {
     startDelay: 0,
@@ -378,6 +461,33 @@ export function createDriveControls(callbacks: DriveActionCallbacks): DriveContr
     strongMagnitude: s,
    })
    .catch(() => {});
+ }
+
+ function haptic(kind: HapticEventKind, intensity = 1) {
+  if (!FEEL.switches.haptics) return;
+  const recipe = HAPTIC_RECIPES[kind];
+  const scale = clamp(intensity, 0.2, 1);
+  rumble(recipe.strong * scale, recipe.weak * scale, recipe.durationMs, recipe.priority);
+ }
+
+ function setOptions(opts: Partial<DriveControlOptions>) {
+  if (opts.bindings) bindings = {...DEFAULT_KEY_BINDINGS, ...opts.bindings};
+  if (typeof opts.ersToggle === 'boolean') {
+   ersToggleMode = opts.ersToggle;
+   if (!ersToggleMode) ersToggled = false;
+  }
+  if (typeof opts.rearViewToggle === 'boolean') {
+   rearViewToggleMode = opts.rearViewToggle;
+   if (!rearViewToggleMode) rearViewToggled = false;
+  }
+  if (typeof opts.touchAutoGas === 'boolean') {
+   touchAutoGas = opts.touchAutoGas;
+  }
+ }
+
+ function setCapturingBind(capturing: boolean) {
+  capturingBind = capturing;
+  if (capturing) releaseInputs();
  }
 
  function clearPulses() {
@@ -395,5 +505,5 @@ export function createDriveControls(callbacks: DriveActionCallbacks): DriveContr
   prevButtons.clear();
  }
 
- return {poll, rumble, touch, clearPulses, dispose};
+ return {poll, rumble, haptic, setOptions, setCapturingBind, touch, clearPulses, dispose};
 }

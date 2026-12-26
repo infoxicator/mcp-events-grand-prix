@@ -70,7 +70,9 @@ export function hitBarrier(car:Car,track:Track,before:number):Impact|undefined{
  const closing=noseStrike?car.speed:side*car.lateralVelocity;
  car.offset=limit;
  if(closing<=0)return;
- car.heading*=-.10;car.lateralVelocity*=-.10;
+ // Align smoothly along the barrier with a gentle deflection away from the wall so cars slide free without chattering.
+ car.heading=noseStrike?0:side*Math.min(.06,Math.max(.025,Math.abs(car.heading)*.22));
+ if(side*car.lateralVelocity>0)car.lateralVelocity=0;
  if(closing<1.5)return;
  return {closing,side:noseStrike?0:side,rear:false,source:'BARRIER',headOn:noseStrike};
 }
@@ -114,6 +116,7 @@ type ContactNotice = (car:Car,hit:Impact)=>void;
 export function resolveTraffic(cars:ContactCar[],names:readonly string[],track:Track,time:number,dt:number,notice?:ContactNotice){
  const halfLength=2.81,halfWidth=.97;
  const maxPasses=dt?1:Math.max(64,2*cars.length*cars.length);
+ const impulsed=new Set<number>();
  for(let pass=0;pass<maxPasses;pass++){
   let moved=false;
   for(let i=0;i<cars.length;i++){
@@ -149,16 +152,33 @@ export function resolveTraffic(cars:ContactCar[],names:readonly string[],track:T
      a.offset-=nx*push*wa;b.offset+=nx*push*wb;a.distance-=nz*push*wa;b.distance+=nz*push*wb;moved=true;
     }
     const closing=vx*nx+vz*nz;if(closing<=.00001)continue;
-    const impulse=1.06*closing/sum,friction=Math.max(-.14*impulse,Math.min(.14*impulse,(vx*nz-vz*nx)/sum));
+    // Apply velocity/yaw impulse at most once per pair per solver call so iterative
+    // depenetration passes never cause high-frequency contact chatter or yaw flips.
+    const pairKey=i*64+j;
+    if(impulsed.has(pairKey))continue;
+    impulsed.add(pairKey);
+    const restitution=closing>=2.5?1.04:1.0;
+    const impulse=restitution*closing/sum;
+    const friction=Math.max(-.12*impulse,Math.min(.12*impulse,(vx*nz-vz*nx)/sum));
     const ix=nx*impulse+nz*friction,iz=nz*impulse-nx*friction;
+    const applyYaw=closing>=.35;
     for(let slot=0;slot<2;slot++){
      const c=slot?b:a,weight=slot?wb:wa,sign=slot?1:-1;
      if(weight){
       c.speed=Math.max(0,c.speed+sign*iz*weight);
       c.lateralVelocity=(c.lateralVelocity??0)+sign*ix*weight;
-      const torque=Math.max(-.20,Math.min(.20,(z*ix-x*iz)*.006));
-      if(c.team)c.heading=(c.heading??0)+torque-Math.atan2(sign*ix,Math.max(12,c.speed));
-      else {c.impactSideSpeed=(c.impactSideSpeed??0)+sign*ix;c.impactYaw=(c.impactYaw??0)+torque;}
+      if(applyYaw){
+       const torque=Math.max(-.11,Math.min(.11,(z*ix-x*iz)*.0032));
+       if(c.team){
+        const yawStep=Math.max(-.14,Math.min(.14,torque-Math.atan2(sign*ix,Math.max(18,c.speed))*.42));
+        c.heading=Math.max(-.56,Math.min(.56,(c.heading??0)+yawStep));
+       }else{
+        c.impactSideSpeed=Math.max(-12,Math.min(12,(c.impactSideSpeed??0)+sign*ix));
+        c.impactYaw=Math.max(-.34,Math.min(.34,(c.impactYaw??0)+torque));
+       }
+      }else if(!c.team&&Math.abs(ix)>.05){
+       c.impactSideSpeed=Math.max(-12,Math.min(12,(c.impactSideSpeed??0)+sign*ix*.5));
+      }
      }
      if(closing<2.5)continue;
      const source=names[slot?i:j];const last=c.impactTimes?.[source]??(c.lastImpact?.source===source?c.lastImpact.time:-Infinity);if(time-last<.8)continue;

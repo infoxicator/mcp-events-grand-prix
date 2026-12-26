@@ -1,3 +1,4 @@
+import {FEEL} from '../feel-tuning';
 import type {FieldCar} from '../grid';
 import {serviceClock} from '../pit-service';
 import type {Track} from '../track';
@@ -7,8 +8,37 @@ import {createMastering, type Bus} from './mastering';
 import {cameraProfile, clamp, engineBands, kerbFrequency, spatialMix, startLights, still, type ListenerPose, type Vector} from './mix';
 import {createMusic} from './music';
 import {createPowerUnit, type PositionMix} from './power-unit';
+import {createRadioVoice, type RadioSpeech} from './radio';
 import {createSampleBank, fallbackMotor, gain, loopLayer, retireSource, source, target, type EffectSample, type LoopSample, type Sample} from './samples';
 import {carAudioSample, type DriveAudioSample} from './telemetry';
+
+export type CockpitTone = 'drs-ready' | 'shift' | 'ui-click' | 'deny' | 'pb' | 'warning' | 'chequered';
+
+const TONE_PATTERNS: Record<CockpitTone, readonly {freq: number; ms: number; delayMs?: number; gain: number; type?: OscillatorType}[]> = {
+ 'drs-ready': [
+  {freq: 1760, ms: 42, gain: 0.14, type: 'sine'},
+  {freq: 2093, ms: 58, delayMs: 52, gain: 0.16, type: 'sine'},
+ ],
+ shift: [{freq: 1480, ms: 34, gain: 0.11, type: 'triangle'}],
+ 'ui-click': [{freq: 920, ms: 20, gain: 0.08, type: 'triangle'}],
+ deny: [
+  {freq: 260, ms: 46, gain: 0.11, type: 'sawtooth'},
+  {freq: 195, ms: 62, delayMs: 54, gain: 0.10, type: 'sawtooth'},
+ ],
+ pb: [
+  {freq: 880, ms: 65, gain: 0.13, type: 'sine'},
+  {freq: 1318.5, ms: 120, delayMs: 70, gain: 0.15, type: 'sine'},
+ ],
+ warning: [
+  {freq: 640, ms: 48, gain: 0.12, type: 'square'},
+  {freq: 640, ms: 48, delayMs: 68, gain: 0.11, type: 'square'},
+ ],
+ chequered: [
+  {freq: 523.25, ms: 160, gain: 0.11, type: 'triangle'},
+  {freq: 659.25, ms: 190, delayMs: 75, gain: 0.11, type: 'triangle'},
+  {freq: 783.99, ms: 260, delayMs: 150, gain: 0.13, type: 'sine'},
+ ],
+};
 
 export interface AudioFrame {
  camera: string;
@@ -57,6 +87,7 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
  const rain = loopLayer(context, samples, 'rain', mix.buses.aeroWeather, 6);
  const crowd = loopLayer(context, samples, 'crowd', mix.buses.aeroWeather, 1);
  const staticBed = loopLayer(context, samples, 'radio-static', mix.buses.radioUi, 3);
+ const voiceover = createRadioVoice(context, mix.buses.radioUi, samples, radioGate);
 
  let drs = false, pit: Car['pit'] = 'none';
  let service = -1, lights = -1, lastPhase: Race['phase'] | undefined, previousTeam: Team | undefined;
@@ -237,7 +268,7 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
   score.update({phase: 'lobby', visible: false, finalLap: false, replay: false});
   quietCars(); crowd.stop(); rain.stop(); staticBed.stop();
   retireEffects();
-  radio = false;
+  voiceover.stop();
   duckUntil = 0;
   previousListener = undefined;
   applyDuck();
@@ -391,8 +422,31 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
   }
  }
 
+ function tone(kind: CockpitTone) {
+  if (disposed || !visibility || !FEEL.switches.cockpitCues || typeof context.createOscillator !== 'function') return;
+  const now = context.currentTime;
+  for (const step of TONE_PATTERNS[kind]) {
+   const start = now + (step.delayMs ?? 0) / 1000;
+   const dur = step.ms / 1000;
+   const osc = context.createOscillator();
+   const env = context.createGain();
+   osc.type = step.type ?? 'sine';
+   osc.frequency.setValueAtTime(step.freq, start);
+   env.gain.setValueAtTime(0.0001, start);
+   env.gain.linearRampToValueAtTime(step.gain, start + Math.min(0.008, dur * 0.25));
+   env.gain.exponentialRampToValueAtTime(0.0001, start + dur);
+   osc.connect(env).connect(mix.buses.radioUi);
+   osc.onended = () => { osc.disconnect(); env.disconnect(); };
+   osc.start(start);
+   osc.stop(start + dur + 0.015);
+  }
+ }
+
  return {
-  update, cue, radioGate,
+  update, cue, tone,
+  speakRadio(line: string, speech: RadioSpeech) {
+   if (!disposed && visibility) return voiceover.speak(line, speech);
+  },
   setVolume(value: number) {
    volume = value;
    mix.volume(value);

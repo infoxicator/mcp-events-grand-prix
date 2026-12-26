@@ -98,20 +98,26 @@ describe('the pit call of the person who drives',()=>{
   expect(asClientMessage({type:'pit-call',box:'yes',tyre:'hard'})).toBeNull();
  });
 
- it('works the same in a race that runs in the browser',()=>{
+ it('works the same in a race that runs in the browser without unsolicited start-line radio',()=>{
   const conn=connect('a',{room:'55555555-5555-4555-8555-555555555555',token:'',links:null,
    local:{circuit:'monza',laps:3,speed:1,solo:true,drive:true,watch:false}},{role:'driver'});
   const order=()=>conn.state!.race.cars.a.instruction;
+  const teamARadio=()=>conn.state!.race.radio.filter(r=>r.team==='a');
   conn.send({type:'start'});vi.advanceTimersByTime(6000);
-  // The automatic engineer calls the only stop of a short race on the first lap.
-  expect(order().box).toBe(true);
+  // Solo human drive stays quiet at race start instead of forcing a lap-1 pit stop.
+  expect(order().box).toBe(false);
+  expect(teamARadio()).toHaveLength(0);
+  conn.send({type:'pit-call',box:true,tyre:'medium'});
+  expect(order()).toMatchObject({box:true,tyre:'medium'});
+  conn.send({type:'pit-call',box:true,tyre:'hard'});
+  expect(order()).toMatchObject({box:true,tyre:'hard'});
   conn.send({type:'pit-call',box:false,tyre:'hard'});
   expect(order().box).toBe(false);
   vi.advanceTimersByTime(10_000);
   expect(order().box).toBe(false);
-  conn.send({type:'pit-call',box:true,tyre:'medium'});
-  conn.send({type:'pit-call',box:true,tyre:'hard'});
-  expect(order()).toMatchObject({box:true,tyre:'hard'});
+  // Real race-control hazards still trigger a contextual radio call.
+  conn.send({type:'race-control',hazard:{kind:'safety-car',when:'now'}});
+  expect(teamARadio().at(-1)?.text).toContain('Safety car out');
   conn.close();
  });
 });

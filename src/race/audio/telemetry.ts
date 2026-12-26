@@ -1,3 +1,4 @@
+import {surfaceAt} from '../physics';
 import {rainWetness, sectorWetnessOf} from '../race-control';
 import {sparkContact} from '../sparks';
 import {kerbHeight, wheelStations} from '../suspension';
@@ -36,11 +37,9 @@ export function carAudioSample(car: Car, race: Race, track: Track): DriveAudioSa
   // The wheel stations are model coordinates. A positive model X points toward the negative track offset.
   kerbHeight(track, distance + z * cos - x * sin, offset - x * cos - z * sin)) : [0, 0, 0, 0];
  const kerbLeft = Math.max(heights[1], heights[3]), kerbRight = Math.max(heights[0], heights[2]);
- const verge = Math.abs(offset) - track.trackHalfWidth(distance);
- const offTrack = pit === 'none' && verge > .9 && Math.max(kerbLeft, kerbRight) < .012;
- const runoff = offTrack
-  ? track.night ? 'asphalt' : track.cornerName(distance) === 'Rettifilo' && verge > 3.5 ? 'gravel' : 'grass'
-  : undefined;
+ const surface = surfaceAt(track, distance, offset, pit);
+ const offTrack = surface === 'gravel' || surface === 'grass' || surface === 'asphalt';
+ const runoff = offTrack ? surface : undefined;
  const lateralSlip = clamp(Math.abs(Math.atan2(car.lateralVelocity ?? 0, Math.max(6, speed))) * 3.8
   + Math.max(0, Math.abs(car.lateralG ?? 0) - 2.25) * .19);
  return {

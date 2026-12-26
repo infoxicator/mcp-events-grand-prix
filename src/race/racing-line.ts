@@ -5,6 +5,7 @@ import {VEHICLE, brakeCapacity, cornerLimit} from './vehicle';
 import {pavementHeight} from './pavement';
 import {kerbHeight} from './suspension';
 import {grip, pathCurvature} from './physics';
+import {FEEL} from './feel-tuning';
 
 export type RacingLineMode = 'off' | 'corners' | 'full';
 
@@ -37,13 +38,14 @@ export function createRacingLine(track: Track, heightAt: (d: number) => number) 
  geometry.setAttribute('position', posAttr);
  geometry.setAttribute('color', colAttr);
  const roadUv=new T.BufferAttribute(new Float32Array(vertCount*2),2).setUsage(T.DynamicDrawUsage);geometry.setAttribute('uv',roadUv);
+ const brakeZone=new T.BufferAttribute(new Float32Array(vertCount),1).setUsage(T.DynamicDrawUsage);geometry.setAttribute('brakeZone',brakeZone);
  geometry.setIndex(indices);
  geometry.boundingSphere = new T.Sphere(new T.Vector3(), 5000);
 
  const material = new T.MeshBasicMaterial({
   vertexColors: true,
   transparent: true,
-  opacity: 0.82,
+  opacity: 0.86,
   side: T.DoubleSide,
   depthWrite: false,
   polygonOffset: true,
@@ -52,12 +54,16 @@ export function createRacingLine(track: Track, heightAt: (d: number) => number) 
  });
 
  material.onBeforeCompile=shader=>{
-  shader.vertexShader='varying vec2 roadMark;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nroadMark=uv;');
-  shader.fragmentShader='varying vec2 roadMark;\n'+shader.fragmentShader.replace('#include <alphamap_fragment>',`#include <alphamap_fragment>
+  shader.vertexShader='attribute float brakeZone; varying vec2 roadMark; varying float vBrake;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nroadMark=uv; vBrake=brakeZone;');
+  shader.fragmentShader='varying vec2 roadMark; varying float vBrake;\n'+shader.fragmentShader.replace('#include <alphamap_fragment>',`#include <alphamap_fragment>
    float x=abs(roadMark.x),ax=max(.01,fwidth(x));
-   float phase=roadMark.y+x*.28,ay=max(.015,fwidth(phase));
+   float density=1.+vBrake*1.35;
+   float chevron=mix(.28,.52,vBrake);
+   float phase=roadMark.y*density+x*chevron,ay=max(.015,fwidth(phase));
    float band=abs(fract(phase)-.5);
-   diffuseColor.a*=(1.-smoothstep(1.-ax,1.,x))*(.23+.77*(1.-smoothstep(.28-ay,.28+ay,band)));`);
+   float duty=mix(.28,.34,vBrake);
+   float edgeRail=vBrake>.55?smoothstep(.76,.92,x)*.45:0.;
+   diffuseColor.a*=(1.-smoothstep(1.-ax,1.,x))*min(1.,(.20+.80*(1.-smoothstep(duty-ay,duty+ay,band)))+edgeRail);`);
  };
  const mesh = new T.Mesh(geometry, material);
  mesh.frustumCulled = false;
@@ -119,18 +125,24 @@ export function createRacingLine(track: Track, heightAt: (d: number) => number) 
    roadUv.setXY(i*2,-1,d/5.4);roadUv.setXY(i*2+1,1,d/5.4);
    positions[vi + 5] = p.z + nz * w;
 
-   // Color ramp: green (gas) -> amber (lift/turn-in) -> bright red (brake now)
+   // Color ramp + non-colour chevron pattern: green (gas) -> amber (lift/turn-in) -> red dense chevrons (brake)
    const excess = vNow - targetSpeeds[i];
    let r = 0.14, gr = 0.90, b = 0.44;
+   let brakeIntensity = 0;
    if (excess > 2.5) {
     // Hard braking zone
     const k = Math.min(1, (excess - 2.5) / 10);
     r = 0.98; gr = 0.48 * (1 - k) + 0.10 * k; b = 0.16;
+    brakeIntensity = 0.65 + 0.35 * k;
    } else if (excess > -4.5 || cornerSpeeds[i] < 72) {
     // Lift / trail-brake / apex
     const k = Math.min(1, Math.max(0, (excess + 4.5) / 7));
     r = 0.96; gr = 0.78 - 0.25 * k; b = 0.16;
+    brakeIntensity = 0.25 + 0.25 * k;
    }
+   const patternVal = FEEL.switches.colourBlindLine ? brakeIntensity : 0;
+   brakeZone.setX(i * 2, patternVal);
+   brakeZone.setX(i * 2 + 1, patternVal);
    // Slight dim on straight segments when corners-only mode
    if (mode === 'corners' && !isCornerBand) {
     r *= 0.2; gr *= 0.2; b *= 0.2;
@@ -144,7 +156,7 @@ export function createRacingLine(track: Track, heightAt: (d: number) => number) 
    colors[vi + 5] = b * shade;
   }
   posAttr.needsUpdate = true;
-  colAttr.needsUpdate = true;roadUv.needsUpdate=true;
+  colAttr.needsUpdate = true;roadUv.needsUpdate=true;brakeZone.needsUpdate=true;
  }
 
  return {

@@ -1,5 +1,7 @@
 import {racingCopy} from './branding';
 import {contactNames} from './grid';
+import {FEEL} from './feel-tuning';
+import {kerbHeight} from './suspension';
 import {boostJoulesLeft,remainingOrderJoules} from './strategy-radio';
 import {applyImpact,damageLevel,hitBarrier,resolveTraffic,type Impact} from './crashes';
 import {FIELD_STEP_TICKS, classification, opponents, gridSlot, playerEntry, startingField, teammateEntry, type FieldCar} from './grid';
@@ -100,15 +102,38 @@ export function racingSpeed(c:Car,rival:FieldCar,track:Track=getTrack(),wetness=
  }
  return limit;
 }
+export type TrackSurface = 'track' | 'kerb' | 'asphalt' | 'grass' | 'gravel';
+
+/** Classify the physical road surface beneath a car so physics, audio, and haptics agree. */
+export function surfaceAt(track: Track, distance: number, offset: number, pit: Car['pit'] = 'none'): TrackSurface {
+ if (pit !== 'none') return 'track';
+ const halfW = track.trackHalfWidth(distance);
+ const verge = Math.abs(offset) - halfW;
+ if (verge <= 0) return 'track';
+ const onKerb = Math.max(
+  kerbHeight(track, distance, offset - .82),
+  kerbHeight(track, distance, offset + .82),
+  kerbHeight(track, distance, offset),
+ ) >= .012;
+ if (onKerb && verge <= 1.25) return 'kerb';
+ if (verge <= .9) return 'track';
+ if (track.night) return 'asphalt';
+ const corner = track.cornerName(distance);
+ if (verge > 3.5 && (corner === 'Rettifilo' || corner.includes('Lesmo') || corner.includes('Parabolica') || corner.includes('Ascari') || corner.includes('Stowe') || corner.includes('Brooklands') || corner.includes('Pouhon') || corner.includes('Rivage'))) {
+  return 'gravel';
+ }
+ return 'grass';
+}
+
 export interface DriverControls {throttle: number; brake: number; steering: number; steerRate?: number; ersOvertake?: boolean; ersMode?: ErsMode; drs?: boolean; brakeBias?: number; gear?: number; tc?: 'off'|'medium'|'full'; abs?: boolean; pitAssist?: boolean}
 export function humanInputToControls(c: Car, input: HumanControlInput): DriverControls {
- const speedFactor = clamp(1 - (c.speed / 95) * .78, .16, 1);
- const maxSteer = .36 * speedFactor;
+ const speedFactor = clamp(1 - (c.speed / 95) * .76, .18, 1);
+ const maxSteer = .38 * speedFactor;
  return {
   throttle: clamp(input.throttle, 0, 1),
   brake: clamp(input.brake, 0, 1),
   steering: clamp(input.steer, -1, 1) * maxSteer,
-  steerRate: 2.8,
+  steerRate: 6.8,
   ersOvertake: Boolean(input.ersOvertake),
   ersMode: input.ersMode,
   drs: input.drs,
@@ -137,13 +162,62 @@ function trafficSnapshot(c:Car){
  return {distance:c.distance,offset:c.offset,speed:c.speed,pit:c.pit,lateralVelocity:c.lateralVelocity,
   finishTime:c.finishTime,bestSectors:[...c.bestSectors]};
 }
-export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>>, fixedLine?: Team, aiControls?:Partial<Record<Team,AiControl>>){
+export interface StepRaceOptions {
+ paceScale?: number;
+ focusDistance?: number;
+ closeRacing?: boolean;
+}
+
+function manualPowerbandFactor(rpm: number): number {
+ if (rpm >= 12950) return 0.45;
+ if (rpm < 6000) return 0.78 + (rpm / 6000) * 0.14;
+ if (rpm < 9200) return 0.92 + ((rpm - 6000) / 3200) * 0.11;
+ return 1.03;
+}
+
+export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>>, fixedLine?: Team, aiControls?:Partial<Record<Team,AiControl>>, options?: StepRaceOptions){
  const track=getTrack(s.circuit),{LENGTH,wrap,SECTORS,DRS_ZONES,PIT_ENTRY,PIT_EXIT,PIT_LIMIT,PIT_STOP_SECONDS,SPEED_TRAP,racingLineOffset,signedCurvatureAt,trackHalfWidth}=track;
  const crossed=(before:number,after:number,mark:number)=>crossedLine(before,after,mark,LENGTH);
  const wearScale=tyreWearScale(s.laps);
  s.tick++;
  if(s.phase==='lobby'||s.phase==='finished')return;
- if(s.phase==='lights'){s.countdown-=DT;if(s.countdown<=0){s.phase='racing';s.countdown=0;event(s,'start','a','LIGHTS OUT — LET THEM RACE');}return;}
+ if(s.phase==='lights'){
+  if(FEEL.switches.interactiveLaunch&&controls){
+   for(const team of TEAMS){
+    const ctrl=controls[team];
+    if(!ctrl)continue;
+    const c=s.cars[team];
+    c.throttle=clamp(ctrl.throttle,0,1);
+    c.brake=clamp(ctrl.brake,0,1);
+    const targetRpm=4200+c.throttle*8600;
+    c.rpm+=(targetRpm-c.rpm)*clamp(10*DT,0,1);
+    c.gear=1;
+   }
+  }
+  s.countdown-=DT;
+  if(s.countdown<=0){
+   s.phase='racing';s.countdown=0;
+   let launchAnnounced=false;
+   if(FEEL.switches.interactiveLaunch&&controls){
+    for(const team of TEAMS){
+     const ctrl=controls[team];
+     if(!ctrl)continue;
+     const c=s.cars[team];
+     if(c.rpm>=FEEL.launch.optimalMinRpm&&c.rpm<=FEEL.launch.optimalMaxRpm&&c.throttle>.35){
+      c.speed=FEEL.launch.biteSpeedMs;
+      event(s,'start',team,'LIGHTS OUT · OPTIMAL LAUNCH!');
+      launchAnnounced=true;
+     }else if(c.rpm>FEEL.launch.overRevRpm&&c.throttle>.85){
+      c.wheelspin=.72;
+      event(s,'start',team,'LIGHTS OUT · WHEELSPIN OFF THE LINE');
+      launchAnnounced=true;
+     }
+    }
+   }
+   if(!launchAnnounced)event(s,'start','a','LIGHTS OUT — LET THEM RACE');
+  }
+  return;
+ }
  s.time+=DT;
  stepRaceControl(s,track,DT);
  const restriction=speedRestriction(s.control),neutralised=Number.isFinite(restriction),queue=neutralisedQueue(s);
@@ -202,13 +276,21 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
   }
   const traffic=trafficAhead(c,s.field,110);
   const wake=traffic&&(rival.finishTime!==null||rival.distance<=c.distance||traffic.distance<rival.distance)?traffic:rival;
-  const air=aero(c,wake),mode=c.instruction.pace,mass=VEHICLE.dryMass+c.fuel,g=grip(c,sectorWet);
+  const air=aero(c,wake),mode=c.instruction.pace,mass=VEHICLE.dryMass+c.fuel;
+  const surface=FEEL.switches.distinctSurfaces?surfaceAt(track,c.distance,c.offset,c.pit):'track';
   const rawInput=controls?.[team];
   const aiControl=aiControls?.[team],pit=c.pit!=='none';
   const toEntry=wrap(PIT_ENTRY-c.distance),boxing=c.instruction.box&&toEntry<260;
   const aiUnassisted=Boolean(aiControl&&!neutralised&&!pit&&!boxing);
   const hybrid=aiUnassisted&&aiControl?.style==='no-assist'?aiControl:undefined;
   const inputs=!neutralised&&!(pit&&rawInput?.pitAssist!==false)&&!(boxing&&aiControl&&rawInput?.pitAssist)?rawInput:undefined;
+  const surfaceGripMul=inputs&&FEEL.switches.distinctSurfaces
+   ?(surface==='gravel'?FEEL.surfaces.gravelGrip
+    :surface==='grass'?FEEL.surfaces.grassGrip
+    :surface==='asphalt'?FEEL.surfaces.asphaltRunoffGrip
+    :surface==='kerb'&&sectorWet>.2?FEEL.surfaces.wetKerbGrip:1)
+   :1;
+  const g=grip(c,sectorWet)*surfaceGripMul;
   const drsRequested=inputs?.drs!==undefined?inputs.drs:c.intent.drs;
   c.drs=!neutralised&&sectorWet<.3&&drsRequested&&drsAllowed(c,track)&&s.time>20&&Math.abs(pathCurvature(c.distance,track))<.004;
   const fuelOrder=c.instruction.fuelSave;
@@ -257,7 +339,14 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
   // Aggressive ERS harvesting clips top-end straight power slightly in exchange for faster recharge.
   const harvestClipping=boostPower===0&&c.pit==='none'&&effectiveErsMode==='harvest'&&c.speed>72&&c.ersRecovered<2000000;
   const netBoostPower=boostPower>0?boostPower:harvestClipping?-25000:0;
-  let target=inputs?0:racingSpeed(c,wake,track,sectorWet,c.distance+c.speed*.18,hybrid?.pedal);
+  let target=inputs?0:racingSpeed(c,wake,track,sectorWet,c.distance+c.speed*.18,hybrid?.pedal)*(options?.paceScale??1);
+  if(!inputs&&options?.closeRacing&&FEEL.switches.closeRacing&&options.focusDistance!==undefined&&s.time>10&&!pit){
+   const delta=c.distance-options.focusDistance;
+   if(Math.abs(delta)>80){
+    const band=clamp((Math.abs(delta)-80)/180,0,1);
+    target*=1-Math.sign(delta)*band*FEEL.closeRacingMaxPct;
+   }
+  }
   const neutralisedLeader=queue?.get(c);
   target=Math.min(target,restriction);
   if(neutralisedLeader)target=Math.min(target,neutralisedLeader.speed+Math.max(0,neutralisedLeader.distance-before-9)*.8);
@@ -285,12 +374,14 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
     :clearRacingLine(c,clamp(base+c.intent.offset,-margin,margin),margin,s.field,rival);
    steerTarget=steeringTo(track,c.distance,c.offset,c.heading,lookahead,desired);
   }
-  const steerRate=inputs?.steerRate??1.1;
+  const returning=steerTarget===0||Math.sign(steerTarget)!==Math.sign(c.steering);
+  const steerRate=inputs?.steerRate!==undefined?inputs.steerRate*(returning?1.85:1):1.1;
   c.steering+=clamp(steerTarget-c.steering,-steerRate*DT,steerRate*DT);
   const demandedYaw=c.speed/VEHICLE.wheelbase*Math.tan(c.steering);
   const lateralAccel=Math.min(5.5*9.81,Math.abs(demandedYaw*c.speed));
   const drive=drivetrain(c.speed,mass,g,netBoostPower,c.drs,air.slipstream,air.dirtyAir,lateralAccel,damage);
-  const maxDrive=outOfFuel?drive.maxDrive*.15:drive.maxDrive;
+  const manualGearScale=inputs?.gear!==undefined?manualPowerbandFactor(c.rpm):1;
+  const maxDrive=(outOfFuel?drive.maxDrive*.15:drive.maxDrive)*manualGearScale;
   const brakeMax=brakeCapacity(c.speed,mass,g,Math.min(lateralAccel,drive.tyreForce/mass*.5),air.dirtyAir,damage);
   const gap=rival.distance-c.distance;
   if(!aiUnassisted){
@@ -353,7 +444,17 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
    c.distance=before+Math.max(0,remaining-STACK_GAP);c.speed=0;
   }
   const wall=hitBarrier(c,track,before);if(wall)crash(c,wall);
-  if(c.pit==='none'&&Math.abs(c.offset)>trackHalfWidth(c.distance)+1){c.speed=Math.max(0,c.speed-4*DT);c.wear=clamp(c.wear+.002*DT*wearScale,0,1);}
+  if(inputs&&FEEL.switches.distinctSurfaces&&surface!=='track'&&surface!=='kerb'){
+   // Scrub high speed dramatically on gravel/grass while keeping low-speed recovery (~50 km/h) clean.
+   const over=Math.max(0,c.speed-14);
+   const drag=surface==='gravel'?Math.min(1,over/10)*FEEL.surfaces.gravelDrag+over*.28
+    :surface==='grass'?Math.min(1,over/10)*FEEL.surfaces.grassDrag+over*.18
+    :Math.min(1,over/10)*FEEL.surfaces.asphaltRunoffDrag;
+   c.speed=Math.max(0,c.speed-drag*DT);
+   c.wear=clamp(c.wear+(surface==='gravel'?.0035:.002)*DT*wearScale,0,1);
+  }else if(c.pit==='none'&&Math.abs(c.offset)>trackHalfWidth(c.distance)+1){
+   c.speed=Math.max(0,c.speed-4*DT);c.wear=clamp(c.wear+.002*DT*wearScale,0,1);
+  }
   c.gear=inputs?.gear!==undefined?clamp(Math.round(inputs.gear),1,8):automaticGear(c.speed);
   c.rpm=engineRpm(c.speed,c.gear);
   if(inputs?.gear!==undefined&&c.rpm>=12950&&c.acceleration>0){c.speed=Math.max(0,c.speed-c.acceleration*DT*.85);}
@@ -400,7 +501,7 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
   }
  }
  const {a,b}=s.cars;
- if(s.tick%FIELD_STEP_TICKS===0&&s.field.length)advanceField(s,track,FIELD_STEP_TICKS*DT,queue);
+ if(s.tick%FIELD_STEP_TICKS===0&&s.field.length)advanceField(s,track,FIELD_STEP_TICKS*DT,queue,options);
  resolveTraffic(cars,contactNames,track,s.time,0,notify);
  const leader=a.distance>=b.distance?'a':'b';if(leader!==s.leader){s.leader=leader;if(a.finishTime===null&&b.finishTime===null&&a.pit==='none'&&b.pit==='none')event(s,'overtake',leader,`${playerEntry(leader).name.toUpperCase()} LEADS THE PLAYER DUEL`);}
  if(a.finishTime!==null&&b.finishTime!==null&&s.field.every(c=>c.finishTime!==null)){s.phase='finished';const first=classification(s)[0].entry;s.winner=first.seat??first.code;}

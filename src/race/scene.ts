@@ -31,6 +31,9 @@ import referenceCameras from './assets/reference-cameras.json';
 import {BroadcastDirector} from './broadcast-camera';
 import {kerbHeight} from './suspension';
 import {DriverHead,onboardLens} from './onboard-camera';
+import {FEEL} from './feel-tuning';
+import {damageLevel} from './crashes';
+import {surfaceAt} from './physics';
 import {createRacingLine,type RacingLineMode} from './racing-line';
 import {TrackingCameraRig,AERIAL_CAMERA,SIDE_CAMERA,CHASE_CAMERA} from './tracking-camera';
 import {createSafetyCar} from './safety-car-model';
@@ -45,7 +48,7 @@ export function circuitCamera(mode:CameraMode,circuit:Track['id']):CameraMode{
  if(mode==='wing'||mode==='fanzone'||mode==='maggotts')return circuit==='silverstone'?mode:'side';
  return mode;
 }
-export interface RenderCar{brake?:number;throttle?:number;lockup?:number;lastImpact?:{time:number;source:string};distance:number;offset:number;speed:number;steering?:number;pit?:string;pitTime?:number;totalStop?:number;instruction?:{tyre?:string};heading?:number;acceleration?:number;lateralG?:number;compound?:string;drs?:boolean;gear?:number;rpm?:number;ers?:number;lastLap?:number;bestLap?:number}
+export interface RenderCar{brake?:number;throttle?:number;lockup?:number;wheelspin?:number;damage?:[number,number,number,number];ersPowerKw?:number;lastImpact?:{time:number;source:string};distance:number;offset:number;speed:number;steering?:number;pit?:string;pitTime?:number;totalStop?:number;instruction?:{tyre?:string};heading?:number;acceleration?:number;lateralG?:number;compound?:string;drs?:boolean;gear?:number;rpm?:number;ers?:number;lastLap?:number;bestLap?:number}
 export interface RenderRace{countdown?:number;field?:FieldCar[];control?:RaceControl;laps?:number;cars:Record<'a'|'b',RenderCar>;time:number;phase:string}
 const embeddedHDR=new Map<string,Promise<ReturnType<HDRLoader['parse']>>>();
 function reflectionData(url:string,signal:AbortSignal|undefined,embedded:boolean){
@@ -514,6 +517,8 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
  let lookBack=false,racingLineMode:RacingLineMode='off',racingLineSeat:'a'|'b'='a',hiddenCar:'a'|'b'|null=null;
  let racingLine:ReturnType<typeof createRacingLine>|undefined;
  const director=new BroadcastDirector(),driverHead=new DriverHead(),mountRotation=new T.Quaternion();
+ let cameraTrauma=0,lastCameraNow:number|null=null,smoothBoostFov=0,smoothChaseSteer=0,smoothChasePull=5.6;
+ const seenImpactTime:Record<'a'|'b',number>={a:-1,b:-1};
  const aerial=new TrackingCameraRig(AERIAL_CAMERA),side=new TrackingCameraRig(SIDE_CAMERA),chase=new TrackingCameraRig(CHASE_CAMERA),target=new T.Vector3(),desired=new T.Vector3();
  const carPosA=new T.Vector3(),carPosB=new T.Vector3(),focusPos=new T.Vector3(),rearPos=new T.Vector3(),upAxis=new T.Vector3(0,1,0),detailPos=new T.Vector3(),detailOffset=new T.Vector3(0,.45,0);
  const visitMap=new Map<Constructor,GarageVisit>();
@@ -1156,6 +1161,40 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   }
   if(sun instanceof T.DirectionalLight){sun.position.set(p.x-80,p.y+sunHeight,p.z-50);sun.target.position.copy(p);}
   if(camera.view?.enabled)camera.clearViewOffset();
+  const camDt=lastCameraNow===null?0:T.MathUtils.clamp((now-lastCameraNow)/1000,0,.1);
+  lastCameraNow=now;
+  const motionScale=reducedMotion.matches?0:T.MathUtils.clamp(FEEL.motionIntensity,0,1);
+  function sampleCameraFeel(id:'a'|'b',v:RenderCar){
+   const speedNorm=T.MathUtils.clamp(v.speed/35,0,1);
+   const boosting=Boolean(v.drs||(v.ersPowerKw??0)>25);
+   const targetBoost=FEEL.switches.speedFov&&boosting?FEEL.fov.boostPunch*motionScale:0;
+   smoothBoostFov+=(targetBoost-smoothBoostFov)*(camDt>0?-Math.expm1(-camDt/.18):1);
+   if(FEEL.switches.cameraShake&&motionScale>0&&race.phase==='racing'){
+    if(v.lastImpact&&v.lastImpact.time!==seenImpactTime[id]&&race.time>=v.lastImpact.time&&race.time-v.lastImpact.time<.45){
+     seenImpactTime[id]=v.lastImpact.time;
+     cameraTrauma=Math.min(1,cameraTrauma+.36+damageLevel(v.damage)*FEEL.shake.impactScale);
+    }
+    const kerb=Math.max(kerbHeight(track,v.distance,v.offset-.82),kerbHeight(track,v.distance,v.offset+.82));
+    if(kerb>.012&&v.speed>8)cameraTrauma=Math.max(cameraTrauma,Math.min(.42,kerb*4.5*speedNorm*FEEL.shake.kerbGain/.24));
+    const surf=surfaceAt(track,v.distance,v.offset,(v.pit as 'none'|'entry'|'stopped'|'exit'|undefined)??'none');
+    if((surf==='gravel'||surf==='grass')&&v.speed>8){
+     cameraTrauma=Math.max(cameraTrauma,(surf==='gravel'?.44:.28)*speedNorm*FEEL.shake.offTrackGain/.30);
+    }
+    if((v.lockup??0)>.1&&v.speed>12)cameraTrauma=Math.max(cameraTrauma,(v.lockup??0)*FEEL.shake.lockupGain*1.4);
+    cameraTrauma=Math.max(0,cameraTrauma-FEEL.shake.drainPerSec*camDt);
+   }else{
+    cameraTrauma=0;
+   }
+   const mag=cameraTrauma*cameraTrauma*motionScale;
+   const t=now*.001;
+   return {
+    boostFov:smoothBoostFov,
+    shakeX:mag*FEEL.shake.maxPosM*(Math.sin(t*53.1)*.65+Math.sin(t*89.7)*.35),
+    shakeY:mag*FEEL.shake.maxPosM*(Math.cos(t*47.3)*.65+Math.sin(t*97.1)*.35),
+    shakeRoll:mag*FEEL.shake.maxRollRad*Math.sin(t*41.9),
+    shakePitch:mag*FEEL.shake.maxPitchRad*Math.cos(t*59.3),
+   };
+  }
   if(mode.startsWith('cockpit')||mode.startsWith('tcam')){
    const id=mode.endsWith('-a')?'a':'b',v=race.cars[id];
    const tc=mode.startsWith('tcam'),{height,back,pitch,fov,offset}=onboardLens(tc);
@@ -1168,20 +1207,25 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
     camera.up.set(0,1,0);
     camera.fov=68;cameraLabel=`REAR VIEW / ${teamName(id==='a'?'Ferrari':'Mercedes').toUpperCase()}`;
    }else{
+    const feel=sampleCameraFeel(id,v);
     // Read the line the driver will see in half a second, in the car's frame.
     const here=pointAt(v.distance,0,roadHere),ahead=pointAt(v.distance+Math.max(7,v.speed*.55),0,roadAhead);
     const tangent=tangentAt(v.distance,carTangent),dx=ahead.x-here.x,dz=ahead.z-here.z;
     const roadAngle=Math.atan2(dx*tangent.z-dz*tangent.x,dx*tangent.x+dz*tangent.z)-(v.heading??0);
     if(!tc)driverHead.update(now,roadAngle,v.steering??0,v.speed,v.acceleration??0,v.lateralG??0);
-    const eyeX=offset+(tc?0:driverHead.lateral),eyeZ=-back+(tc?0:driverHead.forward);
+    const eyeX=offset+(tc?0:driverHead.lateral)+feel.shakeX,eyeZ=-back+(tc?0:driverHead.forward);
     const yaw=tc?0:driverHead.yaw;
-    const bump=reducedMotion.matches?0:Math.min(.003,kerbHeight(track,v.distance,v.offset+.82)*.09)*Math.min(1,v.speed/35)*Math.sin(now*.136);
-    camera.position.copy(mount.localToWorld(desired.set(eyeX,height+bump,eyeZ)));
-    mount.localToWorld(target.set(eyeX+12*Math.sin(yaw),height-12*Math.tan(T.MathUtils.degToRad(pitch)),eyeZ+12*Math.cos(yaw)));
+    const kerb=Math.max(kerbHeight(track,v.distance,v.offset-.82),kerbHeight(track,v.distance,v.offset+.82));
+    const bump=motionScale===0?0:Math.min(.0045,kerb*.11)*Math.min(1,v.speed/35)*Math.sin(now*.136)*motionScale;
+    camera.position.copy(mount.localToWorld(desired.set(eyeX,height+bump+feel.shakeY,eyeZ)));
+    mount.localToWorld(target.set(eyeX+12*Math.sin(yaw),height-12*Math.tan(T.MathUtils.degToRad(pitch))+12*feel.shakePitch,eyeZ+12*Math.cos(yaw)));
     camera.up.set(0,1,0).applyQuaternion(mount.getWorldQuaternion(mountRotation));camera.lookAt(target);
     camera.up.set(0,1,0);
-    if(!tc)camera.rotateZ(driverHead.roll);
-    camera.fov=fov+(reducedMotion.matches?0:3.2*T.MathUtils.smoothstep(v.speed,18,92));cameraLabel=`${tc?'T-CAM':'ONBOARD'} / ${teamName(id==='a'?'Ferrari':'Mercedes').toUpperCase()}`;
+    const roll=(tc?0:driverHead.roll)+feel.shakeRoll;
+    if(roll)camera.rotateZ(roll);
+    const speedSpan=FEEL.switches.speedFov?(tc?FEEL.fov.tcamMaxBoost:FEEL.fov.cockpitMaxBoost):3.2;
+    camera.fov=fov+motionScale*speedSpan*T.MathUtils.smoothstep(v.speed,18,92)+feel.boostFov;
+    cameraLabel=`${tc?'T-CAM':'ONBOARD'} / ${teamName(id==='a'?'Ferrari':'Mercedes').toUpperCase()}`;
    }
   }else if(mode.startsWith('chase-')||mode.startsWith('nose-')){
    const id=mode.endsWith('-a')?'a':'b',v=race.cars[id],nose=mode.startsWith('nose-');
@@ -1190,18 +1234,33 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    if(lookBack){
     camera.position.copy(mount.localToWorld(desired.set(0,nose?1.18:1.85,nose?-.82:5.6)));
     mount.localToWorld(target.set(0,.85,-14));
+    camera.up.set(0,1,0);camera.lookAt(target);
+    camera.fov=68;
    }else if(nose){
-    camera.position.copy(mount.localToWorld(desired.set(0,.74,1.15)));
-    mount.localToWorld(target.set(0,.62,18));
+    const feel=sampleCameraFeel(id,v);
+    camera.position.copy(mount.localToWorld(desired.set(feel.shakeX,.74+feel.shakeY,1.15)));
+    mount.localToWorld(target.set(feel.shakeX*.6,.62+16*feel.shakePitch,18));
+    camera.up.set(0,1,0);camera.lookAt(target);
+    if(feel.shakeRoll)camera.rotateZ(feel.shakeRoll);
+    camera.fov=FEEL.switches.speedFov
+     ?FEEL.fov.noseBase+motionScale*FEEL.fov.noseMaxBoost*T.MathUtils.smoothstep(v.speed,18,92)+feel.boostFov
+     :68;
    }else{
-    const speedFovBoost=T.MathUtils.clamp(v.speed/100,0,1);
-    const pullBack=5.6+speedFovBoost*.75;
-    const steerLead=-(v.steering??0)*1.35;
-    camera.position.copy(mount.localToWorld(desired.set(steerLead*.35,1.98,-pullBack)));
-    mount.localToWorld(target.set(steerLead*.8,.82,16));
+    const feel=sampleCameraFeel(id,v);
+    const speedRatio=T.MathUtils.clamp(v.speed/100,0,1);
+    const targetPull=5.6+speedRatio*.82+(feel.boostFov>0?.22:0);
+    const targetSteer=-(v.steering??0)*1.35;
+    const blend=camDt>0&&FEEL.switches.speedFov?-Math.expm1(-camDt/FEEL.fov.chaseSmoothTau):1;
+    smoothChaseSteer+=(targetSteer-smoothChaseSteer)*blend;
+    smoothChasePull+=(targetPull-smoothChasePull)*blend;
+    camera.position.copy(mount.localToWorld(desired.set(smoothChaseSteer*.35+feel.shakeX*1.5,1.98+feel.shakeY*1.3,-smoothChasePull)));
+    mount.localToWorld(target.set(smoothChaseSteer*.85,.82+14*feel.shakePitch,16));
+    camera.up.set(0,1,0);camera.lookAt(target);
+    if(feel.shakeRoll)camera.rotateZ(feel.shakeRoll*.85);
+    camera.fov=FEEL.switches.speedFov
+     ?FEEL.fov.chaseBase+motionScale*FEEL.fov.chaseMaxBoost*speedRatio+feel.boostFov
+     :56+speedRatio*13;
    }
-   camera.up.set(0,1,0);camera.lookAt(target);
-   camera.fov=nose?68:56+T.MathUtils.clamp(v.speed/100,0,1)*13;
    cameraLabel=`${nose?'NOSE CAM':'CHASE CAM'} / ${teamName(id==='a'?'Ferrari':'Mercedes').toUpperCase()}`;
   }else if(spa&&mode==='radar'){
    const centre=circuit.radarCentre,dir=tangentAt(889);

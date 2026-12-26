@@ -1,6 +1,6 @@
 import {clamp} from './audio/mix';
 import {readAudioPreference, saveAudioPreference} from './audio/preferences';
-import {createRadioVoice, type RadioSpeech} from './audio/radio';
+import type {RadioSpeech} from './audio/radio';
 import {createRaceMixer, type AudioFrame, type RaceMixer} from './audio/race-mixer';
 import {audioDevice, closeAudioDevice} from './audio/samples';
 import type {Connection} from './network';
@@ -19,7 +19,6 @@ export function raceAudio(button: HTMLButtonElement, level: HTMLInputElement, co
  volume = Number.isFinite(volume) ? clamp(volume) : .42;
  level.value = String(volume);
  const hidden = () => document.hidden || document.documentElement.dataset.mcpHidden === 'true';
- const voice = createRadioVoice(on => mixer?.radioGate(on));
 
  function label() {
   button.textContent = active ? 'Mute sound' : readAudioPreference('jev-muted') === '0' ? 'Resume sound' : 'Enable sound';
@@ -33,7 +32,6 @@ export function raceAudio(button: HTMLButtonElement, level: HTMLInputElement, co
   release?.();
   release = undefined;
   mixer?.dispose();
-  voice.stop();
   mixer = undefined;
   if (context) { closeAudioDevice(context); context = undefined; }
   label();
@@ -52,7 +50,6 @@ export function raceAudio(button: HTMLButtonElement, level: HTMLInputElement, co
   const unavailable = () => { if (!disposed) button.textContent = 'Audio unavailable'; };
   const abandoned = () => disposed || opening !== device || hidden();
   try {
-   window.speechSynthesis?.getVoices();
    // Resume on the trusted click, with a deadline before claiming either lock.
    let timer: ReturnType<typeof setTimeout> | undefined;
    const resumed = await new Promise<boolean>(resolve => {
@@ -94,7 +91,6 @@ export function raceAudio(button: HTMLButtonElement, level: HTMLInputElement, co
   volume = clamp(Number(level.value));
   saveAudioPreference('jev-volume', String(volume));
   mixer?.setVolume(hidden() ? 0 : volume * .83);
-  if (volume === 0) voice.stop();
  };
 
  function visibility() {
@@ -102,8 +98,7 @@ export function raceAudio(button: HTMLButtonElement, level: HTMLInputElement, co
   if (!visible && pending && !active) { stop(); return; }
   mixer?.setVolume(visible ? volume * .83 : 0);
   mixer?.setVisible(visible);
-  if (!visible) voice.stop();
-  else if (context && context.state !== 'running' && context.state !== 'closed') void context.resume().catch(() => {});
+  if (visible && context && context.state !== 'running' && context.state !== 'closed') void context.resume().catch(() => {});
  }
 
  connection.onAudioLost = stop;
@@ -116,7 +111,7 @@ export function raceAudio(button: HTMLButtonElement, level: HTMLInputElement, co
    if (mixer) mixer.update(race, team, getTrack(race.circuit), {...frame, visible: !hidden()});
   },
   speakRadio(line: string, speech: RadioSpeech) {
-   if (active && !hidden()) return voice.speak(line, speech, volume);
+   if (active && !hidden()) return mixer?.speakRadio(line, speech);
   },
   setMusic(on: boolean) { music = on; mixer?.setMusic(on); },
   dispose() {

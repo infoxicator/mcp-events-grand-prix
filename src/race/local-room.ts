@@ -1,9 +1,12 @@
-import {autopilotIntent, mockDriver, mockEngineer} from './brains';
+import {autopilotIntent, mockDriver, mockEngineer, nextTyre} from './brains';
+import {damageLevel} from './crashes';
 import type {RaceLogData, RaceLogEntry, RaceLogKind, RaceLogUpdate} from './event-log';
+import {FEEL, type DriveDifficulty} from './feel-tuning';
+import {FIELD_STEP_TICKS} from './grid';
 import {isMatchup, type DriverInfo, type Matchup} from './matchup';
 import type {ConnectOptions, Connection} from './network';
-import {createRace, dryCompoundRuleSatisfied, event, FIA_MIN_FUEL_KG, humanInputToControls, stepRace, type DriverControls} from './physics';
-import {applyHazard, compounds, parseHazard, wetnessBand} from './race-control';
+import {createRace, dryCompoundRuleSatisfied, DT, event, FIA_MIN_FUEL_KG, humanInputToControls, stepRace, type DriverControls, type StepRaceOptions} from './physics';
+import {applyHazard, compounds, parseHazard, raceControlTelemetry, weatherTyre, wetnessBand} from './race-control';
 import {pitCommitmentPoint} from './strategy-calls';
 import {canOrderPit,compoundName,driverCallStands,keepDriverCall,pitOrder,type DriverPitCall} from './pit-call';
 import {projectFuelAtFlag, sectorGaps} from './strategy-observation';
@@ -107,6 +110,23 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
  let pendingBox: Partial<Record<Team, {lap: number; instruction: Instruction; source:'mock'|'live'}>> = {};
  let driverPit: Partial<Record<Team, DriverPitCall>> = {};
  let manualUntil = {a: 0, b: 0};
+ interface SoloRadioState {
+  flag: string;
+  scIn: boolean;
+  weatherTyre: string;
+  damageWarned: boolean;
+  wearWarned: boolean;
+  fuelWarnedLap: number;
+  pitWindowLap: number;
+  pitExitStops: number;
+  finished: boolean;
+  lastAt: number;
+ }
+ const emptySoloState = (): SoloRadioState => ({
+  flag: 'green', scIn: false, weatherTyre: 'dry', damageWarned: false, wearWarned: false,
+  fuelWarnedLap: -9, pitWindowLap: -1, pitExitStops: 0, finished: false, lastAt: -100,
+ });
+ let soloRadio: Record<Team, SoloRadioState> = {a: emptySoloState(), b: emptySoloState()};
  let sequence = 0;
  let logSequence = 0;
  const eventLog: Record<RaceLogKind, RaceLogEntry[]> = {strategy: [], driver: [], radio: []};
@@ -115,11 +135,86 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
  let replay: Race[] = [];
  let bestReplayScore = 0;
  let captureUntil = 0;
+ let flashbackSnaps: Race[] = [];
+ let lastFlashbackTick = -999;
+ let difficulty: DriveDifficulty = 'pro';
+ let closeRacing = FEEL.switches.closeRacing;
 
+ const clockNow = () => (typeof performance !== 'undefined' ? performance.now() : Date.now());
  let timer: ReturnType<typeof setInterval> | undefined;
- let prev = Date.now();
+ let prev = clockNow();
  let accumulator = 0;
  let closed = false;
+ let lastExternalStepAt = 0;
+ let lastPublishAt = 0;
+ let lastPublishedPhase: Race['phase'] = race.phase;
+ let lastPublishedEventId = 0;
+ let lastPublishedRadioId = 0;
+
+ // Reusable zero-GC presentation frame for smooth 60/120/144 Hz local rendering
+ let viewRace: Race | undefined;
+ let viewCarA: Race['cars']['a'] | undefined;
+ let viewCarB: Race['cars']['b'] | undefined;
+ let viewCars: Race['cars'] | undefined;
+ let viewControl: NonNullable<Race['control']> | undefined;
+ let viewSafety: NonNullable<NonNullable<Race['control']>['safetyCar']> | undefined;
+ const viewField: NonNullable<Race['field']> = [];
+ const viewFieldSlots: NonNullable<Race['field']> = [];
+
+ function presentRace(): Race {
+  if (race.phase !== 'racing') return race;
+  const rem = Math.max(0, Math.min(DT, accumulator));
+  const fieldAge = (race.tick % FIELD_STEP_TICKS) * DT;
+  const dtField = fieldAge + rem;
+
+  const projectCar = (src: Race['cars']['a'], dst: Race['cars']['a'] | undefined) => {
+   const out = dst ? Object.assign(dst, src) : {...src};
+   if (src.finishTime === null && src.pit !== 'stopped' && rem > 0) {
+    out.distance = src.distance + src.speed * Math.cos(src.heading) * rem;
+    out.offset = src.offset + src.lateralVelocity * rem;
+   }
+   return out;
+  };
+  viewCarA = projectCar(race.cars.a, viewCarA);
+  viewCarB = projectCar(race.cars.b, viewCarB);
+  viewCars ??= {a: viewCarA, b: viewCarB};
+  viewCars.a = viewCarA;
+  viewCars.b = viewCarB;
+
+  viewField.length = race.field.length;
+  for (let i = 0; i < race.field.length; i++) {
+   const src = race.field[i];
+   let slot = viewFieldSlots[i];
+   if (!slot) slot = viewFieldSlots[i] = {...src};
+   else Object.assign(slot, src);
+   if (src.finishTime === null && src.pit !== 'stopped' && dtField > 0) {
+    slot.distance = src.distance + src.speed * dtField;
+    const recentHit = src.lastImpact && race.time - src.lastImpact.time < 0.25;
+    slot.offset = src.offset + (src.lateralVelocity ?? 0) * (recentHit ? dtField * 0.25 : dtField);
+   }
+   viewField[i] = slot;
+  }
+
+  let control = race.control;
+  if (control?.safetyCar && rem > 0) {
+   viewSafety = viewSafety ? Object.assign(viewSafety, control.safetyCar) : {...control.safetyCar};
+   viewSafety.distance = control.safetyCar.distance + control.safetyCar.speed * rem;
+   viewControl = viewControl ? Object.assign(viewControl, control) : {...control};
+   viewControl.safetyCar = viewSafety;
+   control = viewControl;
+  }
+
+  if (!viewRace) {
+   viewRace = {...race, time: race.time + rem, cars: viewCars, field: viewField, control};
+  } else {
+   Object.assign(viewRace, race);
+   viewRace.time = race.time + rem;
+   viewRace.cars = viewCars;
+   viewRace.field = viewField;
+   viewRace.control = control;
+  }
+  return viewRace;
+ }
 
  const isHidden = () => typeof document !== 'undefined'
   && (document.hidden || document.documentElement?.dataset?.mcpHidden==='true');
@@ -231,9 +326,125 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
   }
  };
 
+ const updateSoloHumanEngineer = (t: Team) => {
+  const car = race.cars[t];
+  const st = soloRadio[t];
+  if (car.finishTime !== null) {
+   if (!st.finished) {
+    st.finished = true;
+    radio(t, {...car.instruction, box: false, line: 'Chequered flag. Bring the car in.'}, 'mock');
+   }
+   return;
+  }
+  const track = getTrack(race.circuit);
+  const {flag} = raceControlTelemetry(race);
+  const scIn = Boolean(race.control?.safetyCarInLap);
+  const repairLaps = Math.max(0, race.laps - 1 - Math.floor((car.distance + track.LENGTH - track.PIT_ENTRY) / track.LENGTH));
+  const advise = (line: string, urgent = false) => {
+   if (!urgent && race.time - st.lastAt < 16) return;
+   st.lastAt = race.time;
+   engineerCalls[t]++;
+   // Advisory only: preserve the player's own box decision instead of hijacking steering.
+   radio(t, {...car.instruction, line}, 'mock');
+  };
+
+  // 1. Race Control changes (Safety Car, SC recall, Full-Course Yellow)
+  if (flag !== st.flag || scIn !== st.scIn) {
+   st.flag = flag;
+   st.scIn = scIn;
+   if (flag === 'yellow') {
+    advise('Full-course yellow. Slow down and hold position.', true);
+    return;
+   }
+   if (flag === 'safety-car') {
+    advise(scIn
+     ? 'Safety car in next lap. Hold position and prepare for the restart.'
+     : car.wear > .45 && repairLaps > 1 && !car.instruction.box
+      ? 'Safety car out. Box this lap for a cheap stop.'
+      : 'Safety car out. Close up to the queue and hold position.', true);
+    return;
+   }
+  }
+
+  // 2. Pit exit clear after completing a stop
+  if (car.stops > st.pitExitStops && car.pit === 'none') {
+   st.pitExitStops = car.stops;
+   st.damageWarned = false;
+   st.wearWarned = false;
+   advise('Pit exit clear. Push now. This is the undercut lap.', true);
+   return;
+  }
+  if (car.pit !== 'none') return;
+
+  // 3. Weather tyre crossover (dry <-> inter <-> full wet)
+  const targetWeather = weatherTyre(race.control, car.compound);
+  const weatherBucket = targetWeather === 'wet' ? 'wet' : targetWeather === 'intermediate' ? 'intermediate' : 'dry';
+  const carBucket = car.compound === 'wet' ? 'wet' : car.compound === 'intermediate' ? 'intermediate' : 'dry';
+  if (weatherBucket !== st.weatherTyre) {
+   st.weatherTyre = weatherBucket;
+   if (weatherBucket !== carBucket && repairLaps > 0) {
+    const label = weatherBucket === 'wet' ? 'full wets' : weatherBucket === 'intermediate' ? 'intermediates' : 'slicks';
+    advise(`Box for ${label}. Manage the grip until pit entry.`, true);
+    return;
+   }
+  }
+
+  // Stay completely quiet during the opening 12 seconds (lights launch & Turn 1) unless an urgent hazard fired above.
+  if (race.time < 12) return;
+
+  // 4. Genuine wing/aero damage (>= 22%, never trivial paint rubs)
+  const dmg = damageLevel(car.damage);
+  if (dmg >= .22 && !st.damageWarned && repairLaps > 0) {
+   st.damageWarned = true;
+   advise('Box for repairs. Bring the car back in one piece.', true);
+   return;
+  }
+
+  // 5. Natural pit window approaching (never on lap 1 grid start; only when approaching pit entry on the real pit lap)
+  const pitLap = race.laps <= 4 ? 1 : Math.max(1, Math.floor(race.laps / 2) - 1);
+  const distToPit = track.wrap(track.PIT_ENTRY - car.distance);
+  const mandatoryLastChance = repairLaps === 1 && !dryCompoundRuleSatisfied(race, car);
+  if (!car.instruction.box && !pendingBox[t] && !race.wetRace && repairLaps > 0 && st.pitWindowLap !== car.lap
+   && ((car.stops === 0 && car.lap >= pitLap && distToPit <= 1800 && distToPit > 240) || (mandatoryLastChance && distToPit <= 2000 && distToPit > 240))) {
+   st.pitWindowLap = car.lap;
+   const suggested = nextTyre(race, t);
+   const line = suggested === 'soft'
+    ? 'Box, box. Soft tyres. We are going for the undercut.'
+    : suggested === 'medium'
+     ? 'Box, box. Medium tyres. We are going for the undercut.'
+     : 'Box, box. Hard tyres. We are going for the undercut.';
+   advise(line);
+   return;
+  }
+
+  // 6. Tyre cliff warning (once per stint)
+  if (car.wear >= .68 && !st.wearWarned) {
+   st.wearWarned = true;
+   advise('Tyres are dropping. Manage the rears. Harvest on entry.');
+   return;
+  }
+
+  // 7. Tight fuel sample on 10+ lap races
+  if (race.laps >= 10 && car.lap - st.fuelWarnedLap >= 2 && projectFuelAtFlag(race, t) < FIA_MIN_FUEL_KG + .3) {
+   st.fuelWarnedLap = car.lap;
+   advise('Fuel tight for the FIA sample. Lift and coast in sector 2.');
+  }
+ };
+
  const updateStrategy = (t: Team) => {
   const car = race.cars[t];
-  if (race.phase !== 'racing' || car.finishTime !== null) return;
+  if (race.phase !== 'racing') return;
+  if (driverMode[t] === 'human' && engineerMode[t] !== 'joined') {
+   const pending = pendingBox[t];
+   if (pending && car.lap >= pending.lap && car.pit === 'none' && car.finishTime === null) {
+    radio(t, pending.instruction, pending.source);
+    delete pendingBox[t];
+    return;
+   }
+   updateSoloHumanEngineer(t);
+   return;
+  }
+  if (car.finishTime !== null) return;
   if (lastSector[t] !== car.sector) {
    lastSector[t] = car.sector;
    if (car.distance > 0) {
@@ -282,10 +493,13 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
   pendingBox = {};
   driverPit = {};
   manualUntil = {a: 0, b: 0};
+  soloRadio = {a: emptySoloState(), b: emptySoloState()};
   history = [];
   replay = [];
   bestReplayScore = 0;
   captureUntil = 0;
+  flashbackSnaps = [];
+  lastFlashbackTick = -999;
   delete humanInputs.a;
   delete humanInputs.b;
   for (const list of Object.values(eventLog)) list.length = 0;
@@ -306,9 +520,21 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
      (controls ??= {})[t] = humanInputToControls(race.cars[t], input);
     }
    }
-   stepRace(race, controls);
+   const stepOptions: StepRaceOptions | undefined = cfg.drive && cfg.solo && localTeam && driverMode[localTeam] === 'human'
+    ? {
+       paceScale: FEEL.difficultyPace[difficulty],
+       focusDistance: race.cars[localTeam].distance,
+       closeRacing,
+      }
+    : undefined;
+   stepRace(race, controls, undefined, undefined, stepOptions);
    if ((race.phase as Race['phase']) === 'finished') break;
    if (race.phase === 'racing') {
+    if (cfg.drive && cfg.solo && FEEL.switches.flashback && race.tick - lastFlashbackTick >= 30) {
+     lastFlashbackTick = race.tick;
+     flashbackSnaps.push(structuredClone(race));
+     if (flashbackSnaps.length > 48) flashbackSnaps.shift();
+    }
     if (race.tick % 24 === 0) {
      for (const t of TEAMS) {
       if (race.cars[t].finishTime !== null) continue;
@@ -344,25 +570,41 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
   }
  };
 
+ const pump = (now = clockNow(), external = false) => {
+  if (closed || race.phase === 'lobby' || race.phase === 'finished') return;
+  if (isHidden()) { prev = now; return; }
+  accumulator += Math.min(0.25, Math.max(0, (now - prev) / 1000)) * cfg.speed;
+  prev = now;
+  const steps = Math.min(120, Math.floor(accumulator * 120));
+  accumulator -= steps / 120;
+  if (steps > 0) advance(steps);
+  const latestEv = race.events.at(-1)?.id ?? 0;
+  const latestRad = race.radio.at(-1)?.id ?? 0;
+  const urgent = race.phase !== lastPublishedPhase || latestEv !== lastPublishedEventId || latestRad !== lastPublishedRadioId;
+  if (!external || urgent || now - lastPublishAt >= 33) {
+   lastPublishAt = now;
+   lastPublishedPhase = race.phase;
+   lastPublishedEventId = latestEv;
+   lastPublishedRadioId = latestRad;
+   publish();
+  }
+  if ((race.phase as Race['phase']) === 'finished' || (race.phase as Race['phase']) === 'lobby') stopClock();
+ };
+
  const startClock = () => {
   if (timer || closed || race.phase === 'lobby' || race.phase === 'finished') return;
-  prev = Date.now();
+  prev = clockNow();
   timer = setInterval(() => {
    if (closed) { stopClock(); return; }
-   const now = Date.now();
-   if (isHidden()) { prev = now; return; }
-   accumulator += Math.min(0.25, (now - prev) / 1000) * cfg.speed;
-   prev = now;
-   const steps = Math.min(120, Math.floor(accumulator * 120));
-   accumulator -= steps / 120;
-   if (steps > 0) advance(steps);
-   publish();
-   if (race.phase === 'finished' || race.phase === 'lobby') stopClock();
+   const now = clockNow();
+   // Yield to requestAnimationFrame while stepLocal() is actively driving the clock.
+   if (lastExternalStepAt > 0 && now - lastExternalStepAt < 100) return;
+   pump(now, false);
   }, 33);
  };
 
  const onVisibility = () => {
-  if (!isHidden()) prev = Date.now();
+  if (!isHidden()) prev = clockNow();
  };
  if (typeof document !== 'undefined') {
   document.addEventListener('visibilitychange', onVisibility);
@@ -387,6 +629,36 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
   },
   claimAudio: async () => !closed,
   releaseAudio: () => {},
+  stepLocal: (nowMs?: number) => {
+   if (closed || !FEEL.switches.lowLatencyLocal) return null;
+   const now = nowMs ?? clockNow();
+   lastExternalStepAt = now;
+   pump(now, true);
+   return presentRace();
+  },
+  flashback: () => {
+   if (closed || !cfg.drive || !cfg.solo || !FEEL.switches.flashback || race.phase !== 'racing' || flashbackSnaps.length < 2) return false;
+   const targetIdx = Math.max(0, flashbackSnaps.length - 16);
+   const snap = flashbackSnaps[targetIdx];
+   flashbackSnaps.length = targetIdx + 1;
+   race = structuredClone(snap);
+   lastFlashbackTick = race.tick;
+   accumulator = 0;
+   prev = clockNow();
+   publish();
+   return true;
+  },
+  quickRestart: () => {
+   if (closed) return;
+   reset();
+   race.phase = 'lights';
+   publish();
+   startClock();
+  },
+  setLocalDriveOptions: (opts) => {
+   if (opts.difficulty) difficulty = opts.difficulty;
+   if (typeof opts.closeRacing === 'boolean') closeRacing = opts.closeRacing;
+  },
   send: (msg: ClientMessage) => {
    if (closed) return;
    if (msg.type === 'start') {

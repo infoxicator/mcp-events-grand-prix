@@ -351,3 +351,32 @@ describe('audio fallback', () => {
   expect(trough).toBeGreaterThan(-1);
  });
 });
+
+describe('engineer radio mix', () => {
+ it.each(['mute', 'hide'])('stops speech and the carrier when the mixer must %s', async mode => {
+  const {context, oneShots, loops, stops, audible} = audioDeviceStub();
+  const mixer = createRaceMixer(context, .5, false, true);
+  const callbacks = {start: vi.fn(), end: vi.fn()};
+  const line = 'Bring the tyres in. Build the rhythm.';
+  try {
+   mixer.speakRadio(line, callbacks);
+   await new Promise<void>(resolve => setImmediate(resolve));
+   expect(callbacks.start).toHaveBeenCalledOnce();
+   expect(audible('warm-up')).toBe(true);
+   expect(oneShots).toContain('radio-on');
+   expect(loops).toContain('radio-static');
+
+   mixer.setVolume(.2);
+   expect(audible('warm-up')).toBe(true);
+   expect(stops).not.toContain('warm-up');
+   if (mode === 'mute') mixer.setVolume(0);
+   else mixer.setVisible(false);
+   expect(stops).toEqual(expect.arrayContaining(['warm-up', 'radio-static']));
+   expect(audible('warm-up')).toBe(false);
+   expect(callbacks.end).toHaveBeenCalledOnce();
+   expect(mixer.speakRadio(line, callbacks)).toBeUndefined();
+  } finally {
+   mixer.dispose();
+  }
+ });
+});
