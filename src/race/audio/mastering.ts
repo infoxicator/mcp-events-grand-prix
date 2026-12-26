@@ -4,7 +4,7 @@ const names = ['engine', 'drivetrain', 'surface', 'aeroWeather', 'fx', 'radioUi'
 export type Bus = typeof names[number];
 export type Space = 'cockpit' | 'circuit' | 'street';
 const busLevels: Record<Bus, number> = {
- engine: 1, drivetrain: .89, surface: 1, aeroWeather: .79, fx: .93, radioUi: .93, music: 1,
+ engine: .76, drivetrain: .89, surface: 1, aeroWeather: .79, fx: .93, radioUi: .93, music: 1,
 };
 
 function impulse(context: AudioContext, space: Space) {

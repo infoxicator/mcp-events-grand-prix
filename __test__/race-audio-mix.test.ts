@@ -14,12 +14,31 @@ afterEach(() => vi.unstubAllGlobals());
 function audioDeviceStub() {
  const oneShots: string[] = [], loops: string[] = [], stops: string[] = [];
  const pans: number[] = [];
- const param = () => ({value: 0, cancelScheduledValues() {}, setTargetAtTime() {}});
- const node = () => ({connect<T>(output: T) { return output; }, disconnect() {}});
+ const outputs = new Map<object, object[]>();
+ const levels = new Map<object, {value: number}>();
+ const sources = new Map<string, {playbackRate: {value: number}}>();
+ const param = () => ({
+  value: 0, cancelScheduledValues() {},
+  setTargetAtTime(value: number) { this.value = value; },
+ });
+ const node = () => ({
+  connect<T extends object>(output: T) {
+   outputs.set(this, [...(outputs.get(this) ?? []), output]);
+   return output;
+  },
+  disconnect() {},
+ });
+ const destination = node();
+ const reachesOutput = (input: object): boolean => (levels.get(input)?.value ?? 1) > .0005
+  && (input === destination || (outputs.get(input) ?? []).some(reachesOutput));
  const compressor = () => ({...node(), threshold: param(), knee: param(), ratio: param(), attack: param(), release: param()});
  const device = {
-  currentTime: 1, sampleRate: 8000, destination: node(),
-  createGain: () => ({...node(), gain: param()}),
+  currentTime: 1, sampleRate: 8000, destination,
+  createGain: () => {
+   const input = {...node(), gain: param()};
+   levels.set(input, input.gain);
+   return input;
+  },
   createDynamicsCompressor: compressor,
   createWaveShaper: node,
   createConvolver: node,
@@ -28,7 +47,11 @@ function audioDeviceStub() {
   createBuffer: (_channels: number, frames: number) => ({getChannelData: () => new Float32Array(frames)}),
   createBufferSource: () => ({
    ...node(), playbackRate: param(), loop: false, buffer: undefined as {id: string} | undefined,
-   start() { if (this.buffer?.id) (this.loop ? loops : oneShots).push(this.buffer.id); },
+   start() {
+    if (!this.buffer?.id) return;
+    (this.loop ? loops : oneShots).push(this.buffer.id);
+    sources.set(this.buffer.id, this);
+   },
    stop() { if (this.buffer?.id) stops.push(this.buffer.id); },
   }),
   decodeAudioData: async (data: ArrayBuffer) => ({id: new TextDecoder().decode(data), duration: 1}),
@@ -37,7 +60,10 @@ function audioDeviceStub() {
   ok: true,
   arrayBuffer: async () => new TextEncoder().encode(url.split('/').at(-1)!.replace(/\.mp3.*/, '')).buffer,
  }));
- return {device, context: device as unknown as AudioContext, oneShots, loops, stops, pans};
+ return {device, context: device as unknown as AudioContext, oneShots, loops, stops, pans,
+  audible(id: string) { const voice = sources.get(id); return Boolean(voice && reachesOutput(voice)); },
+  playbackRate(id: string) { return sources.get(id)?.playbackRate.value; },
+ };
 }
 
 describe('racing audio mix', () => {
@@ -67,8 +93,8 @@ describe('racing audio mix', () => {
   expect(gearboxPitch(48, 4)).toBeGreaterThan(gearboxPitch(48, 6));
  });
 
- it.each([true, false])('shifts and lifts without clicks, with a continuous coast loop (drive: %s)', async drive => {
-  const {device, context, oneShots, loops} = audioDeviceStub();
+ it.each([true, false])('blips the engine pitch on a downshift without a click (drive: %s)', async drive => {
+  const {device, context, oneShots, loops, audible, playbackRate} = audioDeviceStub();
   const mixer = createRaceMixer(context, .5, false, drive);
   try {
    const race = createRace(), track = getTrack('monza');
@@ -81,13 +107,19 @@ describe('racing audio mix', () => {
    Object.assign(car, {gear: 5, rpm: 10000});
    mixer.update(race, 'a', track, frame);
    device.currentTime += .1;
-   Object.assign(car, {gear: 4, rpm: 11500});
+   Object.assign(car, {gear: 4, rpm: 11500, throttle: 0, brake: .65});
    mixer.update(race, 'a', track, frame);
-   expect(oneShots).toEqual([]);
+   expect(playbackRate('engine-overrun')).toBeCloseTo(10000 / 8100);
 
-   device.currentTime += .1;
-   car.throttle = .1;
+   device.currentTime += .035;
    mixer.update(race, 'a', track, frame);
+   expect(playbackRate('engine-overrun')).toBeGreaterThan(11500 / 8100);
+   expect(audible('engine-high')).toBe(true);
+
+   device.currentTime += .15;
+   mixer.update(race, 'a', track, frame);
+   expect(playbackRate('engine-overrun')).toBeCloseTo(11500 / 8100);
+   expect(audible('engine-high')).toBe(false);
    expect(oneShots).toEqual([]);
    expect(loops).toContain('engine-overrun');
    device.currentTime += .1;
@@ -100,7 +132,7 @@ describe('racing audio mix', () => {
  });
 
  it('adds a nearby rival and distinct surface layers to the cockpit mix', async () => {
-  const {context, loops, stops, pans} = audioDeviceStub();
+  const {context, loops, stops, pans, audible} = audioDeviceStub();
   const mixer = createRaceMixer(context, .5, false, true);
   try {
    const race = createRace(), track = getTrack('monza');
@@ -112,7 +144,9 @@ describe('racing audio mix', () => {
    Object.assign(race.cars.b, {distance: 100, offset: 3, speed: 48, rpm: 3600});
    await new Promise<void>(resolve => setImmediate(resolve));
    mixer.update(race, 'a', track, frame);
-   expect(loops).toEqual(expect.arrayContaining(['engine-idle', 'engine-high', 'tyre-roll', 'rain', 'spray']));
+   expect(loops).toEqual(expect.arrayContaining(['engine-idle', 'engine-high', 'engine-body', 'tyre-roll', 'rain', 'spray']));
+   expect(audible('engine-high')).toBe(true);
+   expect(audible('engine-body')).toBe(true);
    expect(pans).toContain(.94);
 
    race.cars.b.distance += 420;

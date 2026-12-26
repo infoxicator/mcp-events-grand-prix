@@ -23,7 +23,7 @@ export interface AudioFrame {
 const near: PositionMix = {distance: 0, gain: 1, pitch: 1, cutoff: 16000, pan: 0};
 const effects: EffectSample[] = ['impact', 'kerb', 'pit-gun', 'pit-jack', 'pit-release',
  'red-light', 'lights-out', 'radio-on', 'radio-off', 'drs', 'tyre-pickup', 'rewind'];
-const layers: LoopSample[] = ['gearbox', 'turbo', 'inverter', 'tyre', 'tyre-roll', 'brakes', 'gravel', 'grass', 'skid',
+const layers: LoopSample[] = ['engine-body', 'gearbox', 'turbo', 'inverter', 'tyre', 'tyre-roll', 'brakes', 'gravel', 'grass', 'skid',
  'wind', 'crowd', 'rain', 'spray', 'radio-static'];
 const cues: Sample[] = ['music-grid', 'music-race', 'music-lights', 'music-finish'];
 

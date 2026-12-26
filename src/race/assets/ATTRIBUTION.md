@@ -23,9 +23,9 @@ The editable car is in `scripts/blender/jgp26.blend`. Blender generates the play
 
 These audio stems are bundled locally in `src/race/assets/audio/`. No third-party asset request is made during a race.
 
-The engine loops use field recordings of real Formula 1 cars in Montreal and at the 2021 Turkish Grand Prix. The recorded passes were trimmed, filtered, level-matched and pitch-aligned to the game's RPM anchors. The engine loops, track rain and score use the credited recordings below. The adaptations are distributed under the licences listed for their source recordings.
+Track rain and the score use the credited recordings below. The adaptations are distributed under the licences listed for their source recordings.
 
-The crowd, collision, pit tools, kerb, DRS and road-contact effects tagged **OpenAI Sound** were generated in Codex.
+The engine, crowd, collision, pit tools, kerb, DRS and road-contact effects tagged **OpenAI Sound** were generated in Codex. The mid- and high-load engine loops come from one continuous V6 rev sweep. The clips are tuned to lower crankshaft harmonics at the game's RPM anchors. A separate generated chassis vibration follows engine speed and load beneath the exhaust.
 
 The other mechanical and interface effects use offline synthesis.
 
@@ -33,24 +33,22 @@ The other mechanical and interface effects use offline synthesis.
 
 | Local file(s) | Source | Author | Licence |
 | --- | --- | --- | --- |
-| `engine-idle.mp3`, `engine-low.mp3`, `engine-overrun.mp3` | [Formula F1 Racing.wav](https://freesound.org/people/monkeyman535/sounds/400130/) | monkeyman535 | CC BY 4.0 |
-| `engine-mid.mp3`, `engine-high.mp3` | [Formula 1 Turkish GP 2021 - 2](https://commons.wikimedia.org/wiki/File:Formula_1_Turkish_GP_2021_-_2.ogg) | SAİT71 | CC BY-SA 4.0 |
 | `rain.mp3` | [Heavy rain in Glenshaw, PA](https://commons.wikimedia.org/wiki/File:Heavy_rain_in_Glenshaw,_PA.ogg) | Sage Ross | CC BY-SA 3.0 |
 | `music-grid.mp3` | [Undaunted (ISRC USUAN1400025)](https://commons.wikimedia.org/wiki/File:Undaunted_(ISRC_USUAN1400025).mp3) | Kevin MacLeod (incompetech.com) | CC BY 3.0 |
 | `music-lights.mp3` | [Volatile Reaction (ISRC USUAN1400039)](https://commons.wikimedia.org/wiki/File:Volatile_Reaction_(ISRC_USUAN1400039).mp3) | Kevin MacLeod (incompetech.com) | CC BY 3.0 |
 | `music-race.mp3` | [Movement Proposition (ISRC USUAN1100778)](https://commons.wikimedia.org/wiki/File:Movement_Proposition_(ISRC_USUAN1100778).mp3) | Kevin MacLeod (incompetech.com) | CC BY 3.0 |
 | `music-finish.mp3` | [Heroic Age (ISRC USUAN1100848)](https://commons.wikimedia.org/wiki/File:Heroic_Age_(ISRC_USUAN1100848).mp3) | Kevin MacLeod (incompetech.com) | CC BY 3.0 |
 
-[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) · [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)
+[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/)
 
 ### Rebuild and verify
 
-Install Python 3 with NumPy and FFmpeg with `ffprobe` and `libmp3lame` on your PATH. The default command rebuilds the offline renders. For `--raw-dir`, use local copies of the credited rain and score recordings with their Commons filenames. For `--engine-dir`, use the Freesound high-quality preview as `400130_4524389-hq.mp3` and the Commons 240p transcode as `Formula_1_Turkish_GP_2021_-_2.ogg.240p.vp9.webm`. For `--sound-dir`, supply the original Codex Sound WAVs using the filenames in `SOUND` in the build script.
+Install Python 3 with NumPy and FFmpeg with `ffprobe` and `libmp3lame` on your PATH. The default command rebuilds the offline renders. For `--raw-dir`, use local copies of the credited rain and score recordings with their Commons filenames. For `--engine-dir` and `--sound-dir`, supply the original Codex Sound WAVs using the filenames in `ENGINES` and `SOUND` in the build script.
 
 ```sh
 python3 scripts/audio/build_audio.py
 python3 scripts/audio/build_audio.py --raw-dir /path/to/originals
-python3 scripts/audio/build_audio.py --engine-dir /path/to/field-recordings
+python3 scripts/audio/build_audio.py --engine-dir /path/to/engine-wavs
 python3 scripts/audio/build_audio.py --sound-dir /path/to/sound-wavs
 python3 scripts/audio/build_audio.py --verify
 ```
@@ -64,11 +62,12 @@ All files are 44.1 kHz MPEG Layer III. The score and wind are stereo. The remain
 | [brakes.mp3](audio/brakes.mp3) | Carbon-ceramic brake squeal | Original offline synthesis | 84,994 |
 | [crowd.mp3](audio/crowd.mp3) | Trackside grandstand ambience | OpenAI Sound | 81,859 |
 | [drs.mp3](audio/drs.mp3) | Rear wing actuator | OpenAI Sound | 2,865 |
-| [engine-high.mp3](audio/engine-high.mp3) | Turbo V6 retuned to 12,500 RPM under load | SAİT71 (CC BY-SA 4.0) | 64,408 |
-| [engine-idle.mp3](audio/engine-idle.mp3) | Turbo V6 retuned to 3,600 RPM for idle | monkeyman535 (CC BY 4.0) | 55,213 |
-| [engine-low.mp3](audio/engine-low.mp3) | Turbo V6 retuned to 5,500 RPM under load | monkeyman535 (CC BY 4.0) | 66,916 |
-| [engine-mid.mp3](audio/engine-mid.mp3) | Turbo V6 retuned to 9,000 RPM under load | SAİT71 (CC BY-SA 4.0) | 59,393 |
-| [engine-overrun.mp3](audio/engine-overrun.mp3) | Receding turbo V6 retuned to 8,100 RPM for lift-off | monkeyman535 (CC BY 4.0) | 77,365 |
+| [engine-body.mp3](audio/engine-body.mp3) | Chassis vibration at 9,000 RPM | OpenAI Sound | 38,077 |
+| [engine-high.mp3](audio/engine-high.mp3) | Turbo V6 exhaust at 12,500 RPM under load | OpenAI Sound | 57,721 |
+| [engine-idle.mp3](audio/engine-idle.mp3) | Turbo V6 idle at 3,600 RPM | OpenAI Sound | 81,963 |
+| [engine-low.mp3](audio/engine-low.mp3) | Turbo V6 exhaust at 5,500 RPM under load | OpenAI Sound | 57,721 |
+| [engine-mid.mp3](audio/engine-mid.mp3) | Turbo V6 exhaust at 9,000 RPM under load | OpenAI Sound | 33,897 |
+| [engine-overrun.mp3](audio/engine-overrun.mp3) | Turbo V6 overrun at 8,100 RPM | OpenAI Sound | 52,287 |
 | [gearbox.mp3](audio/gearbox.mp3) | Straight-cut gears | Original offline synthesis | 61,170 |
 | [grass.mp3](audio/grass.mp3) | Tyres over grass | OpenAI Sound | 38,287 |
 | [gravel.mp3](audio/gravel.mp3) | Tyres in loose aggregate | OpenAI Sound | 33,271 |
@@ -97,4 +96,4 @@ All files are 44.1 kHz MPEG Layer III. The score and wind are stereo. The remain
 | [tyre.mp3](audio/tyre.mp3) | Tyre scrub and lockup | OpenAI Sound | 31,390 |
 | [wind.mp3](audio/wind.mp3) | Aero and cockpit wind | Original offline synthesis | 113,310 |
 
-Total compressed audio size **3,459,604 bytes**.
+Total compressed audio size **3,457,975 bytes**.

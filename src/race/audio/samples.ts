@@ -1,6 +1,6 @@
 import {clamp} from './mix';
 
-export type LoopSample = 'engine-idle' | 'engine-low' | 'engine-mid' | 'engine-high' | 'engine-overrun'
+export type LoopSample = 'engine-idle' | 'engine-low' | 'engine-mid' | 'engine-high' | 'engine-overrun' | 'engine-body'
  | 'gearbox' | 'turbo' | 'inverter' | 'tyre' | 'tyre-roll' | 'gravel' | 'grass' | 'brakes' | 'skid'
  | 'wind' | 'rain' | 'spray' | 'crowd' | 'radio-static';
 export type EffectSample = 'kerb' | 'impact' | 'pit-gun' | 'pit-jack' | 'pit-release'
@@ -84,7 +84,7 @@ export function closeAudioDevice(context: AudioContext) {
 export function loopLayer(context: AudioContext, bank: SampleBank, id: LoopSample, output: AudioNode, seed = 0) {
  let voice: {node: AudioBufferSourceNode; level: GainNode} | undefined;
  let requested = false;
- function update(amount: number, rate = 1, smooth = .05) {
+ function update(amount: number, rate = 1, smooth = .05, pitchSmooth = .029) {
   const now = context.currentTime;
   if (!voice && amount > .0005) {
    const buffer = bank.get(id);
@@ -97,7 +97,7 @@ export function loopLayer(context: AudioContext, bank: SampleBank, id: LoopSampl
    } else if (!requested) { requested = true; void bank.load(id); }
   }
   if (voice) {
-   target(voice.node.playbackRate, rate, now, .029);
+   target(voice.node.playbackRate, rate, now, pitchSmooth);
    target(voice.level.gain, amount, now, smooth);
   }
   return Boolean(voice);

@@ -20,7 +20,7 @@ RATE = 44100
 ATTRIBUTION = OUT.parent / "ATTRIBUTION.md"
 FFMPEG = os.environ.get("FFMPEG", "ffmpeg")
 FFPROBE = os.environ.get("FFPROBE", "ffprobe")
-ENGINE_RPM = {"idle": 3600, "low": 5500, "mid": 9000, "high": 12500, "overrun": 8100}
+ENGINE_RPM = {"idle": 3600, "low": 5500, "mid": 9000, "high": 12500, "overrun": 8100, "body": 9000}
 MACHINES = ("gearbox", "turbo", "inverter")
 BACKGROUND = ("wind", "brakes", "skid", "radio-static")
 EFFECTS = ("pit-release", "radio-on", "radio-off", "red-light", "lights-out", "rewind")
@@ -48,19 +48,15 @@ class EngineCapture:
     order: float
 
 
-MONTREAL = "400130_4524389-hq.mp3"
-ISTANBUL = "Formula_1_Turkish_GP_2021_-_2.ogg.240p.vp9.webm"
-ENGINE_SOURCES = {
-    MONTREAL: "https://freesound.org/people/monkeyman535/sounds/400130/",
-    ISTANBUL: "https://commons.wikimedia.org/wiki/File:Formula_1_Turkish_GP_2021_-_2.ogg",
-}
+SWEEP = "v6-sweep.wav"
 ENGINES = {
-    # Track a clean ridge through each pass. The order relates it to the common V6 firing note.
-    "idle": EngineCapture(MONTREAL, .16, .80, (202, 222), 1),
-    "low": EngineCapture(MONTREAL, 4.66, 1.17, (250, 294), 1),
-    "mid": EngineCapture(ISTANBUL, 1.26, 1.09, (345, 385), 2 / 3),
-    "high": EngineCapture(ISTANBUL, 3.61, .94, (912, 1056), 5 / 3),
-    "overrun": EngineCapture(MONTREAL, 6.32, 1.46, (217, 240), 1 / 3),
+    # Lock to a lower crank-order ridge. The faster firing transients retain their own texture.
+    "idle": EngineCapture("v6-idle.wav", .24, 4.65, (61, 74), 1 / 3),
+    "low": EngineCapture("v6-low.wav", .48, 4.40, (71, 84), 1 / 3),
+    "mid": EngineCapture(SWEEP, 5.35, 1.77, (312, 425), 2 / 3),
+    "high": EngineCapture(SWEEP, 7.65, 3.10, (420, 562), 2 / 3),
+    "overrun": EngineCapture("v6-coast.wav", 1.67, 3.18, (129, 154), 1 / 3),
+    "body": EngineCapture("v6-body.wav", .22, 3.85, (87, 104), 1 / 3),
 }
 RECORDINGS = {
     "rain": Recording("Heavy_rain_in_Glenshaw,_PA.ogg", 33, 8, "96k", overlap=.25,
@@ -86,11 +82,12 @@ SOUND = {
     "impact": Recording("crash.wav", .181, 1.14, "104k", filters="highpass=f=45,lowpass=f=9600", rms_db=-20.0),
     "tyre-pickup": Recording("tyre-pickup.wav", .472, .55, "112k", filters="highpass=f=155,lowpass=f=11500"),
 }
-ENGINE_SAMPLES = {f"engine-{name}": ENGINE_SOURCES[capture.file] for name, capture in ENGINES.items()}
-EXTERNAL_SOURCES = ENGINE_SAMPLES | {
+ENGINE_SAMPLES = {f"engine-{name}" for name in ENGINES}
+GENERATED_SAMPLES = ENGINE_SAMPLES | SOUND.keys()
+EXTERNAL_SOURCES = {
     name: f"https://commons.wikimedia.org/wiki/File:{recording.file}" for name, recording in RECORDINGS.items()
 }
-LOOPS = ENGINE_SAMPLES.keys() | set(MACHINES) | set(BACKGROUND) | {
+LOOPS = ENGINE_SAMPLES | set(MACHINES) | set(BACKGROUND) | {
     name for name, recording in (RECORDINGS | SOUND).items() if recording.overlap
 }
 STEREO = {"wind"} | {name for name, recording in (RECORDINGS | SOUND).items() if recording.channels == 2}
@@ -279,20 +276,20 @@ def master_level(x, rms_db):
 
 
 def engine_loop(raw, name, capture):
-    anchor = ENGINE_RPM[name] / 20
-    x = decode(raw / capture.file, 1, capture.start, capture.duration, "highpass=f=47,lowpass=f=8100")
-    x = level_engine(tune_engine(x, capture.ridge, anchor * capture.order))
-    x = spectrum_filter(x, lambda f: (1 + .26 * resonator(f, anchor, 3.0))
-                        / np.sqrt(1 + (f / 6500)**4))
-    n = round(.095 * RATE)
+    anchor = ENGINE_RPM[name] / 20 * capture.order
+    x = decode(raw / capture.file, 1, capture.start, capture.duration, "highpass=f=39,lowpass=f=7800")
+    x = level_engine(tune_engine(x, capture.ridge, anchor))
+    cutoff = 420 if name == "body" else 5000
+    x = spectrum_filter(x, lambda f: (1 + .26 / (1 + (f / 270)**2))
+                        / np.sqrt(1 + (f / cutoff)**4))
+    n = round(.105 * RATE)
     margin = round(3 * RATE / anchor)
     head = x[:n] * np.hanning(n)
     candidates = range(len(x) - margin - n, len(x) - n + 1)
     start = max(candidates, key=lambda offset: np.dot(head, x[offset:offset + n]) /
                 max(1e-9, np.linalg.norm(x[offset:offset + n])))
-    # Leave room for the encoder's level change.
-    segment = master_level(seam(x[:start + n], .095), -13.05)
-    return np.tile(segment, max(1, round(3.65 * RATE / len(segment))))
+    # Leave room for the encoder's level change and keep the chassis bed beneath the exhaust.
+    return master_level(seam(x[:start + n], .105), -15.15 if name == "body" else -13.05)
 
 
 def encode(path, x, peak, bitrate):
@@ -376,16 +373,17 @@ def verify_asset(path):
         if jump > max(.012, typical * 1.15) or edge_change > 5:
             raise ValueError(f"{path.name}: abrupt loop join ({jump:.4f} vs local p99 {typical:.4f}, {edge_change:.1f} dB)")
         report += f"  join {jump:.4f} / {edge_change:.1f} dB"
-    if path.stem.startswith("engine-"):
+    if path.stem in ENGINE_SAMPLES:
         name = path.stem.removeprefix("engine-")
-        hz = ENGINE_RPM[name] / 20
-        # A loaded or coasting exhaust can have stronger harmonics than its firing order.
+        hz = ENGINE_RPM[name] / 20 * ENGINES[name].order
+        expected_level = -15.6 if name == "body" else -13.5
         n = RATE // 4
         anchors = [ridge_frequency(x[i:i+n], hz * .92, hz * 1.08, n_fft=16384)
                    for i in range(0, len(x) - n + 1, n)]
         pitch = float(np.median(anchors))
-        if abs(db(pitch / hz)) > .24 or abs(db(level) + 13.5) > .5:
-            raise ValueError(f"{path.name}: expected {hz:.1f} Hz and -13.5 dBFS RMS, got {pitch:.1f} Hz and {db(level):.1f} dBFS")
+        if abs(db(pitch / hz)) > .24 or abs(db(level) - expected_level) > .5:
+            raise ValueError(f"{path.name}: expected {hz:.1f} Hz and {expected_level:.1f} dBFS RMS, "
+                             f"got {pitch:.1f} Hz and {db(level):.1f} dBFS")
         report += f"  reference {pitch:6.1f} Hz"
     print(report)
     return path.stat().st_size
@@ -400,7 +398,7 @@ def verify_attribution(inventory):
         stem = Path(name).stem
         if (name in documented or name != target
                 or ((source == "Original offline synthesis") != (stem in SYNTHETIC))
-                or ((source == "OpenAI Sound") != (stem in SOUND))):
+                or ((source == "OpenAI Sound") != (stem in GENERATED_SAMPLES))):
             raise ValueError(f"Incorrect attribution inventory row for {name}")
         documented[name] = int(size.replace(",", ""))
     if documented != inventory or f"**{sum(inventory.values()):,} bytes**" not in doc:
@@ -419,7 +417,7 @@ def verify_attribution(inventory):
 
 def verify(output):
     paths = sorted(output.glob("*.mp3"))
-    expected = set(SYNTHETIC) | EXTERNAL_SOURCES.keys() | SOUND.keys()
+    expected = set(SYNTHETIC) | EXTERNAL_SOURCES.keys() | GENERATED_SAMPLES
     present = {path.stem for path in paths}
     if present != expected:
         raise ValueError(f"Audio inventory mismatch. Missing {sorted(expected - present)}, extra {sorted(present - expected)}")
@@ -436,7 +434,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--verify", action="store_true", help="verify the bank and attribution without writing any files")
     mode.add_argument("--raw-dir", type=Path, help="rebuild the rain and score from local Wikimedia originals")
-    mode.add_argument("--engine-dir", type=Path, help="rebuild the engine bank from the local F1 field recordings")
+    mode.add_argument("--engine-dir", type=Path, help="rebuild the engine bank from the original Codex Sound WAVs")
     mode.add_argument("--sound-dir", type=Path, help="rebuild only the Sound effects from local original WAVs")
     parser.add_argument("--output-dir", type=Path, default=OUT, help="alternate output or verification directory")
     args = parser.parse_args()
