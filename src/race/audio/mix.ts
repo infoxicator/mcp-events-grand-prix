@@ -16,7 +16,7 @@ export function engineBlend(rpm: number, throttle: number, doppler = 1) {
  const high = speed < engineBands[1].rpm ? 1 : speed < engineBands[2].rpm ? 2 : 3;
  const low = high - 1;
  const fraction = clamp((speed - engineBands[low].rpm) / (engineBands[high].rpm - engineBands[low].rpm));
- const coast = (1 - clamp(throttle / .64)) * clamp((speed - 3900) / 2200);
+ const coast = (1 - clamp(throttle / .45)) * clamp((speed - 3900) / 2200);
  const load = Math.cos(coast * Math.PI / 2);
  return engineBands.map((band, index) => ({
   rate: clamp(speed / band.rpm * doppler, .31, 2.45),

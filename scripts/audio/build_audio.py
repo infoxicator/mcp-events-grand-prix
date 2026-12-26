@@ -7,7 +7,6 @@ import json
 import os
 from pathlib import Path
 import re
-import shutil
 import subprocess
 import tempfile
 from urllib.parse import unquote
@@ -46,18 +45,22 @@ class EngineCapture:
     start: float
     duration: float
     ridge: tuple[int, int]
-    order: int
-    length: float
+    order: float
 
 
-BLOWN_EXHAUST = "How_the_Formula_1_Blown_Exhausts_Sound_Like_-_F1_2011(480p_H.264-AAC).ogg"
+MONTREAL = "400130_4524389-hq.mp3"
+ISTANBUL = "Formula_1_Turkish_GP_2021_-_2.ogg.240p.vp9.webm"
+ENGINE_SOURCES = {
+    MONTREAL: "https://freesound.org/people/monkeyman535/sounds/400130/",
+    ISTANBUL: "https://commons.wikimedia.org/wiki/File:Formula_1_Turkish_GP_2021_-_2.ogg",
+}
 ENGINES = {
-    # The ridge is the cleanest source harmonic to track, including on the Ferrari V8.
-    "idle": EngineCapture("Williams-Cosworth_FW32_(2010).ogg", .56, 2.40, (132, 170), 1, 5.20),
-    "low": EngineCapture("McLaren-Honda_MP4_4_(1988)_driven_by_Bruno_Senna.ogg", 6.14, 1.11, (284, 347), 1, 3.86),
-    "mid": EngineCapture("McLaren-Tag_MP4_2C_(1986).ogg", 5.54, 1.04, (430, 522), 1, 4.45),
-    "high": EngineCapture("Ferrari_F60_(2009).ogg", 5.94, .94, (906, 1095), 2, 4.62),
-    "overrun": EngineCapture(BLOWN_EXHAUST, 5.63, 1.41, (410, 556), 1, 3.50),
+    # Track a clean ridge through each pass. The order relates it to the common V6 firing note.
+    "idle": EngineCapture(MONTREAL, .16, .80, (202, 222), 1),
+    "low": EngineCapture(MONTREAL, 4.66, 1.17, (250, 294), 1),
+    "mid": EngineCapture(ISTANBUL, 1.26, 1.09, (345, 385), 2 / 3),
+    "high": EngineCapture(ISTANBUL, 3.61, .94, (912, 1056), 5 / 3),
+    "overrun": EngineCapture(MONTREAL, 6.32, 1.46, (217, 240), 1 / 3),
 }
 RECORDINGS = {
     "rain": Recording("Heavy_rain_in_Glenshaw,_PA.ogg", 33, 8, "96k", overlap=.25,
@@ -80,19 +83,14 @@ SOUND = {
     "pit-gun": Recording("effects.wav", 6.222, .31, "104k", filters="highpass=f=110,lowpass=f=8100", rms_db=-20.5),
     "pit-jack": Recording("effects.wav", 9.217, .34, "96k", filters="highpass=f=67,lowpass=f=7800"),
     "drs": Recording("effects.wav", 12.194, .17, "96k", filters="highpass=f=125,lowpass=f=7500"),
-    "flutter": Recording("effects.wav", 18.195, .41, "96k", filters="highpass=f=195,lowpass=f=5100"),
-    "pop": Recording("effects.wav", 21.247, .18, "96k", filters="highpass=f=66,lowpass=f=6900"),
     "impact": Recording("crash.wav", .181, 1.14, "104k", filters="highpass=f=45,lowpass=f=9600", rms_db=-20.0),
-    "shift-up": Recording("shift-up.wav", .282, .207, "112k",
-                          filters="highpass=f=73,lowpass=f=10300", rms_db=-19.5),
-    "shift-down": Recording("shift-down.wav", .228, .252, "112k",
-                            filters="highpass=f=64,lowpass=f=10300", rms_db=-19.5),
     "tyre-pickup": Recording("tyre-pickup.wav", .472, .55, "112k", filters="highpass=f=155,lowpass=f=11500"),
 }
-REAL = {f"engine-{name}": capture.file for name, capture in ENGINES.items()} | {
-    name: recording.file for name, recording in RECORDINGS.items()
+ENGINE_SAMPLES = {f"engine-{name}": ENGINE_SOURCES[capture.file] for name, capture in ENGINES.items()}
+EXTERNAL_SOURCES = ENGINE_SAMPLES | {
+    name: f"https://commons.wikimedia.org/wiki/File:{recording.file}" for name, recording in RECORDINGS.items()
 }
-LOOPS = {f"engine-{name}" for name in ENGINES} | set(MACHINES) | set(BACKGROUND) | {
+LOOPS = ENGINE_SAMPLES.keys() | set(MACHINES) | set(BACKGROUND) | {
     name for name, recording in (RECORDINGS | SOUND).items() if recording.overlap
 }
 STEREO = {"wind"} | {name for name, recording in (RECORDINGS | SOUND).items() if recording.channels == 2}
@@ -283,16 +281,9 @@ def master_level(x, rms_db):
 def engine_loop(raw, name, capture):
     anchor = ENGINE_RPM[name] / 20
     x = decode(raw / capture.file, 1, capture.start, capture.duration, "highpass=f=47,lowpass=f=8100")
-    x = tune_engine(x, capture.ridge, anchor * capture.order)
-    if name == "high":
-        # Bring the V8 firing harmonic forward while keeping the upper exhaust harmonics.
-        x = spectrum_filter(x, lambda f: 1 + .85 * resonator(f, anchor, 3.5)
-                            - .33 * resonator(f, anchor * 2, 5) - .45 * resonator(f, anchor * 3, 5))
-    if name == "mid":
-        x = spectrum_filter(x, lambda f: 1 + .21 * resonator(f, anchor, 3.5) - .30 * resonator(f, anchor / 2, 4))
-    if name == "overrun":
-        x = spectrum_filter(x, lambda f: 1 + .47 * resonator(f, anchor, 3) - .24 * resonator(f, anchor * .55, 2))
-    x = level_engine(x)
+    x = level_engine(tune_engine(x, capture.ridge, anchor * capture.order))
+    x = spectrum_filter(x, lambda f: (1 + .26 * resonator(f, anchor, 3.0))
+                        / np.sqrt(1 + (f / 6500)**4))
     n = round(.095 * RATE)
     margin = round(3 * RATE / anchor)
     head = x[:n] * np.hanning(n)
@@ -301,7 +292,7 @@ def engine_loop(raw, name, capture):
                 max(1e-9, np.linalg.norm(x[offset:offset + n])))
     # Leave room for the encoder's level change.
     segment = master_level(seam(x[:start + n], .095), -13.05)
-    return np.tile(segment, max(1, round(capture.length * RATE / len(segment))))
+    return np.tile(segment, max(1, round(3.65 * RATE / len(segment))))
 
 
 def encode(path, x, peak, bitrate):
@@ -356,11 +347,10 @@ def render_clips(output, raw, recordings):
         encode(output / f"{name}.mp3", x, peak, recording.bitrate)
 
 
-def render_recordings(output, raw):
-    require_sources(raw, REAL.values())
+def render_engines(output, raw):
+    require_sources(raw, (capture.file for capture in ENGINES.values()))
     for name, capture in ENGINES.items():
-        encode(output / f"engine-{name}.mp3", engine_loop(raw, name, capture), None, "112k")
-    render_clips(output, raw, RECORDINGS)
+        encode(output / f"engine-{name}.mp3", engine_loop(raw, name, capture), None, "128k")
 
 
 def verify_asset(path):
@@ -389,7 +379,7 @@ def verify_asset(path):
     if path.stem.startswith("engine-"):
         name = path.stem.removeprefix("engine-")
         hz = ENGINE_RPM[name] / 20
-        # The stabilized reference harmonic can sit under stronger V8 harmonics.
+        # A loaded or coasting exhaust can have stronger harmonics than its firing order.
         n = RATE // 4
         anchors = [ridge_frequency(x[i:i+n], hz * .92, hz * 1.08, n_fft=16384)
                    for i in range(0, len(x) - n + 1, n)]
@@ -416,20 +406,20 @@ def verify_attribution(inventory):
     if documented != inventory or f"**{sum(inventory.values()):,} bytes**" not in doc:
         raise ValueError(f"{ATTRIBUTION.name}: audio inventory names, sizes or total differ from the bank")
     recorded = {}
-    for names, source_file in re.findall(
-            r"^\| (.+?) \| \[.+?\]\(https://commons\.wikimedia\.org/wiki/File:(.+?\.(?:mp3|wav|ogg))\) \| [^|]+ \| CC[^|]+ \|$",
+    for names, url in re.findall(
+            r"^\| (.+?) \| \[.+?\]\((https://.+?)\) \| [^|]+ \| CC[^|]+ \|$",
             doc, re.MULTILINE):
         for name in re.findall(r"`([\w-]+)\.mp3`", names):
             if name in recorded:
                 raise ValueError(f"Duplicate external credit for {name}.mp3")
-            recorded[name] = unquote(source_file)
-    if recorded != REAL:
+            recorded[name] = unquote(url)
+    if recorded != EXTERNAL_SOURCES:
         raise ValueError(f"{ATTRIBUTION.name}: external credits do not match the source recipes")
 
 
 def verify(output):
     paths = sorted(output.glob("*.mp3"))
-    expected = set(SYNTHETIC) | REAL.keys() | SOUND.keys()
+    expected = set(SYNTHETIC) | EXTERNAL_SOURCES.keys() | SOUND.keys()
     present = {path.stem for path in paths}
     if present != expected:
         raise ValueError(f"Audio inventory mismatch. Missing {sorted(expected - present)}, extra {sorted(present - expected)}")
@@ -445,7 +435,8 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--verify", action="store_true", help="verify the bank and attribution without writing any files")
-    mode.add_argument("--raw-dir", type=Path, help="rebuild only the credited assets from local Wikimedia originals")
+    mode.add_argument("--raw-dir", type=Path, help="rebuild the rain and score from local Wikimedia originals")
+    mode.add_argument("--engine-dir", type=Path, help="rebuild the engine bank from the local F1 field recordings")
     mode.add_argument("--sound-dir", type=Path, help="rebuild only the Sound effects from local original WAVs")
     parser.add_argument("--output-dir", type=Path, default=OUT, help="alternate output or verification directory")
     args = parser.parse_args()
@@ -453,16 +444,22 @@ def main():
         verify(args.output_dir)
         return
     args.output_dir.mkdir(parents=True, exist_ok=True)
-    names = REAL if args.raw_dir else SOUND if args.sound_dir else SYNTHETIC
     # Stage and validate the entire selection before replacing any existing stem.
     with tempfile.TemporaryDirectory(prefix=".audio-build-", dir=args.output_dir) as temp:
         staging = Path(temp)
-        if args.raw_dir:
-            render_recordings(staging, args.raw_dir)
+        if args.engine_dir:
+            names = ENGINE_SAMPLES
+            render_engines(staging, args.engine_dir)
+        elif args.raw_dir:
+            names = RECORDINGS
+            require_sources(args.raw_dir, (clip.file for clip in RECORDINGS.values()))
+            render_clips(staging, args.raw_dir, RECORDINGS)
         elif args.sound_dir:
+            names = SOUND
             require_sources(args.sound_dir, (clip.file for clip in SOUND.values()))
             render_clips(staging, args.sound_dir, SOUND)
         else:
+            names = SYNTHETIC
             render_synthetic(staging)
         for name in sorted(names):
             verify_asset(staging / f"{name}.mp3")

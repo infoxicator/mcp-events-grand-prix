@@ -23,34 +23,34 @@ The editable car is in `scripts/blender/jgp26.blend`. Blender generates the play
 
 These audio stems are bundled locally in `src/race/assets/audio/`. No third-party asset request is made during a race.
 
-The engine loops, track rain and score use the credited recordings below. The excerpts were trimmed, filtered and level-matched. The engine clips were pitch-aligned to the game RPM anchors, and the loops were crossfaded. The adaptations are distributed under the licences listed for their source recordings.
+The engine loops use field recordings of real Formula 1 cars in Montreal and at the 2021 Turkish Grand Prix. The recorded passes were trimmed, filtered, level-matched and pitch-aligned to the game's RPM anchors. The engine loops, track rain and score use the credited recordings below. The adaptations are distributed under the licences listed for their source recordings.
 
-The crowd, collision, pit tools, kerb, DRS, gearbox shifts, exhaust and road-contact effects tagged **OpenAI Sound** were generated in Codex. The original takes were cut into individual game cues, filtered and level-matched, with crossfades on the loops. The other mechanical and interface effects use offline synthesis.
+The crowd, collision, pit tools, kerb, DRS and road-contact effects tagged **OpenAI Sound** were generated in Codex.
+
+The other mechanical and interface effects use offline synthesis.
 
 ### External audio sources
 
 | Local file(s) | Source | Author | Licence |
 | --- | --- | --- | --- |
-| `engine-idle.mp3` | [Williams-Cosworth FW32 (2010)](https://commons.wikimedia.org/wiki/File:Williams-Cosworth_FW32_(2010).ogg) | Edvvc | CC BY-SA 3.0 |
-| `engine-low.mp3` | [McLaren-Honda MP4 4 (1988) driven by Bruno Senna](https://commons.wikimedia.org/wiki/File:McLaren-Honda_MP4_4_(1988)_driven_by_Bruno_Senna.ogg) | Edvvc | CC BY-SA 3.0 |
-| `engine-mid.mp3` | [McLaren-Tag MP4 2C (1986)](https://commons.wikimedia.org/wiki/File:McLaren-Tag_MP4_2C_(1986).ogg) | Edvvc | CC BY-SA 3.0 |
-| `engine-high.mp3` | [Ferrari F60 (2009)](https://commons.wikimedia.org/wiki/File:Ferrari_F60_(2009).ogg) | Edvvc | CC BY-SA 3.0 |
-| `engine-overrun.mp3` | [How the Formula 1 Blown Exhausts Sound Like - F1 2011](https://commons.wikimedia.org/wiki/File:How_the_Formula_1_Blown_Exhausts_Sound_Like_-_F1_2011(480p_H.264-AAC).ogg) | Charles Bonnet | CC BY-SA 3.0 |
+| `engine-idle.mp3`, `engine-low.mp3`, `engine-overrun.mp3` | [Formula F1 Racing.wav](https://freesound.org/people/monkeyman535/sounds/400130/) | monkeyman535 | CC BY 4.0 |
+| `engine-mid.mp3`, `engine-high.mp3` | [Formula 1 Turkish GP 2021 - 2](https://commons.wikimedia.org/wiki/File:Formula_1_Turkish_GP_2021_-_2.ogg) | SAİT71 | CC BY-SA 4.0 |
 | `rain.mp3` | [Heavy rain in Glenshaw, PA](https://commons.wikimedia.org/wiki/File:Heavy_rain_in_Glenshaw,_PA.ogg) | Sage Ross | CC BY-SA 3.0 |
 | `music-grid.mp3` | [Undaunted (ISRC USUAN1400025)](https://commons.wikimedia.org/wiki/File:Undaunted_(ISRC_USUAN1400025).mp3) | Kevin MacLeod (incompetech.com) | CC BY 3.0 |
 | `music-lights.mp3` | [Volatile Reaction (ISRC USUAN1400039)](https://commons.wikimedia.org/wiki/File:Volatile_Reaction_(ISRC_USUAN1400039).mp3) | Kevin MacLeod (incompetech.com) | CC BY 3.0 |
 | `music-race.mp3` | [Movement Proposition (ISRC USUAN1100778)](https://commons.wikimedia.org/wiki/File:Movement_Proposition_(ISRC_USUAN1100778).mp3) | Kevin MacLeod (incompetech.com) | CC BY 3.0 |
 | `music-finish.mp3` | [Heroic Age (ISRC USUAN1100848)](https://commons.wikimedia.org/wiki/File:Heroic_Age_(ISRC_USUAN1100848).mp3) | Kevin MacLeod (incompetech.com) | CC BY 3.0 |
 
-[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/)
+[CC BY 3.0](https://creativecommons.org/licenses/by/3.0/) · [CC BY 4.0](https://creativecommons.org/licenses/by/4.0/) · [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/) · [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)
 
 ### Rebuild and verify
 
-Install Python 3 with NumPy and FFmpeg with `ffprobe` and `libmp3lame` on your PATH. The default command rebuilds the offline renders. For `--raw-dir`, use local copies of the original credited recordings with their Commons filenames. For `--sound-dir`, supply the original Codex Sound exports as `crowd.wav`, `surface.wav`, `wet.wav`, `effects.wav`, `crash.wav`, `shift-up.wav`, `shift-down.wav` and `tyre-pickup.wav`.
+Install Python 3 with NumPy and FFmpeg with `ffprobe` and `libmp3lame` on your PATH. The default command rebuilds the offline renders. For `--raw-dir`, use local copies of the credited rain and score recordings with their Commons filenames. For `--engine-dir`, use the Freesound high-quality preview as `400130_4524389-hq.mp3` and the Commons 240p transcode as `Formula_1_Turkish_GP_2021_-_2.ogg.240p.vp9.webm`. For `--sound-dir`, supply the original Codex Sound WAVs using the filenames in `SOUND` in the build script.
 
 ```sh
 python3 scripts/audio/build_audio.py
 python3 scripts/audio/build_audio.py --raw-dir /path/to/originals
+python3 scripts/audio/build_audio.py --engine-dir /path/to/field-recordings
 python3 scripts/audio/build_audio.py --sound-dir /path/to/sound-wavs
 python3 scripts/audio/build_audio.py --verify
 ```
@@ -64,12 +64,11 @@ All files are 44.1 kHz MPEG Layer III. The score and wind are stereo. The remain
 | [brakes.mp3](audio/brakes.mp3) | Carbon-ceramic brake squeal | Original offline synthesis | 84,994 |
 | [crowd.mp3](audio/crowd.mp3) | Trackside grandstand ambience | OpenAI Sound | 81,859 |
 | [drs.mp3](audio/drs.mp3) | Rear wing actuator | OpenAI Sound | 2,865 |
-| [engine-high.mp3](audio/engine-high.mp3) | F1 top-end at 12,500 RPM | Ferrari F60 recording (CC BY-SA 3.0) | 64,409 |
-| [engine-idle.mp3](audio/engine-idle.mp3) | F1 idle at 3,600 RPM | Williams FW32 recording (CC BY-SA 3.0) | 80,134 |
-| [engine-low.mp3](audio/engine-low.mp3) | F1 V6 turbo at 5,500 RPM | McLaren-Honda MP4/4 recording (CC BY-SA 3.0) | 50,146 |
-| [engine-mid.mp3](audio/engine-mid.mp3) | F1 V6 turbo at 9,000 RPM | McLaren-TAG MP4/2C recording (CC BY-SA 3.0) | 57,460 |
-| [engine-overrun.mp3](audio/engine-overrun.mp3) | F1 off-throttle overrun at 8,100 RPM | 2011 Monza GP recording (CC BY-SA 3.0) | 44,294 |
-| [flutter.mp3](audio/flutter.mp3) | Turbo flutter on lift | OpenAI Sound | 5,686 |
+| [engine-high.mp3](audio/engine-high.mp3) | Turbo V6 retuned to 12,500 RPM under load | SAİT71 (CC BY-SA 4.0) | 64,408 |
+| [engine-idle.mp3](audio/engine-idle.mp3) | Turbo V6 retuned to 3,600 RPM for idle | monkeyman535 (CC BY 4.0) | 55,213 |
+| [engine-low.mp3](audio/engine-low.mp3) | Turbo V6 retuned to 5,500 RPM under load | monkeyman535 (CC BY 4.0) | 66,916 |
+| [engine-mid.mp3](audio/engine-mid.mp3) | Turbo V6 retuned to 9,000 RPM under load | SAİT71 (CC BY-SA 4.0) | 59,393 |
+| [engine-overrun.mp3](audio/engine-overrun.mp3) | Receding turbo V6 retuned to 8,100 RPM for lift-off | monkeyman535 (CC BY 4.0) | 77,365 |
 | [gearbox.mp3](audio/gearbox.mp3) | Straight-cut gears | Original offline synthesis | 61,170 |
 | [grass.mp3](audio/grass.mp3) | Tyres over grass | OpenAI Sound | 38,287 |
 | [gravel.mp3](audio/gravel.mp3) | Tyres in loose aggregate | OpenAI Sound | 33,271 |
@@ -84,15 +83,12 @@ All files are 44.1 kHz MPEG Layer III. The score and wind are stereo. The remain
 | [pit-gun.mp3](audio/pit-gun.mp3) | Pneumatic wheel gun | OpenAI Sound | 4,432 |
 | [pit-jack.mp3](audio/pit-jack.mp3) | Quick-lift jack and chassis | OpenAI Sound | 5,059 |
 | [pit-release.mp3](audio/pit-release.mp3) | Pit release and air hiss | Original offline synthesis | 5,686 |
-| [pop.mp3](audio/pop.mp3) | Exhaust afterfire | OpenAI Sound | 2,865 |
 | [radio-off.mp3](audio/radio-off.mp3) | Radio key-off | Original offline synthesis | 3,178 |
 | [radio-on.mp3](audio/radio-on.mp3) | Radio key-on | Original offline synthesis | 2,865 |
 | [radio-static.mp3](audio/radio-static.mp3) | Radio carrier static | Original offline synthesis | 84,994 |
 | [rain.mp3](audio/rain.mp3) | Steady rainfall | Heavy rainfall recording (CC BY-SA 3.0) | 93,771 |
 | [red-light.mp3](audio/red-light.mp3) | Start gantry | Original offline synthesis | 3,492 |
 | [rewind.mp3](audio/rewind.mp3) | Replay and flashback rewind | Original offline synthesis | 8,821 |
-| [shift-down.mp3](audio/shift-down.mp3) | Sequential gearbox downshift | OpenAI Sound | 4,432 |
-| [shift-up.mp3](audio/shift-up.mp3) | Sequential gearbox upshift | OpenAI Sound | 3,700 |
 | [skid.mp3](audio/skid.mp3) | Titanium skid-block contact | Original offline synthesis | 84,994 |
 | [spray.mp3](audio/spray.mp3) | High-speed tyre spray | OpenAI Sound | 46,124 |
 | [turbo.mp3](audio/turbo.mp3) | Turbo spool | Original offline synthesis | 61,170 |
@@ -101,4 +97,4 @@ All files are 44.1 kHz MPEG Layer III. The score and wind are stereo. The remain
 | [tyre.mp3](audio/tyre.mp3) | Tyre scrub and lockup | OpenAI Sound | 31,390 |
 | [wind.mp3](audio/wind.mp3) | Aero and cockpit wind | Original offline synthesis | 113,310 |
 
-Total compressed audio size **3,449,435 bytes**.
+Total compressed audio size **3,459,604 bytes**.

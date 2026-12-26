@@ -1,3 +1,4 @@
+import {VEHICLE} from '../vehicle';
 import {clamp, engineBands, engineBlend, gearboxPitch, type cameraProfile, type spatialMix} from './mix';
 import type {Mastering} from './mastering';
 import {gain, loopLayer, retireSource, sampleRateRatio, source, target, type SampleBank} from './samples';
@@ -54,6 +55,11 @@ export function createPowerUnit(context: AudioContext, bank: SampleBank, master:
   gearbox && gearbox.stop();
   turbo && turbo.stop();
   inverter && inverter.stop();
+  if (lastGear) {
+   shift.gain.cancelScheduledValues(now);
+   shift.gain.setTargetAtTime(1, now, .012);
+   lastCut = -1;
+  }
   lastGear = 0;
   boost = 0;
   lastUpdate = 0;
@@ -70,7 +76,7 @@ export function createPowerUnit(context: AudioContext, bank: SampleBank, master:
    const now = context.currentTime, {rpm, throttle, gear, speed, ersPower} = sample;
    const mix = engineBlend(rpm, throttle, spatial.pitch);
    const ratio = clamp(speed / 95);
-   const load = (detailed ? .76 : .46) * profile.exhaust * spatial.gain * weight * (.73 + .27 * throttle);
+   const load = (detailed ? .81 : .46) * profile.exhaust * spatial.gain * weight * (.53 + .47 * throttle);
    let missingPower = 0;
    for (let i = 0; i < bands.length; i++) {
     if (!bands[i](mix[i].gain * load, mix[i].rate)) missingPower += mix[i].gain ** 2;
@@ -87,23 +93,21 @@ export function createPowerUnit(context: AudioContext, bank: SampleBank, master:
     target(pulse.level.gain, .69 * load * Math.sqrt(missingPower), now, .06);
    }
 
-   const cutoff = Math.min(profile.cutoff * (.67 + .33 * throttle), spatial.cutoff);
+   const cutoff = Math.min(profile.cutoff * (.78 + .22 * throttle), spatial.cutoff);
    target(engineFilter.frequency, cutoff, now, .074);
-   target(body.gain, 15 * profile.cabin - (profile.spatial ? 1.8 : .4), now, .10);
-   target(mechanicalFilter.frequency, Math.min(spatial.cutoff, cutoff * 1.18), now, .07);
+   target(body.gain, 12 * profile.cabin + .6 + .8 * throttle, now, .10);
+   target(mechanicalFilter.frequency, Math.min(spatial.cutoff, cutoff * .90, 2800), now, .07);
    target(pan.pan, spatial.pan, now, .040);
    target(mechanics.pan, spatial.pan, now, .055);
    target(cabin.gain, profile.cabin, now, .16);
    target(circuit.gain, streetCircuit ? 0 : profile.world, now, .18);
    target(street.gain, streetCircuit ? profile.world * 1.26 : 0, now, .18);
 
-   let gearChange: 'up' | 'down' | undefined;
    if (lastGear && gear > 0 && lastGear !== gear && now - lastCut > .044) {
-    gearChange = gear > lastGear ? 'up' : 'down';
-    const cut = gearChange === 'up' ? .041 : .025;
+    const upshift = gear > lastGear;
     shift.gain.cancelScheduledValues(now);
-    shift.gain.setTargetAtTime(gearChange === 'up' ? .13 : .46, now, .004);
-    shift.gain.setTargetAtTime(1, now + cut, .009);
+    shift.gain.setTargetAtTime(upshift ? .47 : .74, now, .008);
+    shift.gain.setTargetAtTime(1, now + (upshift ? .032 : .025), .016);
     lastCut = now;
    }
    lastGear = gear;
@@ -126,11 +130,12 @@ export function createPowerUnit(context: AudioContext, bank: SampleBank, master:
    lastUpdate = now;
    const spool = (.18 + throttle * .82) * clamp((rpm - 3700) / 8700);
    boost += (spool - boost) * (1 - Math.exp(-elapsed / (throttle < .1 ? .19 : .39)));
-   gearbox && gearbox(mechanicalLevel * (throttle * .075 + .027) * clamp(speed / 25), gearboxPitch(speed, gear) * spatial.pitch);
-   turbo && turbo(mechanicalLevel * boost * .070, (.45 + boost * .98) * spatial.pitch);
-   inverter && inverter(mechanicalLevel * (.013 + clamp(Math.abs(ersPower) / 120) * .068) * clamp(speed / 22),
-    (.63 + ratio * .63 + clamp(ersPower / 160, -.26, .31)) * spatial.pitch);
-   return gearChange;
+   gearbox && gearbox(mechanicalLevel * (throttle * .037 + .012) * clamp(speed / 25), gearboxPitch(speed, gear) * spatial.pitch);
+   turbo && turbo(mechanicalLevel * boost * .025, (.45 + boost * .82) * spatial.pitch);
+   const electricalLoad = clamp(ersPower / (VEHICLE.ersPower / 1e3), -1, 1);
+   const motorWhine = .027 * Math.max(0, electricalLoad) + .043 * Math.max(0, -electricalLoad);
+   inverter && inverter(mechanicalLevel * motorWhine * clamp(speed / 22),
+    (.63 + ratio * .63 + electricalLoad * .22) * spatial.pitch);
   },
  };
 }

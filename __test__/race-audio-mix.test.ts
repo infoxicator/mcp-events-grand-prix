@@ -67,8 +67,8 @@ describe('racing audio mix', () => {
   expect(gearboxPitch(48, 4)).toBeGreaterThan(gearboxPitch(48, 6));
  });
 
- it.each([true, false])('uses mechanical shifts and keeps throttle-lift cues separate (drive: %s)', async drive => {
-  const {device, context, oneShots} = audioDeviceStub();
+ it.each([true, false])('shifts and lifts without clicks, with a continuous coast loop (drive: %s)', async drive => {
+  const {device, context, oneShots, loops} = audioDeviceStub();
   const mixer = createRaceMixer(context, .5, false, drive);
   try {
    const race = createRace(), track = getTrack('monza');
@@ -83,16 +83,17 @@ describe('racing audio mix', () => {
    device.currentTime += .1;
    Object.assign(car, {gear: 4, rpm: 11500});
    mixer.update(race, 'a', track, frame);
-   expect(oneShots).toEqual(['shift-up', 'shift-down']);
+   expect(oneShots).toEqual([]);
 
    device.currentTime += .1;
    car.throttle = .1;
    mixer.update(race, 'a', track, frame);
-   expect(oneShots).toEqual(['shift-up', 'shift-down', 'flutter', 'pop']);
+   expect(oneShots).toEqual([]);
+   expect(loops).toContain('engine-overrun');
    device.currentTime += .1;
    car.gear = 5;
    mixer.update(race, 'a', track, {...frame, camera: 'trackside'});
-   expect(oneShots).toEqual(['shift-up', 'shift-down', 'flutter', 'pop']);
+   expect(oneShots).toEqual([]);
   } finally {
    mixer.dispose();
   }
