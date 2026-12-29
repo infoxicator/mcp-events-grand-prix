@@ -159,7 +159,7 @@ for(const viewport of [{width:1280,height:900},{width:320,height:570}]){
     }),
    };
   }));
-  expect(assistRows.map(row=>row.pills.length)).toEqual([2,3,2,3,2]);
+  expect(assistRows.map(row=>row.pills.length)).toEqual([3,3,2,3,2,3,2]);
   for(const row of assistRows){
    expect(row.rightInset).toBeCloseTo(0);
    expect(row.leftInset).toBeGreaterThanOrEqual(0);

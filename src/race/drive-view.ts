@@ -96,7 +96,7 @@ function assistRows(prefix: typeof ASSIST_PANELS[number]) {
          </div>
         </div>`;
  return row('preset', 'Driving', [['easy', 'Easy'], ['some', 'Some help'], ['full', 'Full control']])
-  + `<p class="drive-assist-note" id="${prefix}-note" role="status"></p>`
+  + `<p class="drive-assist-note" id="${prefix}-note" aria-live="polite"></p>`
   + ASSIST_ROWS.map(([name, label, options]) => row(name, label, options)).join('');
 }
 const LINE_CYCLE: readonly RacingLineMode[] = ['full', 'corners', 'off'];
