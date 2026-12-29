@@ -256,6 +256,11 @@
 }
 .mcp-choice-grid[data-group=laps] :checked ~ small{border-color:#a34d5a;background:#ff344817;color:#ffd5da}
 .mcp-choice-grid[data-group=driver] .mcp-choice{grid-template-columns:23px minmax(0,1fr);gap:8px}
+.mcp-choice-grid[data-group=help]{margin-top:14px}
+.mcp-choice-grid[data-group=help][hidden]{display:none}
+.mcp-help-options{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:6px}
+.mcp-help-options .mcp-choice{text-align:center;padding:8px 6px}
+#mcp-help-note{margin:2px 0 0;font-size:12px;line-height:1.4;color:#acb9ca}
 .mcp-driver-icon {
  width:21px;
  height:21px;

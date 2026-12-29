@@ -314,6 +314,7 @@ export interface StoredSetup {
  abs?: boolean;
  line?: 'full' | 'corners' | 'off';
  pitAssist?: boolean;
+ help?: 'off' | 'low' | 'high';
 }
 
 export function loadStoredSetup(): StoredSetup | null {

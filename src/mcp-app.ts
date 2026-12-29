@@ -12,6 +12,7 @@ import {PERSONAS,isJevProvider,isStrategyDriver,type JevProvider,type Race,type 
 import {AI_CONTROL_LABELS,isAiControlStyle,type AiControlStyle} from './race/ai-controls';
 import {CIRCUITS,getTrack,isCircuit,type CircuitId,type Track} from './race/track';
 import {copyField} from './clipboard';
+import {ASSIST_PRESETS,PRESET_COPY,changeAssists,driverAssists,isAssistPreset,onAssists,presetOf,setFirstPreset} from './race/driver-assists';
 import {bindEngineerHelp,engineerHelp,engineerPrompt} from './race/engineer-invite';
 import {httpLink,pendingRaceCommand} from './race/web-links';
 import type {mountReplay} from './race/replay-view';
@@ -147,8 +148,19 @@ function clearDriverKeyInput(){
  driverKeyToggle.textContent='Show';
  driverKeyToggle.setAttribute('aria-pressed','false');
 }
+// ChatGPT opens a race for somebody who may never have driven it.
+setFirstPreset('easy');
+const helpPanel=element('mcp-help');
+function syncDrivingHelp(){
+ const preset=presetOf(driverAssists());
+ for(const input of helpPanel.querySelectorAll<HTMLInputElement>('input'))input.checked=input.value===preset;
+ setText(element('mcp-help-note'),preset?PRESET_COPY[preset]:'Your own mix from the cockpit menu.');
+}
+const stopDrivingHelp=onAssists(syncDrivingHelp);
+syncDrivingHelp();
 function syncDriverKeyPanel(locked=false){
  const driver=selectedDriver();
+ helpPanel.hidden=driver!=='human';
  const show=isAiDriver(driver);
  driverKeyPanel.hidden=!show;
  if(show){
@@ -768,6 +780,7 @@ function teardown(){
  app.onhostcontextchanged=undefined;app.ontoolinput=undefined;app.ontoolresult=undefined;app.onerror=undefined;
  clearDriverKeyInput();
  for(const node of [guestCopy,guestPromptCopy,rivalMenu,expand,web,menuToggle,menuClose,backToFeed,ownerControl,driverKeyToggle,element('mcp-change-join-driver')])node.onclick=null;
+ stopDrivingHelp();
  setup.onsubmit=null;setup.onchange=null;jevProviderSelect.onchange=null;driverControlSelect.onchange=null;driverKeyInput.oninput=null;joinField.oninput=null;joinForm.onsubmit=null;
  for(const dialog of [menu,runningMenu]){dialog.onclose=null;dialog.oncancel=null;}
  menu.close();runningMenu.close();
@@ -817,6 +830,7 @@ setupFields.onchange=event=>{
   pendingAutoStart=false;
   expectedLobby=null;
  }
+ if(input.name==='help'&&isAssistPreset(input.value))changeAssists(ASSIST_PRESETS[input.value]);
  setKeyError('');
  refreshSetup();
  if(input.name==='driver'&&!driverKeyPanel.hidden){

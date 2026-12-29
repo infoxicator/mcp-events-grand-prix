@@ -51,12 +51,14 @@ import {
  type EngineerControlMode,
  type ErsMode,
  type HostedRoom,
+ type DrivingHelp,
  type HumanControlInput,
  type Race,
  type RaceState,
  type Team,
 } from './types';
 import type {RacingLineMode} from './racing-line';
+import {ASSIST_PRESETS, PRESET_COPY, changeAssists, driverAssists, isAssistPreset, onAssists, presetOf} from './driver-assists';
 
 type DriveCameraKind = 'tcam' | 'cockpit' | 'chase' | 'nose';
 
@@ -75,6 +77,28 @@ const DRIVER_LABELS: Record<DriverControlMode, string> = {
  luna: 'LUNA',
  autopilot: 'AUTOPILOT',
 };
+/** The same settings in the lobby and in the cockpit menu. */
+const ASSIST_PANELS = ['opt', 'live'] as const;
+const ON_OFF = [['on', 'On'], ['off', 'Off']] as const;
+const ASSIST_ROWS = [
+ ['help', 'Steering & braking help', [['high', 'High'], ['low', 'Low'], ['off', 'Off']]],
+ ['gearbox', 'Gearbox', [['auto', 'Auto'], ['manual', 'Manual']]],
+ ['tc', 'Traction Control', [['full', 'Full'], ['medium', 'Medium'], ['off', 'Off']]],
+ ['abs', 'Anti-Lock Brakes', ON_OFF],
+ ['line', 'Dynamic Racing Line', [['full', 'Full'], ['corners', 'Corners'], ['off', 'Off']]],
+ ['pit', 'Pit Assist', ON_OFF],
+] as const;
+function assistRows(prefix: typeof ASSIST_PANELS[number]) {
+ const row = (name: string, label: string, options: readonly (readonly [string, string])[]) => `<div class="drive-assist-row">
+         <span id="${prefix}-${name}-label">${label.replace('&', '&amp;')}</span>
+         <div class="drive-seg" id="${prefix}-${name}" role="group" aria-labelledby="${prefix}-${name}-label">
+          ${options.map(([value, text]) => `<button type="button" data-val="${value}">${text}</button>`).join('')}
+         </div>
+        </div>`;
+ return row('preset', 'Driving', [['easy', 'Easy'], ['some', 'Some help'], ['full', 'Full control']])
+  + `<p class="drive-assist-note" id="${prefix}-note" aria-live="polite"></p>`
+  + ASSIST_ROWS.map(([name, label, options]) => row(name, label, options)).join('');
+}
 const LINE_CYCLE: readonly RacingLineMode[] = ['full', 'corners', 'off'];
 const ERS_CYCLE: readonly ErsMode[] = ['harvest', 'balanced', 'deploy'];
 const COMPOUNDS: readonly Compound[] = ['soft', 'medium', 'hard', 'intermediate', 'wet'];
@@ -122,12 +146,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
 
  let cameraKind: DriveCameraKind = 'tcam';
  const feelPrefs = loadFeelPreferences();
- const storedSetup = webSetup ? loadStoredSetup() : null;
- let racingLineMode: RacingLineMode = storedSetup?.line ?? 'full';
- let gearbox: GearboxMode = storedSetup?.gearbox ?? 'auto';
- let tractionControl: TractionControl = storedSetup?.tc ?? 'medium';
- let absEnabled = storedSetup?.abs ?? true;
- let pitAssist = storedSetup?.pitAssist ?? true;
+ let assists = driverAssists();
  let brakeBias = 56;
  let manualGear = 1;
  let manualDrs = false;
@@ -522,43 +541,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
       <details class="drive-assists-panel">
        <summary>Driving assists</summary>
        <div class="drive-assist-list">
-        <div class="drive-assist-row">
-         <span id="opt-gearbox-label">Gearbox</span>
-         <div class="drive-seg" id="opt-gearbox" role="group" aria-labelledby="opt-gearbox-label">
-          <button type="button" data-val="auto" class="selected">Auto</button>
-          <button type="button" data-val="manual">Manual</button>
-         </div>
-        </div>
-        <div class="drive-assist-row">
-         <span id="opt-tc-label">Traction Control</span>
-         <div class="drive-seg" id="opt-tc" role="group" aria-labelledby="opt-tc-label">
-          <button type="button" data-val="full">Full</button>
-          <button type="button" data-val="medium" class="selected">Medium</button>
-          <button type="button" data-val="off">Off</button>
-         </div>
-        </div>
-        <div class="drive-assist-row">
-         <span id="opt-abs-label">Anti-Lock Brakes</span>
-         <div class="drive-seg" id="opt-abs" role="group" aria-labelledby="opt-abs-label">
-          <button type="button" data-val="on" class="selected">On</button>
-          <button type="button" data-val="off">Off</button>
-         </div>
-        </div>
-        <div class="drive-assist-row">
-         <span id="opt-line-label">Dynamic Racing Line</span>
-         <div class="drive-seg" id="opt-line" role="group" aria-labelledby="opt-line-label">
-          <button type="button" data-val="full" class="selected">Full</button>
-          <button type="button" data-val="corners">Corners</button>
-          <button type="button" data-val="off">Off</button>
-         </div>
-        </div>
-        <div class="drive-assist-row">
-         <span id="opt-pit-label">Pit Assist</span>
-         <div class="drive-seg" id="opt-pit" role="group" aria-labelledby="opt-pit-label">
-          <button type="button" data-val="on" class="selected">On</button>
-          <button type="button" data-val="off">Off</button>
-         </div>
-        </div>
+        ${assistRows('opt')}
         ${embedded?'<div class="drive-pad-badge" id="lobby-pad-badge" hidden></div>':''}
        </div>
       </details>
@@ -636,6 +619,12 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
      </div>
     </div>`:''}
 
+    <details class="drive-assists-panel drive-feel-panel" id="pause-assists" open>
+     <summary>Driving help &amp; assists</summary>
+     <div class="drive-assist-list">
+      ${assistRows('live')}
+     </div>
+    </details>
     <details class="drive-assists-panel drive-feel-panel">
      <summary>Feel, Difficulty &amp; Accessibility</summary>
      <div class="drive-assist-list">
@@ -793,7 +782,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  function makeScene(){
   try{
    const view=createScene(viewport,track);
-   view.setMode(resolveSceneCamera());view.setRacingLine(racingLineMode,seat);
+   view.setMode(resolveSceneCamera());view.setRacingLine(assists.line,seat);
    return view;
   }catch(error){
    sceneFailed=true;
@@ -1030,31 +1019,47 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   }
  });
 
- // Driving assists (sync initial values from stored setup)
+ // Driving assists, in the lobby and in the cockpit menu
  const persistSetup = () => {
   if (!webSetup) return;
   const r = conn.state?.race;
   saveStoredSetup({
+   ...loadStoredSetup(),
    circuit: r?.circuit ?? currentCircuit,
    laps: (r?.laps === 3 || r?.laps === 5 || r?.laps === 10 ? r.laps : undefined),
-   gearbox, tc: tractionControl, abs: absEnabled, line: racingLineMode, pitAssist,
   });
  };
- el('opt-gearbox').querySelectorAll<HTMLButtonElement>('button').forEach(b => setChoice(b, b.dataset.val === gearbox));
- el('opt-tc').querySelectorAll<HTMLButtonElement>('button').forEach(b => setChoice(b, b.dataset.val === tractionControl));
- el('opt-abs').querySelectorAll<HTMLButtonElement>('button').forEach(b => setChoice(b, (b.dataset.val === 'on') === absEnabled));
- el('opt-line').querySelectorAll<HTMLButtonElement>('button').forEach(b => setChoice(b, b.dataset.val === racingLineMode));
- el('opt-pit').querySelectorAll<HTMLButtonElement>('button').forEach(b => setChoice(b, (b.dataset.val === 'on') === pitAssist));
- bindSeg('opt-gearbox', (v) => { gearbox = v as GearboxMode; persistSetup(); });
- bindSeg('opt-tc', (v) => { tractionControl = v as TractionControl; persistSetup(); });
- bindSeg('opt-abs', (v) => { absEnabled = v === 'on'; persistSetup(); });
- bindSeg('opt-line', (v) => {
-  racingLineMode = v as RacingLineMode;
-  scene?.setRacingLine(racingLineMode, seat);
-  el('drive-line-label').textContent = racingLineMode;
-  persistSetup();
+ function syncAssists() {
+  const preset = presetOf(assists);
+  for (const prefix of ASSIST_PANELS) {
+   const values: Record<string, string> = {
+    preset: preset ?? '', help: assists.help, gearbox: assists.gearbox, tc: assists.tc, line: assists.line,
+    abs: assists.abs ? 'on' : 'off', pit: assists.pitAssist ? 'on' : 'off',
+   };
+   for (const [name, value] of Object.entries(values)) {
+    el(`${prefix}-${name}`).querySelectorAll<HTMLButtonElement>('button').forEach(b => setChoice(b, b.dataset.val === value));
+   }
+   setTextIfChanged(el(`${prefix}-note`), preset ? PRESET_COPY[preset] : 'Your own mix of settings.');
+  }
+  el('drive-line-label').textContent = assists.line;
+  scene?.setRacingLine(assists.line, seat);
+ }
+ for (const prefix of ASSIST_PANELS) {
+  bindSeg(`${prefix}-preset`, (v) => { if (isAssistPreset(v)) changeAssists(ASSIST_PRESETS[v]); }, false);
+  bindSeg(`${prefix}-help`, (v) => changeAssists({help: v as DrivingHelp}), false);
+  bindSeg(`${prefix}-gearbox`, (v) => changeAssists({gearbox: v as GearboxMode}), false);
+  bindSeg(`${prefix}-tc`, (v) => changeAssists({tc: v as TractionControl}), false);
+  bindSeg(`${prefix}-abs`, (v) => changeAssists({abs: v === 'on'}), false);
+  bindSeg(`${prefix}-line`, (v) => changeAssists({line: v as RacingLineMode}), false);
+  bindSeg(`${prefix}-pit`, (v) => changeAssists({pitAssist: v === 'on'}), false);
+ }
+ const stopAssists = onAssists((next) => {
+  // The gear the car is in now, so that a switch to manual does not drop it to first.
+  if (next.gearbox === 'manual' && assists.gearbox !== 'manual') manualGear = conn.state?.race.cars[seat]?.gear || 1;
+  assists = next;
+  syncAssists();
  });
- bindSeg('opt-pit', (v) => { pitAssist = v === 'on'; persistSetup(); });
+ syncAssists();
 
  // Feel, Difficulty & Accessibility controls inside Cockpit menu
  const motionRange = el('opt-motion-range') as HTMLInputElement;
@@ -1396,12 +1401,9 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   showAlert(CAMERA_LABELS[cameraKind], 'info', 1400);
  }
  function cycleRacingLine() {
-  racingLineMode = LINE_CYCLE[(LINE_CYCLE.indexOf(racingLineMode) + 1) % LINE_CYCLE.length];
-  scene?.setRacingLine(racingLineMode, seat);
-  el('drive-line-label').textContent = racingLineMode;
+  changeAssists({line: LINE_CYCLE[(LINE_CYCLE.indexOf(assists.line) + 1) % LINE_CYCLE.length]});
   audio.playTone('ui-click');
-  persistSetup();
-  showAlert(`Racing line · ${racingLineMode.toUpperCase()}`, 'info', 1400);
+  showAlert(`Racing line · ${assists.line.toUpperCase()}`, 'info', 1400);
  }
 
  // MFD Tabs & Pit Controls
@@ -1504,7 +1506,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   if (now - pitCardAt >= 250) {
    pitCardAt = now;
    if (!tyrePicked && !pitOrdered() && s.race.phase === 'racing') nextCompound = nextTyre(s.race, seat);
-   const card = replayActive ? null : pitCard(s.race, seat, {next: nextCompound, queued, declined: declinedPitLap === car.lap, manual, pitAssist});
+   const card = replayActive ? null : pitCard(s.race, seat, {next: nextCompound, queued, declined: declinedPitLap === car.lap, manual, pitAssist: assists.pitAssist});
    const box = el('drive-pit-card');
    const entryDist = track.wrap(track.PIT_ENTRY - car.distance);
    const approachingPit = car.pit === 'none' && car.distance > 120 && entryDist <= 900;
@@ -1743,7 +1745,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
    engineerMode: currentEngineerMode(conn.state),
    engineerConnected: Boolean(conn.state?.engineerConnected?.[seat]),
    camera: cameraKind,
-   racingLine: racingLineMode,
+   racingLine: assists.line,
    seat,
    room: room.room,
    local: Boolean(room.local),
@@ -2060,8 +2062,8 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   setTextIfChanged(driverLamp,s.stepLockWaiting ? `${badge} · WAITING ON AI` : badge);
   driverLamp.classList.add('active');
 
-  el('drive-tc-lamp').classList.toggle('active', dMode === 'human' && tractionControl !== 'off');
-  el('drive-abs-lamp').classList.toggle('active', dMode === 'human' && absEnabled);
+  el('drive-tc-lamp').classList.toggle('active', dMode === 'human' && assists.tc !== 'off');
+  el('drive-abs-lamp').classList.toggle('active', dMode === 'human' && assists.abs);
 
   // ERS & Fuel (with trailing ghost drain bar — "the bar that drains twice")
   const ersModeDisplay = dMode === 'human' && localErsMode ? localErsMode : car.instruction.ers;
@@ -2222,11 +2224,11 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   latestGamepadName = polled.gamepadName;
   const inp = polled.inputs;
 
-  if (inp.shiftUp && gearbox === 'manual') {
+  if (inp.shiftUp && assists.gearbox === 'manual') {
    const next = clamp(manualGear + 1, 1, 8);
    if (next !== manualGear) { manualGear = next; controls.haptic('shift', 0.65); }
   }
-  if (inp.shiftDown && gearbox === 'manual') {
+  if (inp.shiftDown && assists.gearbox === 'manual') {
    const next = clamp(manualGear - 1, 1, 8);
    if (next !== manualGear) { manualGear = next; controls.haptic('shift', 0.55); }
   }
@@ -2270,7 +2272,9 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   // Send manual driving inputs: 0 ms (every frame) for local low-latency rooms; immediate on steering reversals / 30 Hz online
   if (s && (s.race.phase === 'racing' || s.race.phase === 'lights') && currentDriverMode(s) === 'human' && !document.hidden) {
    const input: HumanControlInput = menuOpen
-    ? {throttle: 0, brake: 0.4, steer: 0, pitAssist}
+    // With full help, the car keeps going by itself while the driver reads the menu.
+    ? {throttle: assists.help === 'high' ? 0.6 : 0, brake: assists.help === 'high' ? 0 : 0.4, steer: 0, pitAssist: assists.pitAssist, help: assists.help,
+       gear: assists.gearbox === 'manual' ? manualGear : undefined}
     : {
        throttle: Math.round(inp.throttle * 100) / 100,
        brake: Math.round(inp.brake * 100) / 100,
@@ -2279,10 +2283,11 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
        ersMode: localErsMode,
        drs: manualDrs,
        brakeBias,
-       gear: gearbox === 'manual' ? manualGear : undefined,
-       tc: tractionControl,
-       abs: absEnabled,
-       pitAssist,
+       gear: assists.gearbox === 'manual' ? manualGear : undefined,
+       tc: assists.tc,
+       abs: assists.abs,
+       pitAssist: assists.pitAssist,
+       help: assists.help,
       };
    const sig = JSON.stringify(input);
    const changed = sig !== lastControlSignature;
@@ -2346,7 +2351,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
    if (renderedRace.phase === 'racing' && !menuOpen && currentDriverMode(latestState) === 'human') {
     const car = renderedRace.cars[seat];
     // Manual upshift audio cue
-    if (gearbox === 'manual') {
+    if (assists.gearbox === 'manual') {
      if (car.throttle > .45 && car.brake < .05 && car.rpm >= 11850 && car.gear < 8 && shiftBeepedGear !== car.gear) {
       shiftBeepedGear = car.gear;
       audio.playTone('shift');
@@ -2419,7 +2424,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
    cancelAnimationFrame(frameId);
    window.removeEventListener('keydown', onKeyDown);
    eventLog?.dispose();
-   clearTimeout(feedbackTimer);controls.dispose();
+   clearTimeout(feedbackTimer);stopAssists();controls.dispose();
    unbindMusic();
    audio.dispose();
    tcam.dispose();radio.dispose();driverRadio?.dispose();replayFrames.length=0;
