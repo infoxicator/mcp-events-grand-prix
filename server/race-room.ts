@@ -1135,7 +1135,7 @@ export class RaceRoom {
        gear:typeof inp.gear==='number'&&Number.isFinite(inp.gear)?inp.gear:undefined,
        tc:inp.tc==='off'||inp.tc==='medium'||inp.tc==='full'?inp.tc:undefined,
        abs:typeof inp.abs==='boolean'?inp.abs:undefined,
-       pitAssist:typeof inp.pitAssist==='boolean'?inp.pitAssist:undefined,
+       pitAssist:typeof inp.pitAssist==='boolean'?inp.pitAssist:undefined,help:inp.help==='low'||inp.help==='high'?inp.help:undefined,
       },at:Date.now()};
      }
     }
@@ -1188,7 +1188,7 @@ export class RaceRoom {
      gear:typeof inp.gear==='number'&&Number.isFinite(inp.gear)?inp.gear:undefined,
      tc:inp.tc==='off'||inp.tc==='medium'||inp.tc==='full'?inp.tc:undefined,
      abs:typeof inp.abs==='boolean'?inp.abs:undefined,
-     pitAssist:typeof inp.pitAssist==='boolean'?inp.pitAssist:undefined,
+     pitAssist:typeof inp.pitAssist==='boolean'?inp.pitAssist:undefined,help:inp.help==='low'||inp.help==='high'?inp.help:undefined,
     },at:Date.now()};
    }
    return;

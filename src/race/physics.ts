@@ -125,7 +125,19 @@ export function surfaceAt(track: Track, distance: number, offset: number, pit: C
  return 'grass';
 }
 
-export interface DriverControls {throttle: number; brake: number; steering: number; steerRate?: number; ersOvertake?: boolean; ersMode?: ErsMode; drs?: boolean; brakeBias?: number; gear?: number; tc?: 'off'|'medium'|'full'; abs?: boolean; pitAssist?: boolean}
+/** How far towards its line the car aims at once, in metres, so that a lane change stays smooth. */
+const HELP_MAX_SHIFT=2.2;
+/** Low help steers this much of what the line needs, and lets the driver enter a corner this much too fast. */
+const LOW_HELP_STEERING=.3,LOW_HELP_SPEED=1.05;
+const HELP_CORNER_CURVE=.006;
+/** Off its line, a car needs a tighter arc than the line has, so high help brakes a little more. */
+const HELP_OFF_LINE_SPEED=.025;
+function sharpestCurve(distance:number,ahead:number,track:Track){
+ let sharpest=0;
+ for(let d=0;d<=ahead;d+=12)sharpest=Math.max(sharpest,Math.abs(pathCurvature(distance+d,track)));
+ return sharpest;
+}
+export interface DriverControls {throttle: number; brake: number; steering: number; steerRate?: number; ersOvertake?: boolean; ersMode?: ErsMode; drs?: boolean; brakeBias?: number; gear?: number; tc?: 'off'|'medium'|'full'; abs?: boolean; pitAssist?: boolean; help?: 'low'|'high'; wheel?: number}
 export function humanInputToControls(c: Car, input: HumanControlInput): DriverControls {
  const speedFactor = clamp(1 - (c.speed / 95) * .76, .18, 1);
  const maxSteer = .38 * speedFactor;
@@ -142,6 +154,8 @@ export function humanInputToControls(c: Car, input: HumanControlInput): DriverCo
   tc: input.tc,
   abs: input.abs,
   pitAssist: input.pitAssist,
+  help: input.help === 'low' || input.help === 'high' ? input.help : undefined,
+  wheel: clamp(input.steer, -1, 1),
  };
 }
 export function steeringTo(track: Track, distance: number, offset: number, heading: number, ahead: number, targetOffset: number){
@@ -284,6 +298,7 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
   const aiUnassisted=Boolean(aiControl&&!neutralised&&!pit&&!boxing);
   const hybrid=aiUnassisted&&aiControl?.style==='no-assist'?aiControl:undefined;
   const inputs=!neutralised&&!(pit&&rawInput?.pitAssist!==false)&&!(boxing&&aiControl&&rawInput?.pitAssist)?rawInput:undefined;
+  const help=inputs?.help;
   const surfaceGripMul=inputs&&FEEL.switches.distinctSurfaces
    ?(surface==='gravel'?FEEL.surfaces.gravelGrip
     :surface==='grass'?FEEL.surfaces.grassGrip
@@ -339,7 +354,7 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
   // Aggressive ERS harvesting clips top-end straight power slightly in exchange for faster recharge.
   const harvestClipping=boostPower===0&&c.pit==='none'&&effectiveErsMode==='harvest'&&c.speed>72&&c.ersRecovered<2000000;
   const netBoostPower=boostPower>0?boostPower:harvestClipping?-25000:0;
-  let target=inputs?0:racingSpeed(c,wake,track,sectorWet,c.distance+c.speed*.18,hybrid?.pedal)*(options?.paceScale??1);
+  let target=inputs&&!help?0:racingSpeed(c,wake,track,sectorWet,c.distance+c.speed*.18,hybrid?.pedal)*(inputs?1:options?.paceScale??1);
   if(!inputs&&options?.closeRacing&&FEEL.switches.closeRacing&&options.focusDistance!==undefined&&s.time>10&&!pit){
    const delta=c.distance-options.focusDistance;
    if(Math.abs(delta)>80){
@@ -360,19 +375,26 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
   const waiting=c.pit==='entry'&&teammateInBox(s,track,playerEntry(team),before,PIT_STOP);
   const remaining=wrap(PIT_STOP-before);
   if(c.pit==='entry'){const toBox=Math.max(0,remaining-(waiting?STACK_GAP:0));if(toBox<35)target=Math.min(target,Math.sqrt(2*7*toBox));}
-  if(yieldRival&&c.pit==='none')target=Math.min(target,Math.max(20,yieldRival.speed-4));
+  if(yieldRival&&!inputs&&c.pit==='none')target=Math.min(target,Math.max(20,yieldRival.speed-4));
   let steerTarget=inputs?.steering;
-  if(steerTarget===undefined){
+  if(steerTarget===undefined||help){
    const lookahead=clamp(c.speed*.25,7,24);
    const base=pit?pitRoute(track,c.distance+lookahead,PIT_STOP):racingLineOffset(c.distance+lookahead);
    const margin=trackHalfWidth(c.distance)-1.05;
    const yieldOffset=yieldRival&&!pit?(yieldRival.offset>=0?-2.6:2.6):0;
+   const wheel=inputs?.wheel??0;
+   // High help lets the wheel pick any lane on a straight, and less of the road the tighter the corner is.
+   const lanes=help==='high'&&wheel?1-clamp(sharpestCurve(c.distance,c.speed*1.6,track)/HELP_CORNER_CURVE,0,.85):1;
    const desired=pit||fixedLine===team||neutralised?base
+    :help?clearRacingLine(c,clamp(help==='high'?base-wheel*lanes*(margin+Math.abs(base)):base,-margin,margin),margin,s.field,rival)
     :hybrid?base+AI_LANES[hybrid.lane]
     :yieldRival?clamp(base+yieldOffset,-margin,margin)
     :Math.abs(c.intent.offset)>8?c.intent.offset
     :clearRacingLine(c,clamp(base+c.intent.offset,-margin,margin),margin,s.field,rival);
-   steerTarget=steeringTo(track,c.distance,c.offset,c.heading,lookahead,desired);
+   const aim=help?c.offset+clamp(desired-c.offset,-HELP_MAX_SHIFT,HELP_MAX_SHIFT):desired;
+   const guided=steeringTo(track,c.distance,c.offset,c.heading,lookahead,aim);
+   // Low help fades as the driver turns the wheel, so it never fights a deliberate line.
+   steerTarget=help==='low'?steerTarget!+guided*LOW_HELP_STEERING*(1-Math.abs(wheel)):guided;
   }
   const returning=steerTarget===0||Math.sign(steerTarget)!==Math.sign(c.steering);
   const steerRate=inputs?.steerRate!==undefined?inputs.steerRate*(returning?1.85:1):1.1;
@@ -384,7 +406,7 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
   const maxDrive=(outOfFuel?drive.maxDrive*.15:drive.maxDrive)*manualGearScale;
   const brakeMax=brakeCapacity(c.speed,mass,g,Math.min(lateralAccel,drive.tyreForce/mass*.5),air.dirtyAir,damage);
   const gap=rival.distance-c.distance;
-  if(!aiUnassisted){
+  if(!aiUnassisted&&help!=='low'){
    if(rival.finishTime===null&&gap>0&&gap<35&&Math.abs(c.offset-rival.offset)<2.1)target=Math.min(target,Math.sqrt(rival.speed**2+2*15*Math.max(0,gap-7)));
    if(traffic&&traffic.distance-before<28)target=Math.min(target,traffic.speed+Math.max(0,traffic.distance-before-6.5)*.9);
   }
@@ -399,7 +421,12 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
    if(inputs.tc==='full')requestedThrottle=Math.min(requestedThrottle,clamp(1-(Math.abs(c.lateralG)-1.6)*.18,.38,1));
    else if(inputs.tc==='medium')requestedThrottle=Math.min(requestedThrottle,clamp(1-(Math.abs(c.lateralG)-2.2)*.14,.55,1));
   }
-  const requestedBrake=inputs?.brake??directBrake??(dv<0?clamp(-dv*3.5/Math.max(5,brakeMax),0,1):0);
+  let requestedBrake=inputs?.brake??directBrake??(dv<0?clamp(-dv*3.5/Math.max(5,brakeMax),0,1):0);
+  if(help){
+   const margin=(help==='low'?target*LOW_HELP_SPEED:target*(1-HELP_OFF_LINE_SPEED*clamp(Math.abs(c.offset-racingLineOffset(c.distance))-1,0,4)))-c.speed;
+   requestedThrottle=Math.min(requestedThrottle,clamp(margin*.65,0,1));
+   if(margin<0)requestedBrake=Math.max(requestedBrake,clamp(-margin*3.5/Math.max(5,brakeMax),0,1));
+  }
   const throttleUpRate=inputs?.steerRate!==undefined?9*DT:5*DT;
   c.throttle+=clamp(requestedThrottle-c.throttle,-12*DT,throttleUpRate);c.brake+=clamp(requestedBrake-c.brake,-12*DT,12*DT);
   if(c.brake>.05){c.throttle=0;c.drs=false;}
