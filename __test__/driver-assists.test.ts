@@ -41,6 +41,16 @@ it('lets the wheel choose the lane, on both sides, with high help',()=>{
  expect(offsetAfter(-1)).toBeGreaterThan(offsetAfter(0)+1);
 });
 
+it('leaves the wheel to the driver in the pit lane when pit assist is off',()=>{
+ const offsetAfter=(steer:number)=>{
+  const race=createRace(3,'monza'),car=race.cars.a;race.phase='racing';
+  Object.assign(car,{pit:'exit',speed:15,distance:getTrack('monza').PIT_STOP+20});
+  for(let i=0;i<.5/DT;i++)stepRace(race,{a:humanInputToControls(car,{throttle:.5,brake:0,steer,pitAssist:false,help:'high'})});
+  return car.offset;
+ };
+ expect(offsetAfter(1)).toBeLessThan(offsetAfter(-1)-.2);
+});
+
 it('does not press the throttle for the driver',()=>{
  const race=createRace(3,'monza'),car=race.cars.a;race.phase='racing';
  for(let i=0;i<5/DT;i++)stepRace(race,{a:humanInputToControls(car,{throttle:0,brake:0,steer:0,help:'high'})});

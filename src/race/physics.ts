@@ -377,7 +377,7 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
   if(c.pit==='entry'){const toBox=Math.max(0,remaining-(waiting?STACK_GAP:0));if(toBox<35)target=Math.min(target,Math.sqrt(2*7*toBox));}
   if(yieldRival&&!inputs&&c.pit==='none')target=Math.min(target,Math.max(20,yieldRival.speed-4));
   let steerTarget=inputs?.steering;
-  if(steerTarget===undefined||help){
+  if(steerTarget===undefined||help&&!pit){
    const lookahead=clamp(c.speed*.25,7,24);
    const base=pit?pitRoute(track,c.distance+lookahead,PIT_STOP):racingLineOffset(c.distance+lookahead);
    const margin=trackHalfWidth(c.distance)-1.05;

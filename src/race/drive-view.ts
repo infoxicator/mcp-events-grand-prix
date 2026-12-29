@@ -2273,7 +2273,8 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   if (s && (s.race.phase === 'racing' || s.race.phase === 'lights') && currentDriverMode(s) === 'human' && !document.hidden) {
    const input: HumanControlInput = menuOpen
     // With full help, the car keeps going by itself while the driver reads the menu.
-    ? {throttle: assists.help === 'high' ? 0.6 : 0, brake: assists.help === 'high' ? 0 : 0.4, steer: 0, pitAssist: assists.pitAssist, help: assists.help}
+    ? {throttle: assists.help === 'high' ? 0.6 : 0, brake: assists.help === 'high' ? 0 : 0.4, steer: 0, pitAssist: assists.pitAssist, help: assists.help,
+       gear: assists.gearbox === 'manual' ? manualGear : undefined}
     : {
        throttle: Math.round(inp.throttle * 100) / 100,
        brake: Math.round(inp.brake * 100) / 100,
