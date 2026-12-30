@@ -1,6 +1,6 @@
 import {afterEach,beforeEach,describe,expect,it,vi} from 'vitest';
 import {NO_DRIVER,RaceRoom,type Peer} from '../server/race-room';
-import {asClientMessage,SOCKET_MESSAGE_LIMIT} from '../server/room-protocol';
+import {asClientMessage,SOCKET_MESSAGE_LIMIT,VOICE_ANSWER_LIMIT,withinMessageLimit} from '../server/room-protocol';
 import {turnServers,voiceCaller} from '../worker/voice-line';
 import type {ServerMessage} from '../src/race/types';
 
@@ -117,7 +117,15 @@ describe('the line between a voice host and the driver',()=>{
   expect(asClientMessage({type:'voice-line',connected:'yes'})).toBeNull();
   expect(asClientMessage({type:'voice-answer',id:'1'})).toBeNull();
   expect(asClientMessage({type:'voice-answer',id:'1',sdp:'v=0'})).not.toBeNull();
-  expect(SOCKET_MESSAGE_LIMIT).toBeGreaterThanOrEqual(4096);
+ });
+
+ it('gives only an answer the room for a long list of relays',()=>{
+  const message=(type:string,size:number)=>JSON.stringify({type,id:'1',sdp:'a'.repeat(size)});
+  expect(withinMessageLimit(message('radio',SOCKET_MESSAGE_LIMIT-100))).toBe(true);
+  expect(withinMessageLimit(message('radio',SOCKET_MESSAGE_LIMIT))).toBe(false);
+  expect(withinMessageLimit(message('voice-answer',SOCKET_MESSAGE_LIMIT*2))).toBe(true);
+  expect(withinMessageLimit(message('voice-answer',VOICE_ANSWER_LIMIT))).toBe(false);
+  expect(withinMessageLimit('x'.repeat(SOCKET_MESSAGE_LIMIT+1))).toBe(false);
  });
 });
 

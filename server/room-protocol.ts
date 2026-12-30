@@ -4,6 +4,8 @@ import {isAiControlStyle} from '../src/race/ai-controls';
 
 export const ROOM_PEER_LIMIT=32;
 export const SOCKET_MESSAGE_LIMIT=4096;
+/** An answer lists every network route, and TURN relays add many. */
+export const VOICE_ANSWER_LIMIT=16*1024;
 export const SOCKET_MESSAGES_PER_SECOND=120;
 export const SOCKET_JOIN_TIMEOUT_MS=10_000;
 export const SOCKET_HEARTBEAT_MS=55_000;
@@ -16,6 +18,14 @@ export function sameCredential(value:unknown,expected:string|undefined){
  const encoder=new TextEncoder();
  const left=encoder.encode(value),right=encoder.encode(expected);
  return left.length===right.length&&timingSafeEqual(left,right);
+}
+
+export function withinMessageLimit(raw:string){
+ if(raw.length>VOICE_ANSWER_LIMIT)return false;
+ const bytes=new TextEncoder().encode(raw).length;
+ if(bytes<=SOCKET_MESSAGE_LIMIT)return true;
+ if(bytes>VOICE_ANSWER_LIMIT)return false;
+ try{return JSON.parse(raw)?.type==='voice-answer';}catch{return false;}
 }
 
 export function asClientMessage(value:unknown):ClientMessage|null{

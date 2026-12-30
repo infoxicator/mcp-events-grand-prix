@@ -3,7 +3,7 @@ import {practiceAsset,isRelayScenario} from '../src/race/relay-scenarios';
 import {brandHtml,brandingMode,seriesTitle,unbranded} from '../src/race/branding';
 import {RaceServiceError} from './service-error';
 import {BodyTooLarge,readNodeJson} from './http-body';
-import {asClientMessage,canJoinLive,parseDriverKey,sameCredential,ROOM_PEER_LIMIT,SOCKET_MESSAGE_LIMIT,SOCKET_MESSAGES_PER_SECOND,
+import {asClientMessage,canJoinLive,parseDriverKey,sameCredential,ROOM_PEER_LIMIT,VOICE_ANSWER_LIMIT,withinMessageLimit,SOCKET_MESSAGES_PER_SECOND,
  SOCKET_JOIN_TIMEOUT_MS,SOCKET_HEARTBEAT_MS,SOCKET_HEARTBEAT_CLOSE_CODE,MCP_BODY_LIMIT,DRIVER_KEY_BODY_LIMIT} from './room-protocol';
 import {benchmarkNames,runLiveStrategy,strategyModels,type BenchmarkName} from './strategy-benchmarks';
 import {isCircuit,type CircuitId} from '../src/race/track';
@@ -404,7 +404,7 @@ const server=createServer({requestTimeout:15_000,headersTimeout:10_000},(req,res
   if(!res.writableEnded)res.end(JSON.stringify({error:'Request failed.'}));
  });
 });
-const wss=new WebSocketServer({noServer:true,maxPayload:SOCKET_MESSAGE_LIMIT});
+const wss=new WebSocketServer({noServer:true,maxPayload:VOICE_ANSWER_LIMIT});
 const sockets=new Map<WebSocket,{room:RaceRoom;peer:ReturnType<RaceRoom['add']>;connectedAt:number}>();
 server.on('upgrade',(req,socket,head)=>{
  const url=URL.parse(req.url??'/',origin);
@@ -425,6 +425,8 @@ server.on('upgrade',(req,socket,head)=>{
   let windowStart=Date.now(),messages=0;
   ws.on('message',(raw,binary)=>{
    if(binary){ws.close(1008,'Invalid payload');return;}
+   // The same code that `maxPayload` gives.
+   if(!withinMessageLimit(raw.toString())){ws.close(1009,'Message too large');return;}
    if(Date.now()-windowStart>=1000){windowStart=Date.now();messages=0;}
    if(++messages>SOCKET_MESSAGES_PER_SECOND){ws.close(1008,'Message limit');return;}
    try{

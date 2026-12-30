@@ -1,7 +1,7 @@
 import {isRelayScenario,relayCatalog,practiceAsset} from '../src/race/relay-scenarios';
 import {resolveBranding,teamName,brandHtml} from '../src/race/branding';
 import {RaceServiceError} from '../server/service-error';
-import {asClientMessage,canJoinLive,parseDriverKey,sameCredential,ROOM_PEER_LIMIT,SOCKET_MESSAGE_LIMIT,SOCKET_MESSAGES_PER_SECOND,
+import {asClientMessage,canJoinLive,parseDriverKey,sameCredential,ROOM_PEER_LIMIT,withinMessageLimit,SOCKET_MESSAGES_PER_SECOND,
  SOCKET_JOIN_TIMEOUT_MS,SOCKET_HEARTBEAT_MS,SOCKET_HEARTBEAT_CLOSE_CODE,MCP_BODY_LIMIT,DRIVER_KEY_BODY_LIMIT} from '../server/room-protocol';
 import {strategyEventDefinition,eventInput,radioInput,type LiveStrategyRead} from '../server/strategy-events';
 import {STRATEGY_EVENT,WEBHOOK_STRATEGY_RESPONSE_MS,type LiveStrategist,type StrategyEventNotice} from '../src/race/strategy-events';
@@ -1239,7 +1239,7 @@ export class GameRoom extends DurableObject<Env> {
  async webSocketMessage(ws:WebSocket,raw:string|ArrayBuffer){
   const socket=this.peers.get(ws),room=this.room;
   if(!socket||!room||Date.now()>=room.expiresAt){this.disconnect(ws,ROOM_EXPIRED_CLOSE_CODE,'Room expired');return;}
-  if(typeof raw!=='string'||raw.length>SOCKET_MESSAGE_LIMIT||new TextEncoder().encode(raw).length>SOCKET_MESSAGE_LIMIT){
+  if(typeof raw!=='string'||!withinMessageLimit(raw)){
    this.disconnect(ws,1008,'Invalid payload');return;
   }
   const now=Date.now(),{peer}=socket;
