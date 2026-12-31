@@ -1,4 +1,5 @@
 import {teamName,unbranded} from './branding';
+import type {InstantReplay,ReplayShot} from './instant-replay';
 import {createRedArrows} from './red-arrows';
 import {circuitSky,climateFor} from './circuit-sky';
 import {graphicsQuality,racePixelRatio,type GraphicsQuality} from './render-resolution';
@@ -897,7 +898,10 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    sizeBloom(lastWidth,lastHeight);
   }
  }
- function render(race:RenderRace,now:number){
+ let stillFrame:RenderRace|undefined;
+ // Playback can pause, scrub and run at a different rate. Only animate the
+ // picture on that clock. Loading deadlines and quality use real RAF times.
+ function render(race:RenderRace,now:number,playback?:InstantReplay){
   if(disposed||!hasSize)return;
   if(contextLost||gl.isContextLost()){
    presentationReady=false;
@@ -909,8 +913,15 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    if(!Number.isFinite(distance)||!Number.isFinite(offset)||!Number.isFinite(speed)||!Number.isFinite(heading)
      ||!Number.isFinite(steering)||!Number.isFinite(acceleration)||!Number.isFinite(lateralG))return;
   }
+  // A paused frame stays on the compositor until the camera, dimensions
+  // or picture changes. Do not redraw the grid or run the quality governor.
+  if(playback?.paused&&presentationReady){
+   if(race===stillFrame){lastPresented=now;return;}
+   stillFrame=race;
+  }else stillFrame=undefined;
+  const pictureTime=playback?.pictureTime??now;
   dispatchDelay=performance.now()-now;
-  updateQuality(now);
+  if(playback?.paused)lastPresented=now;else updateQuality(now);
   if(embedded){
    const waitForLighting=!reflectionReady&&now<reflectionDeadline;
    // The field and pit equipment load in parallel and can join after the
@@ -940,7 +951,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
     gl.deleteSync(warmFence);warmFence=null;
    }
    const hadFrame=presentationReady;
-   drawFrame(race,now);
+   drawFrame(race,pictureTime,undefined,false,playback?.shot);
    if(!hadFrame){
     if(contextLost||gl.isContextLost())return;
     presentationReady=true;
@@ -972,14 +983,14 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    // programs while the loading overlay is still visible.
    if(selectedMode==='broadcast'&&warmStep++===3){drawFrame(race,now,'tcam-a');return;}
    director.reset();
-   drawFrame(race,now);
+   drawFrame(race,pictureTime,undefined,false,playback?.shot);
    if(gl.isContextLost())return;
    warmSubmitted=true;
    warmFence=gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE,0);
    gl.flush();
   }else if(presentationReady){
    const start=performance.now();
-   drawFrame(race,now);
+   drawFrame(race,pictureTime,undefined,false,playback?.shot);
    submitMs+=.10*(performance.now()-start-submitMs);
   }
   if(warmSubmitted&&!presentationReady){
@@ -1046,7 +1057,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   }finally{renderer.shadowMap.autoUpdate=false;}
   if(cameraDebug)mainMs=performance.now()-mainStart;
  }
- function drawFrame(race:RenderRace,now:number,warmMode?:CameraMode,prepare=false){
+ function drawFrame(race:RenderRace,now:number,warmMode?:CameraMode,prepare=false,review?:ReplayShot){
   if((warmMode??selectedMode)==='showroom'){
    drawShowroom(race,now,prepare);
    return;
@@ -1082,7 +1093,9 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    incidentSeat=impactA&&(!impactB||(race.cars.a.lastImpact!.strength??0)>=(race.cars.b.lastImpact!.strength??0))?'a':'b';
    incidentStamp=race.cars[incidentSeat].lastImpact!.time;
   }else if(race.time<incidentStamp||race.time-incidentStamp>2.1)incidentSeat=undefined;
-  const mode=warmMode??(selectedMode==='broadcast'?(featured?'pits':director.update(now,!!incident)):selectedMode);
+  const directed=selectedMode==='broadcast'?review:undefined;
+  const mode=warmMode??directed?.mode??(selectedMode==='broadcast'?(featured?'pits':director.update(now,!!incident)):selectedMode);
+  const reverseAngle=mode==='trackside'&&review?.mode==='trackside'?review:undefined;
   pitVisit=mode==='pits'?featured:undefined;
   const previousMode=activeMode,cameraCut=mode!==previousMode;
   if(cameraCut){aerial.reset();cable.reset();side.reset();chase.reset();driverHead.reset();activeMode=mode;}
@@ -1098,7 +1111,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   const onboard=mode.startsWith('cockpit')||mode.startsWith('tcam');
   const playerCam=onboard||mode.startsWith('chase-')||mode.startsWith('nose-');
   const leader=race.cars.a.distance>=race.cars.b.distance?'a':'b';
-  const focus=playerCam?(mode.endsWith('-b')?'b':'a'):mode==='detail'?(params.get('subject')==='b'?'b':'a'):mode==='pits'&&featured?.entry.seat?featured.entry.seat:mode==='trackside'&&incidentSeat?incidentSeat:leader;
+  const focus=playerCam?(mode.endsWith('-b')?'b':'a'):mode==='detail'?(params.get('subject')==='b'?'b':'a'):mode==='pits'&&featured?.entry.seat?featured.entry.seat:reverseAngle?.subject??(mode==='trackside'&&incidentSeat?incidentSeat:leader);
   if(hiddenCar){cars[hiddenCar].root.visible=false;cars[hiddenCar==='a'?'b':'a'].root.visible=true;}
   const c=race.cars[focus],p=mode==='pits'&&featured?carPosition({distance:pitBox(track,featured.entry.constructorId),offset:boxOffset},focusPos):(focus==='a'?carPosA:carPosB),elapsed=now/1000;
   // Resolve the shadow of fingers wrapped around the rim. Keep the larger
@@ -1282,7 +1295,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   }else if(mode==='trackside'){
    // Hold a single reverse angle on the actual contact, even if the driver
    // struck the wall behind the leader or crossed a normal camera boundary.
-   const hit=incidentSeat?c.lastImpact:undefined;
+   const hit=reverseAngle?.hit??(incidentSeat===focus?c.lastImpact:undefined);
    const station=track.wrap(c.distance),anchor=track.wrap(hit?.station!==undefined?hit.station+20:Math.floor(station/85)*85+55);
    const lens=pointAt(anchor,(hit?.side?-hit.side:1)*(track.trackHalfWidth(anchor)+1.15));
    camera.position.set(lens.x,circuit.heightAt(anchor)+(hit?3.15:1.38),lens.z);
@@ -1360,7 +1373,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    const actorPixels=useDistantRig?projected:!embedded&&!highQuality?Math.max(56,projected):Infinity;
    const visible=visit&&distanceSquared<300**2&&actorPixels>=4&&crewFrustum.intersectsSphere(bounds);
    crew.update(team,visible?visit.car:undefined,race.time,camera.position,visible?visit.entry.code:undefined,
-    actorPixels,!embedded?crewFrustum:undefined,!cameraCut?now:undefined,
+    actorPixels,!embedded?crewFrustum:undefined,!cameraCut&&!stillFrame?now:undefined,
     !visit&&race.phase==='racing'&&closeToBox&&crewFrustum.intersectsSphere(bounds));
   }
   // Estimate detail from the actual framebuffer. Under sustained iframe
@@ -1599,7 +1612,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   const w=container.clientWidth,h=container.clientHeight;
   hasSize=w>0&&h>0;
   if(!hasSize||(w===lastWidth&&h===lastHeight))return;
-  lastWidth=w;lastHeight=h;
+  lastWidth=w;lastHeight=h;stillFrame=undefined;
   if(!embedded){
    const ratio=renderRatio();
    if(ratio!==renderer.getPixelRatio()){renderer.setPixelRatio(ratio);composer?.setPixelRatio(ratio);}
@@ -1607,11 +1620,11 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   renderer.setSize(w,h,false);composer?.setSize(w,h);sizeBloom(w,h);camera.aspect=w/h;camera.updateProjectionMatrix();
  }
  const resize=new ResizeObserver(sizeScene);resize.observe(container);sizeScene();
- return {render,canvas,get activeCamera(){return activeMode;},get pitVisit(){return pitVisit;},get audioPose(){
+ return {render,canvas,get activeCamera(){return activeMode;},get selectedCamera(){return selectedMode;},get pitVisit(){return pitVisit;},get audioPose(){
   const right=camera.matrixWorld.elements;
   return {position:camera.position,right:{x:right[0],y:right[1],z:right[2]}};
  },audioElevation:(distance:number)=>circuit.heightAt(distance),get ready(){return presentationReady;},get contextLost(){return contextLost||gl.isContextLost();},get startupError(){return warmupError??cars.a.error??cars.b.error??circuit.error??(!embedded?(crew?.error??field.error):undefined)??(contextLost||gl.isContextLost()?'WebGL context lost':null);},setMode:(next:CameraMode)=>{
-  selectedMode=circuitCamera(next,track.id);
+  selectedMode=circuitCamera(next,track.id);stillFrame=undefined;
   if(selectedMode!=='showroom'){releaseOrbit();turntable.pauseClock();}
   director.reset();aerial.reset();cable.reset();side.reset();chase.reset();
   cars[studioSeat].setFinish(selectedMode==='showroom'?finish:'colour');

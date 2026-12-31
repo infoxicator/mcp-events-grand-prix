@@ -1,4 +1,5 @@
 import {autopilotIntent, mockDriver, mockEngineer, nextTyre} from './brains';
+import {newRecording,recordReplay,recordedFrames,rewindRecording} from './replay-recording';
 import {damageLevel} from './crashes';
 import type {RaceLogData, RaceLogEntry, RaceLogKind, RaceLogUpdate} from './event-log';
 import {FEEL, type DriveDifficulty} from './feel-tuning';
@@ -36,54 +37,6 @@ function makePlayers(matchup: Matchup): Record<Team, DriverInfo> {
   b: matchup === 'jev-vs-luna'
    ? {name: 'Luna', engine: 'luna', provider: 'mock', model: 'mock', mock: true, intervalMs: 200}
    : {name: 'Jev', engine: 'jev', provider: 'mock', model: 'mock', mock: true, intervalMs: 200},
- };
-}
-
-function replayFrame(r: Race): Race {
- const copyCar = (c: Race['cars']['a']) => ({
-  ...c,
-  distance: +c.distance.toFixed(3),
-  speed: +c.speed.toFixed(2),
-  offset: +c.offset.toFixed(3),
-  steering: +c.steering.toFixed(4),
-  heading: +c.heading.toFixed(4),
-  lateralVelocity: +c.lateralVelocity.toFixed(3),
-  acceleration: +c.acceleration.toFixed(2),
-  lateralG: +c.lateralG.toFixed(3),
-  wear: +c.wear.toFixed(4),
-  temperature: +c.temperature.toFixed(1),
-  fuel: +c.fuel.toFixed(2),
-  ers: +c.ers.toFixed(1),
-  eligible: [...c.eligible],
-  lapTimes: [...c.lapTimes],
-  splits: [...c.splits],
-  bestSectors: [...c.bestSectors],
-  splitColours: [...c.splitColours],
-  intent: {...c.intent},
-  instruction: {...c.instruction},
-  ...(c.damage ? {damage: [...c.damage] as [number, number, number, number]} : {}),
- });
- return {
-  ...r,
-  cars: {a: copyCar(r.cars.a), b: copyCar(r.cars.b)},
-  field: r.field.map(f => ({
-   distance: +f.distance.toFixed(3),
-   offset: +f.offset.toFixed(3),
-   speed: +f.speed.toFixed(2),
-   finishTime: f.finishTime === null ? null : +f.finishTime.toFixed(3),
-   service: +f.service.toFixed(2),
-   compound: f.compound,
-   ...(f.pit && f.pit !== 'none' ? {pit: f.pit} : {}),
-   ...(f.pitHeading ? {pitHeading: +f.pitHeading.toFixed(3)} : {}),
-  }) as Race['field'][number]),
-  control: r.control ? {
-   ...r.control,
-   safetyCar: r.control.safetyCar ? {...r.control.safetyCar} : undefined,
-   ...(r.control.sectorWetness ? {sectorWetness: [...r.control.sectorWetness] as [number, number, number]} : {}),
-  } : undefined,
-  fastest: r.fastest ? {...r.fastest} : null,
-  events: [],
-  radio: [],
  };
 }
 
@@ -131,10 +84,7 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
  let logSequence = 0;
  const eventLog: Record<RaceLogKind, RaceLogEntry[]> = {strategy: [], driver: [], radio: []};
  let eventLogSubscribed = false;
- let history: Race[] = [];
- let replay: Race[] = [];
- let bestReplayScore = 0;
- let captureUntil = 0;
+ let recording=newRecording();
  let flashbackSnaps: Race[] = [];
  let lastFlashbackTick = -999;
  let difficulty: DriveDifficulty = 'pro';
@@ -235,7 +185,7 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
   type: 'state',
   room: room.room,
   race: structuredClone(race),
-  replayAvailable:history.length>0,
+  replayAvailable:recording.history.length>0,
   connected: {a: true, b: true},
   decisions: {a: decisions.a ? structuredClone(decisions.a) : null, b: decisions.b ? structuredClone(decisions.b) : null},
   intents: {...intents},
@@ -494,10 +444,7 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
   driverPit = {};
   manualUntil = {a: 0, b: 0};
   soloRadio = {a: emptySoloState(), b: emptySoloState()};
-  history = [];
-  replay = [];
-  bestReplayScore = 0;
-  captureUntil = 0;
+  recording=newRecording();
   flashbackSnaps = [];
   lastFlashbackTick = -999;
   delete humanInputs.a;
@@ -551,22 +498,7 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
     }
     for (const t of TEAMS) updateStrategy(t);
    }
-   if (race.phase === 'racing' && race.tick % 8 === 0) {
-    history.push(replayFrame(race));
-    if (history.length > 120) history.shift();
-   }
-   if (race.phase === 'racing' && race.cars.a.finishTime === null && race.cars.b.finishTime === null && oldLeader !== race.leader && race.cars.a.pit === 'none' && race.cars.b.pit === 'none') {
-    const score = 100 - Math.abs(race.cars.a.distance - race.cars.b.distance);
-    if (score > bestReplayScore) {
-     bestReplayScore = score;
-     replay = history.slice();
-     captureUntil = race.time + 3;
-    }
-   }
-   if (race.phase === 'racing' && captureUntil > race.time && race.tick % 8 === 0 && replay.at(-1)?.tick !== race.tick) {
-    replay.push(replayFrame(race));
-    if (replay.length > 165) replay.shift();
-   }
+   recordReplay(recording,race,oldLeader);
   }
  };
 
@@ -642,6 +574,7 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
    const snap = flashbackSnaps[targetIdx];
    flashbackSnaps.length = targetIdx + 1;
    race = structuredClone(snap);
+   rewindRecording(recording,race);
    lastFlashbackTick = race.tick;
    accumulator = 0;
    prev = clockNow();
@@ -673,7 +606,7 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
    if (msg.type === 'circuit' && isCircuit(msg.circuit)) { race.circuit = msg.circuit; reset(); return; }
    if (msg.type === 'laps' && cfg.drive && race.phase === 'lobby') { race.laps = msg.laps; reset(); return; }
    if (msg.type === 'matchup' && !cfg.solo && isMatchup(msg.matchup)) { matchup = msg.matchup; players = makePlayers(matchup); reset(); return; }
-   if (msg.type === 'replay') { c.onReplay(structuredClone(replay.length ? replay : history)); return; }
+   if (msg.type === 'replay') { c.onReplay(structuredClone(recordedFrames(recording,msg.clip))); return; }
    if (msg.type === 'race-control') {
     const hazard = parseHazard(msg.hazard);
     if (hazard && applyHazard(race, getTrack(race.circuit), hazard)) {

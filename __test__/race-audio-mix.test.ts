@@ -13,7 +13,7 @@ afterEach(() => vi.unstubAllGlobals());
 
 function audioDeviceStub() {
  const oneShots: string[] = [], loops: string[] = [], stops: string[] = [];
- const pans: number[] = [];
+ const pans: number[] = [], musicStarts: number[] = [];
  const outputs = new Map<object, object[]>();
  const levels = new Map<object, {value: number}>();
  const sources = new Map<string, {playbackRate: {value: number}}>();
@@ -47,8 +47,9 @@ function audioDeviceStub() {
   createBuffer: (_channels: number, frames: number) => ({getChannelData: () => new Float32Array(frames)}),
   createBufferSource: () => ({
    ...node(), playbackRate: param(), loop: false, buffer: undefined as {id: string} | undefined,
-   start() {
+   start(_at = 0, offset = 0) {
     if (!this.buffer?.id) return;
+    if (this.buffer.id === 'music-race') musicStarts.push(offset);
     (this.loop ? loops : oneShots).push(this.buffer.id);
     sources.set(this.buffer.id, this);
    },
@@ -60,7 +61,7 @@ function audioDeviceStub() {
   ok: true,
   arrayBuffer: async () => new TextEncoder().encode(url.split('/').at(-1)!.replace(/\.mp3.*/, '')).buffer,
  }));
- return {device, context: device as unknown as AudioContext, oneShots, loops, stops, pans,
+ return {device, context: device as unknown as AudioContext, oneShots, loops, stops, pans, musicStarts,
   audible(id: string) { const voice = sources.get(id); return Boolean(voice && reachesOutput(voice)); },
   playbackRate(id: string) { return sources.get(id)?.playbackRate.value; },
  };
@@ -129,6 +130,29 @@ describe('racing audio mix', () => {
   } finally {
    mixer.dispose();
   }
+ });
+
+ it('silences a paused replay and resumes the score without repeating contact sounds',async()=>{
+  const {context,device,loops,stops,oneShots,musicStarts}=audioDeviceStub();
+  const mixer=createRaceMixer(context,.6,true,false),race=createRace(),track=getTrack('monza');
+  race.phase='racing';race.time=44;race.tick=5280;
+  const frame={camera:'helicopter',visible:true,connected:true,replay:true};
+  try{
+   mixer.update(race,'a',track,frame);
+   await new Promise<void>(resolve=>setImmediate(resolve));
+   mixer.update(race,'a',track,frame);
+   expect(loops).toEqual(expect.arrayContaining(['crowd','rotor','music-race']));
+   device.currentTime+=.42;
+   mixer.update(race,'a',track,{...frame,paused:true});
+   expect(stops).toEqual(expect.arrayContaining(['crowd','rotor','music-race']));
+   device.currentTime+=4;
+   race.tick-=120;race.time--;
+   race.cars.a.lastImpact={time:race.time,source:'BARRIER',strength:.7,station:0};
+   mixer.update(race,'a',track,{...frame,paused:true});
+   mixer.update(race,'a',track,frame);
+   expect(oneShots).not.toContain('impact');
+   expect(musicStarts).toEqual([0,expect.closeTo(.42)]);
+  }finally{mixer.dispose();}
  });
 
  it('starts the rotor only on the helicopter cut and retires it on the next cut',async()=>{

@@ -1,3 +1,4 @@
+import {recordedFrames,recordReplay,replayMessage} from '../src/race/replay-recording';
 import {racingCopy} from '../src/race/branding';
 import {asClientMessage,canJoinLive,sameCredential} from './room-protocol';
 import type {LivePhase} from '../src/race/live';
@@ -65,7 +66,7 @@ export class RaceRoom {
  private logSequence=0;
  private loggedTelemetryReads:Partial<Record<Team,string>>={};
  race:Race;readonly peers=new Set<Peer>();readonly tokens={owner:crypto.randomUUID(),a:crypto.randomUUID(),b:crypto.randomUUID()};mcpToken:string=crypto.randomUUID();expiresAt=Date.now()+2*60*60_000;
- decisions:Record<Team,Decision|null>={a:null,b:null};intents={a:0,b:0};engineerCalls={a:0,b:0};driverStats={a:{attempts:0,successes:0,fallbacks:0},b:{attempts:0,successes:0,fallbacks:0}};paidCalls=0;history:Race[]=[];replay:Race[]=[];bestReplayScore=0;private captureUntil=0;
+ decisions:Record<Team,Decision|null>={a:null,b:null};intents={a:0,b:0};engineerCalls={a:0,b:0};driverStats={a:{attempts:0,successes:0,fallbacks:0},b:{attempts:0,successes:0,fallbacks:0}};paidCalls=0;history:Race[]=[];replay:Race[]=[];bestReplayScore=0;captureUntil=0;
  private gapHistory:Record<Team,ReturnType<typeof sectorGaps>[]>={a:[],b:[]};
  private observedFieldStops:Record<Team,Map<number,number>>={a:new Map(),b:new Map()};
  private lastSector:Partial<Record<Team,number>>={};
@@ -793,35 +794,6 @@ export class RaceRoom {
   this.radio(event.team,instruction,'fallback');
  }
 
- private replayFrame():Race{
-  const r=this.race,copyCar=(c:Race['cars']['a'])=>({
-   ...c,
-   ...(c.damage?{damage:[c.damage[0],c.damage[1],c.damage[2],c.damage[3]] as NonNullable<Race['cars']['a']['damage']>}:{}),
-   splitColours:[...c.splitColours] as Race['cars']['a']['splitColours'],
-   eligible:[...c.eligible],
-   lapTimes:[],
-   instruction:{...c.instruction},
-   intent:{...c.intent},
-  });
-  return {
-   ...r,
-   cars:{a:copyCar(r.cars.a),b:copyCar(r.cars.b)},
-   field:r.field.map(f=>({
-    distance:+f.distance.toFixed(3),
-    offset:+f.offset.toFixed(3),
-    speed:+f.speed.toFixed(2),
-    finishTime:f.finishTime===null?null:+f.finishTime.toFixed(3),
-    service:+f.service.toFixed(2),
-    compound:f.compound,
-    ...(f.pit&&f.pit!=='none'?{pit:f.pit}:{}),
-    ...(f.pitHeading?{pitHeading:+f.pitHeading.toFixed(3)}:{}),
-   }) as Race['field'][number]),
-   control:r.control?{...r.control,safetyCar:r.control.safetyCar?{...r.control.safetyCar}:undefined,...(r.control.sectorWetness?{sectorWetness:[...r.control.sectorWetness] as [number,number,number]}:{})}:undefined,
-   fastest:r.fastest?{...r.fastest}:null,
-   events:[],
-   radio:[],
-  };
- }
  finishLive(phase:Exclude<LivePhase,'running'>){
   if(this.live!=='running')return;
   this.live=phase;
@@ -1048,9 +1020,7 @@ export class RaceRoom {
     this.expireStrategyEvent(this.guestStrategyEvents);
     for(const team of TEAMS)this.updateStrategy(team);
    }
-   if(this.race.phase==='racing'&&this.race.tick%8===0){this.history.push(this.replayFrame());if(this.history.length>120)this.history.shift();}
-   if(this.race.phase==='racing'&&this.race.cars.a.finishTime===null&&this.race.cars.b.finishTime===null&&oldLeader!==this.race.leader&&this.race.cars.a.pit==='none'&&this.race.cars.b.pit==='none'){const score=100-Math.abs(this.race.cars.a.distance-this.race.cars.b.distance);if(score>this.bestReplayScore){this.bestReplayScore=score;this.replay=this.history.slice();this.captureUntil=this.race.time+3;}}
-   if(this.race.phase==='racing'&&this.captureUntil>this.race.time&&this.race.tick%8===0&&this.replay.at(-1)?.tick!==this.race.tick){this.replay.push(this.replayFrame());if(this.replay.length>165)this.replay.shift();}
+   recordReplay(this,this.race,oldLeader);
    if(locked&&!this.stepTicks&&TEAMS.some(team=>this.isStepLocked(team))){
     this.stepDeadline=nowMs+STEP_LOCK_TIMEOUT_MS;
     this.driveLive(nowMs);
@@ -1082,7 +1052,11 @@ export class RaceRoom {
    }else if(this.audible===p)this.audible=null;
    return;
   }
-  if(msg.type==='ping'){p.send(msg.sent===undefined?{type:'pong'}:{type:'pong',sent:msg.sent});return;}if(msg.type==='replay'){p.send({type:'replay',frames:this.replay.length?this.replay:this.history});return;}
+  if(msg.type==='ping'){p.send(msg.sent===undefined?{type:'pong'}:{type:'pong',sent:msg.sent});return;}
+  if(msg.type==='replay'){
+   const {message,raw}=replayMessage(recordedFrames(this,msg.clip));
+   p.send(message,raw);return;
+  }
   if(msg.type==='race-control'){
    const hazard=parseHazard(msg.hazard);
    if((this.live==='running'||p.owner||p.role==='engineer')&&hazard&&applyHazard(this.race,getTrack(this.race.circuit),hazard)){

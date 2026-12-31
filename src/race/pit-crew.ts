@@ -548,7 +548,7 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture,sharedDi
    const previous=distantCrew.active;
    // Multiple driver feeds can reach the pits together. Their batched
    // suit still follows the same service clock, bones and tool positions.
-   const distant=sharedDisplay||actorPixels<(previous?78:68);
+   const distant=actorPixels<(previous?78:68);
    // Keep the featured fabric and IK while smaller tools fall below the
    // pixel size at which their bevels, tread and visor fittings resolve.
    const wasCompact=compactTools.has(group);
@@ -561,13 +561,13 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture,sharedDi
    if(poseTime!==undefined){
     // Alternate the pose slots of neighbouring 28 m bays. Keep the tools,
     // wheel and bones on the same sample and refresh state transitions immediately.
-    const slot=Math.floor((poseTime+Math.round(box/28)*1000/60)*(distant?(actorPixels<18?12:24):60)/1000);
+    const slot=Math.floor((poseTime+Math.round(box/28)*1000/60)*(distant?(actorPixels<18?12:24):sharedDisplay?30:60)/1000);
     const held=heldPoses.get(group);
     if(wasVisible&&previous===distant&&wasCompact===compactHardware&&held?.slot===slot&&held.team===team&&held.driver===driver&&held.phase===car.pit&&time>=held.time)return;
     if(held)Object.assign(held,{slot,time,team,phase:car.pit,driver});
     else heldPoses.set(group,{slot,time,team,phase:car.pit,driver});
    }else heldPoses.delete(group);
-   distantCrew.reset(distant);batchedActors=distantCrew;
+   distantCrew.reset(distant,sharedDisplay);batchedActors=distantCrew;
   }
   const farGear=distantGear.get(group);
   gearBatch=compactHardware?farGear:undefined;

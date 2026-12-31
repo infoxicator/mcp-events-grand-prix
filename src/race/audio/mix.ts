@@ -86,7 +86,7 @@ export interface MusicState {
 }
 
 export function musicMix(state: MusicState, enabled: boolean, duck: number): {cue: MusicCue; gain: number; loop: boolean} | null {
- if (!state.visible || !enabled) return null;
+ if (!state.visible || !enabled || state.replay && state.paused) return null;
  const cue = state.replay ? 'music-race' : state.phase === 'lights' ? 'music-lights'
   : state.phase === 'finished' ? 'music-finish' : state.phase === 'racing' && !state.paused ? 'music-race' : 'music-grid';
  const gain = cue === 'music-grid' ? .43 : cue === 'music-lights' ? .31 : cue === 'music-finish' ? .44

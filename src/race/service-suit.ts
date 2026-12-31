@@ -156,10 +156,12 @@ export function batchedServiceSuits(geometry:T.BufferGeometry,actors:ReturnType<
   let next=teamMaterials.get(source);
   if(!next){next=colouredSuit(source);teamMaterials.set(source,next);}
   close=next;material.color.copy(source.color);fabric=source;
- },reset(distant:boolean){
-  this.active=distant;mesh.count=0;mesh.visible=false;mesh.castShadow=!distant;
+ },reset(distant:boolean,compact=false){
+  this.active=distant;mesh.count=0;mesh.visible=false;mesh.castShadow=!distant&&!compact;
   mesh.name=distant?'Distant pit suits':'Service suits';
-  mesh.geometry=distant?geometry:full;mesh.material=distant?material:close;
+  // The shared display keeps the lighter welded suit at every range.
+  // Its rest pose is also the UV reference for patches, stripes and seams.
+  mesh.geometry=distant||compact?geometry:full;mesh.material=distant?material:close;
  },dispose(){for(const kit of teamMaterials.values())kit.dispose();material.dispose();depth.dispose();},add(actor:ReturnType<typeof serviceSuit>){
   const index=mesh.count++;
   let offset=index*boneCount*16;
