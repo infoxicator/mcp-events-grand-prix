@@ -15,6 +15,7 @@ import {circuitReflections} from './circuit-reflections';
 import {HDRLoader} from 'three/addons/loaders/HDRLoader.js';
 import stripReflectionURL from './assets/strip-reflection.hdr.gz?url';
 import daylightURL from './assets/daylight.hdr.gz?url';
+import {helicopterOrbit} from './trackside-scenery';
 import {getTrack,type Track} from './track';
 import {loadCircuit,understoreyLayer} from './circuit-model';
 import {createRaceWeather} from './race-weather';
@@ -39,7 +40,7 @@ import {damageLevel} from './crashes';
 import {surfaceAt} from './physics';
 import {createRacingLine,type RacingLineMode} from './racing-line';
 import {PitCameraRig} from './pit-camera';
-import {TrackingCameraRig,CABLE_CAMERA,AERIAL_CAMERA,SIDE_CAMERA,CHASE_CAMERA} from './tracking-camera';
+import {TrackingCameraRig,tourStation,TOUR_OPENING,CABLE_CAMERA,AERIAL_CAMERA,SIDE_CAMERA,CHASE_CAMERA} from './tracking-camera';
 import {createSafetyCar} from './safety-car-model';
 import type {RaceControl} from './race-control';
 import {cacheCascadeUniforms,prepareSunLighting,StandaloneSunShadow,standaloneShadowMotion,standaloneShadowQuality,warmStandalonePitShadows} from './standalone-shadows';
@@ -508,6 +509,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
  const director=new BroadcastDirector(),driverHead=new DriverHead(),mountRotation=new T.Quaternion();
  let cameraTrauma=0,lastCameraNow:number|null=null,smoothBoostFov=0,smoothChaseSteer=0,smoothChasePull=5.6;
  const seenImpactTime:Record<'a'|'b',number>={a:-1,b:-1};
+ const flight=helicopterOrbit(track),flightPose=new T.Matrix4(),towardsPits=new T.Vector3();
  const pitCamera=new PitCameraRig(),cable=new TrackingCameraRig(CABLE_CAMERA);
  let pitVisit:GarageVisit|undefined,incidentSeat:'a'|'b'|undefined,incidentStamp=-Infinity;
  const aerial=new TrackingCameraRig(AERIAL_CAMERA),side=new TrackingCameraRig(SIDE_CAMERA),chase=new TrackingCameraRig(CHASE_CAMERA),target=new T.Vector3(),desired=new T.Vector3();
@@ -1311,10 +1313,19 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    }
   }else if(mode==='detail'){
    const root=cars[focus].root;const angle=params.get('angle')??'front';if(angle==='rear')detailPos.set(-4.4,1.75,-6.1);else if(angle==='side')detailPos.set(-7,1.1,0);else if(angle==='top')detailPos.set(.01,10,.01);else detailPos.set(-4.1,1.65,6.1);desired.copy(root.localToWorld(detailPos));camera.position.copy(desired);target.copy(root.position).add(detailOffset);camera.lookAt(target);camera.fov=35;cameraLabel='CAR DETAIL / MCP GP';
+  }else if(mode==='flythrough'&&race.phase==='tour'&&!reducedMotion.matches&&race.time<TOUR_OPENING){
+   // Establish the paddock behind the moving broadcast aircraft. Aim down
+   // the sightline between the cockpit and pit roof, then cut to the lap.
+   const t=race.time/TOUR_OPENING,straight=pointAt(-133-125*t,track.PIT_SIDE*17);
+   target.setFromMatrixPosition(flight(race.time,flightPose));
+   towardsPits.set(straight.x,circuit.heightAt(-133-125*t)+3,straight.z);
+   camera.position.subVectors(target,towardsPits).normalize().multiplyScalar(17+9*t).add(target);
+   camera.position.y+=3.3;
+   camera.lookAt(target);camera.fov=31+4*t;cameraLabel='FLIGHT / PADDOCK';
   }else if(mode==='flythrough'){
    // Keep the tour over the track in Vegas and follow the height of the
    // terrain through Eau Rouge. Smooth the heading across short chicanes.
-   const d=race.time*57,phase=d*Math.PI*2/track.LENGTH,look=d+69;
+   const d=race.phase==='tour'?tourStation(race.time,reducedMotion.matches):race.time*57,phase=d*Math.PI*2/track.LENGTH,look=d+69;
    const fp=pointAt(d,Math.sin(phase*3)*(night?5:13)),ahead=pointAt(look),beyond=pointAt(look+57);
    const altitude=(night?69:44)+11*Math.cos(phase*5);
    camera.position.set(fp.x,circuit.heightAt(d)+altitude,fp.z);
@@ -1376,7 +1387,8 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    else scene.environment=environment.texture;
   }
   const limitDetail=balanced;
-  circuit.update(british?(reducedMotion.matches?0:elapsed):race.time,p,camera.position,extent,limitDetail,highQuality,camera);
+  circuit.update(british?(reducedMotion.matches?0:elapsed):race.time,p,camera.position,extent,limitDetail,highQuality,camera,
+   mode==='helicopter'||reducedMotion.matches?undefined:race.time);
   // Prefer callbacks that arrived early for periodic work. Both deadlines
   // have a bounded adjustment so the mirror and moving shadows keep updating.
   const cadenceOffset=embedded&&presentationReady?(dispatchDelay<1.2?-16:dispatchDelay>2.1?16:0):0;

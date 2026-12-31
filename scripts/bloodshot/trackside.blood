@@ -44,6 +44,7 @@ priv struct Kit {
     curtain: bloodshot.MeshId
     wheel: bloodshot.MeshId
     clump: bloodshot.MeshId
+    fuselage: bloodshot.MeshId
 }
 
 priv fn box(mut s: bloodshot.Scene3D, k: Kit, p: bloodshot.V3, d: bloodshot.V3, f: Finish) {
@@ -177,6 +178,11 @@ priv fn geometry(mut g: bloodshot.Geometry3D) -> Kit {
         panel: g.add(bloodshot.Mesh3D.panel())
         tent: g.add(membrane()), sail: g.add(fabric(false)), curtain: g.add(fabric(true))
         clump: g.add(grass())
+        fuselage: g.add(bloodshot.Mesh3D.lathe_profile([
+            profile(0.0,-0.5), profile(0.12,-0.464), profile(0.26,-0.38), profile(0.46,-0.17)
+            profile(0.50,0.02), profile(0.49,0.23), profile(0.455,0.34), profile(0.36,0.43)
+            profile(0.21,0.484), profile(0.0,0.5)
+        ], bloodshot.LatheOptions { segments: 12u32 }))
         wheel: g.add(bloodshot.Mesh3D.lathe_profile([
             profile(0.0,-0.5), profile(0.43,-0.5), profile(0.5,-0.31)
             profile(0.5,0.31), profile(0.43,0.5), profile(0.0,0.5)
@@ -907,6 +913,514 @@ priv fn belvedere(mut s: bloodshot.Scene3D, k: Kit) {
     box(mut s,k,v(-2.73,18.12,5.42),v(1.42,0.27,1.71),slate)
 }
 
+// Insert into the existing roller doors. Origin is the middle of the sill.
+// The service trolley, timing arm and returned wheel racks stay unobstructed.
+priv fn workshop(mut s: bloodshot.Scene3D, k: Kit) {
+    let foil = paint(155,169,181)
+    let lining = paint(63,76,91)
+    let ice = luminous(v(0.73,0.87,1.0),1.29)
+    let amber = luminous(v(1.0,0.29,0.035),1.5)
+    let stripe = Finish { rgb: v(1.0,1.0,1.0), rough: 0.41, metal: 0.31 }
+    let rubber = paint(12,15,22)
+    // Under-ceiling light boxes, door runners, and folding divider panels.
+    for side in [-1.0f32,1.0f32] {
+        let x = 3.81*side
+        box(mut s,k,v(x,1.85,-4.64),v(0.11,3.71,8.18),lining)
+        box(mut s,k,v(3.71*side,0.14,-4.61),v(0.13,0.26,8.08),rubber)
+        box(mut s,k,v(3.69*side,2.24,-4.58),v(0.13,0.16,8.04),stripe)
+        box(mut s,k,v(3.65*side,2.38,-4.58),v(0.09,0.038,8.04),foil)
+        for j in 0..6 {
+            let z = -1.22-j.to_f32()*1.33
+            box(mut s,k,v(3.736*side,1.22,z),v(0.07,1.86,1.297),if j%2 == 1 { paint(116,130,145) } else { paint(103,118,133) })
+            box(mut s,k,v(3.702*side,2.75,z),v(0.16,0.56,1.302),ink())
+            box(mut s,k,v(3.564*side,2.53,z),v(0.13,0.048,1.14),ice)
+            if j > 1 {
+                box(mut s,k,v(3.693*side,1.27,z+0.54),v(0.064,0.38,0.065),alloy())
+            }
+        }
+        box(mut s,k,v(3.57*side,1.47,-0.36),v(0.12,2.94,0.19),steel())
+        box(mut s,k,v(3.49*side,1.6,-0.25),v(0.073,2.63,0.08),stripe)
+        box(mut s,k,v(side*2.36,3.26,-4.37),v(0.34,0.12,7.59),steel())
+        box(mut s,k,v(side*2.36,3.19,-4.37),v(0.235,0.036,7.47),ice)
+        // Front extinguisher with double bands, pin and discharge nozzle.
+        if side < 0.0 {
+            let red = paint(218,32,19)
+            member(mut s,k.wheel,v(-3.39,0.13,-0.57),v(-3.39,0.804,-0.57),0.256,0.256,red)
+            pipe(mut s,k,v(-3.39,0.31,-0.57),v(-3.39,0.59,-0.57),0.261,porcelain())
+            pipe(mut s,k,v(-3.39,0.785,-0.57),v(-3.39,0.863,-0.57),0.119,alloy())
+            box(mut s,k,v(-3.34,0.869,-0.57),v(0.231,0.045,0.064),red)
+            pipe(mut s,k,v(-3.55,0.812,-0.57),v(-3.55,0.26,-0.57),0.03,rubber)
+        }
+    }
+    box(mut s,k,v(0.0,2.91,-0.17),v(7.04,0.17,0.37),ink())
+    box(mut s,k,v(0.0,2.84,-0.073),v(6.84,0.032,0.29),ice)
+    // Screen bezels and a small status repeater over the hose manifold.
+    box(mut s,k,v(-2.54,2.27,-2.79),v(1.63,0.96,0.149),rubber)
+    box(mut s,k,v(-2.54,2.94,-2.79),v(0.079,0.42,0.082),alloy())
+    box(mut s,k,v(-2.54,2.648,-2.70),v(1.5,0.095,0.017),stripe)
+    for i in 0..7 {
+        let y = 2.51-i.to_f32()*0.092
+        let w = 0.11+random(i+29)*0.59
+        box(mut s,k,v(-3.161,y,-2.70),v(0.27,0.038,0.031),ice)
+        box(mut s,k,v(-2.88+0.5*w,y,-2.70),v(w,0.044,0.031),if i%3 == 0 { amber } else { luminous(v(0.024,0.67,0.98),0.86) })
+        box(mut s,k,v(-1.992,y,-2.70),v(0.19,0.036,0.031),foil)
+    }
+    for i in 0..2 {
+        let x = 2.43+i.to_f32()*0.51
+        pipe(mut s,k,v(x,2.635,-2.44),v(x,3.24,-2.44),0.08,alloy())
+        member(mut s,k.wheel,v(x,2.45,-2.66),v(x,2.45,-2.39),0.46,0.46,rubber)
+        member(mut s,k.wheel,v(x,2.45,-2.401),v(x,2.45,-2.36),0.34,0.34,if i == 0 { paint(255,151,22) } else { paint(45,115,208) })
+        pipe(mut s,k,v(x+0.19,2.48,-2.45),v(x+0.19,1.74,-2.45),0.032,rubber)
+        pipe(mut s,k,v(x+0.19,1.78,-2.45),v(x+0.19,1.66,-2.45),0.053,alloy())
+    }
+}
+
+// Flight cases, paddock stands and a transporter for the next set of slicks.
+// Only placed in the side bays. Four wheels share the axle through the hubs.
+priv fn trolley(mut s: bloodshot.Scene3D, k: Kit) {
+    let tyre = paint(31,34,41)
+    let stripe = Finish { rgb: v(1.0,1.0,1.0), rough: 0.41, metal: 0.31 }
+    for level in 0..2 {
+        let y = level.to_f32()*0.81
+        for i in 0..4 {
+            let x = -0.807+i.to_f32()*0.426
+            member(mut s,k.wheel,v(x,y+0.594,0.0),v(x+0.37,y+0.594,0.0),0.729,0.729,tyre)
+            member(mut s,k.post,v(x+0.07,y+0.594,0.0),v(x+0.108,y+0.594,0.0),0.735,0.735,if level == 0 { paint(221,174,22) } else { porcelain() })
+        }
+        pipe(mut s,k,v(-1.03,y+0.59,0.0),v(1.03,y+0.59,0.0),0.087,alloy())
+        for side in [-1.0f32,1.0f32] {
+            member(mut s,k.wheel,v(0.84*side,y+0.594,0.0),v(0.87*side,y+0.594,0.0),0.46,0.46,steel())
+            box(mut s,k,v(0.0,y+0.214,0.305*side),v(2.07,0.16,0.106),stripe)
+            box(mut s,k,v(0.0,y+0.305,0.305*side),v(2.10,0.032,0.118),alloy())
+        }
+    }
+    for x in [-0.99f32,0.99f32] {
+        for z in [-0.31f32,0.31f32] {
+            box(mut s,k,v(x,0.98,z),v(0.07,1.71,0.07),alloy())
+            member(mut s,k.wheel,v(x-0.038,0.089,z),v(x+0.038,0.089,z),0.178,0.178,tyre)
+        }
+        pipe(mut s,k,v(x,1.83,-0.34),v(x,1.83,0.34),0.069,steel())
+    }
+    box(mut s,k,v(-0.44,0.42,-1.45),v(1.88,0.84,0.86),ink())
+    for y in [0.055f32,0.66f32,0.826f32] {
+        box(mut s,k,v(-0.44,y,-1.45),v(1.916,0.048,0.88),alloy())
+    }
+    for x in [-1.32f32,0.44f32] { box(mut s,k,v(x,0.425,-1.45),v(0.057,0.85,0.892),alloy()) }
+}
+
+// Roof racks share the garage pitch. Face the modules outwards on the Wing,
+// alternate them with skylights and service equipment on the level roofs.
+priv fn solar(mut s: bloodshot.Scene3D, k: Kit) {
+    let cell = Finish { rgb: v(0.028,0.067,0.128), rough: 0.23, metal: 0.61 }
+    let frame = paint(106,126,142)
+    box(mut s,k,v(0.0,0.052,0.0),v(22.34,0.32,6.29),steel())
+    for i in 0..3 {
+        let z = 2.06-i.to_f32()*2.06
+        let surf = if i == 1 { Finish { rgb: v(0.033,0.078,0.152), rough: 0.23, metal: 0.61 } } else { cell }
+        member(mut s,k.slab,v(0.0,0.58,z-0.95),v(0.0,0.26,z+0.95),0.095,22.31,surf)
+        box(mut s,k,v(0.0,0.37,z-0.94),v(22.31,0.43,0.068),steel())
+        for j in 0..11 {
+            let x = (j.to_f32()-5.0)*2.215
+            member(mut s,k.slab,v(x,0.629,z-0.95),v(x,0.308,z+0.95),0.046,0.065,frame)
+        }
+    }
+    for side in [-1.0f32,1.0f32] {
+        box(mut s,k,v(0.0,0.184,3.67*side),v(22.87,0.3,0.63),paint(153,158,155))
+        box(mut s,k,v(0.0,0.258,3.97*side),v(22.73,0.34,0.10),alloy())
+    }
+}
+
+// Refrigeration plant and roof lights. Removable fan shrouds, cable trunking,
+// silver seams and grilles break up the roof without any transparent surfaces.
+priv fn plant(mut s: bloodshot.Scene3D, k: Kit) {
+    let concrete = paint(160,159,155)
+    let zinc = paint(194,200,201)
+    box(mut s,k,v(0.0,-0.03,0.0),v(22.14,0.17,4.08),concrete)
+    for side in [-1.0f32,1.0f32] {
+        let x = 7.27*side
+        box(mut s,k,v(x,0.335,0.0),v(6.51,0.59,3.38),steel())
+        box(mut s,k,v(x,0.65,0.0),v(6.72,0.13,3.5),zinc)
+        for j in 0..3 {
+            let xx = x-2.12+2.12*j.to_f32()
+            box(mut s,k,v(xx,0.75,0.0),v(1.99,0.12,3.31),glazing())
+            box(mut s,k,v(xx,0.832,0.0),v(1.98,0.054,0.075),alloy())
+        }
+        for n in 0..3 {
+            let z = n.to_f32()*1.12-1.12
+            box(mut s,k,v(side*3.4,0.24,z),v(1.89,0.28,0.38),alloy())
+        }
+    }
+    box(mut s,k,v(0.0,0.14,0.0),v(5.8,0.28,3.25),steel())
+    box(mut s,k,v(0.0,0.86,0.0),v(5.38,1.29,2.71),zinc)
+    for side in [-1.0f32,1.0f32] {
+        box(mut s,k,v(0.0,0.86,side*1.362),v(5.13,0.91,0.06),ink())
+        for j in 0..5 {
+            box(mut s,k,v(0.0,0.43+j.to_f32()*0.195,side*1.421),v(5.16,0.079,0.12),alloy())
+        }
+        let x = side*1.265
+        member(mut s,k.wheel,v(x,1.44,0.0),v(x,1.637,0.0),2.22,2.22,steel())
+        member(mut s,k.wheel,v(x,1.61,0.0),v(x,1.661,0.0),1.97,1.97,ink())
+        for j in 0..4 {
+            let a = j.to_f32()*0.785398
+            let u = 0.987*std.f32.cos(a)
+            let w = 0.987*std.f32.sin(a)
+            member(mut s,k.slab,v(x-u,1.679,-w),v(x+u,1.679,w),0.075,0.051,alloy())
+        }
+        box(mut s,k,v(x,1.721,0.0),v(0.31,0.081,0.31),zinc)
+    }
+}
+
+// Two planes and a ridge cap. Rain gutters and the courses of the roof use
+// the same slope, so their silhouettes stay together at helicopter height.
+priv fn pitched(mut s: bloodshot.Scene3D, k: Kit, width: f32, depth: f32, eave: f32, rise: f32, roof: Finish, cap: Finish) {
+    for side in [-1.0f32,1.0f32] {
+        let axis = v(0.0,-side*rise,depth)
+        let pose = bloodshot.Transform3D {
+            x: v(1.0,0.0,0.0), y: v(0.0,depth,side*rise).unit(), z: axis.unit()
+            origin: v(0.0,eave+0.5*rise,depth*0.5*side)
+        }
+        part(mut s,k.slab,pose.scaled(width,0.27,axis.length()+0.09),roof)
+        for j in 0..9 {
+            let t = (j.to_f32()+0.65)/9.0
+            box(mut s,k,v(0.0,eave+0.14+rise*t,side*(1.0-t)*depth),v(width,0.077,0.105),cap)
+        }
+        box(mut s,k,v(0.0,eave-0.075,side*depth),v(width+0.06,0.28,0.18),steel())
+        for j in 0..10 {
+            let t = (j.to_f32()+0.5)/10.0
+            box(mut s,k,v((0.5*width-1.19)*side,eave+t*rise,0.0),v(0.28,0.101*rise,(1.0-t)*depth*1.95),cap)
+        }
+    }
+    pipe(mut s,k,v(-0.5*width,eave+rise+0.093,0.0),v(0.5*width,eave+rise+0.093,0.0),0.38,cap)
+}
+
+// A lombard courtyard building in the park. Tall shuttered windows,
+// ochre limewash, a recessed colonnade and a broken line of chimney pots.
+priv fn cascina(mut s: bloodshot.Scene3D, k: Kit) {
+    let lime = paint(220,181,130)
+    let trim = paint(242,227,198)
+    let pine = paint(38,75,67)
+    let brick = paint(164,85,57)
+    let stone = paint(153,141,117)
+    box(mut s,k,v(0.0,-1.54,0.0),v(27.48,4.01,13.5),stone)
+    box(mut s,k,v(0.0,4.96,-0.32),v(26.7,9.56,11.16),lime)
+    box(mut s,k,v(0.0,2.07,5.34),v(26.46,3.39,0.21),paint(91,65,55))
+    box(mut s,k,v(0.0,4.35,0.0),v(27.44,0.24,13.15),trim)
+    box(mut s,k,v(0.0,9.58,0.0),v(27.52,0.36,13.23),trim)
+    box(mut s,k,v(0.0,7.05,5.77),v(26.79,4.98,1.2),lime)
+    for i in 0..8 {
+        let x = (i.to_f32()-3.5)*3.31
+        box(mut s,k,v(x,2.01,5.51),v(1.82,3.33,0.14),glazing())
+        // Arch voussoirs on the front face, soffit set visibly behind.
+        for j in 0..8 {
+            let a = (j.to_f32()+0.5)*0.39269908
+            let origin = v(x+1.422*std.f32.cos(a),2.56+1.43*std.f32.sin(a),6.38)
+            let pose = bloodshot.Transform3D {
+                x: v(std.f32.sin(a),-std.f32.cos(a),0.0), y: v(std.f32.cos(a),std.f32.sin(a),0.0)
+                z: v(0.0,0.0,1.0), origin
+            }
+            part(mut s,k.slab,pose.scaled(0.69,0.44,0.51),if j%2 == 0 { trim } else { lime })
+        }
+        for z in [-6.03f32,6.46f32] {
+            let sign = if z > 0.0 { 1.0f32 } else { -1.0f32 }
+            box(mut s,k,v(x,6.87,z),v(1.65,3.0,0.18),trim)
+            box(mut s,k,v(x,6.87,z+0.12*sign),v(1.36,2.72,0.15),glazing())
+            box(mut s,k,v(x,6.87,z+0.22*sign),v(0.09,2.71,0.07),trim)
+            box(mut s,k,v(x,5.32,z+0.18*sign),v(1.92,0.16,0.48),trim)
+            for side in [-1.0f32,1.0f32] {
+                box(mut s,k,v(x+side*1.12,6.87,z+0.12*sign),v(0.51,2.72,0.16),pine)
+            }
+        }
+    }
+    for i in 0..9 {
+        let x = (i.to_f32()-4.0)*3.31
+        pipe(mut s,k,v(x,0.21,6.37),v(x,2.61,6.37),0.433,trim)
+        box(mut s,k,v(x,2.55,6.37),v(0.78,0.22,0.82),stone)
+        box(mut s,k,v(x,0.59,6.37),v(0.72,0.63,0.74),trim)
+    }
+    for side in [-1.0f32,1.0f32] {
+        for j in 0..3 {
+            let z = (j.to_f32()-1.0)*3.51
+            for y in [2.49f32,6.87f32] {
+                box(mut s,k,v(side*13.41,y,z),v(0.25,2.96,1.66),trim)
+                box(mut s,k,v(side*13.56,y,z),v(0.12,2.67,1.34),glazing())
+                box(mut s,k,v(side*13.68,y,z),v(0.14,2.67,0.095),pine)
+                box(mut s,k,v(side*13.65,y-1.45,z),v(0.47,0.15,1.84),trim)
+            }
+        }
+        box(mut s,k,v(side*12.83,7.04,6.42),v(0.91,5.12,0.19),trim)
+    }
+    pitched(mut s,k,28.74,7.38,9.8,2.91,brick,paint(194,113,78))
+    for x in [-10.4f32,-6.15f32,7.24f32,10.51f32] {
+        box(mut s,k,v(x,12.25,-2.93),v(1.08,2.83,1.21),lime)
+        box(mut s,k,v(x,13.7,-2.93),v(1.36,0.41,1.55),brick)
+        pipe(mut s,k,v(x,13.86,-2.93),v(x,14.39,-2.93),0.54,brick)
+    }
+}
+
+// Airfield timing tower with a raked observation deck and an asymmetric
+// external stair. The projecting glazed cab is visible from the far straight.
+priv fn control(mut s: bloodshot.Scene3D, k: Kit) {
+    let cement = paint(178,179,171)
+    let teal = paint(26,80,94)
+    let fire = paint(216,58,35)
+    box(mut s,k,v(0.0,-0.71,0.0),v(18.72,2.89,13.9),cement)
+    box(mut s,k,v(0.0,5.4,-0.31),v(16.51,10.43,11.42),teal)
+    for j in 0..3 {
+        let y = 0.56+3.33*j.to_f32()
+        box(mut s,k,v(0.0,y,0.0),v(17.53,0.51,12.68),cement)
+        box(mut s,k,v(0.0,y+1.69,-0.29),v(16.89,1.62,12.11),glazing())
+        for i in 0..8 {
+            let x = (i.to_f32()-3.5)*2.22
+            box(mut s,k,v(x,y+1.82,5.87),v(0.17,3.23,0.34),porcelain())
+        }
+        for side in [-1.0f32,1.0f32] {
+            let x = side*8.82
+            box(mut s,k,v(x,y+0.37,0.0),v(1.33,0.19,11.65),steel())
+            member(mut s,k.slab,v(x,y+0.21,-3.76*side),v(x,y+3.53,3.76*side),1.36,0.32,steel())
+            pipe(mut s,k,v(x+side*0.61,y+1.33,-3.76*side),v(x+side*0.61,y+4.65,3.76*side),0.079,fire)
+        }
+    }
+    box(mut s,k,v(0.0,11.73,0.0),v(13.21,4.71,10.98),porcelain())
+    box(mut s,k,v(0.0,13.98,0.0),v(21.7,0.78,15.34),steel())
+    box(mut s,k,v(0.0,14.39,0.0),v(21.9,0.20,15.64),fire)
+    for i in 0..16 {
+        let a = i.to_f32()*0.39269908
+        let pose = at(0.0,0.0,0.0).yaw(a)
+        let cab = bloodshot.Transform3D {
+            x: v(1.0,0.0,0.0), y: v(0.0,0.966,0.259), z: v(0.0,-0.259,0.966), origin: v(0.0,16.34,6.81)
+        }
+        part(mut s,k.slab,pose.compose(cab).scaled(2.99,3.94,0.23),glazing())
+        part(mut s,k.slab,pose.compose(cab).compose(at(1.34,0.0,0.12)).scaled(0.115,4.03,0.23),alloy())
+        part(mut s,k.slab,pose.compose(at(0.0,18.37,6.72)).scaled(3.43,0.35,3.62),porcelain())
+        part(mut s,k.slab,pose.compose(at(0.0,18.71,8.29)).scaled(3.4,0.32,0.39),steel())
+    }
+    box(mut s,k,v(0.0,18.35,0.0),v(11.55,0.34,11.54),porcelain())
+    pipe(mut s,k,v(0.0,18.41,0.0),v(0.0,20.76,0.0),4.26,teal)
+    part(mut s,k.dome,at(0.0,21.17,0.0).scaled(2.77,2.72,2.77),porcelain())
+    for x in [-4.41f32,4.41f32] {
+        pipe(mut s,k,v(x,18.5,-0.45),v(x,28.62,-0.45),0.136,alloy())
+        for n in 0..4 {
+            let h = 25.1+0.97*n.to_f32()
+            box(mut s,k,v(x,h,-0.45),v(1.67,0.12,0.14),steel())
+        }
+        part(mut s,k.dome,at(x,28.69,-0.45).scaled(0.17,0.17,0.17),luminous(v(1.0,0.018,0.014),3.29))
+    }
+}
+
+// Ardennes hotel. A deep stone substructure follows the valley, with timber
+// balcony boxes, individual dormers and a slate canopy over the terrace.
+priv fn auberge(mut s: bloodshot.Scene3D, k: Kit) {
+    let granite = paint(118,112,103)
+    let slate = paint(62,70,83)
+    let chestnut = paint(125,77,47)
+    let oak = paint(171,122,79)
+    let render = paint(227,215,184)
+    box(mut s,k,v(0.0,-0.94,0.0),v(21.14,9.86,12.16),granite)
+    box(mut s,k,v(0.0,7.59,-0.73),v(20.33,7.48,10.36),render)
+    box(mut s,k,v(0.0,11.0,-0.31),v(20.89,0.64,11.93),chestnut)
+    pitched(mut s,k,23.02,6.94,11.36,5.16,slate,paint(90,91,95))
+    for i in 0..6 {
+        let x = (i.to_f32()-2.5)*3.34
+        box(mut s,k,v(x,2.09,6.13),v(2.72,3.26,0.2),chestnut)
+        box(mut s,k,v(x,2.09,6.27),v(2.41,3.01,0.17),glazing())
+        box(mut s,k,v(x,2.09,6.41),v(0.113,3.04,0.18),oak)
+        for j in 0..2 {
+            let y = 4.02+j.to_f32()*3.34
+            box(mut s,k,v(x,y+1.59,4.52),v(2.39,2.92,0.23),oak)
+            box(mut s,k,v(x,y+1.57,4.68),v(2.08,2.68,0.16),glazing())
+            box(mut s,k,v(x,y+1.65,4.79),v(0.11,2.64,0.13),render)
+            box(mut s,k,v(x,y,5.98),v(3.35,0.32,3.36),chestnut)
+            box(mut s,k,v(x,y+1.01,7.54),v(3.37,0.16,0.23),oak)
+            for n in 0..7 {
+                let u = x+(n.to_f32()-3.0)*0.472
+                box(mut s,k,v(u,y+0.57,7.53),v(0.28,0.89,0.16),if n%2 == 0 { chestnut } else { oak })
+            }
+            if (i+j)%3 == 1 {
+                box(mut s,k,v(x,y+0.83,7.77),v(2.12,0.31,0.34),granite)
+                box(mut s,k,v(x,y+1.09,7.77),v(2.13,0.29,0.42),paint(68,97,47))
+                for n in 0..4 {
+                    box(mut s,k,v(x-0.79+0.53*n.to_f32(),y+1.23,7.87),v(0.32,0.18,0.34),paint(197,46,38))
+                }
+            }
+        }
+        if i%2 == 0 {
+            box(mut s,k,v(x,13.0,4.22),v(2.84,2.77,3.76),oak)
+            box(mut s,k,v(x,13.08,6.15),v(2.26,2.01,0.26),glazing())
+            box(mut s,k,v(x,13.04,6.32),v(0.137,2.26,0.136),render)
+            box(mut s,k,v(x,14.43,4.29),v(3.25,0.29,4.5),slate)
+        }
+    }
+    for j in 0..7 {
+        let x = (j.to_f32()-3.0)*3.34
+        box(mut s,k,v(x,5.16,7.21),v(0.29,12.39,0.32),chestnut)
+        member(mut s,k.slab,v(x,8.56,7.14),v(x,10.94,4.49),0.22,0.33,oak)
+    }
+    for side in [-1.0f32,1.0f32] {
+        for j in 0..3 {
+            let z = j.to_f32()*3.54-4.03
+            for y in [5.78f32,9.19f32] {
+                box(mut s,k,v(side*10.24,y,z),v(0.31,2.49,1.72),oak)
+                box(mut s,k,v(side*10.42,y,z),v(0.14,2.26,1.52),glazing())
+                box(mut s,k,v(side*10.54,y,z),v(0.11,2.31,0.13),render)
+            }
+        }
+        for y in [4.13f32,7.37f32,10.71f32] {
+            box(mut s,k,v(side*10.34,y,0.0),v(0.21,0.27,12.18),chestnut)
+        }
+        box(mut s,k,v(side*10.14,7.43,4.51),v(0.41,6.88,0.52),chestnut)
+        box(mut s,k,v(side*8.47,0.03,7.67),v(4.85,0.51,2.53),granite)
+    }
+    box(mut s,k,v(0.0,10.85,6.58),v(21.26,0.36,2.94),slate)
+    for x in [-6.17f32,5.36f32] {
+        box(mut s,k,v(x,15.16,-2.32),v(1.47,5.1,1.67),granite)
+        box(mut s,k,v(x,17.73,-2.32),v(1.82,0.35,2.04),slate)
+        for side in [-1.0f32,1.0f32] {
+            pipe(mut s,k,v(x+side*0.36,17.85,-2.32),v(x+side*0.36,18.48,-2.32),0.41,steel())
+        }
+    }
+}
+
+// Strip theatre and hotel entrance. Gold fins follow the cylindrical fly
+// tower, with graduated neon ribs over the porte-cochere and recessed shops.
+priv fn cabaret(mut s: bloodshot.Scene3D, k: Kit) {
+    let marble = paint(190,168,135)
+    let gold = Finish { rgb: v(0.73,0.39,0.116), rough: 0.26, metal: 0.61 }
+    let rose = luminous(v(0.97,0.039,0.183),1.48)
+    let cyan = luminous(v(0.069,0.47,0.85),1.16)
+    let warm = luminous(v(1.0,0.63,0.238),1.35)
+    box(mut s,k,v(0.0,-0.94,0.0),v(43.19,2.75,27.24),marble)
+    box(mut s,k,v(0.0,7.04,-4.14),v(42.34,13.62,18.37),ink())
+    box(mut s,k,v(0.0,14.04,-4.14),v(42.64,0.54,18.77),gold)
+    box(mut s,k,v(0.0,14.33,-4.14),v(42.86,0.14,18.99),steel())
+    for side in [-1.0f32,1.0f32] {
+        box(mut s,k,v(0.0,14.32,-4.14+side*9.49),v(42.87,0.21,0.21),cyan)
+        box(mut s,k,v(21.47*side,14.32,-4.14),v(0.21,0.21,19.03),cyan)
+        box(mut s,k,v(16.24*side,14.51,-4.7),v(7.13,0.25,13.92),ink())
+        for i in 0..2 {
+            let z = -7.56+i.to_f32()*5.59
+            let x = 16.25*side
+            box(mut s,k,v(x,15.23,z),v(4.84,1.22,3.88),steel())
+            for j in [-1.0f32,1.0f32] {
+                let u = x+1.19*j
+                member(mut s,k.wheel,v(u,15.76,z),v(u,16.17,z),2.16,2.16,alloy())
+                member(mut s,k.wheel,v(u,16.08,z),v(u,16.25,z),1.85,1.85,ink())
+            }
+        }
+        for j in 0..5 {
+            let z = j.to_f32()*3.64-11.37
+            box(mut s,k,v(21.25*side,7.2,z),v(0.27,11.46,3.37),glazing())
+            box(mut s,k,v(21.44*side,7.02,z+1.72),v(0.42,13.33,0.25),gold)
+            box(mut s,k,v(21.67*side,10.26,z+1.72),v(0.11,6.81,0.102),rose)
+        }
+        for j in 0..3 {
+            let y = 1.21+4.09*j.to_f32()
+            box(mut s,k,v(21.57*side,y,-4.14),v(0.49,0.4,18.34),gold)
+        }
+    }
+    for i in 0..11 {
+        let x = (i.to_f32()-5.0)*3.72
+        box(mut s,k,v(x,3.04,5.25),v(3.42,5.68,0.44),glazing())
+        box(mut s,k,v(x,9.14,5.14),v(3.48,5.87,0.89),marble)
+        box(mut s,k,v(x,8.45,5.76),v(2.88,4.16,0.55),glazing())
+        box(mut s,k,v(x+1.8,6.79,5.59),v(0.22,13.44,0.66),gold)
+        box(mut s,k,v(x+1.8,6.79,5.96),v(0.097,12.92,0.17),warm)
+    }
+    for j in 0..24 {
+        let pose = at(0.0,0.0,-1.18).yaw(j.to_f32()*0.26179939)
+        let h = 33.56+3.12*std.f32.cos(j.to_f32()*1.04719755)
+        part(mut s,k.slab,pose.compose(at(0.0,22.21,9.44)).scaled(2.62,21.53,0.74),glazing())
+        part(mut s,k.slab,pose.compose(at(1.32,h*0.5,9.87)).scaled(0.32,h,0.67),gold)
+        part(mut s,k.slab,pose.compose(at(1.32,h*0.5+5.73,10.22)).scaled(0.088,h-11.69,0.139),rose)
+        for level in 0..3 {
+            let y = 26.76+1.72*level.to_f32()
+            part(mut s,k.slab,pose.compose(at(0.0,y,9.96)).scaled(2.71,0.28,0.75),if level == 0 { cyan } else { warm })
+        }
+    }
+    for j in 0..3 {
+        let y = 32.68+j.to_f32()*1.97
+        let r = 18.69-j.to_f32()*4.94
+        member(mut s,k.wheel,v(0.0,y,-1.18),v(0.0,y+2.02,-1.18),r,r,gold)
+        member(mut s,k.wheel,v(0.0,y+1.27,-1.18),v(0.0,y+1.61,-1.18),r+0.174,r+0.174,cyan)
+    }
+    for side in [-1.0f32,1.0f32] {
+        let x = side*11.58
+        box(mut s,k,v(x,3.22,11.02),v(1.23,6.44,1.71),marble)
+        box(mut s,k,v(x,3.04,11.93),v(0.53,6.08,0.13),warm)
+    }
+    for i in 0..5 {
+        let z = i.to_f32()*0.63
+        box(mut s,k,v(0.0,5.4+z,8.72),v(34.0-z*5.61,0.72,8.89+z*0.81),gold)
+        box(mut s,k,v(0.0,5.47+z,13.22+z*0.406),v(34.03-z*5.61,0.31,0.22),if i%2 == 1 { warm } else { rose })
+    }
+    // A backlit enamel medallion with a brass sunburst over the marquee.
+    member(mut s,k.wheel,v(0.0,9.1,11.07),v(0.0,9.1,11.55),3.59,3.59,steel())
+    for i in 0..24 {
+        let a = i.to_f32()*0.261799
+        let r = if i%3 == 0 { 3.52f32 } else { 2.04f32 }
+        let x = std.f32.sin(a)
+        let y = std.f32.cos(a)
+        member(mut s,k.slab,v(0.44*x,9.1+0.44*y,11.58),v(r*x,9.1+r*y,11.58),0.14,0.14,if i%3 == 0 { warm } else { gold })
+    }
+    for i in 0..17 {
+        let x = (i.to_f32()-8.0)*1.92
+        box(mut s,k,v(x,5.01,9.07),v(0.14,0.13,7.92),warm)
+    }
+}
+
+// Television helicopter, +Z forward. The rotor shafts stay in fuselage space
+// so the renderer can spin both sets of blades without a second draw.
+priv fn aircraft(mut s: bloodshot.Scene3D, k: Kit) {
+    let fire = paint(232,43,19)
+    let lens = Finish { rgb: v(0.019,0.046,0.068), rough: 0.21, metal: 0.68 }
+    let main = Finish { rgb: v(0.049,0.055,0.064), rough: 0.58, metal: 0.32 }
+    let tip = Finish { rgb: v(0.94,0.64,0.033), rough: 0.48, metal: 0.32 }
+    let tail = Finish { rgb: v(0.81,0.86,0.899), rough: 0.44, metal: 0.33 }
+    member(mut s,k.fuselage,v(0.0,0.26,-3.49),v(0.0,-0.1,3.11),2.08,2.32,porcelain())
+    member(mut s,k.fuselage,v(0.0,0.29,-1.71),v(0.0,0.09,3.156),1.89,2.338,lens)
+    member(mut s,k.fuselage,v(0.0,-0.38,-1.87),v(0.0,-0.49,2.91),1.185,2.304,fire)
+    // Boom and stabilisers. A camera ball sits below the nose well clear
+    // of the lower canopy, suspended from an offset black gimbal bracket.
+    member(mut s,k.fuselage,v(0.0,0.69,-7.36),v(0.0,0.15,-1.5),0.65,0.61,porcelain())
+    member(mut s,k.slab,v(0.0,0.12,-6.54),v(0.0,2.15,-7.31),0.19,0.89,fire)
+    box(mut s,k,v(0.0,0.71,-5.28),v(3.04,0.15,0.66),porcelain())
+    box(mut s,k,v(0.0,2.12,-7.26),v(0.28,0.19,0.95),porcelain())
+    box(mut s,k,v(0.0,2.29,-7.31),v(0.13,0.15,0.17),luminous(v(1.0,0.014,0.023),5.31))
+    pipe(mut s,k,v(-0.24,1.43,-7.18),v(0.47,1.43,-7.18),0.133,steel())
+    box(mut s,k,v(0.0,-0.94,2.12),v(0.26,0.54,0.32),steel())
+    member(mut s,k.wheel,v(0.0,-1.11,1.96),v(0.0,-1.29,2.54),0.654,0.654,ink())
+    member(mut s,k.wheel,v(0.0,-1.315,2.51),v(0.0,-1.39,2.68),0.361,0.361,lens)
+    for side in [-1.0f32,1.0f32] {
+        let x = side*0.974
+        member(mut s,k.fuselage,v(x*0.46,0.93,-1.83),v(x*0.46,0.94,1.38),0.77,0.84,porcelain())
+        pipe(mut s,k,v(x*0.48,1.05,-1.92),v(x*0.48,1.05,-0.84),0.448,steel())
+        for j in 0..5 {
+            let z = 0.31-0.171*j.to_f32()
+            box(mut s,k,v(x*0.867,1.05,z),v(0.064,0.33,0.08),steel())
+        }
+        for z in [0.17f32,1.25f32] {
+            member(mut s,k.slab,v(1.17*x,0.05,z),v(0.663*x,0.884,z-0.223),0.095,0.116,porcelain())
+            member(mut s,k.slab,v(1.071*x,-0.56,z),v(1.17*x,0.05,z),0.11,0.13,porcelain())
+        }
+        member(mut s,k.slab,v(1.12*x,-0.23,-0.26),v(1.12*x,-0.23,1.49),0.089,0.118,fire)
+        pipe(mut s,k,v(x,-1.46,-1.8),v(x,-1.46,1.97),0.117,steel())
+        pipe(mut s,k,v(x,-1.46,1.97),v(x,-1.27,2.366),0.117,steel())
+        for z in [-0.93f32,1.16f32] {
+            pipe(mut s,k,v(0.49*x,-0.61,z),v(x,-1.45,z+0.21),0.125,alloy())
+        }
+        box(mut s,k,v(x*1.52,0.74,-5.28),v(0.095,0.56,0.71),fire)
+        box(mut s,k,v(1.191*x,-0.07,0.73),v(0.14,0.12,0.133),if side > 0.0 { luminous(v(0.01,1.0,0.21),4.31) } else { luminous(v(1.0,0.031,0.028),4.77) })
+        box(mut s,k,v(0.392,1.43+side*0.56,-7.18),v(0.059,1.084,0.164),tail)
+    }
+    member(mut s,k.slab,v(0.0,0.93,1.37),v(0.0,0.04,3.16),0.091,0.09,porcelain())
+    pipe(mut s,k,v(0.0,0.89,0.0),v(0.0,1.84,0.0),0.31,steel())
+    member(mut s,k.wheel,v(0.0,1.72,0.0),v(0.0,1.98,0.0),0.74,0.74,alloy())
+    for j in 0..3 {
+        let pose = bloodshot.Transform3D {}.yaw(j.to_f32()*2.0943951)
+        part(mut s,k.slab,pose.compose(at(0.0,1.85,2.953)).scaled(0.237,0.046,5.59),main)
+        part(mut s,k.slab,pose.compose(at(0.0,1.85,5.88)).scaled(0.237,0.053,0.289),tip)
+    }
+}
+
 impl bloodshot.Painter for Kit {
     fn draw(k: Kit, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut view: ui.View<bloodshot.PreviewMsg>) {
         view.stack("Survey", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
@@ -939,7 +1453,16 @@ impl bloodshot.Painter for Kit {
                 17 => boulevard(mut stage.scene3d,k)
                 18 => tribuna(mut stage.scene3d,k)
                 19 => rooftop(mut stage.scene3d,k)
-                _ => belvedere(mut stage.scene3d,k)
+                20 => belvedere(mut stage.scene3d,k)
+                21 => workshop(mut stage.scene3d,k)
+                22 => trolley(mut stage.scene3d,k)
+                23 => solar(mut stage.scene3d,k)
+                24 => plant(mut stage.scene3d,k)
+                25 => cascina(mut stage.scene3d,k)
+                26 => control(mut stage.scene3d,k)
+                27 => auberge(mut stage.scene3d,k)
+                28 => cabaret(mut stage.scene3d,k)
+                _ => aircraft(mut stage.scene3d,k)
             }
         }
     }

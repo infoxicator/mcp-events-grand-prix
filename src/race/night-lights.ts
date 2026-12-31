@@ -35,6 +35,9 @@ export function nightLights(track:Track,sites:ScenerySite[],water:{value:number}
   }else if(name==='spire'){
    source(pos(0,16,.3),8,.92,.34,.055);
    source(pos(0,10,.3),7,.01,.31,.63);
+  }else if(name==='cabaret'){
+   for(const x of [-11.58,0,11.58])source(pos(x,5.67,13.53),7,1,.21,.06);
+   for(const x of [-5,5])source(pos(x,29.88,8.73),11,.045,.33,.88);
   }else if(name==='boulevard'){
    // Lamps follow the curved canopy and the stepped crown.
    for(const t of [-.82,-.41,0,.41,.82]){
@@ -127,6 +130,9 @@ export function neonSpill(bounds:T.Box2,sites:ScenerySite[]){
   if(name==='boulevard'){
    pool(pos(0,12),41,.86,.27,.12);
    for(const x of [-14,14])pool(pos(x,7),32,.36,.086,.55);
+  }else if(name==='cabaret'){
+   pool(pos(0,17),58,.89,.12,.32);
+   for(const x of [-15,15])pool(pos(x,9),44,.011,.41,.79);
   }else if(name==='beacon'){
    pool(pos(0,1),24,.10,.52,.98);
    pool(pos(0,6),19,.87,.015,.23);

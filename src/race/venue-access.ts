@@ -65,6 +65,16 @@ export function venueAccess(track:Track,sites:ScenerySite[],stroke:Stroke,protec
   service(3690,4250,1,11.7,2.2);service(4200,4680,-1,9.5,2.4);
   service(4880,5220,-1,14.4,2.3);
  }
+ // The hauliers back onto one yard, with a through road between them
+ // and the hospitality units. Keep the two loading aprons joined.
+ const yard:Point[]=[],side=track.PIT_SIDE;
+ for(let d=-392;d<=32;d+=8)yard.push(track.pointAt(d,side*(track.id==='silverstone'?77:66)));
+ route(yard,4.7);
+ for(const d of [-348,-268,-168,-60]){
+  const back=track.id==='silverstone'?77:66;
+  route([track.pointAt(d-11,side*back),track.pointAt(d-5,side*(back+3)),
+   track.pointAt(d,side*(back+8)),track.pointAt(d,side*87)],3.25);
+ }
  // Light gravel behind the public areas and service pads under the race
  // trucks. The narrow contact is separate from the broader sun shadow.
  let last:ScenerySite|undefined;
@@ -87,6 +97,17 @@ export function venueAccess(track:Track,sites:ScenerySite[],stroke:Stroke,protec
     }
    }
    last=site;
+  }
+  if(name==='cascina'||name==='control'||name==='auberge'||name==='belvedere'){
+   const w=name==='cascina'?15:name==='control'?11:12;
+   const point=(x:number,z:number)=>({x:p.x+m[0]*x+m[8]*z,z:p.z+m[2]*x+m[10]*z});
+   const court=name==='control'?'road':'grit';
+   route([point(-w,9),point(w,9)],4.24,court);
+   route([point(-w,.5),point(w,.5)],6.81,court);
+   const side=Math.sign(site.offset),end=site.d+19;
+   const lane=side*(barrierFace(track,end,side)+12.25);
+   route([point(-side*6,9),point(-side*10,14),track.pointAt(end,lane)],2.5,court);
+   service(end-38,end+43,side,12.25,2.27,court);
   }
   if(name==='marquee'||name==='gallery'||name==='lodge'){
    const w=name==='gallery'?12:name==='marquee'?5:6.8;

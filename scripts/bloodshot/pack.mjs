@@ -4,6 +4,8 @@ import {GLTFLoader} from 'three/addons/loaders/GLTFLoader.js';
 import {Box3,Matrix3,Vector3} from 'three';
 import assert from 'node:assert/strict';
 
+const unit16=x=>Math.round(Math.max(0,Math.min(1,x))*65535);
+const signed8=x=>Math.round(Math.max(-1,Math.min(1,x))*127);
 const byte=x=>Math.round(Math.max(0,Math.min(1,x))*255);
 function surface(name,material,count){
   if((name==='portal'||name==='tribuna')&&count===6)return 1; // printed panel
@@ -12,20 +14,24 @@ function surface(name,material,count){
   if(name==='blade'&&count===192)return 4;
   if(material.metalness>.74&&material.roughness<.2)return 5; // curtain wall
   if((name==='hauler'||name==='estate')&&Math.abs(material.metalness-.36)<.002)return 6; // vehicle paint
+  if((name==='workshop'||name==='trolley')&&Math.abs(material.metalness-.31)<.002)return 7; // constructor stripe
+  if(name==='aircraft'&&Math.abs(material.metalness-.32)<.002)return 8;
+  if(name==='aircraft'&&Math.abs(material.metalness-.33)<.002)return 9;
   return 0;
 }
 
 export async function pack(parts,revision){
   const chunks=[];
   const doc={asset:{version:'2.0',generator:'Bloodshot',extras:{revision}},
+    extensionsUsed:['KHR_mesh_quantization'],extensionsRequired:['KHR_mesh_quantization'],
     scene:0,scenes:[{nodes:[]}],nodes:[],meshes:[],buffers:[{byteLength:0}],bufferViews:[],accessors:[]};
-  function stream(array,type,componentType,options={}){
+  function stream(array,type,componentType,options={},byteStride){
     const bytes=Buffer.from(array.buffer,array.byteOffset,array.byteLength);
     const byteOffset=doc.buffers[0].byteLength,padding=(4-bytes.length%4)%4;
     chunks.push(bytes,Buffer.alloc(padding));
     doc.buffers[0].byteLength+=bytes.length+padding;
-    const bufferView=doc.bufferViews.push({buffer:0,byteLength:bytes.length,byteOffset,target:type==='SCALAR'?34963:34962})-1;
-    const count=array.length/(type==='SCALAR'?1:Number(type.at(-1)));
+    const bufferView=doc.bufferViews.push({buffer:0,byteLength:bytes.length,byteOffset,byteStride,target:type==='SCALAR'?34963:34962})-1;
+    const count=byteStride?bytes.length/byteStride:array.length/(type==='SCALAR'?1:Number(type.at(-1)));
     return doc.accessors.push({bufferView,type,componentType,count,...options})-1;
   }
   for(const [name,bytes] of parts){
@@ -49,21 +55,25 @@ export async function pack(parts,revision){
         assert.ok(Number.isFinite(p.lengthSq())&&n.lengthSq()>.99);
         bounds.expandByPoint(p);
         position.push(p.x,p.y,p.z);
-        normal.push(n.x,n.y,n.z);
-        uv.push(tex.getX(i),tex.getY(i));
-        color.push(m.color.r,m.color.g,m.color.b);
+        // Align each strided VEC3 to a four-byte boundary. Retain floating
+        // point positions and 16-bit linear paint, including dark trim at night.
+        normal.push(signed8(n.x),signed8(n.y),signed8(n.z),0);
+        const u=tex.getX(i),v=tex.getY(i);
+        assert.ok(u>=0&&u<=1&&v>=0&&v<=1,'UV out of range in '+name);
+        uv.push(unit16(u),unit16(v));
+        color.push(unit16(m.color.r),unit16(m.color.g),unit16(m.color.b),0);
         finish.push(byte(m.roughness),byte(m.metalness),byte(gain/8),kind);
       }
       for(let i=0;i<g.index.count;i++)indices.push(offset+g.index.getX(i));
     });
     assert.ok(indices.length&&position.length<65536*3);
-    const expectedKind={portal:1,tribuna:1,beacon:2,flag:3,blade:4,hauler:6,estate:6}[name];
+    const expectedKind={portal:1,tribuna:1,beacon:2,flag:3,blade:4,hauler:6,estate:6,workshop:7,trolley:7,aircraft:8}[name];
     if(expectedKind)assert.ok(finish.some((n,i)=>i%4===3&&n===expectedKind),'Missing surface in '+name);
     const attributes={
       POSITION:stream(new Float32Array(position),'VEC3',5126,{min:bounds.min.toArray().map(Math.fround),max:bounds.max.toArray().map(Math.fround)}),
-      NORMAL:stream(new Float32Array(normal),'VEC3',5126),
-      TEXCOORD_0:stream(new Float32Array(uv),'VEC2',5126),
-      COLOR_0:stream(new Float32Array(color),'VEC3',5126),
+      NORMAL:stream(new Int8Array(normal),'VEC3',5120,{normalized:true},4),
+      TEXCOORD_0:stream(new Uint16Array(uv),'VEC2',5123,{normalized:true}),
+      COLOR_0:stream(new Uint16Array(color),'VEC3',5123,{normalized:true},8),
       _SURFACE:stream(new Uint8Array(finish),'VEC4',5121,{normalized:true}),
     };
     const mesh=doc.meshes.push({name,primitives:[{attributes,indices:stream(new Uint16Array(indices),'SCALAR',5123)}]})-1;

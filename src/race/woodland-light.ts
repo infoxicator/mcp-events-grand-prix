@@ -91,9 +91,9 @@ export function woodlandLight(track:Track,land:CircuitLand,sites:ScenerySite[],r
   }
  });
  if(kit)for(const site of sites){
-  if(!/^(gallery|marquee|rotunda|lodge|hangar|tribuna|estate|hauler|post)$/.test(site.name))continue;
+  if(!/^(gallery|marquee|rotunda|lodge|hangar|tribuna|estate|hauler|post|cascina|control|auberge|belvedere)$/.test(site.name))continue;
   const part=kit.getObjectByName(site.name);
-  if(part instanceof T.Mesh)structure(part,site.matrix,/^(lodge|rotunda|marquee)$/.test(site.name)?.73:.93);
+  if(part instanceof T.Mesh)structure(part,site.matrix,/^(lodge|rotunda|marquee|control|auberge|belvedere)$/.test(site.name)?.73:.93);
  }
  const texture=new T.DataTexture(field,size,size,T.RGBAFormat);
  texture.name='Woodland and trackside shadows';texture.minFilter=T.LinearMipmapLinearFilter;

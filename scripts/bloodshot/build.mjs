@@ -45,7 +45,12 @@ if(process.argv.includes('--woodland')){
  console.log('Bloodshot woodland',atlas.length,'bytes');
 }else{
  const parts=['portal','marquee','flag','blade','lift','gallery','rotunda','lodge','resort','spire','beacon','mast',
-  'grass','hauler','estate','hangar','post','boulevard','tribuna','rooftop','belvedere'];
+  'grass','hauler','estate','hangar','post','boulevard','tribuna','rooftop','belvedere',
+  'workshop','trolley',
+  'solar','plant',
+  'cascina','control',
+  'auberge','cabaret',
+  'aircraft'];
  copyFileSync(join(here,'trackside.blood'),join(cwd,'src/examples/flagship/trackside.blood'));
  run('./scripts/bloodshot',['verify','trackside']);
  for(const [index,name] of parts.entries()){

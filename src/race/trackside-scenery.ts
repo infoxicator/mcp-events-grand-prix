@@ -3,12 +3,15 @@ import type {CircuitLand} from './circuit-land';
 import {barrierFace} from './crashes';
 import {circuitHeight} from './elevation';
 import type {Track} from './track';
+import {constructors} from './grid';
+import {garageBay,garageStation,type Constructor} from './pit-service';
 import {printAreas} from './venue-print';
 
 const footprints={portal:1,flag:.4,blade:.3,lift:4.4,marquee:7,gallery:14,rotunda:8,lodge:9,resort:52,spire:2.8,beacon:1.8,mast:2.3,
- hauler:8.6,estate:2.5,hangar:28,post:2.15,boulevard:21.5,tribuna:14.2,belvedere:11,rooftop:24};
+ hauler:8.6,estate:2.5,hangar:28,post:2.15,boulevard:21.5,tribuna:14.2,belvedere:11,rooftop:24,workshop:5.8,trolley:1.4,solar:11.8,plant:11.6,
+ cascina:16.5,control:13,auberge:14,cabaret:26};
 type Part=keyof typeof footprints;
-export type ScenerySite={name:Part;d:number;offset:number;matrix:T.Matrix4};
+export type ScenerySite={name:Part;d:number;offset:number;matrix:T.Matrix4;tint?:string};
 
 const tribunaBays=[-96,-43,-16,11];
 export function tribunaSections(track:Track){
@@ -138,6 +141,62 @@ export function scenerySites(track:Track,land:CircuitLand){
    }
   }
  }
+ // The survey has three roller doors per 28 m bay. The slab is level
+ // across the whole module, even where the pit lane changes gradient.
+ function garages(){
+  const side=track.PIT_SIDE;
+  const paint=new Map(Object.entries(garageBay).map(([name,index])=>[index,constructors[name as Constructor][0]]));
+  for(let i=0;i<14;i++){
+   const centre=garageStation(track,i),y=circuitHeight(track.id,centre)+.105;
+   const tint=paint.get(i)??'#7292a5';
+   const bearing=track.tangentAt(centre),angle=Math.atan2(-bearing.x,-bearing.z)-side*Math.PI/2;
+   const roof=new T.Matrix4().makeRotationY(angle);
+   const wing=track.id==='silverstone',solar=wing||(!track.night&&i%4!==2);
+   let level=track.night?11.47:14.682,location=solar?33.1:28.04;
+   if(wing){
+    // First ruled strip of the Wing, halfway from its gutter to the first rib.
+    // The roof rises both across the building and along its leading wave.
+    const along=centre-track.LENGTH,wave=.52+.48*Math.cos((along+60)*Math.PI/88);
+    const width=29+3.3*wave,rise=1.4+.48*(2+4.8*wave);
+    location=46-.24*width;
+    level=15.67+.7*Math.sin(along/70)+.24*rise;
+    const grade=(circuitHeight(track.id,centre+10)-circuitHeight(track.id,centre-10))/20
+     +.01*Math.cos(along/70)-.00945*Math.sin((along+60)*Math.PI/88);
+    roof.multiply(new T.Matrix4().makeRotationZ(Math.atan(grade)));
+    roof.multiply(new T.Matrix4().makeRotationX(-Math.atan(rise/width)));
+   }
+   const deck=track.pointAt(centre,side*location);
+   roof.setPosition(deck.x,circuitHeight(track.id,centre)+level,deck.z);
+   sites.push({name:solar?'solar':'plant',d:centre,offset:side*location,matrix:roof});
+   for(const delta of [-9,0,9]){
+    const d=centre+delta,offset=24.7*side;
+    const p=track.pointAt(d,offset),t=track.tangentAt(d);
+    const matrix=new T.Matrix4().makeRotationY(Math.atan2(-t.x,-t.z)-side*Math.PI/2).setPosition(p.x,y,p.z);
+    sites.push({name:'workshop',d,offset,matrix,tint});
+    if(delta!==0){
+     const shift=.33*Math.sin(i*2.27+delta);
+     const dolly=matrix.clone().multiply(new T.Matrix4().makeTranslation(shift,0,-2.48+shift));
+     dolly.multiply(new T.Matrix4().makeRotationY(.28+shift));
+     sites.push({name:'trolley',d,offset:offset+side*(2.48-shift),matrix:dolly,tint});
+    }
+   }
+  }
+ }
+ // Survey each foundation at its centre and four corners. Keep the
+ // downhill facade on its stone footing and the uphill doors clear.
+ function building(name:'cascina'|'control'|'auberge'|'cabaret',d:number,offset:number,scale=1,turn=0){
+  const side=Math.sign(offset),r=footprints[name]*scale;
+  const t=track.tangentAt(d),angle=-side*Math.PI/2+turn;
+  const yaw=Math.atan2(-t.x,-t.z)+angle;
+  const p=track.pointAt(d,offset),y=land.ground(p.x,p.z)??circuitHeight(track.id,d);
+  if(!land.clear(p.x,p.z,r))return;
+  const c=Math.cos(yaw),s=Math.sin(yaw);
+  for(const a of [-.78,.78])for(const b of [-.43,.43]){
+   const h=land.ground(p.x+r*(a*c+b*s),p.z+r*(b*c-a*s));
+   if(h!==undefined&&(Math.abs(h-y)>(name==='auberge'?3.1:1.7)*scale))return;
+  }
+  place(name,d,offset,scale,angle);
+ }
  function sheds(d:number,offset:number,count:number){
   for(let i=0;i<count;i++){
    const at=d+i*51;
@@ -159,6 +218,9 @@ export function scenerySites(track:Track,land:CircuitLand){
    parking('hauler',-230,-98,13);parking('hauler',-118,-98,12);
    parking('estate',115,76,14,3);parking('estate',377,79,14,2);
    parking('estate',3990,86,12,2);
+   building('cascina',398,-93,1.06,.12);building('cascina',1273,77,.87,-.21);
+   building('cascina',2422,-54,.96,.18);building('cascina',3452,63,1.12,-.11);
+   building('cascina',4206,-52,.85,.32);building('cascina',5210,87,1.2,-.13);
    break;
   case 'silverstone':
    bridges(1095,2450,3150,4450);
@@ -172,6 +234,8 @@ export function scenerySites(track:Track,land:CircuitLand){
    bank('flag',2785,5,15,-1);bank('blade',3230,7,16,1);
    bank('blade',4520,7,16,-1);bank('flag',5524,6,14,1);
    cameras([[-40,1],[392,-1],[1562,-1],[2640,-1],[3375,1],[4620,1],[5350,-1]]);
+   building('control',703,-83,1.04,-.16);building('control',2431,77,.92,.07);
+   building('control',4135,101,.94,-.31);building('control',4855,60,.79,.06);
    sheds(2480,112,2);sheds(4170,131,3);sheds(3195,156,2);
    parking('hauler',-295,-102,12);parking('hauler',-211,-104,11);parking('hauler',-117,-104,11);
    parking('hauler',2226,72,15);parking('hauler',2369,80,13);
@@ -197,6 +261,10 @@ export function scenerySites(track:Track,land:CircuitLand){
    parking('hauler',-263,98,12);parking('hauler',-136,99,11);
    parking('estate',1508,82,12,3);parking('estate',2190,108,13,3);
    parking('estate',3736,116,8,2);parking('estate',6410,-112,13,2);
+   building('auberge',168,-58,.94,.18);building('auberge',629,59,1.1,-.12);
+   building('auberge',1088,-64,.9,.31);building('auberge',1517,53,1.02,-.18);
+   building('auberge',2892,62,.9,-.16);building('auberge',3749,48,.88,.23);
+   building('auberge',5204,-56,.78,.15);building('auberge',6157,-57,1.08,-.2);
    break;
   case 'las-vegas':
    bridges(762,2370,3750,4705,5550);
@@ -215,6 +283,9 @@ export function scenerySites(track:Track,land:CircuitLand){
    bank('spire',3250,7,53,1,1.16);bank('beacon',3570,5,42,-1);
    bank('spire',4090,6,62,-1,1.04);bank('beacon',4810,5,35,1);
    bank('spire',5250,6,41,1,.87);bank('beacon',5650,5,40,-1);
+   building('cabaret',542,-52,1.13,.12);building('cabaret',1430,51,.9,-.21);
+   // The low shops and their mechanical decks occupy the Strip itself.
+   building('cabaret',2493,-59,1.14,-.15);building('cabaret',5327,58,.91,.13);
    for(const [d,side] of [[345,-1],[950,1],[1284,-1],[2146,1],[2704,1],[3245,-1],[3453,1],[3651,1],[3785,-1],[3972,1],[4185,-1],[4890,-1],[5941,1]]){
     const p=track.pointAt(d,side*30);
     if(land.clear(p.x,p.z,12))place('boulevard',d,side*30,.91);
@@ -222,10 +293,11 @@ export function scenerySites(track:Track,land:CircuitLand){
    break;
  }
  service();
+ garages();
  return sites;
 }
 
-function sceneryMaterial(print:T.Texture,time:{value:number},night:boolean){
+function sceneryMaterial(print:T.Texture,time:{value:number},night:boolean,flight:{value:number}){
  const m=new T.MeshStandardMaterial({map:print,vertexColors:true,side:T.DoubleSide,envMapIntensity:night?1.25:1});
  m.name='Circuit architecture';
  const areas=Object.values(printAreas).map(([x,y,w,h],i)=>
@@ -233,13 +305,26 @@ function sceneryMaterial(print:T.Texture,time:{value:number},night:boolean){
  const inputs='varying vec4 finish; varying vec3 localSite; varying float phase;\n';
  m.onBeforeCompile=shader=>{
   shader.uniforms.venueTime=time;
-  shader.vertexShader=inputs+'attribute vec4 _surface; uniform float venueTime;\n'+shader.vertexShader
+  shader.uniforms.flightSeconds=flight;
+  shader.vertexShader=inputs+'attribute vec4 _surface; uniform float venueTime, flightSeconds;\n'+shader.vertexShader
+   .replace('#include <color_vertex>',`#include <color_vertex>
+    #ifdef USE_INSTANCING_COLOR
+    // Only the enamel bands carry the team colour. Leave equipment neutral.
+    if(_surface.w*255.<6.5)vColor.rgb=color.rgb;
+    #endif`)
    .replace('#include <begin_vertex>',`#include <begin_vertex>
     finish=vec4(_surface.rgb,floor(_surface.w*255.+.5));
     localSite=position;
     phase=dot(instanceMatrix[3].xz,vec2(.161,.23));
     ${areas}
-    if(finish.w==3.||finish.w==4.){
+    if(finish.w==8.){
+     float a=flightSeconds*35.61;
+     transformed.xz=mat2(cos(a),sin(a),-sin(a),cos(a))*transformed.xz;
+    }else if(finish.w==9.){
+     float a=flightSeconds*187.7;
+     vec2 hub=vec2(1.43,-7.18);
+     transformed.yz=hub+mat2(cos(a),sin(a),-sin(a),cos(a))*(transformed.yz-hub);
+    }else if(finish.w==3.||finish.w==4.){
      float fold=uv.x;
      float flutter=venueTime*5.2+phase-fold*7.2+uv.y*.56;
      float gust=sin(flutter)+.4*sin(flutter*1.7+uv.y*1.17);
@@ -323,28 +408,69 @@ export function stripRoofs(root:T.Object3D){
  return [...roofs.values()];
 }
 
-export function installScenery(root:T.Object3D,kit:T.Object3D,sites:ScenerySite[],print:T.Texture,time:{value:number},night:boolean,roofs:{matrix:T.Matrix4}[]=[],sharedDisplay=false){
- const material=sceneryMaterial(print,time,night);
+/** Closed, race-clock orbit over the main straight. Derive the bearing from
+ * the tangent and the bank from the lateral acceleration. This also makes a
+ * cut straight back into a replay deterministic. The volume rises above the
+ * skyline in Vegas, away from the hotel roofs and lighting towers. */
+export function helicopterOrbit(track:Track){
+ const origin=track.pointAt(-132),t=track.tangentAt(-132);
+ const height=circuitHeight(track.id,-132)+(track.night?149:64);
+ const angle=new T.Euler(0,0,0,'YXZ'),rate=2*Math.PI/46;
+ return (seconds:number,world:T.Matrix4)=>{
+  const a=seconds*rate+.22,c=Math.cos(a),s=Math.sin(a);
+  const u=203*c,v=116*s,du=-203*s,dv=116*c;
+  const bank=Math.atan(203*116*rate*rate/(9.81*Math.hypot(du,dv)));
+  angle.set(.056+.013*Math.sin(a*2),Math.atan2(t.x*du-t.z*dv,t.z*du+t.x*dv),bank);
+  return world.makeRotationFromEuler(angle).setPosition(origin.x+t.x*u-t.z*v,
+   height+5*Math.cos(a*2),origin.z+t.z*u+t.x*v);
+ };
+}
+
+export function installScenery(track:Track,root:T.Object3D,kit:T.Object3D,sites:ScenerySite[],print:T.Texture,time:{value:number},night:boolean,roofs:{matrix:T.Matrix4}[]=[],sharedDisplay=false){
+ const flight={value:0},material=sceneryMaterial(print,time,night,flight);
  const groups=[];
  for(const name of Object.keys(footprints) as Part[]){
-  const stations=name==='rooftop'?roofs:sites.filter(s=>s.name===name);
+  const stations:{matrix:T.Matrix4;tint?:string}[]=name==='rooftop'?roofs:sites.filter(s=>s.name===name);
+  const inside=name==='workshop'||name==='trolley';
+  const roof=name==='rooftop'||name==='solar'||name==='plant';
   if(!stations.length)continue;
   const source=kit.getObjectByName(name);
   if(!(source instanceof T.Mesh))throw new Error('Missing Bloodshot scenery • '+name);
   const mesh=new T.InstancedMesh(source.geometry,material,stations.length);
   mesh.name='Bloodshot '+name;
-  mesh.castShadow=!night&&name!=='flag'&&name!=='blade';
+  mesh.castShadow=!inside&&!night&&!roof&&name!=='flag'&&name!=='blade';
   mesh.receiveShadow=!night;
   mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
-  stations.forEach(({matrix},i)=>mesh.setMatrixAt(i,matrix));
+  const colors=inside?stations.map(s=>new T.Color(s.tint)):null;
+  stations.forEach(({matrix},i)=>{
+   mesh.setMatrixAt(i,matrix);
+   if(colors)mesh.setColorAt(i,colors[i]);
+  });
+  mesh.instanceColor?.setUsage(T.DynamicDrawUsage);
   mesh.computeBoundingSphere();
   const bounds=stations.map(({matrix})=>mesh.geometry.boundingSphere!.clone().applyMatrix4(matrix));
-  const range=name==='rooftop'?475:name==='resort'?2200:name==='estate'?540:name==='flag'||name==='blade'||name==='post'?480:850;
+  const range=inside?(sharedDisplay?38:56):roof?475:name==='resort'?2200:name==='estate'?540:name==='flag'||name==='blade'||name==='post'?480:850;
   // Small vehicles, flags and rooftop fittings resolve fewer than four
   // pixels on the secondary displays beyond these distances.
-  const limit=sharedDisplay&&/^(flag|blade|hauler|estate|post|rooftop)$/.test(name)?245:range;
-  groups.push({mesh,stations,colors:null,bounds,indices:new Int32Array(stations.length).fill(-1),range:limit});
+  const limit=sharedDisplay&&/^(flag|blade|hauler|estate|post|rooftop|solar|plant)$/.test(name)?245:range;
+  groups.push({mesh,stations,colors,bounds,indices:new Int32Array(stations.length).fill(-1),range:limit});
   root.add(mesh);
  }
- return groups;
+ const source=kit.getObjectByName('aircraft');
+ if(!(source instanceof T.Mesh))throw new Error('Missing Bloodshot aircraft');
+ const aircraft=new T.InstancedMesh(source.geometry,material,1);
+ aircraft.name='Television helicopter';
+ aircraft.matrixAutoUpdate=aircraft.matrixWorldAutoUpdate=false;
+ aircraft.visible=false;
+ root.add(aircraft);
+ const orbit=helicopterOrbit(track);
+ function fly(seconds?:number){
+  aircraft.visible=seconds!==undefined;
+  if(seconds===undefined)return;
+  flight.value=seconds;
+  // The rest of the survey is static. Update this world transform alone,
+  // leaving the cached instance buffer and the tree of parent nodes intact.
+  orbit(seconds,aircraft.matrixWorld);
+ }
+ return {groups,fly};
 }

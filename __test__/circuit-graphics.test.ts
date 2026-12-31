@@ -10,8 +10,10 @@ import {graphicsQuality,racePixelRatio,saveGraphicsQuality} from '../src/race/re
 import {rubberMap} from '../src/race/rubber-map';
 import {wetWheelPaths} from '../src/race/wet-wheel-paths';
 import {startingRaceControl} from '../src/race/race-control';
+import {garageBay,pitBox,pitBoxOffset,type Constructor} from '../src/race/pit-service';
+import {constructors} from '../src/race/grid';
 import {getTrack} from '../src/race/track';
-import {scenerySites,stripRoofs,tribunaSeats} from '../src/race/trackside-scenery';
+import {helicopterOrbit,scenerySites,stripRoofs,tribunaSeats} from '../src/race/trackside-scenery';
 import {vegetationTiles} from '../src/race/vegetation-tiles';
 
 const ids=['monza','silverstone','spa-francorchamps','las-vegas'] as const;
@@ -21,18 +23,21 @@ it('ships the Bloodshot meshes and the material channels used by the instanced s
  const buffer=gunzipSync(asset('trackside.glb.gz'));
  const model=await new GLTFLoader().parseAsync(Uint8Array.from(buffer).buffer,'');
  expect(model.asset.generator).toBe('Bloodshot');
- const required=new Set<string>(['grass','hauler','estate','rooftop','belvedere']);
+ const required=new Set<string>(['grass','hauler','estate','rooftop','belvedere','aircraft']);
  for(const id of ids){
   const track=getTrack(id);
   for(const site of scenerySites(track,surveyLand(new T.Group(),track)))required.add(site.name);
  }
- const finishes:Record<string,number>={portal:1,tribuna:1,beacon:2,flag:3,blade:4,hauler:6,estate:6};
+ const finishes:Record<string,number>={portal:1,tribuna:1,beacon:2,flag:3,blade:4,hauler:6,estate:6,workshop:7,trolley:7,aircraft:8};
  for(const name of required){
   const mesh=model.scene.getObjectByName(name) as T.Mesh;
   expect(mesh,name).toBeInstanceOf(T.Mesh);
   const geo=mesh.geometry,surface=geo.getAttribute('_surface');
   expect(surface.count).toBe(geo.getAttribute('position').count);
   expect(surface.normalized).toBe(true);
+  expect(geo.getAttribute('normal').normalized).toBe(true);
+  expect(geo.getAttribute('uv').normalized).toBe(true);
+  if(name==='aircraft')expect(surface.array.some((v,i)=>i%4===3&&v===9)).toBe(true);
   expect(geo.index!.count%3).toBe(0);
   expect(geo.boundingSphere!.radius).toBeGreaterThan(0);
   if(finishes[name]){
@@ -102,6 +107,36 @@ it.each(ids)('%s has a complete light atlas and over-track bridges outside both 
   for(const side of [-1,1])expect(halfSpan).toBeGreaterThan(barrierFace(track,d,side)+1);
  }
  expect(first.every(s=>s.matrix.determinant()>0&&s.matrix.elements.every(Number.isFinite))).toBe(true);
+});
+
+it.each(ids)('%s replays the orbit with a closed flight path, even after a time jump',id=>{
+ const orbit=helicopterOrbit(getTrack(id)),m=new T.Matrix4(),start=orbit(12,m).clone();
+ orbit(219,m);
+ expect(orbit(12,m)).toEqual(start);
+ const end=orbit(58,m);
+ end.elements.forEach((v,i)=>expect(v).toBeCloseTo(start.elements[i],6));
+ for(let i=0;i<46;i++){
+  const pose=orbit(i,m);
+  expect(pose.determinant()).toBeCloseTo(1);
+  expect(pose.elements[13]).toBeGreaterThan(id==='las-vegas'?130:49);
+ }
+});
+
+it.each(ids)('%s fits every crew to a clear garage door and seats its equipment behind the sill',id=>{
+ const track=getTrack(id),sites=scenerySites(track,surveyLand(new T.Group(),track));
+ const doors=sites.filter(s=>s.name==='workshop'),carts=sites.filter(s=>s.name==='trolley');
+ expect(doors).toHaveLength(42);
+ expect(carts).toHaveLength(28);
+ expect(sites.filter(s=>s.name==='solar'||s.name==='plant')).toHaveLength(14);
+ for(const team of Object.keys(garageBay) as Constructor[]){
+  const box=pitBox(track,team),centre=track.pointAt(box,pitBoxOffset(track));
+  const door=doors.find(s=>s.d===box)!;
+  expect(door.tint).toBe(constructors[team][0]);
+  const local=new T.Vector3(centre.x,0,centre.z).applyMatrix4(door.matrix.clone().invert());
+  expect(local.x).toBeCloseTo(0,3);
+  expect(local.z).toBeCloseTo(1.7,3);
+  expect(carts.some(c=>Math.abs(c.d-box)<8)).toBe(false);
+ }
 });
 
 it('interpolates the upper terrain in world space and excludes pavement and site footprints',()=>{

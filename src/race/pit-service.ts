@@ -13,9 +13,12 @@ const garageByTeam=new Map<string,number>(Object.entries(garageBay));
 for(const entry of grid)garageByTeam.set(entry.team,garageBay[entry.constructorId]);
 export const BOX_OFFSET=-23;
 export const pitBoxOffset=(track:Pick<Track,'PIT_SIDE'>)=>-BOX_OFFSET*track.PIT_SIDE;
+export function garageStation(track:Pick<Track,'PIT_STOP'>,bay:number){
+ return track.PIT_STOP-200+28*bay;
+}
 export function pitBox(track:Pick<Track,'PIT_STOP'>,team:Team|GridEntry['team']){
  const name=team==='a'||team==='b'?playerEntry(team).constructorId:team;
- return track.PIT_STOP-200+28*garageByTeam.get(name)!;
+ return garageStation(track,garageByTeam.get(name)!);
 }
 export function boxGap(track:Track,d:number,box:number){
  return track.wrap(d-box+track.LENGTH/2)-track.LENGTH/2;

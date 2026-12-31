@@ -1,5 +1,6 @@
 import {createScene} from './scene';
 import {getTrack,type CircuitId} from './track';
+import {tourStation} from './tracking-camera';
 import {webURL} from './web-links';
 import './style.css';
 
@@ -13,10 +14,11 @@ export function mountTrackTour(root:HTMLElement,circuit:CircuitId) {
  root.replaceChildren(tour);
  const scene=createScene(tour.querySelector('.track-tour-scene')!,track);
  scene.setMode('flythrough');
+ const steady=matchMedia('(prefers-reduced-motion: reduce)');
  let since:number|undefined;
  let frameId=requestAnimationFrame(function frame(t){
   if(scene.ready)since??=t;
-  const seconds=(t-(since??t))/1000,d=seconds*57;
+  const seconds=(t-(since??t))/1000,d=tourStation(seconds,steady.matches);
   scene.render({cars:{a:{distance:d+73,offset:0,speed:57},b:{distance:d+57,offset:2,speed:57}},time:seconds,phase:'tour'},t);
   frameId=requestAnimationFrame(frame);
  });

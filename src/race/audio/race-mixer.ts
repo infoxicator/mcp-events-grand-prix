@@ -83,6 +83,9 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
  const gravel = loopLayer(context, samples, 'gravel', runoffPan, 6);
  const grass = loopLayer(context, samples, 'grass', runoffPan, 7);
  const skid = loopLayer(context, samples, 'skid', surfacePan, 8);
+ // Only the airborne microphone carries the turbine and blade noise.
+ // Leaving the camera retires the source rather than playing a silent loop.
+ const rotor = loopLayer(context, samples, 'rotor', mix.buses.aeroWeather);
  const wind = loopLayer(context, samples, 'wind', mix.buses.aeroWeather);
  const windFilter = context.createBiquadFilter();
  windFilter.type = 'lowpass';
@@ -277,7 +280,7 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
   visibility = on;
   if (on) return;
   score.update({phase: 'lobby', visible: false, finalLap: false, replay: false});
-  quietCars(); crowd.stop(); rain.stop(); staticBed.stop();
+  quietCars(); rotor.stop(); crowd.stop(); rain.stop(); staticBed.stop();
   retireEffects();
   voiceover.stop();
   duckUntil = 0;
@@ -326,6 +329,8 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
   lastPhase = race.phase;
   const car = race.cars[team], sample = carAudioSample(car, race, track);
   const profile = cameraProfile(frame.camera);
+  if (playing && frame.camera === 'helicopter') rotor(.16, 1, .18);
+  else rotor.stop();
   rain(visibility ? sample.rain * (profile.spatial ? .27 : .19) : 0, .91 + .14 * sample.rain);
   const station = track.wrap(car.distance);
   const pitStraight = Math.min(station, track.LENGTH - station);

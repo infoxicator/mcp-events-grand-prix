@@ -73,6 +73,7 @@ RACEDAY = {
     "pit-seat": Recording("pitwork.wav", 2.490, .55, "104k", filters="highpass=f=47,lowpass=f=9000", rms_db=-21.5),
     "carbon": Recording("carbon.wav", .177, .79, "112k", filters="highpass=f=110", rms_db=-21.5),
     "guardrail": Recording("scrape.wav", .123, 1.83, "112k", filters="highpass=f=62", rms_db=-20.5),
+    "rotor": Recording("rotor.wav", .51, 6.12, "80k", overlap=.48, filters="highpass=f=52,lowpass=f=7100", rms_db=-20.5),
 }
 SOUND = {
     "crowd": Recording("crowd.wav", .75, 7.1, "96k", overlap=.36, filters="highpass=f=125,lowpass=f=6500"),
@@ -442,7 +443,7 @@ def main():
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--verify", action="store_true", help="verify the bank and attribution without writing any files")
     mode.add_argument("--raw-dir", type=Path, help="rebuild the rain from the local Wikimedia recording")
-    mode.add_argument("--raceday-dir", type=Path, help="master original music, pit and impact cues from Codex Sound WAVs")
+    mode.add_argument("--raceday-dir", type=Path, help="master original music, pit, helicopter and impact cues from Codex Sound WAVs")
     mode.add_argument("--engine-dir", type=Path, help="rebuild the engine bank from the original Codex Sound WAVs")
     mode.add_argument("--sound-dir", type=Path, help="rebuild only the Sound effects from local original WAVs")
     parser.add_argument("--output-dir", type=Path, default=OUT, help="alternate output or verification directory")

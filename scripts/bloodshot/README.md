@@ -26,8 +26,11 @@ Set `BLOODSHOT_HOME` only if the installation is elsewhere. The [build script](b
 | 10–14 | Vertical display, light mast, grass, transporter, estate car |
 | 15–18 | Airfield hangar, marshal shelter, boulevard frontage, spectator stand |
 | 19–20 | Rooftop plant and lighting, Eau Rouge chalet balconies and windows |
+| 21–24 | Garage interior, tyre trolley, solar rack, cooling plant and skylights |
+| 25–28 | Lombard villa, airfield tower, Ardennes hotel, Strip theatre |
+| 29 | Broadcast helicopter with separate main and tail rotor surfaces |
 
-The script verifies the scene, exports each frame as glTF, then [packs](pack.mjs) each model into one indexed primitive in `trackside.glb.gz`. The vertex colours hold the linear base colour. The four normalized `_SURFACE` bytes encode roughness, metalness, emissive intensity divided by eight, and a material ID divided by 255. If a print panel's topology changes, update the ID selection in the packer. [Trackside scenery](../../src/race/trackside-scenery.ts) places and animates the models and [venue print](../../src/race/venue-print.ts) draws the panels at runtime.
+The script verifies the scene, exports each frame as glTF, then [packs](pack.mjs) each model into one indexed primitive in `trackside.glb.gz`. Positions retain floating-point precision. Normals use signed normalized bytes. UVs and linear vertex colours use normalized 16-bit values. The two three-component integer streams have a fourth padding component for alignment. The four normalized `_SURFACE` bytes encode roughness, metalness, emissive intensity divided by eight, and a material ID divided by 255. Surface ID 7 applies the constructor colour to enamel stripes. IDs 8 and 9 follow the main and tail rotor shafts. If a print panel's topology changes, update the ID selection in the packer. [Trackside scenery](../../src/race/trackside-scenery.ts) places and animates the models and [venue print](../../src/race/venue-print.ts) draws the panels at runtime.
 
 ### Trees
 

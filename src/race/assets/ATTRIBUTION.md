@@ -36,7 +36,7 @@ The editable car is in `scripts/blender/jgp26.blend`. Blender generates the play
 
 These audio stems are bundled locally in `src/race/assets/audio/`. No third-party asset request is made during a race.
 
-The rain uses the credited field recording below. The four instrumental cues, wheel socket, tyre seating, torque, composite fracture and steel scrape were generated with OpenAI Sound in Codex. The grid and race loops crossfade over measured musical phrases. Pit and impact samples have trimmed attacks and tails for triggering on the simulation clock.
+The rain uses the credited field recording below. The four instrumental cues, wheel socket, tyre seating, torque, composite fracture, steel scrape and helicopter rotor were generated with OpenAI Sound in Codex. The grid and race loops crossfade over measured musical phrases. Pit and impact samples have trimmed attacks and tails for triggering on the simulation clock.
 
 The engine, crowd, collision, pit tools, kerb, DRS and road-contact effects tagged **OpenAI Sound** were generated in Codex. The mid- and high-load engine loops come from one continuous V6 rev sweep. The clips are tuned to lower crankshaft harmonics at the game's RPM anchors. A separate generated chassis vibration follows engine speed and load beneath the exhaust.
 
@@ -104,6 +104,7 @@ The stems listed below are 44.1 kHz MPEG Layer III. The score and wind are stere
 | [radio-static.mp3](audio/radio-static.mp3) | Radio carrier static | Original offline synthesis | 84,994 |
 | [rain.mp3](audio/rain.mp3) | Steady rainfall | Heavy rainfall recording (CC BY-SA 3.0) | 93,771 |
 | [red-light.mp3](audio/red-light.mp3) | Start gantry | Original offline synthesis | 3,492 |
+| [rotor.mp3](audio/rotor.mp3) | Helicopter cabin and rotor loop | OpenAI Sound | 56,991 |
 | [rewind.mp3](audio/rewind.mp3) | Replay and flashback rewind | Original offline synthesis | 8,821 |
 | [skid.mp3](audio/skid.mp3) | Titanium skid-block contact | Original offline synthesis | 84,994 |
 | [spray.mp3](audio/spray.mp3) | High-speed tyre spray | OpenAI Sound | 46,124 |
@@ -113,4 +114,4 @@ The stems listed below are 44.1 kHz MPEG Layer III. The score and wind are stere
 | [tyre.mp3](audio/tyre.mp3) | Tyre scrub and lockup | OpenAI Sound | 31,390 |
 | [wind.mp3](audio/wind.mp3) | Aero and cockpit wind | Original offline synthesis | 113,310 |
 
-The stems listed above total **3,008,467 bytes**. The engineer radio clips add **1,035,828 bytes**.
+The stems listed above total **3,065,458 bytes**. The engineer radio clips add **1,035,828 bytes**.

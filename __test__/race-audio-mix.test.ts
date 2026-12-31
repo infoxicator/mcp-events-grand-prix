@@ -131,6 +131,21 @@ describe('racing audio mix', () => {
   }
  });
 
+ it('starts the rotor only on the helicopter cut and retires it on the next cut',async()=>{
+  const {context,loops,stops}=audioDeviceStub();
+  const mixer=createRaceMixer(context,.55,false,false),race=createRace(),track=getTrack('monza');
+  const render=(camera:string)=>mixer.update(race,'a',track,{camera,visible:true,connected:true,replay:false});
+  race.phase='racing';
+  try{
+   render('cable');await new Promise<void>(resolve=>setImmediate(resolve));render('cable');
+   expect(loops).not.toContain('rotor');
+   render('helicopter');await new Promise<void>(resolve=>setImmediate(resolve));render('helicopter');
+   expect(loops.filter(name=>name==='rotor')).toHaveLength(1);
+   render('trackside');render('chase');
+   expect(stops.filter(name=>name==='rotor')).toHaveLength(1);
+  }finally{mixer.dispose();vi.unstubAllGlobals();}
+ });
+
  it('plays each corner on its own clock, stays quiet through a repair hold, and releases once', async () => {
   const {device, context, oneShots} = audioDeviceStub();
   const mixer = createRaceMixer(context, .65, false, true);

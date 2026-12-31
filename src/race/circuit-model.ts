@@ -208,6 +208,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
  `;
  let reflectionMs=embedded?50:sharedDisplay?105:batchCrowds?80:33.33;
  let circuitRoot:T.Group|undefined;
+ let fly:ReturnType<typeof installScenery>['fly']|undefined;
  let updateWoodland:((view:T.PerspectiveCamera,compact:boolean)=>void)|undefined;
  let treeLight:ReturnType<typeof woodlandLight>|undefined;
  let stripLight:ReturnType<typeof neonSpill>|undefined;
@@ -1408,13 +1409,17 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
    if(embedded||(!Array.isArray(o.material)&&mirrorSurface.test(o.material.name)))mirrorObjects.push(o);
   });
   for(const pair of metalPairs.values())if(pair.far&&pair.near)pair.far.visible=false;
-  if(kit)detailProps.push(...installScenery(gltf.scene,kit.scene,sites,print,animation,!!track.night,roofs,sharedDisplay));
+  if(kit){
+   const scenery=installScenery(track,gltf.scene,kit.scene,sites,print,animation,!!track.night,roofs,sharedDisplay);
+   detailProps.push(...scenery.groups);
+   fly=scenery.fly;
+  }
   if(track.night)gltf.scene.add(nightLights(track,kit?sites:[],surfaceWater));
   if(forest&&treeLight){
    forest.seed();
-   for(const s of sites)if(s.name!=='portal'){
+   for(const s of sites)if(!/^(portal|plant|solar|workshop|trolley)$/.test(s.name)){
     const p=s.matrix.elements;
-    const radius=s.name==='hangar'?25:s.name==='lift'||s.name==='hauler'?5:s.name==='gallery'||s.name==='tribuna'?13:/^(marquee|lodge|rotunda)$/.test(s.name)?8:1.2;
+    const radius=s.name==='hangar'?25:s.name==='lift'||s.name==='hauler'?5:s.name==='gallery'||s.name==='tribuna'?13:/^(marquee|lodge|rotunda|control)$/.test(s.name)?8:/^(cascina|auberge)$/.test(s.name)?10:1.2;
     treeLight.contact(p[12],p[14],radius);
    }
    updateWoodland=forest.finish(gltf.scene,animation,surfaceWater,treeLight.shade);
@@ -1545,7 +1550,8 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
    }
   }else previousCamera=null;
   distantInstances?.(camera);
- },update(time:number,focus:T.Vector3,camera:T.Vector3,shadowExtent:number,balanced:boolean,highQuality:boolean,view?:T.PerspectiveCamera){
+ },update(time:number,focus:T.Vector3,camera:T.Vector3,shadowExtent:number,balanced:boolean,highQuality:boolean,view?:T.PerspectiveCamera,flightSeconds?:number){
+  fly?.(flightSeconds);
   if(view){updateWoodland?.(view,embedded||sharedDisplay);updateVerge?.(view,highQuality);}
   if(!batchCrowds&&lastPropCamera.distanceToSquared(camera)>36){
    lastPropCamera.copy(camera);updateProps(camera);
