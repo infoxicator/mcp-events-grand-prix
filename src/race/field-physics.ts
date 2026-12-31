@@ -2,7 +2,7 @@ import type {Compound, Race} from './types';
 import {FEEL} from './feel-tuning';
 import {opponents, playerEntry, type FieldCar} from './grid';
 import type {Track} from './track';
-import {pitBox,pitRoute,teammateInBox,STACK_GAP} from './pit-service';
+import {pitBox,pitRoute,releaseBlocked,teammateInBox,STACK_GAP} from './pit-service';
 import {cornerLimit} from './vehicle';
 import {followNeutralisedQueue,sectorWetnessOf,speedRestriction,weatherTyre,wetGrip,type neutralisedQueue} from './race-control';
 
@@ -124,7 +124,17 @@ export function advanceField(race:Race,track:Track,dt:number,queue?:ReturnType<t
    desiredOffset=yieldToTeammate?Math.max(-margin,Math.min(margin,desiredOffset+2.6)):Math.max(-margin,Math.min(margin,desiredOffset*(1-launch)+lane));
    if(!queue&&!yieldToTeammate)desiredOffset=clearRacingLine(car,desiredOffset,margin,order,undefined,firstNeighbour,lastNeighbour);
   }
-  if(car.service>0){car.lateralVelocity=0;car.service=Math.max(0,car.service-dt);continue;}
+  if(car.service>0){
+   car.lateralVelocity=0;
+   if(car.service<=dt+.06&&releaseBlocked(race,track,car.distance)){
+    car.releaseDelay=(car.releaseDelay??0)+Math.max(0,dt-car.service);
+    car.service=Math.max(1e-8,car.service-dt);
+   }else{
+    delete car.releaseDelay;
+    car.service=Math.max(0,car.service-dt);
+   }
+   continue;
+  }
   let leader:typeof order[number]|undefined;
   for(let j=rank-1;j>=0;j--){
    const ahead=order[j];

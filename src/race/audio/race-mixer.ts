@@ -1,6 +1,6 @@
 import {FEEL} from '../feel-tuning';
 import type {FieldCar} from '../grid';
-import {serviceClock} from '../pit-service';
+import {cornerOffsets, serviceClock} from '../pit-service';
 import type {Track} from '../track';
 import type {Car, Race, Team} from '../types';
 import {automaticGear, engineRpm, VEHICLE} from '../vehicle';
@@ -9,7 +9,7 @@ import {cameraProfile, clamp, engineBands, kerbFrequency, spatialMix, startLight
 import {createMusic} from './music';
 import {createPowerUnit, type PositionMix} from './power-unit';
 import {createRadioVoice, type RadioSpeech} from './radio';
-import {createSampleBank, fallbackMotor, gain, loopLayer, retireSource, source, target, type EffectSample, type LoopSample, type Sample} from './samples';
+import {createSampleBank, fallbackMotor, gain, loopLayer, retireSource, source, target, type EffectSample, type LoopSample} from './samples';
 import {carAudioSample, type DriveAudioSample} from './telemetry';
 
 export type CockpitTone = 'drs-ready' | 'shift' | 'ui-click' | 'deny' | 'pb' | 'warning' | 'chequered';
@@ -55,7 +55,11 @@ const effects: EffectSample[] = ['impact', 'kerb', 'pit-gun', 'pit-jack', 'pit-r
  'red-light', 'lights-out', 'radio-on', 'radio-off', 'drs', 'tyre-pickup', 'rewind'];
 const layers: LoopSample[] = ['engine-body', 'gearbox', 'turbo', 'inverter', 'tyre', 'tyre-roll', 'brakes', 'gravel', 'grass', 'skid',
  'wind', 'crowd', 'rain', 'spray', 'radio-static'];
-const cues: Sample[] = ['music-grid', 'music-race', 'music-lights', 'music-finish'];
+// Trigger once when the simulation crosses the same cues that drive the hands
+// and centre locks. A seek into a repair hold must not replay every wheel gun.
+const wheelCues: readonly [number, EffectSample, number, number][] = [
+ [.17, 'pit-gun', .24, 1], [.49, 'pit-socket', .16, 1], [1.62, 'pit-seat', .28, 1], [1.71, 'pit-torque', .23, 1.36],
+];
 
 export function createRaceMixer(context: AudioContext, volume: number, musicEnabled: boolean, drive: boolean) {
  const mix = createMastering(context, volume);
@@ -94,7 +98,7 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
  let previousTick = -1, wasReplay = false, previousTime = 0;
  let wheelPhase = 0, previousSurfaceTime = 0;
  let roughTrack: {since: number; side: number} | undefined;
- let duckUntil = 0, transientDuck = 0, radio = false, disposed = false, musicReady = musicEnabled;
+ let duckUntil = 0, transientDuck = 0, radio = false, disposed = false, scoring = musicEnabled;
  const kerbNext = [0, 0];
  const heard: Record<Team, number> = {a: -1, b: -1};
  const flatSpots: Record<Team, number> = {a: 0, b: 0};
@@ -102,7 +106,6 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
  let visibility = volume > 0, cueGeneration = 0;
  const oneShots = new Map<AudioBufferSourceNode, GainNode>();
 
- if (musicEnabled) for (const id of cues) void samples.load(id);
  for (const band of engineBands) void samples.load(band.id);
  for (const id of [...effects, ...layers]) void samples.load(id);
 
@@ -217,19 +220,27 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
  function carEffects(sample: DriveAudioSample, position: PositionMix, pitClock: number) {
   const {gain: level, pan} = position;
   if (sample.drs && !drs && drive) cue('drs', .18, 'radioUi');
+  if (sample.pit === 'entry' && pit !== 'entry') {
+   for (const [, id] of wheelCues) void samples.load(id);
+  }
   if (sample.pit === 'stopped') {
-   const next = pitClock < .31 ? 0 : pitClock < 1.50 ? 1 : pitClock < 2.17 ? 2 : 3;
-   if (next !== service) {
-    if (next === 0) cue('pit-jack', .31 * level, 'fx', 1.13, pan);
-    if (next === 1 || next === 2) {
-     for (let corner = 0; corner < 4; corner++) {
-      cue('pit-gun', .25 * level, 'fx', .89 + corner * .081, pan + (corner % 2 ? .53 : -.53), corner * .084);
+   const previous = Math.max(service, pitClock - .19);
+   if (previous < .08 && pitClock >= .08) cue('pit-jack', .31 * level, 'fx', 1.13, pan);
+   if (pitClock > previous && level > .01) {
+    let tools = false;
+    for (let i = 0; i < 4; i++) {
+     const offset = cornerOffsets[i];
+     for (const [at, id, amount, rate] of wheelCues) {
+      if (previous >= at + offset || pitClock < at + offset) continue;
+      const side = i % 2 ? .46 : -.46;
+      cue(id, amount * level * (i < 2 ? 1 : .83), 'fx', rate * (.93 + .047 * i), pan + side);
+      tools = true;
      }
-     if (level > .12) duck(.53, .58);
     }
-    if (next === 3) cue('pit-jack', .42 * level, 'fx', .81, pan);
-    service = next;
+    if (tools && level > .12) duck(.50, .40);
    }
+   if (previous < 2.34 && pitClock >= 2.34) cue('pit-jack', .42 * level, 'fx', .81, pan);
+   service = pitClock;
   } else {
    if (pit === 'stopped' && sample.pit === 'exit') cue('pit-release', .30 * level, 'fx', 1, pan);
    service = -1;
@@ -295,6 +306,9 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
   previousTeam = team;
   previousTick = race.tick;
   wasReplay = frame.replay;
+  // Decode the current cue on demand. Pre-roll only the next start cue so
+  // the four tracks never contend with initial model uploads on a new grid.
+  if (visibility && scoring && race.phase === 'lights' && lastPhase !== 'lights') void samples.load('music-race');
   score.update({
    phase: race.phase, finalLap: race.cars[team].lap + 1 >= race.laps,
    visible: visibility, paused: frame.paused, replay: frame.replay,
@@ -367,8 +381,15 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
    if (time < 0 || time === heard[car.team] || time > race.time) return;
    heard[car.team] = time;
    if (race.time - time > Math.min(.95, Math.max(.29, (race.time - previousTime) * 1.2))) return;
-   const severity = clamp(Math.max(...(car.damage ?? [.18])) * 1.35, .22, 1);
-   cue('impact', (.41 + severity * .63) * position.gain, 'fx', .98 - severity * .16, position.pan);
+   const hit = car.lastImpact!;
+   const severity = clamp(hit.strength ?? Math.max(...(car.damage ?? [.18])), .03, 1);
+   const pan = position.pan + (hit.side ?? 0) * (profile.spatial ? -.08 : -.38);
+   const level = position.gain * Math.sqrt(severity);
+   cue('impact', (.16 + .72 * Math.sqrt(severity)) * position.gain, 'fx', 1.09 - severity * .30, pan);
+   if (hit.source === 'BARRIER' && !hit.headOn && (hit.speed ?? car.speed) > 8) {
+    cue('guardrail', .65 * level, 'fx', 1.33 - severity * .41, pan, .027);
+   }
+   if (severity >= .18) cue('carbon', .64 * level, 'fx', 1.08 - severity * .14, pan * .65, .042);
    if (position.gain > .1) duck(.51 + severity * .28, .58);
   }
   impact(car, spatial);
@@ -453,7 +474,7 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
    if (!value) setVisible(false);
   },
   setMusic(enabled: boolean) {
-   if (enabled && !musicReady) { musicReady = true; for (const id of cues) void samples.load(id); }
+   scoring = enabled;
    score.enable(enabled);
   },
   setVisible,

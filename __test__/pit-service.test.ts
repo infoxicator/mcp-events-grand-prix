@@ -4,7 +4,7 @@ import {kerbHeight} from '../src/race/suspension';
 import {grid,opponents} from '../src/race/grid';
 import {advanceField} from '../src/race/field-physics';
 import {getTrack} from '../src/race/track';
-import {BOX_OFFSET,canRelease,garageVisits,pitRoute,cornerService,frontJackPose,jackLift,pitBox,pitBoxOffset,releaseGreen,serviceClock} from '../src/race/pit-service';
+import {BOX_OFFSET,canRelease,serviceComplete,servicePhase,releaseConflict,cornerLocked,garageVisits,pitRoute,cornerService,frontJackPose,jackLift,pitBox,pitBoxOffset,releaseGreen,serviceClock} from '../src/race/pit-service';
 
 describe('pit service',()=>{
  it.each(['monza','las-vegas'] as const)('services simultaneous arrivals in separate boxes on %s',id=>{
@@ -133,6 +133,31 @@ describe('pit service',()=>{
   expect(jackLift(car)).toMatchObject({front:0,rear:0});
   expect(canRelease(car)).toBe(false);
   car.pitTime=8.6;expect(canRelease(car)).toBe(true);
+ });
+ it.each(['monza','silverstone','spa-francorchamps','las-vegas'] as const)('keeps the light red for passing traffic on a different lap at %s',id=>{
+  const track=getTrack(id),race=createRace(4,id),car=race.cars.a,other=race.cars.b;
+  const box=pitBox(track,'a');
+  Object.assign(car,{pit:'stopped',distance:track.LENGTH+box,offset:pitBoxOffset(track),pitTime:2.6,totalStop:2.6});
+  Object.assign(other,{pit:'exit',distance:box-25,offset:track.pitOffset(box-25),speed:22});
+  expect(serviceComplete(race,track,car,2.6)).toBe(false);
+  expect(canRelease(car)).toBe(false);expect(servicePhase(car)).toBe('Hold for traffic');
+  car.pitTime=2.9;
+  expect(serviceComplete(race,track,car,2.6)).toBe(false);
+  expect(car.releaseDelay).toBeCloseTo(.3);
+  other.distance=box+2;
+  expect(serviceComplete(race,track,car,2.6)).toBe(true);
+  expect(canRelease(car)).toBe(true);
+  other.distance=box-25;other.offset=pitBoxOffset(track);
+  expect(releaseConflict(track,box,other)).toBe(false);
+  other.offset=track.pitOffset(box-25);other.speed=0;
+  expect(releaseConflict(track,box,other)).toBe(false);
+  other.speed=22;other.pit='none';expect(releaseConflict(track,box,other)).toBe(false);
+ });
+ it('holds all four confirmed corner signals during a long repair',()=>{
+  const car={distance:0,pit:'stopped',pitTime:4,totalStop:6.7};
+  expect(servicePhase(car)).toBe('Repairs');
+  for(let i=0;i<4;i++)expect(cornerLocked(serviceClock(car),i)).toBe(true);
+  expect(canRelease(car)).toBe(false);
  });
  it('keeps the car lifted while any wheel is off and clears the guns before release',()=>{
   for(let i=0;i<4;i++){

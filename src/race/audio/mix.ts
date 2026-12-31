@@ -41,7 +41,7 @@ export function cameraProfile(camera: string) {
  switch (mode) {
  case 'cockpit': case 'tcam': case 'nose': case 'chase': return profiles[mode];
  case 'side': case 'trackside': case 'pits': case 'maggotts': case 'fanzone': case 'eau': case 'pouhon': return profiles.trackside;
- case 'helicopter': case 'flythrough': case 'sphere': case 'strip': case 'wing': case 'radar': return profiles.aerial;
+ case 'cable': case 'helicopter': case 'flythrough': case 'sphere': case 'strip': case 'wing': case 'radar': return profiles.aerial;
  default: return profiles.broadcast;
  }
 }

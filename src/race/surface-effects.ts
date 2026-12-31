@@ -90,9 +90,16 @@ export function surfaceEffects(scene:T.Scene,track:Track,heightAt:(d:number)=>nu
    const locked=pit==='none'&&'lockup' in car&&(car.lockup??0)>.12;
    const wheelspin=pit==='none'&&'throttle' in car&&(car.throttle??0)>.85&&velocity>3&&velocity<14;
    const dirt=pit==='none'&&Math.abs(car.offset)>track.trackHalfWidth(car.distance)+.6;
-   if(highQuality&&car.lastImpact?.source==='BARRIER'&&car.lastImpact.time<=r.time&&r.time-car.lastImpact.time<.32&&impactTime[i]!==car.lastImpact.time){
-    impactTime[i]=car.lastImpact.time;
-    for(let j=0;j<10;j++)emit(car.distance-j*.13,car.offset,r.time,Math.sin(j)*.7,velocity*.15,.31+j*.036,.27);
+   const hit=car.lastImpact;
+   if(highQuality&&hit&&hit.time<=r.time&&r.time-hit.time<.75&&impactTime[i]!==hit.time){
+    impactTime[i]=hit.time;
+    const power=Math.sqrt(hit.strength??.55),rail=hit.source==='BARRIER';
+    const total=Math.round((rail?14:8)*power);
+    for(let j=0;j<total;j++){
+     const lateral=rail&&hit.side?-hit.side*(.22+.18*j):Math.sin(j*2.4)*1.7;
+     emit((hit.station??car.distance)-j*.09,hit.offset??car.offset,hit.time,lateral,
+      (hit.speed??velocity)*(.08+.014*j),(.14+.028*j)*power,.25);
+    }
    }
    if(highQuality&&velocity>48&&(r.control?.wetness??0)>.32){
     for(const side of sides){

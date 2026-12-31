@@ -7,7 +7,10 @@ export function battleStation(a:number,b:number){
  const gap=a-b,leaderWeight=MathUtils.smoothstep(Math.abs(gap),35,90);
  return (a+b)/2+Math.abs(gap)*.5*leaderWeight;
 }
-export const AERIAL_CAMERA={back:75,side:100,height:190,fov:55};
+// Long glass keeps cars readable at survey height. The cable camera runs
+// inside the road corridor so that trackside towers can't occlude a battle.
+export const AERIAL_CAMERA={back:75,side:100,height:190,fov:34};
+export const CABLE_CAMERA={back:27,side:6.5,height:33,fov:44};
 export const SIDE_CAMERA={back:10,side:26,height:14,fov:48};
 export const CHASE_CAMERA={back:22,side:5,height:3.5,fov:52};
 export class TrackingCameraRig {

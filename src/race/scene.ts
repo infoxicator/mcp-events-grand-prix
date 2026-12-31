@@ -38,12 +38,13 @@ import {FEEL} from './feel-tuning';
 import {damageLevel} from './crashes';
 import {surfaceAt} from './physics';
 import {createRacingLine,type RacingLineMode} from './racing-line';
-import {TrackingCameraRig,AERIAL_CAMERA,SIDE_CAMERA,CHASE_CAMERA} from './tracking-camera';
+import {PitCameraRig} from './pit-camera';
+import {TrackingCameraRig,CABLE_CAMERA,AERIAL_CAMERA,SIDE_CAMERA,CHASE_CAMERA} from './tracking-camera';
 import {createSafetyCar} from './safety-car-model';
 import type {RaceControl} from './race-control';
 import {cacheCascadeUniforms,prepareSunLighting,StandaloneSunShadow,standaloneShadowMotion,standaloneShadowQuality,warmStandalonePitShadows} from './standalone-shadows';
 
-export type CameraMode='broadcast'|'side'|'cockpit-a'|'cockpit-b'|'helicopter'|'flythrough'|'detail'|'sphere'|'strip'|'wing'|'fanzone'|'eau-rouge'|'radar'|'pouhon'|'maggotts'|'showroom'|'tcam-a'|'tcam-b'|'chase'|'pits'|'trackside'|'chase-a'|'chase-b'|'nose-a'|'nose-b';
+export type CameraMode='broadcast'|'side'|'cockpit-a'|'cockpit-b'|'helicopter'|'cable'|'flythrough'|'detail'|'sphere'|'strip'|'wing'|'fanzone'|'eau-rouge'|'radar'|'pouhon'|'maggotts'|'showroom'|'tcam-a'|'tcam-b'|'chase'|'pits'|'trackside'|'chase-a'|'chase-b'|'nose-a'|'nose-b';
 export function circuitCamera(mode:CameraMode,circuit:Track['id']):CameraMode{
  if(mode==='sphere'||mode==='strip')return circuit==='las-vegas'?mode:'side';
  if(mode==='eau-rouge'||mode==='radar'||mode==='pouhon')return circuit==='spa-francorchamps'?mode:'side';
@@ -51,7 +52,7 @@ export function circuitCamera(mode:CameraMode,circuit:Track['id']):CameraMode{
  if(mode==='wing'||mode==='fanzone'||mode==='maggotts')return circuit==='silverstone'?mode:'side';
  return mode;
 }
-export interface RenderCar{brake?:number;throttle?:number;lockup?:number;wheelspin?:number;damage?:[number,number,number,number];ersPowerKw?:number;lastImpact?:{time:number;source:string};distance:number;offset:number;speed:number;steering?:number;pit?:string;pitTime?:number;totalStop?:number;instruction?:{tyre?:string};heading?:number;acceleration?:number;lateralG?:number;compound?:string;drs?:boolean;gear?:number;rpm?:number;ers?:number;lastLap?:number;bestLap?:number}
+export interface RenderCar{brake?:number;throttle?:number;lockup?:number;wheelspin?:number;damage?:[number,number,number,number];ersPowerKw?:number;lastImpact?:import('./types').ImpactStamp;distance:number;offset:number;speed:number;steering?:number;pit?:string;pitTime?:number;totalStop?:number;instruction?:{tyre?:string};heading?:number;acceleration?:number;lateralG?:number;compound?:string;drs?:boolean;gear?:number;rpm?:number;ers?:number;lastLap?:number;bestLap?:number}
 export interface RenderRace{countdown?:number;field?:FieldCar[];control?:RaceControl;laps?:number;cars:Record<'a'|'b',RenderCar>;time:number;phase:string}
 const embeddedHDR=new Map<string,Promise<ReturnType<HDRLoader['parse']>>>();
 function reflectionData(url:string,signal:AbortSignal|undefined,embedded:boolean){
@@ -507,6 +508,8 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
  const director=new BroadcastDirector(),driverHead=new DriverHead(),mountRotation=new T.Quaternion();
  let cameraTrauma=0,lastCameraNow:number|null=null,smoothBoostFov=0,smoothChaseSteer=0,smoothChasePull=5.6;
  const seenImpactTime:Record<'a'|'b',number>={a:-1,b:-1};
+ const pitCamera=new PitCameraRig(),cable=new TrackingCameraRig(CABLE_CAMERA);
+ let pitVisit:GarageVisit|undefined,incidentSeat:'a'|'b'|undefined,incidentStamp=-Infinity;
  const aerial=new TrackingCameraRig(AERIAL_CAMERA),side=new TrackingCameraRig(SIDE_CAMERA),chase=new TrackingCameraRig(CHASE_CAMERA),target=new T.Vector3(),desired=new T.Vector3();
  const carPosA=new T.Vector3(),carPosB=new T.Vector3(),focusPos=new T.Vector3(),rearPos=new T.Vector3(),upAxis=new T.Vector3(0,1,0),detailPos=new T.Vector3(),detailOffset=new T.Vector3(0,.45,0);
  const visitMap=new Map<Constructor,GarageVisit>();
@@ -1071,9 +1074,16 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    featured??=stoppedFallback;
    covering=featured?.entry.constructorId;
   }
-  const mode=warmMode??(selectedMode==='broadcast'?(featured?'pits':director.update(now,!!(recentImpact(race.cars.a,race.time)||recentImpact(race.cars.b,race.time)))):selectedMode);
+  const impactA=recentImpact(race.cars.a,race.time),impactB=recentImpact(race.cars.b,race.time);
+  const incident=impactA||impactB;
+  if(incident){
+   incidentSeat=impactA&&(!impactB||(race.cars.a.lastImpact!.strength??0)>=(race.cars.b.lastImpact!.strength??0))?'a':'b';
+   incidentStamp=race.cars[incidentSeat].lastImpact!.time;
+  }else if(race.time<incidentStamp||race.time-incidentStamp>2.1)incidentSeat=undefined;
+  const mode=warmMode??(selectedMode==='broadcast'?(featured?'pits':director.update(now,!!incident)):selectedMode);
+  pitVisit=mode==='pits'?featured:undefined;
   const previousMode=activeMode,cameraCut=mode!==previousMode;
-  if(cameraCut){aerial.reset();side.reset();chase.reset();driverHead.reset();activeMode=mode;}
+  if(cameraCut){aerial.reset();cable.reset();side.reset();chase.reset();driverHead.reset();activeMode=mode;}
   if(previousMode==='showroom'&&cars[studioSeat].root.parent===studio?.scene)scene.add(cars[studioSeat].root);
   surfaceWater.value=race.control?.wetness??0;
   renderer.info.reset();container.classList.toggle('visor-edge',params.has('visor')&&mode.startsWith('cockpit'));
@@ -1086,7 +1096,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   const onboard=mode.startsWith('cockpit')||mode.startsWith('tcam');
   const playerCam=onboard||mode.startsWith('chase-')||mode.startsWith('nose-');
   const leader=race.cars.a.distance>=race.cars.b.distance?'a':'b';
-  const focus=playerCam?(mode.endsWith('-b')?'b':'a'):mode==='detail'?(params.get('subject')==='b'?'b':'a'):mode==='pits'&&featured?.entry.seat?featured.entry.seat:leader;
+  const focus=playerCam?(mode.endsWith('-b')?'b':'a'):mode==='detail'?(params.get('subject')==='b'?'b':'a'):mode==='pits'&&featured?.entry.seat?featured.entry.seat:mode==='trackside'&&incidentSeat?incidentSeat:leader;
   if(hiddenCar){cars[hiddenCar].root.visible=false;cars[hiddenCar==='a'?'b':'a'].root.visible=true;}
   const c=race.cars[focus],p=mode==='pits'&&featured?carPosition({distance:pitBox(track,featured.entry.constructorId),offset:boxOffset},focusPos):(focus==='a'?carPosA:carPosB),elapsed=now/1000;
   // Resolve the shadow of fingers wrapped around the rim. Keep the larger
@@ -1109,7 +1119,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   redArrows?.update(race,elapsed,chequered,reducedMotion.matches);
   circuit.sphereShow?.update(race,track,elapsed,chequered);
   if(sphereSpill&&circuit.sphereShow){const u=circuit.sphereShow.material.uniforms;sphereSpill.color.set('#ffbd62').lerp(darkBlue,u.helmetMix.value).lerp(flagWhite,u.flagMix.value);}
-  sparks.update(race,p);impacts.update(race,camera);surfaceFx.update(race,renderer.domElement.height,!embedded&&!balanced);
+  sparks.update(race,p);surfaceFx.update(race,renderer.domElement.height,!embedded&&!balanced);
   if(night){
    // The exported fixtures are 45 m apart with a shorter span at the timing line.
    const station=track.wrap(c.distance),row=Math.floor(station/45)*45,next=Math.min(row+45,track.LENGTH);
@@ -1137,7 +1147,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
      light.color.set(box!==null?'#fff3e6':side<0?'#f6ebff':'#d7f1ff');
     }
     light.angle=box!==null?1.34:1.22;
-    light.intensity=box!==null?470:i>=4?floodlightCandela*.46:floodlightCandela*fixtureGains[i]*(1-T.MathUtils.smoothstep(i<2?travel:1-travel,.59,1));
+    light.intensity=box!==null?(firstBox===secondBox?168:236):i>=4?floodlightCandela*.46:floodlightCandela*fixtureGains[i]*(1-T.MathUtils.smoothstep(i<2?travel:1-travel,.59,1));
    });
    if(probe&&vegas&&sphereSpill){const mix=1-T.MathUtils.smoothstep(vegas.spherePosition.distanceTo(p),90,450);
     zoneProbe(sphereProbe,sphereSpill.color,-.61,.79);probe.sh.copy(hospitalityProbe).lerp(sphereProbe,mix);probe.intensity=.13+mix*.26;}
@@ -1155,7 +1165,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    if(FEEL.switches.cameraShake&&motionScale>0&&race.phase==='racing'){
     if(v.lastImpact&&v.lastImpact.time!==seenImpactTime[id]&&race.time>=v.lastImpact.time&&race.time-v.lastImpact.time<.45){
      seenImpactTime[id]=v.lastImpact.time;
-     cameraTrauma=Math.min(1,cameraTrauma+.36+damageLevel(v.damage)*FEEL.shake.impactScale);
+     cameraTrauma=Math.min(1,cameraTrauma+.26+Math.sqrt(v.lastImpact.strength??damageLevel(v.damage))*FEEL.shake.impactScale);
     }
     const kerb=Math.max(kerbHeight(track,v.distance,v.offset-.82),kerbHeight(track,v.distance,v.offset+.82));
     if(kerb>.012&&v.speed>8)cameraTrauma=Math.max(cameraTrauma,Math.min(.42,kerb*4.5*speedNorm*FEEL.shake.kerbGain/.24));
@@ -1268,23 +1278,24 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   }else if(mode==='sphere'&&vegas){const sp=vegas.spherePosition;const direction=params.get('angle')==='reverse'?-1:1;camera.position.set(sp.x+direction*190,88,sp.z+direction*200);camera.lookAt(target.set(sp.x,42,sp.z));camera.fov=52;cameraLabel='SPHERE / NIGHT SESSION';
   }else if(mode==='strip'&&vegas){const q=track.project(-115.1719,36.1093),aim=track.project(-115.1730,36.1145);camera.position.set(q.x,117,q.z);camera.lookAt(target.set(aim.x,30,aim.z));camera.fov=59;cameraLabel='THE STRIP / NIGHT AERIAL';
   }else if(mode==='trackside'){
-   const station=track.wrap(c.distance),anchor=track.wrap(Math.floor(station/85)*85+55);
-   const lens=pointAt(anchor,track.trackHalfWidth(anchor)+1.15);
-   camera.position.set(lens.x,circuit.heightAt(anchor)+1.38,lens.z);
+   // Hold a single reverse angle on the actual contact, even if the driver
+   // struck the wall behind the leader or crossed a normal camera boundary.
+   const hit=incidentSeat?c.lastImpact:undefined;
+   const station=track.wrap(c.distance),anchor=track.wrap(hit?.station!==undefined?hit.station+20:Math.floor(station/85)*85+55);
+   const lens=pointAt(anchor,(hit?.side?-hit.side:1)*(track.trackHalfWidth(anchor)+1.15));
+   camera.position.set(lens.x,circuit.heightAt(anchor)+(hit?3.15:1.38),lens.z);
    target.copy(p);target.y+=.55;
    if(cameraCut||panAnchor!==anchor||now<=panTime||reducedMotion.matches)pan.copy(target);else pan.lerp(target,-Math.expm1(-(now-panTime)/36));
    panTime=now;panAnchor=anchor;camera.lookAt(pan);
    if(!reducedMotion.matches)camera.rotateZ(.0009*Math.sin(now*.063)*(1-T.MathUtils.smoothstep(camera.position.distanceTo(target),5,21)));
    camera.fov=T.MathUtils.clamp(T.MathUtils.radToDeg(2*Math.atan(4.9/camera.position.distanceTo(target))),17,55);
-   cameraLabel='TRACKSIDE / FIXED';
+   cameraLabel=hit?'TRACKSIDE / CONTACT':'TRACKSIDE / FIXED';
   }else if(mode==='pits'){
    if(featured){
     const car=featured.car,box=pitBox(track,featured.entry.constructorId);
-    const q=pointAt(box+(british?3.8:5.9),boxOffset-track.PIT_SIDE*(british?5.4:4.4));
-    const a=pointAt(box,car.pit==='stopped'?(car.offset??boxOffset):boxOffset),floor=circuit.heightAt(box);
-    camera.position.set(q.x,floor+(british?3.05:2.75),q.z);
-    camera.lookAt(target.set(a.x,floor+(british?.75:.65),a.z));
-    camera.fov=british?49:52;cameraLabel='PIT BOX / '+featured.entry.team.toUpperCase();
+    const rig=pitCamera.update(track,featured,circuit.heightAt,camera.aspect,reducedMotion.matches);
+    camera.position.copy(rig.position);camera.lookAt(target.copy(rig.target));
+    camera.fov=rig.fov;cameraLabel='PIT BOX / '+featured.entry.team.toUpperCase();
     let neighbour:GarageVisit|undefined;
     if(car.pit==='stopped')for(const v of visits.values())if(v.entry.constructorId!==featured.entry.constructorId&&v.car.pit==='stopped'&&Math.abs(pitBox(track,v.entry.constructorId)-box)<=28.01){neighbour=v;break;}
     if(car.pit==='stopped'&&neighbour){
@@ -1301,20 +1312,28 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   }else if(mode==='detail'){
    const root=cars[focus].root;const angle=params.get('angle')??'front';if(angle==='rear')detailPos.set(-4.4,1.75,-6.1);else if(angle==='side')detailPos.set(-7,1.1,0);else if(angle==='top')detailPos.set(.01,10,.01);else detailPos.set(-4.1,1.65,6.1);desired.copy(root.localToWorld(detailPos));camera.position.copy(desired);target.copy(root.position).add(detailOffset);camera.lookAt(target);camera.fov=35;cameraLabel='CAR DETAIL / MCP GP';
   }else if(mode==='flythrough'){
-   const fp=pointAt(elapsed*90,45),ahead=pointAt(elapsed*90+90);camera.position.set(fp.x,55,fp.z);camera.lookAt(target.set(ahead.x,0,ahead.z));camera.fov=48;cameraLabel=`${track.name.toUpperCase()} / CIRCUIT TOUR`;
+   // Keep the tour over the track in Vegas and follow the height of the
+   // terrain through Eau Rouge. Smooth the heading across short chicanes.
+   const d=race.time*57,phase=d*Math.PI*2/track.LENGTH,look=d+69;
+   const fp=pointAt(d,Math.sin(phase*3)*(night?5:13)),ahead=pointAt(look),beyond=pointAt(look+57);
+   const altitude=(night?69:44)+11*Math.cos(phase*5);
+   camera.position.set(fp.x,circuit.heightAt(d)+altitude,fp.z);
+   camera.lookAt(target.set(.72*ahead.x+.28*beyond.x,circuit.heightAt(look)+3,.72*ahead.z+.28*beyond.z));camera.fov=54;cameraLabel=`${track.name.toUpperCase()} / CIRCUIT TOUR`;
   }else{
    // Each external shot follows continuously for its entire hold: no moving
    // trackside anchors, leader-swap jumps or gap-triggered zoom changes.
-   const rig=mode==='helicopter'?aerial:mode==='chase'?chase:side;
+   const rig=mode==='helicopter'?aerial:mode==='cable'?cable:mode==='chase'?chase:side;
    const pose=rig.update(track,race.cars.a,race.cars.b,circuit.heightAt,now);
    camera.position.copy(pose.position);target.copy(pose.target);camera.lookAt(target);camera.fov=rig.lens.fov;
-   cameraLabel=mode==='helicopter'?'AERIAL / HELICAM':mode==='chase'?'CHASE / STABILISED':'SIDE / STABILISED';
+   if(mode==='helicopter'||mode==='cable')camera.fov+=Math.max(0,1.36-camera.aspect)*27;
+   cameraLabel=mode==='helicopter'?'AERIAL / HELICAM':mode==='cable'?'CABLE CAM / FOLLOW':mode==='chase'?'CHASE / STABILISED':'SIDE / STABILISED';
   }
   // The cockpit lens resolves the wheel centimetres away. From the aircraft
   // that same near plane aliases centimetre-separated road, paint and verge
   // layers into the same depth value. Set the range for the actual shot.
-  camera.near=mode==='helicopter'?8:mode==='strip'||mode==='sphere'||mode==='maggotts'?3:mode==='flythrough'?1:mode==='side'?.5:.06;
+  camera.near=mode==='helicopter'?8:mode==='cable'?2:mode==='strip'||mode==='sphere'||mode==='maggotts'?3:mode==='flythrough'?1:mode==='side'?.5:.06;
   camera.updateProjectionMatrix();camera.updateMatrixWorld();
+  impacts.update(race,camera);
   const signal=circuit.signals.update(race,camera.position,now);
   circuit.people.update(elapsed,cars.a.root.position,cars.b.root.position,race.phase==='racing'&&race.cars.a.distance<track.LENGTH,race.phase==='racing'&&race.cars.b.distance<track.LENGTH,chequered,signal);
   crewFrustum.setFromProjectionMatrix(crewProjection.multiplyMatrices(camera.projectionMatrix,camera.matrixWorldInverse));
@@ -1576,13 +1595,13 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   renderer.setSize(w,h,false);composer?.setSize(w,h);sizeBloom(w,h);camera.aspect=w/h;camera.updateProjectionMatrix();
  }
  const resize=new ResizeObserver(sizeScene);resize.observe(container);sizeScene();
- return {render,canvas,get activeCamera(){return activeMode;},get audioPose(){
+ return {render,canvas,get activeCamera(){return activeMode;},get pitVisit(){return pitVisit;},get audioPose(){
   const right=camera.matrixWorld.elements;
   return {position:camera.position,right:{x:right[0],y:right[1],z:right[2]}};
  },audioElevation:(distance:number)=>circuit.heightAt(distance),get ready(){return presentationReady;},get contextLost(){return contextLost||gl.isContextLost();},get startupError(){return warmupError??cars.a.error??cars.b.error??circuit.error??(!embedded?(crew?.error??field.error):undefined)??(contextLost||gl.isContextLost()?'WebGL context lost':null);},setMode:(next:CameraMode)=>{
   selectedMode=circuitCamera(next,track.id);
   if(selectedMode!=='showroom'){releaseOrbit();turntable.pauseClock();}
-  director.reset();aerial.reset();side.reset();chase.reset();
+  director.reset();aerial.reset();cable.reset();side.reset();chase.reset();
   cars[studioSeat].setFinish(selectedMode==='showroom'?finish:'colour');
  },setStudioSeat:(seat:'a'|'b')=>{
   if(seat===studioSeat)return;

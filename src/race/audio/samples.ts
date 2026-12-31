@@ -4,7 +4,8 @@ import type {RadioClip} from './radio-clips';
 export type LoopSample = 'engine-idle' | 'engine-low' | 'engine-mid' | 'engine-high' | 'engine-overrun' | 'engine-body'
  | 'gearbox' | 'turbo' | 'inverter' | 'tyre' | 'tyre-roll' | 'gravel' | 'grass' | 'brakes' | 'skid'
  | 'wind' | 'rain' | 'spray' | 'crowd' | 'radio-static';
-export type EffectSample = 'kerb' | 'impact' | 'pit-gun' | 'pit-jack' | 'pit-release'
+export type EffectSample = 'kerb' | 'impact' | 'carbon' | 'guardrail' | 'pit-gun' | 'pit-jack' | 'pit-release'
+ | 'pit-socket' | 'pit-seat' | 'pit-torque'
  | 'radio-on' | 'radio-off' | 'red-light' | 'lights-out' | 'drs' | 'tyre-pickup' | 'rewind';
 export type Sample = LoopSample | EffectSample | RadioClip | 'music-grid' | 'music-lights' | 'music-race' | 'music-finish';
 

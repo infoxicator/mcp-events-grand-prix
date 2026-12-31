@@ -32,7 +32,7 @@ export function pitDisplay(parent:T.Scene,point:{x:number;z:number},y:number,yaw
  function update(car?:PitTelemetry,driver=''){
   const stopped=car?.pit==='stopped',clock=stopped?serviceClock(car!):-1;
   const go=car&&canRelease(car);
-  const state=go?'green':stopped?'red':car?.pit==='entry'?'amber':'idle';
+  const state=go?'green':car?.releaseDelay!==undefined?'hold':stopped?'red':car?.pit==='entry'?'amber':'idle';
   const tenth=stopped?Number((car.pitTime??0).toFixed(1)):-1;
   let ready=0;
   if(stopped)for(let i=0;i<4;i++)if(cornerLocked(clock,i))ready|=1<<i;
@@ -43,9 +43,9 @@ export function pitDisplay(parent:T.Scene,point:{x:number;z:number},y:number,yaw
   if(state===lastState&&ready===lastReady&&driver===lastDriver)return;
   lastDriver=driver;lastState=state;lastReady=ready;
   ctx.setTransform(2,0,0,2,0,0);ctx.fillStyle='#13191b';ctx.fillRect(0,0,256,96);
-  ctx.fillStyle='#9db8bf';ctx.font='bold 15px Arial';ctx.fillText(team.toUpperCase()+'   '+driver,8,16,242);
+  ctx.fillStyle='#9db8bf';ctx.font='bold 15px Arial';ctx.fillText(state==='hold'?driver+'   HOLD FOR TRAFFIC':team.toUpperCase()+'   '+driver,8,16,242);
   for(const [j,[name,col]] of lamps.entries()){
-   ctx.fillStyle=state===name?col:'#2e3537';ctx.beginPath();ctx.arc(163+j*32,44,10,0,Math.PI*2);ctx.fill();
+   ctx.fillStyle=state===name||state==='hold'&&j===0?col:'#2e3537';ctx.beginPath();ctx.arc(163+j*32,44,10,0,Math.PI*2);ctx.fill();
   }
   for(let i=0;i<4;i++){ctx.fillStyle=(ready&(1<<i))||go?'#62f281':'#495052';ctx.fillRect(9+i*63,74,53,5);ctx.fillStyle='#dae3df';ctx.font='bold 11px monospace';ctx.fillText(['FL','FR','RL','RR'][i],9+i*63,92);}
   map.needsUpdate=true;

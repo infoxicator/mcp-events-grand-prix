@@ -3,10 +3,10 @@ import {contactNames} from './grid';
 import {FEEL} from './feel-tuning';
 import {kerbHeight} from './suspension';
 import {boostJoulesLeft,remainingOrderJoules} from './strategy-radio';
-import {applyImpact,damageLevel,hitBarrier,resolveTraffic,type Impact} from './crashes';
+import {applyImpact,damagedTurnIn,damageLevel,hitBarrier,resolveTraffic,type Impact} from './crashes';
 import {FIELD_STEP_TICKS, classification, opponents, gridSlot, playerEntry, startingField, teammateEntry, type FieldCar} from './grid';
 import {advanceField,clearRacingLine,trafficAhead} from './field-physics';
-import {pitBox,pitRoute,teammateInBox,STACK_GAP} from './pit-service';
+import {pitBox,pitRoute,serviceComplete,teammateInBox,STACK_GAP} from './pit-service';
 import {getTrack,type Track,type CircuitId} from './track';
 import {VEHICLE,automaticGear,brakeCapacity,cornerLimit,drivetrain,engineRpm} from './vehicle';
 import {dryCompounds,followNeutralisedQueue,neutralisedQueue,sectorWetnessOf,speedRestriction,startingRaceControl,stepRaceControl,wetGrip} from './race-control';
@@ -237,8 +237,8 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
  const restriction=speedRestriction(s.control),neutralised=Number.isFinite(restriction),queue=neutralisedQueue(s);
  // Read a stable pair to prevent team iteration order influencing aerodynamics.
  const prior={a:trafficSnapshot(s.cars.a),b:trafficSnapshot(s.cars.b)};
- function crash(car:Car,hit:Impact){
-  const applied=applyImpact(car,hit,s.time);
+ function crash(car:Car,hit:Impact,manual:boolean){
+  const applied=applyImpact(car,hit,s.time,manual);
   if(applied)event(s,'collision',car.team,`${playerEntry(car.team).code} · ${hit.source} CONTACT · ${Math.round(damageLevel(car.damage)*100)}% DAMAGE`);
   return applied;
  }
@@ -256,7 +256,7 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
    c.pitTime+=DT;c.speed=0;c.throttle=0;c.brake=1;c.drs=false;
    const repairExtra=damageRepairSeconds(c.damage);
    const totalStop=c.totalStop??(PIT_STOP_SECONDS+repairExtra);c.totalStop=totalStop;
-   if(c.pitTime+1e-8>=totalStop){
+   if(serviceComplete(s,track,c,totalStop)){
     delete c.totalStop;
     const repaired=!!c.damage;delete c.damage;delete c.lastImpact;
     let fitted:Compound=c.instruction.tyre;
@@ -270,7 +270,7 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
     const used=c.compoundsUsed??=[fitted];
     if(!used.includes(fitted))used.push(fitted);
     c.wear=0;c.temperature=75;c.tyreAge=0;c.stops++;c.instruction.box=false;c.pit='exit';
-    event(s,'pit',team,`${team.toUpperCase()} · ${totalStop.toFixed(1)}s STOP · ${c.compound.toUpperCase()}${repaired?' · DAMAGE REPAIRED':''}`);
+    event(s,'pit',team,`${team.toUpperCase()} · ${c.pitTime.toFixed(1)}s STOP · ${c.compound.toUpperCase()}${repaired?' · DAMAGE REPAIRED':''}`);
    }continue;
   }
   // Conditional boost auto-release (e.g., "Release boost for attack if P4 drops out of range").
@@ -453,7 +453,8 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
   const tyreLong=mass*acceleration+drive.drag+drive.rolling;
   const availableLateral=Math.sqrt(Math.max(0,drive.tyreForce**2-tyreLong**2))/mass;
   const yawLimit=Math.min(5.5*9.81,availableLateral*(1-lockup*.22))/Math.max(2,c.speed);
-  const actualYaw=clamp(demandedYaw,-yawLimit,yawLimit);
+  const manual=Boolean(inputs&&!help&&!aiControl);
+  const actualYaw=clamp(manual?demandedYaw*damagedTurnIn(c):demandedYaw,-yawLimit,yawLimit);
   c.lateralG=-actualYaw*c.speed/9.81;
   const roadCurve=signedCurvatureAt(c.distance),pathScale=Math.max(.65,1-roadCurve*c.offset);
   const progress=c.speed*Math.cos(c.heading)/pathScale;
@@ -470,7 +471,7 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
   if(waiting&&c.distance-before>=Math.max(0,remaining-STACK_GAP)){
    c.distance=before+Math.max(0,remaining-STACK_GAP);c.speed=0;
   }
-  const wall=hitBarrier(c,track,before);if(wall)crash(c,wall);
+  const wall=hitBarrier(c,track,before);if(wall)crash(c,wall,manual);
   if(inputs&&FEEL.switches.distinctSurfaces&&surface!=='track'&&surface!=='kerb'){
    // Scrub high speed dramatically on gravel/grass while keeping low-speed recovery (~50 km/h) clean.
    const over=Math.max(0,c.speed-14);

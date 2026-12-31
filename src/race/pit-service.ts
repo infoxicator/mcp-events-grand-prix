@@ -2,7 +2,7 @@ import {grid,opponents,playerEntry,type FieldCar,type GridEntry} from './grid';
 import type {Race,Team} from './types';
 import type {Track} from './track';
 
-export interface PitTelemetry{distance:number;pit?:string;pitTime?:number;totalStop?:number;offset?:number;heading?:number;compound?:string;previousCompound?:string;instruction?:{tyre?:string}}
+export interface PitTelemetry{distance:number;releaseDelay?:number;pit?:string;pitTime?:number;totalStop?:number;offset?:number;heading?:number;compound?:string;previousCompound?:string;instruction?:{tyre?:string}}
 export type Constructor=GridEntry['constructorId'];
 // Indices of the 28 m garage modules authored in build_circuits.py.
 export const garageBay:Record<Constructor,number>={
@@ -40,6 +40,32 @@ export function teammateInBox(race:Race,track:Track,entry:GridEntry,d:number,box
  return ahead<7 && (ahead>own+.00001||(Math.abs(ahead-own)<=.00001&&!priority));
 }
 export const STACK_GAP=7.5;
+
+/** Predict the crossing where the car accelerates out of its box into the
+ * fast lane. Work in lap-relative metres. Cars queued behind the jacks or
+ * already pulling into another bay do not block the release signal. */
+export function releaseConflict(track:Track,box:number,other:FieldCar){
+ if(other.finishTime!==null||(other.pit!=='entry'&&other.pit!=='exit')||other.speed<2)return false;
+ const gap=boxGap(track,other.distance,box);
+ if(gap>6||gap< -50||Math.abs(other.offset-track.pitOffset(other.distance))>2.1)return false;
+ // The centreline crosses the outer edge of the running lane about 13 m
+ // downstream. Check the interval while both cars could occupy that strip.
+ return gap+other.speed*1.45<20&&gap+other.speed*2.1>6;
+}
+export function releaseBlocked(race:Race,track:Track,box:number){
+ if(releaseConflict(track,box,race.cars.a)||releaseConflict(track,box,race.cars.b))return true;
+ for(const car of race.field)if(releaseConflict(track,box,car))return true;
+ return false;
+}
+export function serviceComplete(race:Race,track:Track,car:Race['cars'][Team],scheduled:number){
+ if(car.pitTime<scheduled-.06)return false;
+ if(releaseBlocked(race,track,car.distance)){
+  car.releaseDelay=Math.max(0,car.pitTime-scheduled);
+  return false;
+ }
+ delete car.releaseDelay;
+ return car.pitTime+1e-8>=scheduled;
+}
 export interface GarageVisit{entry:GridEntry;car:PitTelemetry;gap:number}
 export function garageVisits(track:Track,cars:Record<Team,PitTelemetry>,field:readonly FieldCar[]=[],visits=new Map<Constructor,GarageVisit>()){
  visits.clear();
@@ -61,18 +87,18 @@ export function garageVisits(track:Track,cars:Record<Team,PitTelemetry>,field:re
  }
  add(playerEntry('a'),cars.a);add(playerEntry('b'),cars.b);
  for(const [i,c] of field.entries())if(opponents[i]&&c.pit&&c.pit!=='none'){
-  add(opponents[i],{...c,heading:c.pitHeading,pitTime:track.PIT_STOP_SECONDS-(c.service??0)});
+  add(opponents[i],{...c,heading:c.pitHeading,pitTime:track.PIT_STOP_SECONDS-(c.service??0)+(c.releaseDelay??0)});
  }
  return visits;
 }
 export function ramp(x:number,start:number,end:number){
  const u=Math.max(0,Math.min(1,(x-start)/(end-start)));return u*u*(3-2*u);
 }
-// Wheel work finishes before an extended repair. Resume the drop and
-// withdrawal cues when the authoritative stop has its last 0.58 s to run.
+// Hold just after the last torque confirmation and before the drop starts.
+export const REPAIR_HOLD=2.11;
 export function serviceClock(car:PitTelemetry){
  const t=car.pitTime??0;
- return Math.min(t,Math.max(2.02,t-Math.max(0,(car.totalStop??2.6)-2.6)));
+ return Math.min(t,Math.max(REPAIR_HOLD,t-Math.max(0,(car.totalStop??2.6)-2.6)));
 }
 /** Service seconds are authoritative, including when the viewer joins mid-stop or scrubs a replay. */
 export function jackLift(car:PitTelemetry,out={front:0,rear:0,dropBounce:0}){
@@ -83,7 +109,7 @@ export function jackLift(car:PitTelemetry,out={front:0,rear:0,dropBounce:0}){
  out.dropBounce=drop>0&&drop<.25?-.018*Math.sin(drop*42)*Math.exp(-drop*16)*(1-ramp(drop,.19,.25)):0;
  return out;
 }
-const cornerOffsets=[.015,.05,.085,0];
+export const cornerOffsets=[.015,.05,.085,0] as const;
 export function cornerLocked(seconds:number,index:number){return seconds>=1.99+cornerOffsets[index];}
 export function cornerService(seconds:number,index:number,out={off:false,remove:0,fit:0,gun:0}){
  const t=seconds-cornerOffsets[index];
@@ -103,9 +129,26 @@ export function releaseGreen(t:number){
  return t>=2.56;
 }
 
+/** Broadcast timing, the garage display and in-car instructions share one
+ * phase calculation. In a recorded hold the wheels stay safely on the car. */
+export function servicePhase(car:PitTelemetry){
+ if(car.pit==='entry')return 'Box now';
+ if(car.releaseDelay!==undefined)return 'Hold for traffic';
+ if(canRelease(car))return 'Release';
+ const t=serviceClock(car);
+ if(t<.18)return 'Jacks up';
+ if(t<.49)return 'Wheel guns';
+ if(t<1.03)return 'Wheels off';
+ if(t<1.71)return 'New tyres';
+ if(t<2.08)return 'Torquing';
+ if((car.totalStop??0)>2.6&&t<=REPAIR_HOLD)return 'Repairs';
+ if(t<2.4)return 'Jacks down';
+ return 'Stand by';
+}
+
 export function canRelease(car:PitTelemetry){
  if(car.pit==='exit')return true;
- if(car.pit!=='stopped')return false;
+ if(car.pit!=='stopped'||car.releaseDelay!==undefined)return false;
  if((car.totalStop??2.6)>2.6&&(car.pitTime??0)<car.totalStop!)return false;
  return releaseGreen(serviceClock(car));
 }

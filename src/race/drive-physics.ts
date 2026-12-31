@@ -19,10 +19,10 @@ import {
  tyreWearScale,
 } from './physics';
 import {VEHICLE, brakeCapacity, drivetrain, forces} from './vehicle';
-import {applyImpact, damageLevel, hitBarrier, resolveTraffic, type Impact} from './crashes';
+import {applyImpact, damagedTurnIn, damageLevel, hitBarrier, resolveTraffic, type Impact} from './crashes';
 import {advanceField, trafficAhead} from './field-physics';
 import {classification, FIELD_STEP_TICKS, grid, gridSlot, opponents, playerEntry, type FieldCar} from './grid';
-import {pitBox, pitRoute, STACK_GAP, teammateInBox} from './pit-service';
+import {pitBox, pitRoute, serviceComplete, STACK_GAP, teammateInBox} from './pit-service';
 import {
  followNeutralisedQueue,
  neutralisedQueue,
@@ -490,7 +490,7 @@ function stepAiCar(
   c.drs = false;
   const totalStop = c.totalStop ?? (PIT_STOP_SECONDS + damageRepairSeconds(c.damage));
   c.totalStop = totalStop;
-  if (c.pitTime + 1e-8 >= totalStop) {
+  if (serviceComplete(s, track, c, totalStop)) {
    delete c.totalStop;
    delete c.damage;
    delete c.lastImpact;
@@ -763,7 +763,7 @@ export function stepDriveSession(session: DriveSession, inputs: PlayerInputs) {
  const priorPlayer = {...c};
  const priorAi = {...ai};
  const crash = (car: Car, hit: Impact) => {
-  const applied = applyImpact(car, hit, s.time);
+  const applied = applyImpact(car, hit, s.time, car.team === seat);
   if (applied) {
    event(s, 'collision', car.team, `${playerEntry(car.team).code} · ${hit.source} CONTACT · ${Math.round(damageLevel(car.damage) * 100)}% DAMAGE`);
    if (car.team === seat) {
@@ -799,15 +799,15 @@ export function stepDriveSession(session: DriveSession, inputs: PlayerInputs) {
    const repairExtra = damageRepairSeconds(c.damage);
    const totalStop = c.totalStop ?? (PIT_STOP_SECONDS + repairExtra);
    c.totalStop = totalStop;
-   if (c.pitTime + 1e-8 >= totalStop) {
+   if (serviceComplete(s, track, c, totalStop)) {
     delete c.totalStop;
     const repaired = !!c.damage;
     delete c.damage;
     delete c.lastImpact;
     fitDriveTyres(c, session.mfd.nextCompound, 78);
     session.mfd.boxRequested = false;
-    event(s, 'pit', seat, `${totalStop.toFixed(1)}s STOP · ${c.compound.toUpperCase()}${repaired ? ' · REPAIRED' : ''}`);
-    pushDriveAlert(session, `${totalStop.toFixed(1)}s PIT STOP · ${c.compound.toUpperCase()} FITTED`, 'green', 2.8);
+    event(s, 'pit', seat, `${c.pitTime.toFixed(1)}s STOP · ${c.compound.toUpperCase()}${repaired ? ' · REPAIRED' : ''}`);
+    pushDriveAlert(session, `${c.pitTime.toFixed(1)}s PIT STOP · ${c.compound.toUpperCase()} FITTED`, 'green', 2.8);
    }
   } else {
    // Nearest car ahead for slipstream / dirty air / DRS detection
@@ -1059,7 +1059,7 @@ export function stepDriveSession(session: DriveSession, inputs: PlayerInputs) {
     const oversteerYaw = wheelspin > 0.18 && Math.abs(c.steering) > 0.015
      ? Math.sign(c.steering) * wheelspin * 0.42
      : 0;
-    let actualYaw = clamp(demandedYaw + oversteerYaw, -yawLimit, yawLimit);
+    let actualYaw = clamp(demandedYaw * damagedTurnIn(c) + oversteerYaw, -yawLimit, yawLimit);
 
     // Subtle straight-line stability damping when driver isn't steering (prevents annoying keyboard drift)
     if (c.pit === 'none' && Math.abs(raw.steer) < 0.02 && wheelspin < 0.1 && c.speed > 18) {

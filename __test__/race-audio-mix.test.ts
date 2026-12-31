@@ -131,6 +131,55 @@ describe('racing audio mix', () => {
   }
  });
 
+ it('plays each corner on its own clock, stays quiet through a repair hold, and releases once', async () => {
+  const {device, context, oneShots} = audioDeviceStub();
+  const mixer = createRaceMixer(context, .65, false, true);
+  const race = createRace(), track = getTrack('monza'), car = race.cars.a;
+  const frame = {camera: 'cockpit-a', visible: true, connected: true, replay: false};
+  const render = () => mixer.update(race, 'a', track, frame);
+  try {
+   race.phase = 'racing';
+   car.pit = 'entry';
+   render();
+   await new Promise<void>(resolve => setImmediate(resolve));
+   car.pit = 'stopped';
+   car.totalStop = 5.6;
+   for (let i = 0; i < 336; i++) {
+    race.tick += 2;
+    car.pitTime = race.time = device.currentTime = i / 60;
+    render();
+   }
+   car.pit = 'exit';
+   render();
+   render();
+   for (const id of ['pit-gun', 'pit-torque', 'pit-socket', 'pit-seat'])
+    expect(oneShots.filter(name => name === id), id).toHaveLength(4);
+   expect(oneShots.filter(name => name === 'pit-jack')).toHaveLength(2);
+   expect(oneShots.filter(name => name === 'pit-release')).toHaveLength(1);
+  } finally { mixer.dispose(); }
+ });
+
+ it('layers only the present impact, without replaying a prior severe crash on a light touch', async () => {
+  const {context, oneShots} = audioDeviceStub();
+  const mixer = createRaceMixer(context, .6, false, true);
+  const race = createRace(), track = getTrack('monza'), car = race.cars.a;
+  const frame = {camera: 'cockpit-a', visible: true, connected: true, replay: false};
+  try {
+   race.phase = 'racing';
+   car.speed = 46;
+   car.damage = [1, 0, 0, 0];
+   for (const [time, strength, source] of [[1, .68, 'BARRIER'], [2, .03, 'ANT']] as const) {
+    race.time = time;
+    car.lastImpact = {time, strength, source, side: 1};
+    for (let i = 0; i < 3; i++) mixer.update(race, 'a', track, frame);
+    await new Promise<void>(resolve => setImmediate(resolve));
+   }
+   expect(oneShots.filter(name => name === 'impact')).toHaveLength(2);
+   expect(oneShots.filter(name => name === 'carbon')).toHaveLength(1);
+   expect(oneShots.filter(name => name === 'guardrail')).toHaveLength(1);
+  } finally { mixer.dispose(); }
+ });
+
  it('adds a nearby rival and distinct surface layers to the cockpit mix', async () => {
   const {context, loops, stops, pans, audible} = audioDeviceStub();
   const mixer = createRaceMixer(context, .5, false, true);

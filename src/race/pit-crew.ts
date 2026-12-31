@@ -12,7 +12,7 @@ import library from './assets/pit-equipment.glb.gz?url';
 import type {Track} from './track';
 import {circuitHeight} from './elevation';
 import {pavementHeight} from './pavement';
-import {cornerLocked,cornerService,frontJackPose,jackLift,pitBox,canRelease,serviceClock,ramp,type PitTelemetry} from './pit-service';
+import {cornerLocked,cornerOffsets,cornerService,frontJackPose,jackLift,pitBox,canRelease,serviceClock,ramp,type PitTelemetry} from './pit-service';
 import {pitBoxOffset,garageBay,type Constructor} from './pit-service';
 import {compoundColors,constructors,grid} from './grid';
 import {wheelStations} from './suspension';
@@ -622,7 +622,14 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture,sharedDi
    const gun=scratch(side*(lockDepth+.23*back+.27*back*(1-clear)+.29*clear),0,0).applyQuaternion(wheelQ).add(hub);
    gun.y+=.50*back+.095*clear-.13*standby;gun.z-=.10*back;
    gun.x+=side*.11*standby;
-   const gunQ=rotation().copy(gunDir).multiply(rotation().setFromEuler(euler.set(.18*back+.76*standby,0,.045*stage.gun*Math.sin(seconds*79+i),'XYZ')));
+   // Centre-lock hammer pulses twist the operator's wrist under load. The
+   // reaction is around the shaft, never a sideways jump off the wheel.
+   const local=seconds-cornerOffsets[i];
+   const tightening=local>=1.71;
+   const pulse=local-(tightening?1.71:.17);
+   const torque=pulse>0&&pulse<.3?Math.sin(Math.PI*pulse/.3)*(tightening?-1:1):0;
+   const twist=torque*(.052+.031*Math.sin(113*pulse));
+   const gunQ=rotation().copy(gunDir).multiply(rotation().setFromEuler(euler.set(.18*back+.76*standby,0,twist,'XYZ')));
    gun.addScaledVector(scratch(0,0,1).applyQuaternion(gunQ),-socketLength);
    put(kit,'SocketGun',gun,gunQ,unit,cornerLocked(seconds,i)?'#53ff70':'#f92b18');
    const outlet=scratch().copy(bay.outlets[i]).applyMatrix4(boxInverse);
@@ -630,7 +637,7 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture,sharedDi
    const gunHome=scratch(side*1.92,0,z-.10);
    const gunHands=handsAt(scratch(-.039,-.078,.018).applyQuaternion(gunQ).add(gun),scratch(.040,-.013,.109).applyQuaternion(gunQ).add(gun));
    // A short free-hand signal follows the final torque pulse at each corner.
-   const signal=ramp(seconds,1.99+i*.039,2.19+i*.043);
+   const signal=ramp(local,1.99,2.19);
    gunHands[1].lerp(scratch(gunHome.x+side*.24,1.10,z+.12),signal*(1-standby));
    person(people[personIndex++],kit,scratch(gunHome.x+side*(.18*back+.24*clear),.56+.13*clear-.050*ready+.245*standby,z-.12),
     yaw,.77+.12*stage.gun-.22*clear-.47*standby,gunHands,'gun',i+1,clear,side*.19,gunHome);
@@ -652,10 +659,10 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture,sharedDi
    for(const k of sides){
     const removing=k<0,held=removing?old:fresh,q=removing?oldQ:newQ;
     const shift=removing?carry:1-align,transfer=removing?carry:align;
-    const handFree=removing?0:ramp(seconds,1.73+i*.015,2.16);
+    const handFree=removing?0:ramp(local,1.72,2.10);
     const spread=.34;
     const home=scratch(side*(1.38+.28*(removing?0:1)),0,z+k*(.86+(removing?0:spread)));
-    const brace=removing?ramp(seconds,.17+i*.021,.47+i*.021)*(1-carry):align*(1-seat);
+    const brace=removing?ramp(local,.17,.47)*(1-carry):align*(1-seat);
     const hips=scratch(side*(1.38+.40*shift+.31*handFree-.075*brace),.61+.25*shift+.18*handFree-.065*brace,z+k*(.78+(spread+.11)*shift+.20*handFree));
     hips.y=T.MathUtils.lerp(hips.y,.90+(side>0?.05:0),standby);
     if(side>0)hips.x=T.MathUtils.lerp(hips.x,2.08,standby);

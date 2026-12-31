@@ -5,6 +5,7 @@ import {raceSessionLabel} from './live';
 import {damageLevel} from './crashes';
 import {mountTcamTelemetry,updateHudGauge} from './tcam-telemetry';
 import {broadcastView} from './broadcast-view';
+import {mountPitTiming} from './pit-timing';
 import {classification, opponents, paints, type GridEntry} from './grid';
 import '@fontsource/space-grotesk/400.css';import '@fontsource/space-grotesk/500.css';import '@fontsource/space-grotesk/600.css';import '@fontsource/space-grotesk/700.css';import '@fontsource/space-mono/400.css';
 import './style.css';
@@ -62,14 +63,14 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
  const requests=new AbortController(),startCommand=pendingRaceCommand(),replayCommand=pendingRaceCommand(),resetCommand=pendingRaceCommand();
  const raceStatus='<div class="top-status"><i></i><span id="connection" role="status">CONNECTING</span><span class="mock-badge" id="mode">AUTOPILOT</span></div>';
  const featuredCameras=`<button data-camera="eau-rouge" id="eau-rouge-camera" hidden>Eau Rouge</button><button data-camera="radar" id="radar-camera" hidden>Weather radar</button><button data-camera="pouhon" id="pouhon-camera" hidden>Pouhon</button><button data-camera="sphere" id="sphere-camera" hidden>◉ Sphere</button><button data-camera="strip" id="strip-camera" hidden>↗ The Strip</button><button data-camera="wing" id="wing-camera" hidden>◉ The Wing</button><button data-camera="maggotts" id="maggotts-camera" hidden>↗ Maggotts</button><button data-camera="fanzone" id="fanzone-camera" hidden>Fan zone</button>`;
- const embeddedCameras=`<div class="camera-controls"><div class="camera-group" role="group" aria-label="Track cameras"><button data-camera="broadcast">◉ Broadcast</button><button data-camera="chase">Chase</button><button data-camera="pits">Pit lane</button><button data-camera="trackside">Trackside</button><button data-camera="side">Side</button></div><div class="camera-group" role="group" aria-label="Onboard cameras"><button data-camera="cockpit-a">44 Onboard</button><button data-camera="cockpit-b">63 Onboard</button><button data-camera="tcam-a">44 T-cam</button><button data-camera="tcam-b">63 T-cam</button></div><div class="camera-group" role="group" aria-label="Featured cameras"><button data-camera="detail">Car detail</button><button data-camera="showroom">Showroom</button><button data-camera="helicopter">↗ Aerial</button>${featuredCameras}</div></div>`;
+ const embeddedCameras=`<div class="camera-controls"><div class="camera-group" role="group" aria-label="Track cameras"><button data-camera="broadcast">◉ Broadcast</button><button data-camera="chase">Chase</button><button data-camera="pits">Pit lane</button><button data-camera="trackside">Trackside</button><button data-camera="side">Side</button></div><div class="camera-group" role="group" aria-label="Onboard cameras"><button data-camera="cockpit-a">44 Onboard</button><button data-camera="cockpit-b">63 Onboard</button><button data-camera="tcam-a">44 T-cam</button><button data-camera="tcam-b">63 T-cam</button></div><div class="camera-group" role="group" aria-label="Featured cameras"><button data-camera="detail">Car detail</button><button data-camera="showroom">Showroom</button><button data-camera="helicopter">↗ Aerial</button><button data-camera="cable">Cable cam</button>${featuredCameras}</div></div>`;
  const webCameras=`<div class="camera-controls">
   <div class="camera-group" role="group" aria-label="Primary cameras">
    <button data-camera="broadcast">Broadcast</button><button data-camera="cockpit-a">Onboard</button><button data-camera="chase">Chase</button><button data-camera="helicopter">Aerial</button><button data-camera="showroom">Showroom</button>
   </div>
   <details class="camera-more"><summary>More cameras</summary><div class="camera-panel">
    <div class="camera-group" role="group" aria-label="Track cameras">
-    <button data-camera="pits">Pit lane</button><button data-camera="trackside">Trackside</button><button data-camera="side">Side</button><button data-camera="detail">Car detail</button>
+    <button data-camera="pits">Pit lane</button><button data-camera="trackside">Trackside</button><button data-camera="side">Side</button><button data-camera="cable">Cable cam</button><button data-camera="detail">Car detail</button>
    </div>
    <div class="camera-group" role="group" aria-label="Onboard seats">
     <button data-camera="cockpit-a">44 Onboard</button><button data-camera="cockpit-b">63 Onboard</button><button data-camera="tcam-a">44 T-cam</button><button data-camera="tcam-b">63 T-cam</button>
@@ -296,6 +297,7 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
  const telemetryOnly=options.telemetry||params.get('view')==='telemetry';
  const embeddedFeed=import.meta.env.MCP_APP==='true'&&!telemetryOnly;
  const viewport=el('viewport'),feedMap=el('feed-map');
+ const pitTiming=mountPitTiming(viewport);
  viewport.classList.toggle('embedded-feed',embeddedFeed);
  let feedView:'loading'|'map'|'3d'=embeddedFeed?'loading':'3d',mapAfter=Infinity;
  let renderFailed=false,preparing3D=false;
@@ -373,7 +375,7 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
   },{signal:requests.signal});
  }
  const requested=params.get('camera');
- setCamera(['broadcast','side','trackside','pits','helicopter','flythrough','sphere','strip','wing','maggotts','eau-rouge','radar','pouhon','fanzone','detail','showroom','chase','cockpit-a','cockpit-b','tcam-a','tcam-b'].includes(requested??'')?requested as CameraMode:camera);
+ setCamera(['broadcast','side','trackside','pits','helicopter','cable','flythrough','sphere','strip','wing','maggotts','eau-rouge','radar','pouhon','fanzone','detail','showroom','chase','cockpit-a','cockpit-b','tcam-a','tcam-b'].includes(requested??'')?requested as CameraMode:camera);
  let studioSeat:'a'|'b'=params.get('subject')==='b'?'b':'a';el('studio-seat').onclick=()=>{studioSeat=studioSeat==='a'?'b':'a';scene?.setStudioSeat(studioSeat);el('studio-seat').textContent=studioSeat==='a'?'Car 44':'Car 63';};
  let studioFinish:Parameters<NonNullable<typeof scene>['setFinish']>[0]='colour';
  const finishes=viewport.querySelectorAll<HTMLButtonElement>('[data-finish]');
@@ -818,8 +820,11 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
    if(next!==feedView||pending!==preparing3D)showFeed(next,pending);
   }
   const shot=scene?.ready?scene.activeCamera:undefined;
+  pitTiming(shot==='pits'&&feedView==='3d'?scene?.pitVisit:undefined);
   const audioCamera=shot??camera;
-  const focus:Team=audioCamera.endsWith('-b')?'b':audioCamera.endsWith('-a')?'a':race.cars.b.pit==='stopped'?'b':race.cars.a.pit==='stopped'?'a':race.leader;
+  const focus:Team=audioCamera.endsWith('-b')?'b':audioCamera.endsWith('-a')?'a':
+   shot==='pits'&&scene?.pitVisit?.entry.seat?scene.pitVisit.entry.seat:
+   race.cars.b.pit==='stopped'?'b':race.cars.a.pit==='stopped'?'a':race.leader;
   presentation.audio.update(race,focus,{
    camera:audioCamera,replay:replayActive,connected:c.status==='CONNECTED'&&(
     replayActive||race.phase!=='racing'||(state.connected.a&&state.connected.b&&now-c.received<500)),

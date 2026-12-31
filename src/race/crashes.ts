@@ -1,6 +1,6 @@
 import type {FieldCar} from './grid';
 import type {Track} from './track';
-import type {Car, PanelDamage} from './types';
+import type {Car, ImpactStamp, PanelDamage} from './types';
 
 export function damageLevel(panels?:PanelDamage){
  return panels?Math.min(1,Math.max(...panels)*.7+(panels[0]+panels[1]+panels[2]+panels[3])*.3):0;
@@ -8,6 +8,24 @@ export function damageLevel(panels?:PanelDamage){
 
 type MovingCar=FieldCar & {lateralVelocity?:number};
 export interface Impact{closing:number;side:number;rear:boolean;source:string;lateralRate?:number;headOn?:boolean}
+
+// Small, quantised additions to incident snapshots only. Anchor both cars in
+// a traffic collision at the common contact patch, including across lap zero.
+function stamp(hit:Impact,time:number,strength:number,station:number,offset:number,speed:number):ImpactStamp {
+ const point:ImpactStamp={time,source:hit.source,side:hit.side,
+  station:Math.round(station*100)/100,offset:Math.round(offset*100)/100,
+  speed:Math.round(speed*10)/10,strength:Math.round(strength*1000)/1000};
+ if(hit.headOn)point.headOn=true;
+ return point;
+}
+
+/** A broken front wing washes wide. Rear damage makes the car rotate more
+ * readily on turn-in. Aero balance matters at speed and disappears in the box. */
+export function damagedTurnIn(car:Car){
+ if(!car.damage||car.pit!=='none'||car.speed<=16)return 1;
+ const [fl,fr,rl,rr]=car.damage,load=Math.min(1,((car.speed-16)/53)**2);
+ return 1+load*(.115*Math.max(rl,rr)-.21*Math.max(fl,fr));
+}
 
 // Use the near side of each contact. Longitudinal overlap alone is ordinary
 // side-by-side racing. Relative speed across the contacting face sets severity.
@@ -77,7 +95,8 @@ export function hitBarrier(car:Car,track:Track,before:number):Impact|undefined{
  return {closing,side:noseStrike?0:side,rear:false,source:'BARRIER',headOn:noseStrike};
 }
 
-export function applyImpact(car:Car,hit:Impact,time:number){
+export function applyImpact(car:Car,hit:Impact,time:number,manual=false){
+ const entrySpeed=car.speed;
  if(hit.source==='BARRIER'){
   // Keep the wall solid during the damage notification cooldown.
   car.speed=hit.headOn?car.speed*.06:Math.sqrt(Math.max(0,car.speed**2-Math.min(car.speed,hit.closing)**2))*.99;
@@ -90,7 +109,15 @@ export function applyImpact(car:Car,hit:Impact,time:number){
  const index=hit.rear?2:0;
  if(hit.side>=0)panels[index]=Math.min(1,panels[index]+severity);
  if(hit.side<=0)panels[index+1]=Math.min(1,panels[index+1]+severity);
- car.damage=panels;car.lastImpact={time,source:hit.source};
+ car.damage=panels;
+ car.lastImpact=stamp(hit,time,severity,car.distance+(hit.rear?-2.48:2.48),car.offset+hit.side*.92,entrySpeed);
+ // The wheel rebounds away from the rail after a heavy strike. Dissipate
+ // normal energy, retain tangential momentum, and let shallow brushes slide.
+ if(manual&&hit.source==='BARRIER'&&!hit.headOn&&hit.closing>6){
+  const deflection=Math.min(.145,Math.atan2(.16*hit.closing,Math.max(9,car.speed)));
+  car.heading=hit.side*Math.max(Math.abs(car.heading),deflection);
+  car.lateralVelocity=-car.speed*Math.sin(car.heading);
+ }
  if(hit.lateralRate){
   car.lateralVelocity-=hit.side*hit.lateralRate*.53;
   car.heading=-Math.asin(Math.max(-.56,Math.min(.56,car.lateralVelocity/Math.max(1,car.speed))));
@@ -116,7 +143,7 @@ type ContactNotice = (car:Car,hit:Impact)=>void;
 export function resolveTraffic(cars:ContactCar[],names:readonly string[],track:Track,time:number,dt:number,notice?:ContactNotice){
  const halfLength=2.81,halfWidth=.97;
  const maxPasses=dt?1:Math.max(64,2*cars.length*cars.length);
- const impulsed=new Set<number>();
+ let impulsed:Set<number>|undefined;
  for(let pass=0;pass<maxPasses;pass++){
   let moved=false;
   for(let i=0;i<cars.length;i++){
@@ -155,13 +182,16 @@ export function resolveTraffic(cars:ContactCar[],names:readonly string[],track:T
     // Apply velocity/yaw impulse at most once per pair per solver call so iterative
     // depenetration passes never cause high-frequency contact chatter or yaw flips.
     const pairKey=i*64+j;
-    if(impulsed.has(pairKey))continue;
-    impulsed.add(pairKey);
+    if(!dt){
+     if(impulsed?.has(pairKey))continue;
+     (impulsed??=new Set<number>()).add(pairKey);
+    }
     const restitution=closing>=2.5?1.04:1.0;
     const impulse=restitution*closing/sum;
     const friction=Math.max(-.12*impulse,Math.min(.12*impulse,(vx*nz-vz*nx)/sum));
     const ix=nx*impulse+nz*friction,iz=nz*impulse-nx*friction;
     const applyYaw=closing>=.35;
+    const contactSpeed=(a.speed+b.speed)*.5;
     for(let slot=0;slot<2;slot++){
      const c=slot?b:a,weight=slot?wb:wa,sign=slot?1:-1;
      if(weight){
@@ -189,7 +219,9 @@ export function resolveTraffic(cars:ContactCar[],names:readonly string[],track:T
      const next:PanelDamage=[...damage];
      if(side>=0)next[panel]=Math.min(1,next[panel]+severity);
      if(side<=0)next[panel+1]=Math.min(1,next[panel+1]+severity);
-     c.damage=next;c.lastImpact={source,time};if(c.team)notice?.(c as Car,hit);
+     c.damage=next;
+     c.lastImpact=stamp(hit,time,severity,c.distance-sign*z*.5,c.offset-sign*x*.5,contactSpeed);
+     if(c.team)notice?.(c as Car,hit);
     }
    }
   }
