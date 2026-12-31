@@ -43,7 +43,7 @@ import {createRacingLine,type RacingLineMode} from './racing-line';
 import {PitCameraRig} from './pit-camera';
 import {TrackingCameraRig,tourStation,TOUR_OPENING,CABLE_CAMERA,AERIAL_CAMERA,SIDE_CAMERA,CHASE_CAMERA} from './tracking-camera';
 import {createSafetyCar} from './safety-car-model';
-import type {RaceControl} from './race-control';
+import {incidentGap,type RaceControl} from './race-control';
 import {cacheCascadeUniforms,prepareSunLighting,StandaloneSunShadow,standaloneShadowMotion,standaloneShadowQuality,warmStandalonePitShadows} from './standalone-shadows';
 
 export type CameraMode='broadcast'|'side'|'cockpit-a'|'cockpit-b'|'helicopter'|'cable'|'flythrough'|'detail'|'sphere'|'strip'|'wing'|'fanzone'|'eau-rouge'|'radar'|'pouhon'|'maggotts'|'showroom'|'tcam-a'|'tcam-b'|'chase'|'pits'|'trackside'|'chase-a'|'chase-b'|'nose-a'|'nose-b';
@@ -1102,7 +1102,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   if(previousMode==='showroom'&&cars[studioSeat].root.parent===studio?.scene)scene.add(cars[studioSeat].root);
   surfaceWater.value=race.control?.wetness??0;
   renderer.info.reset();container.classList.toggle('visor-edge',params.has('visor')&&mode.startsWith('cockpit'));
-  for(const id of seats){const c=race.cars[id],p=carPosition(c,id==='a'?carPosA:carPosB),t=tangentAt(c.distance,carTangent);cars[id].root.position.copy(p);cars[id].root.position.y=p.y+.026;cars[id].root.rotation.set(Math.atan2(circuit.heightAt(c.distance-3)-circuit.heightAt(c.distance+3),6),Math.atan2(t.x,t.z)+(c.heading??0),0,'YXZ');const flag=race.control?.safetyCar||(race.control?.yellowUntil??0)>race.time?'yellow':(race.cars[id==='a'?'b':'a'].distance-c.distance>track.LENGTH?'blue':'green');
+  for(const id of seats){const c=race.cars[id],p=carPosition(c,id==='a'?carPosA:carPosB),t=tangentAt(c.distance,carTangent);cars[id].root.position.copy(p);cars[id].root.position.y=p.y+.026;cars[id].root.rotation.set(Math.atan2(circuit.heightAt(c.distance-3)-circuit.heightAt(c.distance+3),6),Math.atan2(t.x,t.z)+(c.heading??0),0,'YXZ');const flag=race.control?.safetyCar||(race.control?.yellowUntil??0)>race.time||Number.isFinite(incidentGap(race.control,race.time,track,c))?'yellow':(race.cars[id==='a'?'b':'a'].distance-c.distance>track.LENGTH?'blue':'green');
    const cockpit=mode===`cockpit-${id}`;
    // The elevated T-cam has a separate telemetry overlay. Under iframe
    // pressure, skip the small dashboard and fittings behind the helmet.

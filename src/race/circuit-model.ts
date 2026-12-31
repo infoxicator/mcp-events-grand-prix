@@ -146,7 +146,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
  let ardennesShow:ReturnType<typeof createArdennesShow>|undefined;
  let britishShow:ReturnType<typeof createBritishShow>|undefined;
  if(canopyLight){canopyLight.flipY=false;canopyLight.colorSpace=T.NoColorSpace;}
- const shadowPatch={value:new T.Vector3()},puddles=wetRoad(),signals=circuitSignals(scene,track,heightAt),animation={value:0};
+ const shadowPatch={value:new T.Vector3()},puddles=wetRoad(),signals=circuitSignals(scene,track,heightAt,people.caution),animation={value:0};
  const terrainNormal=new T.TextureLoader().load(track.night?waterURL:rakedURL);
  terrainNormal.wrapS=terrainNormal.wrapT=T.RepeatWrapping;terrainNormal.anisotropy=anisotropy;
  // Radiance seen from just inside a pit bay. Its aperture faces the lane,

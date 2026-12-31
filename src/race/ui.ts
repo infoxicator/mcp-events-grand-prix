@@ -24,7 +24,7 @@ import {connectionNeedsAttention,webTopbar} from './web-topbar';
 import {radioOverlay} from './radio-overlay';
 import {mountDriverRadio,type SendDriverQuestion} from './driver-radio';
 import {mountEventLog} from './event-log-view';
-import {nextSafetyCarLap,raceControlTelemetry,rainLabel,rainLevels,type Hazard,type RainLevel} from './race-control';
+import {activeIncident,incidentGap,nextSafetyCarLap,raceControlTelemetry,rainLabel,rainLevels,type Hazard,type RainLevel} from './race-control';
 const stripe=(entry:GridEntry)=>paints(entry)[entry.constructorId==='Mercedes'?1:0];
 const timing=(seconds:number)=>!seconds?'—:—.———':`${Math.floor(seconds/60)}:${(seconds%60).toFixed(3).padStart(6,'0')}`;
 const rcSvg=(body:string)=>`<svg class="rc-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
@@ -127,11 +127,11 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
  <div class="feed-side">
   <section id="chatgpt-radio" class="radio-overlay" aria-label="ChatGPT radio" hidden></section>
   <div id="radio-announcement" class="radio-announcement" role="status" aria-atomic="true"></div>
-  <div class="minimap"><svg viewBox="-90 -1440 1450 2390" aria-label="Race circuit minimap"><path id="map-track"/><path id="map-sector"/><circle id="map-commitment" r="24"><title>Pit commitment point</title></circle><g id="map-field"></g><circle id="map-a" r="44"/><circle id="map-b" r="44"/><circle id="map-safety-car" r="55" visibility="hidden"><title>Safety car</title></circle></svg><span><i id="map-name">MONZA</i> <b id="map-lap">01/03</b></span></div>
+  <div class="minimap"><svg viewBox="-90 -1440 1450 2390" aria-label="Race circuit minimap"><path id="map-track"/><path id="map-sector"/><circle id="map-commitment" r="24"><title>Pit commitment point</title></circle><g id="map-field"></g><circle id="map-a" r="44"/><circle id="map-b" r="44"/><circle id="map-incident" r="82" fill="none" stroke="#ffcf26" stroke-width="29" visibility="hidden"><title>Local yellow</title></circle><circle id="map-safety-car" r="55" visibility="hidden"><title>Safety car</title></circle></svg><span><i id="map-name">MONZA</i> <b id="map-lap">01/03</b></span></div>
  </div>
  <div id="feed-map" class="feed-map" hidden>
   <svg id="feed-map-track" role="img" aria-label="Live circuit map">
-   <use href="#map-track"/><use href="#map-sector"/><use href="#map-commitment"/><use href="#map-field"/><use href="#map-a"/><use href="#map-b"/><use href="#map-safety-car"/>
+   <use href="#map-track"/><use href="#map-sector"/><use href="#map-commitment"/><use href="#map-field"/><use href="#map-a"/><use href="#map-b"/><use href="#map-incident"/><use href="#map-safety-car"/>
   </svg>
   <span id="feed-map-status" role="status">Preparing 3D view…</span>
  </div>
@@ -549,12 +549,18 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
   const view=shot??camera;
   const focus:Team=view==='cockpit-a'||view==='tcam-a'?'a':view==='cockpit-b'||view==='tcam-b'?'b':team??r.leader,car=r.cars[focus],rival=r.cars[focus==='a'?'b':'a'],gap=Math.abs(car.distance-rival.distance)/Math.max(30,car.speed),order=classification(r);speedTrap=car.speedTrap;
   const control=r.control,{flag,speedLimitKph,safetyCarScheduledLap,safetyCarInLap}=raceControlTelemetry(r);
-  const flagLabel=flag==='safety-car'?'SAFETY CAR':flag==='yellow'?'YELLOW FLAGS':'GREEN FLAG';
+  const incident=r.phase==='racing'?activeIncident(control,r.time):undefined;
+  const caution=!!incident&&Number.isFinite(incidentGap(control,r.time,track,car));
+  const ring=el('map-incident');
+  setAttributeIfChanged(ring,'visibility',incident?'visible':'hidden');
+  if(incident)moveMapDot(ring,pointAt(incident.station));
+  const flagLabel=caution?'LOCAL YELLOW':flag==='safety-car'?'SAFETY CAR':flag==='yellow'?'YELLOW FLAGS':'GREEN FLAG';
   const rain=control?.rain??'dry',wetness=Math.round((control?.wetness??0)*100);
   setAttributeIfChanged(viewport,'data-rain',rain);
-  setAttributeIfChanged(viewport,'data-flag',r.phase==='racing'?flag:'green');
+  setAttributeIfChanged(viewport,'data-flag',caution?'yellow':r.phase==='racing'?flag:'green');
   text('circuit-weather',`${rain!=='dry'?rainLabel(rain).toUpperCase():wetness?'TRACK DRYING':track.night?'NIGHT':'DRY'} ${track.temperature}°C`);
   const conditions=[
+   incident?'Local yellow · '+cornerName(incident.station):'',
    speedLimitKph!==null?`${speedLimitKph} km/h · Hold position`:'',
    safetyCarScheduledLap?`Safety car scheduled for lap ${safetyCarScheduledLap}`:'',
    safetyCarInLap?`Safety car in at start of lap ${safetyCarInLap}`:'',

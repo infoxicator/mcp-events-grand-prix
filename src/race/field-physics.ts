@@ -4,7 +4,7 @@ import {opponents, playerEntry, type FieldCar} from './grid';
 import type {Track} from './track';
 import {pitBox,pitRoute,releaseBlocked,teammateInBox,STACK_GAP} from './pit-service';
 import {cornerLimit} from './vehicle';
-import {followNeutralisedQueue,sectorWetnessOf,speedRestriction,weatherTyre,wetGrip,type neutralisedQueue} from './race-control';
+import {followNeutralisedQueue,incidentGap,incidentPace,sectorWetnessOf,speedRestriction,weatherTyre,wetGrip,type neutralisedQueue} from './race-control';
 
 const OPPONENT_TYRE_GRIP:Record<Compound,number>={soft:1.05,medium:1,hard:.965,intermediate:1,wet:1};
 const OPPONENT_TYRE_WEAR:Record<Compound,number>={soft:.000105,medium:.000068,hard:.000044,intermediate:.000070,wet:.000062};
@@ -146,6 +146,7 @@ export function advanceField(race:Race,track:Track,dt:number,queue?:ReturnType<t
    target=Math.min(target,leader.speed+Math.max(0,gap-6.6)*.8);
   }
   const neutralisedLeader=!pitting?queue?.get(car):undefined;
+  if(!pitting&&race.control?.localYellow)target=Math.min(target,incidentPace(incidentGap(race.control,race.time,track,car)));
   if(neutralisedLeader)target=Math.min(target,neutralisedLeader.speed+Math.max(0,neutralisedLeader.distance-car.distance-9)*.8);
   const recoil=Math.abs(car.impactSideSpeed??0)>.25?.15:1;
   const correction=Math.max(-2.4*dt,Math.min(2.4*dt,desiredOffset-car.offset))*recoil;

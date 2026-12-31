@@ -165,6 +165,11 @@ body.drive-active {
  color: #6ef5a4;
  border: 1px solid rgba(74, 222, 128, 0.45);
 }
+.drive-delta[data-sign="yellow"] {
+ background: #ffcf26;
+ color: #151002;
+ border: 1px solid #fff1be;
+}
 .drive-delta[data-sign="slow"] {
  background: rgba(239, 68, 68, 0.22);
  color: #ff8e96;

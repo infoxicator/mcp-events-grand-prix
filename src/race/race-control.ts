@@ -24,6 +24,8 @@ export interface RaceControl {
  forecast?:WeatherForecast;
  /** Explicit trackside message from race control, when supplied by a replay or race feed. */
  marshalSignal?:'GREEN'|'YELLOW'|'DOUBLE YELLOW'|'SC'|'VSC'|'BLUE'|'RED'|'WHITE';
+ /** A debris warning on the approach to a heavy impact, in lap metres. */
+ localYellow?:Readonly<{time:number;station:number}>;
  yellowUntil?:number;
  safetyCar?:{distance:number;speed:number;offset:number;releaseDistance:number};
  queuedSafetyCarLap?:number;
@@ -31,6 +33,43 @@ export interface RaceControl {
 }
 
 const safetyPace=110/3.6, safetyLimit=145/3.6, yellowLimit=160/3.6;
+const clearAfter=7;
+
+// Local incidents do not enter the full-course queue, call a strategy
+// webhook or take the controls away from a manual driver.
+export function reportIncident(race:Pick<Race,'control'>,track:Track,car:FieldCar){
+ const hit=car.lastImpact;
+ if(!hit||hit.station===undefined||car.finishTime!==null||(car.pit&&car.pit!=='none'))return;
+ if((hit.strength??0)<.36||(hit.speed??0)<12)return;
+ const station=track.wrap(hit.station);
+ // Barrier contact out in a deep run-off area leaves the race line clear.
+ if(!hit.headOn&&Math.abs(hit.offset??0)>track.trackHalfWidth(station)+9)return;
+ const control=race.control??=startingRaceControl('dry');
+ if(control.safetyCar||control.yellowUntil||control.marshalSignal)return;
+ if(control.localYellow&&hit.time-control.localYellow.time<1)return;
+ control.localYellow={time:hit.time,station};
+}
+
+export function activeIncident(control:RaceControl|undefined,time:number){
+ if(!control?.localYellow||control.safetyCar||control.yellowUntil||control.marshalSignal)return;
+ const incident=control.localYellow;
+ if(time>=incident.time&&time<incident.time+clearAfter)return incident;
+}
+
+/** Distance to the incident, including a 35 m clearance after passing it.
+ * A lap counter must never hide a warning across the start/finish line. */
+export function incidentGap(control:RaceControl|undefined,time:number,track:Track,car:{distance:number;pit?:string}){
+ const incident=activeIncident(control,time);
+ if(!incident||(car.pit&&car.pit!=='none'))return Infinity;
+ const ahead=track.wrap(incident.station-car.distance+35)-35;
+ return ahead<=270?Math.max(0,ahead):Infinity;
+}
+
+// Blend into a lift on the approach. Normal braking/traction limits still
+// apply, so a warning cannot jump a car to a different speed in one tick.
+export function incidentPace(gap:number){
+ return Number.isFinite(gap)?Math.sqrt(34**2+2*12*Math.max(0,gap-38)):Infinity;
+}
 export const rainWetness={dry:0,light:.24,moderate:.58,heavy:.94} as const;
 // Sector 2 damps/dries fastest (exposed section), Sector 1 slowest, creating real crossover gradients.
 const sectorRate:[number,number,number]=[.86,1.18,.98];
@@ -78,6 +117,7 @@ export function startingRaceControl(rain:RainLevel,circuit?:Track['id'],schedule
 }
 
 function deploy(control:RaceControl,leader:number,track:Track){
+ delete control.localYellow;
  const distance=leader+65;
  control.safetyCar={distance,speed:safetyPace,offset:Math.min(5,track.trackHalfWidth(distance)-1),releaseDistance:leader+track.LENGTH};
  record(control,'Safety car deployed');
@@ -110,7 +150,7 @@ export function applyHazard(race:Race,track:Track,hazard:Hazard){
   }
   case 'yellow':
    if(Boolean(control.yellowUntil)===hazard.active)return false;
-   if(hazard.active)control.yellowUntil=race.time+30;
+   if(hazard.active){delete control.localYellow;control.yellowUntil=race.time+30;}
    else delete control.yellowUntil;
    record(control,hazard.active?'Full-course yellow':'Yellow flags cleared');
    return true;
@@ -151,6 +191,7 @@ function spaSectorTarget(target:number,sector:number,age:number){
 export function stepRaceControl(race:Race,track:Track,dt:number){
  const control=race.control;
  if(!control||!Number.isFinite(dt)||dt<0)return;
+ if(control.localYellow&&race.time>=control.localYellow.time+clearAfter)delete control.localYellow;
  if(control.scheduledShower==='approaching'&&race.time>=55){
   applyHazard(race,track,{kind:'rain',level:'heavy'});
   control.scheduledShower='passing';

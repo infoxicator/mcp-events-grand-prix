@@ -1,9 +1,11 @@
 import * as T from 'three';
 import type {RenderRace} from './scene';
 import type {Track} from './track';
+import {marshalZone,marshalZoneVertex} from './marshal-zone';
+import {activeIncident} from './race-control';
 import {constructors,opponents,playerEntry} from './grid';
 
-export function circuitSignals(scene:T.Scene,track:Track,heightAt:(station:number)=>number){
+export function circuitSignals(scene:T.Scene,track:Track,heightAt:(station:number)=>number,caution=marshalZone()){
  const lenses:T.MeshStandardMaterial[]=[];
  const make=(w:number,h:number)=>{
   const canvas=document.createElement('canvas');canvas.width=w;canvas.height=h;
@@ -112,7 +114,29 @@ export function circuitSignals(scene:T.Scene,track:Track,heightAt:(station:numbe
   if(m.name==='TimingScreen'){m.color.set('#ffffff');m.emissive.set('#ffffff');m.map=monitors.map;m.emissiveMap=monitors.map;m.emissiveIntensity=.74;}
   if(m.name==='PitExitStop'||m.name==='PitExitGo'||m.name==='PitExitBlue')exitLamps[m.name]=m;
   if(m.name==='SafetyBoard'){m.color.set('#ffffff');m.map=board.map;m.emissiveMap=board.map;m.emissive.set('#ffffff');m.emissiveIntensity=.45;}
-  if(m.name==='MarshalLED'){m.emissive.set('#ffffff');m.map=board.map;m.emissiveMap=board.map;}
+  if(m.name==='MarshalLED'){
+   m.emissive.set('#ffffff');m.map=board.map;m.emissiveMap=board.map;
+   m.onBeforeCompile=shader=>{
+    shader.uniforms.yellowZone=caution.points;
+    // The printed faces run right to left in the survey. Stand them
+    // proud of the backing plate even on the tightest outside walls.
+    shader.vertexShader=marshalZoneVertex+'varying float incidentPanel;\n'+shader.vertexShader
+     .replace('#include <uv_vertex>',`#include <uv_vertex>
+      vMapUv.x=1.-vMapUv.x;
+      vEmissiveMapUv.x=1.-vEmissiveMapUv.x;`)
+     .replace('#include <begin_vertex>',`#include <begin_vertex>
+      transformed+=normal*.134;
+      incidentPanel=localFlag((modelMatrix*vec4(position,1.)).xz);`);
+    shader.fragmentShader='varying float incidentPanel;\n'+shader.fragmentShader
+     .replace('#include <emissivemap_fragment>',`#include <emissivemap_fragment>
+      if(incidentPanel>.5){
+       float arrow=fract(2.*vMapUv.x-.68*abs(vMapUv.y-.5)+.17);
+       diffuseColor.rgb=vec3(.05,.035,.01);
+       totalEmissiveRadiance=vec3(1.,.59,.011)*(.21+1.63*step(.29,arrow));
+      }`);
+   };
+   m.customProgramCacheKey=()=>'marshal-led';
+  }
  },update(r:RenderRace,camera:T.Vector3,now:number){
   if(disposed)return last;
   const phaseChanged=r.phase!==previousPhase,rewound=r.time<previousTime;
@@ -123,6 +147,7 @@ export function circuitSignals(scene:T.Scene,track:Track,heightAt:(station:numbe
   const lit=r.phase==='lights'?Math.max(0,Math.min(5,Math.ceil(5-(r.countdown??0)))):0;
   lenses.forEach((m,i)=>{m.emissive.setHex(i<lit?0xff1810:0x170100);m.emissiveIntensity=i<lit?3:.18;});
   const state=r.phase==='finished'?'FINISH':r.control?.marshalSignal??(r.control?.safetyCar?'SC':(r.control?.yellowUntil??0)>r.time?'YELLOW':'GREEN');
+  caution.select(track,r.phase==='racing'&&state==='GREEN'?activeIncident(r.control,r.time)?.station:undefined);
   if(now<lastExit||now-lastExit>=250||state!==last||phaseChanged||rewound){
    lastExit=now;const red=state==='RED'||r.phase==='lights';
    let blue=nearExit(r.cars.a.distance)||nearExit(r.cars.b.distance);

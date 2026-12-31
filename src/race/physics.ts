@@ -9,7 +9,7 @@ import {advanceField,clearRacingLine,trafficAhead} from './field-physics';
 import {pitBox,pitRoute,serviceComplete,teammateInBox,STACK_GAP} from './pit-service';
 import {getTrack,type Track,type CircuitId} from './track';
 import {VEHICLE,automaticGear,brakeCapacity,cornerLimit,drivetrain,engineRpm} from './vehicle';
-import {dryCompounds,followNeutralisedQueue,neutralisedQueue,sectorWetnessOf,speedRestriction,startingRaceControl,stepRaceControl,wetGrip} from './race-control';
+import {dryCompounds,followNeutralisedQueue,incidentGap,incidentPace,neutralisedQueue,reportIncident,sectorWetnessOf,speedRestriction,startingRaceControl,stepRaceControl,wetGrip} from './race-control';
 import { TEAMS,type Team,type Race,type Car,type Instruction,type DriverIntent,type Compound,type PanelDamage,type ErsMode,type HumanControlInput } from './types';
 import {AI_LANES,type AiControl,type AiPedal} from './ai-controls';
 export const DT=1/120;
@@ -239,12 +239,15 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
  const prior={a:trafficSnapshot(s.cars.a),b:trafficSnapshot(s.cars.b)};
  function crash(car:Car,hit:Impact,manual:boolean){
   const applied=applyImpact(car,hit,s.time,manual);
-  if(applied)event(s,'collision',car.team,`${playerEntry(car.team).code} · ${hit.source} CONTACT · ${Math.round(damageLevel(car.damage)*100)}% DAMAGE`);
+  if(applied){
+   reportIncident(s,track,car);
+   event(s,'collision',car.team,`${playerEntry(car.team).code} · ${hit.source} CONTACT · ${Math.round(damageLevel(car.damage)*100)}% DAMAGE`);
+  }
   return applied;
  }
  const cars=[s.cars.a,s.cars.b,...s.field];
  const notify=(car:Car,hit:Impact)=>event(s,'collision',car.team,`${playerEntry(car.team).code} · ${hit.source} CONTACT · ${Math.round(damageLevel(car.damage)*100)}% DAMAGE`);
- resolveTraffic(cars,contactNames,track,s.time,DT,notify);
+ resolveTraffic(cars,contactNames,track,s.time,DT,notify,s);
  for(const team of TEAMS){const c=s.cars[team],rival=prior[other(team)];
   c.ersPowerKw=0;
   c.wheelspin=0;
@@ -294,6 +297,7 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
   const surface=FEEL.switches.distinctSurfaces?surfaceAt(track,c.distance,c.offset,c.pit):'track';
   const rawInput=controls?.[team];
   const aiControl=aiControls?.[team],pit=c.pit!=='none';
+  const caution=s.control?.localYellow?incidentGap(s.control,s.time,track,c):Infinity;
   const toEntry=wrap(PIT_ENTRY-c.distance),boxing=c.instruction.box&&toEntry<260;
   const aiUnassisted=Boolean(aiControl&&!neutralised&&!pit&&!boxing);
   const hybrid=aiUnassisted&&aiControl?.style==='no-assist'?aiControl:undefined;
@@ -307,7 +311,7 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
    :1;
   const g=grip(c,sectorWet)*surfaceGripMul;
   const drsRequested=inputs?.drs!==undefined?inputs.drs:c.intent.drs;
-  c.drs=!neutralised&&sectorWet<.3&&drsRequested&&drsAllowed(c,track)&&s.time>20&&Math.abs(pathCurvature(c.distance,track))<.004;
+  c.drs=!neutralised&&caution===Infinity&&sectorWet<.3&&drsRequested&&drsAllowed(c,track)&&s.time>20&&Math.abs(pathCurvature(c.distance,track))<.004;
   const fuelOrder=c.instruction.fuelSave;
   const saveFuel=c.pit==='none'&&fuelOrder&&c.lap<fuelOrder.expiresLap&&c.sector===fuelOrder.sector&&!track.isDrsZone(c.distance);
   // Single-car yield (with optional target_car) + teammate swap-back yield.
@@ -347,7 +351,7 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
   const boostRequested=humanErs
    ? (!neutralised&&c.pit==='none'&&c.ers>1&&(Boolean(inputs.ersOvertake)||(effectiveErsMode==='deploy'&&inputs.throttle>.7&&c.speed>42)))
    : (!neutralised&&!saveFuel&&!yieldRival&&c.intent.ers&&c.pit==='none'&&c.ers>1&&c.instruction.ers!=='harvest');
-  const boostAvailable=boostRequested
+  const boostAvailable=boostRequested&&caution===Infinity
    ? Math.min(VEHICLE.ersPower*DT,(c.ers-1)*VEHICLE.batteryJoules/100,4000000-c.ersUsed,boostJoulesLeft(c,track))
    : 0;
   const boostPower=boostAvailable>1?boostAvailable/DT:0;
@@ -363,7 +367,7 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
    }
   }
   const neutralisedLeader=queue?.get(c);
-  target=Math.min(target,restriction);
+  target=Math.min(target,restriction,incidentPace(caution));
   if(neutralisedLeader)target=Math.min(target,neutralisedLeader.speed+Math.max(0,neutralisedLeader.distance-before-9)*.8);
   const damage=damageLevel(c.damage);
   target*=1-.23*damage;
@@ -530,7 +534,7 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
  }
  const {a,b}=s.cars;
  if(s.tick%FIELD_STEP_TICKS===0&&s.field.length)advanceField(s,track,FIELD_STEP_TICKS*DT,queue,options);
- resolveTraffic(cars,contactNames,track,s.time,0,notify);
+ resolveTraffic(cars,contactNames,track,s.time,0,notify,s);
  const leader=a.distance>=b.distance?'a':'b';if(leader!==s.leader){s.leader=leader;if(a.finishTime===null&&b.finishTime===null&&a.pit==='none'&&b.pit==='none')event(s,'overtake',leader,`${playerEntry(leader).name.toUpperCase()} LEADS THE PLAYER DUEL`);}
  if(a.finishTime!==null&&b.finishTime!==null&&s.field.every(c=>c.finishTime!==null)){s.phase='finished';const first=classification(s)[0].entry;s.winner=first.seat??first.code;}
 }

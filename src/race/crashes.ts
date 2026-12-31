@@ -1,6 +1,7 @@
 import type {FieldCar} from './grid';
 import type {Track} from './track';
-import type {Car, ImpactStamp, PanelDamage} from './types';
+import {reportIncident} from './race-control';
+import type {Car, ImpactStamp, PanelDamage, Race} from './types';
 
 export function damageLevel(panels?:PanelDamage){
  return panels?Math.min(1,Math.max(...panels)*.7+(panels[0]+panels[1]+panels[2]+panels[3])*.3):0;
@@ -140,7 +141,7 @@ export function longitudinalImpulse(hit:Impact){
 type ContactCar = FieldCar & {team?:Car['team'];heading?:number;lateralVelocity?:number;impactSideSpeed?:number;impactYaw?:number;impactTimes?:Record<string,number>;damage?:PanelDamage;lastImpact?:Car['lastImpact']};
 type ContactNotice = (car:Car,hit:Impact)=>void;
 
-export function resolveTraffic(cars:ContactCar[],names:readonly string[],track:Track,time:number,dt:number,notice?:ContactNotice){
+export function resolveTraffic(cars:ContactCar[],names:readonly string[],track:Track,time:number,dt:number,notice?:ContactNotice,race?:Pick<Race,'control'>){
  const halfLength=2.81,halfWidth=.97;
  const maxPasses=dt?1:Math.max(64,2*cars.length*cars.length);
  let impulsed:Set<number>|undefined;
@@ -221,6 +222,7 @@ export function resolveTraffic(cars:ContactCar[],names:readonly string[],track:T
      if(side<=0)next[panel+1]=Math.min(1,next[panel+1]+severity);
      c.damage=next;
      c.lastImpact=stamp(hit,time,severity,c.distance-sign*z*.5,c.offset-sign*x*.5,contactSpeed);
+     if(race)reportIncident(race,track,c);
      if(c.team)notice?.(c as Car,hit);
     }
    }

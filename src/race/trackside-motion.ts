@@ -1,4 +1,5 @@
 import * as T from 'three';
+import {marshalZone,marshalZoneVertex} from './marshal-zone';
 
 // A cell covers eight track metres. The manifest bounds come from the same
 // Blender stand footprints as the flags. Nearby vertices share a cached texel,
@@ -73,6 +74,7 @@ const fanFabric=`
 /** Skin the Blender instances in the vertex shader. All parts of a seated
  * person have the same instance origin, so skin, clothes and cap share a pose. */
 export function tracksideMotion(night:boolean,circuit:string,zones:readonly number[][]){
+ const caution=marshalZone();
  const sections=zones.length?fanSectionMap(zones):null;
  const clock={value:0},carA={value:new T.Vector2()},carB={value:new T.Vector2()};
  const green={value:new T.Vector2()},finish={value:0},flag={value:new T.Color()},waveFlag={value:0},safetyBoard={value:0};
@@ -201,10 +203,16 @@ export function tracksideMotion(night:boolean,circuit:string,zones:readonly numb
      vec3 actorPosition=position;tracksidePose(actorPosition,objectNormal);`)
     .replace('#include <begin_vertex>','vec3 transformed=actorPosition;');
    if(marshal&&name!=='FinishUniform'){
-    shader.vertexShader='uniform vec3 marshalFlag;uniform float waveFlag;\n'+shader.vertexShader.replace('#include <color_vertex>',`#include <color_vertex>
+    shader.uniforms.yellowZone=caution.points;
+    shader.vertexShader=marshalZoneVertex+'uniform vec3 marshalFlag;uniform float waveFlag;\n'+shader.vertexShader.replace('#include <color_vertex>',`#include <color_vertex>
     #ifdef USE_COLOR
-    if(uv.x>.86){vColor.rgb=marshalFlag;}
-    #endif`).replace('float swing=mix','signal=max(signal,waveFlag);float swing=mix');
+    if(uv.x>.86){
+     vColor.rgb=marshalFlag;
+     #ifdef USE_INSTANCING
+      if(localFlag((modelMatrix*instanceMatrix[3]).xz)>.5)vColor.rgb=vec3(1.,.64,.012);
+     #endif
+    }
+    #endif`).replace('float swing=mix','signal=max(signal,max(waveFlag,localFlag(origin.xz)));float swing=mix');
    }
    if(night&&(marshal||name==='PitCrewUniform')){
     shader.vertexShader='varying float reflectiveTape;\n'+shader.vertexShader.replace('#include <color_vertex>',`#include <color_vertex>
@@ -338,7 +346,7 @@ export function tracksideMotion(night:boolean,circuit:string,zones:readonly numb
   const scale=Math.hypot(m[8],m[9],m[10])/Math.hypot(m[4],m[5],m[6]);
   out[offset+3]=scale<.98?-1:T.MathUtils.clamp((scale-1)/.075,0,1);
  }
- return {bind,packFan,dispose:()=>sections?.map.dispose(),update(time:number,a:T.Vector3,b:T.Vector3,openingA:boolean,openingB:boolean,finished:boolean,signal:string){
+ return {bind,packFan,caution,dispose:()=>sections?.map.dispose(),update(time:number,a:T.Vector3,b:T.Vector3,openingA:boolean,openingB:boolean,finished:boolean,signal:string){
   clock.value=time;carA.value.set(a.x,a.z);carB.value.set(b.x,b.z);
   green.value.set(+openingA,+openingB);finish.value=+finished;waveFlag.value=Number(signal!=='GREEN');safetyBoard.value=Number(signal==='SC'||signal==='VSC');
   flag.value.setHex(signal==='GREEN'?0x18bd55:signal==='BLUE'?0x347bff:signal==='RED'?0xfe3324:signal==='WHITE'?0xffffff:0xffd02b);

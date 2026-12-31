@@ -45,7 +45,7 @@ import type {ReplayClip} from './instant-replay';
 import {mountPitTiming} from './pit-timing';
 import {getTrack, isCircuit, type CircuitId} from './track';
 import {classification, constructors, opponents, playerEntry} from './grid';
-import {nextSafetyCarLap,raceControlTelemetry, rainLabel, type Hazard, type RainLevel} from './race-control';
+import {activeIncident,incidentGap,nextSafetyCarLap,raceControlTelemetry, rainLabel, type Hazard, type RainLevel} from './race-control';
 import {
  PERSONAS,
  isJevProvider,
@@ -342,6 +342,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
       <g class="dm-field" id="dm-field"></g>
       <circle class="dm-rival" id="dm-rival" r="36"/>
       <circle class="dm-player" id="dm-player" r="46"/>
+      <circle id="dm-incident" r="82" fill="none" stroke="#ffcf26" stroke-width="29" visibility="hidden"><title>Local yellow</title></circle>
      </svg>
     </div>
    <div class="drive-mfd" id="drive-mfd">
@@ -2007,10 +2008,13 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   }
 
   const {flag} = raceControlTelemetry(r);
+  const incident=r.phase==='racing'?activeIncident(r.control,r.time):undefined;
+  const caution=!!incident&&Number.isFinite(incidentGap(r.control,r.time,track,car));
   const rain = r.control?.rain ?? 'dry';
   const flagEl = el('drive-flag-chip');
   setTextIfChanged(flagEl,replay.active
    ? 'REPLAY · '+replay.label
+   : caution ? 'LOCAL YELLOW'
    : flag === 'safety-car'
     ? 'SAFETY CAR'
     : flag === 'yellow'
@@ -2018,7 +2022,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
      : rain !== 'dry'
       ? rainLabel(rain).toUpperCase()
       : 'GREEN');
-  setAttributeIfChanged(flagEl,'data-sign',flag === 'green' ? 'fast' : 'slow');
+  setAttributeIfChanged(flagEl,'data-sign',caution||flag==='yellow'?'yellow':flag === 'green' ? 'fast' : 'slow');
 
   const penTag = el('drive-pen-tag');
   penTag.hidden = car.penalty <= 0;
@@ -2179,6 +2183,9 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
    moveMapDot(el('dm-player'),pPt);
    const rPt = track.pointAt(rival.distance);
    moveMapDot(el('dm-rival'),rPt);
+   const ring=el('dm-incident');
+   setAttributeIfChanged(ring,'visibility',incident?'visible':'hidden');
+   if(incident)moveMapDot(ring,track.pointAt(incident.station));
   }
   // T-cam 2026 Halo Overlay (when in T-Cam & racing)
   if(!replay.active&&scene?.ready&&cameraKind==='tcam'&&haloVisible&&r.phase==='racing'&&!menuOpen&&!compactHud.matches){
