@@ -1,5 +1,5 @@
 import {grid,opponents,playerEntry,type FieldCar,type GridEntry} from './grid';
-import type {Race,Team} from './types';
+import type {Car,Race,Team} from './types';
 import type {Track} from './track';
 
 export interface PitTelemetry{distance:number;releaseDelay?:number;pit?:string;pitTime?:number;totalStop?:number;offset?:number;heading?:number;compound?:string;previousCompound?:string;instruction?:{tyre?:string}}
@@ -44,6 +44,36 @@ export function teammateInBox(race:Race,track:Track,entry:GridEntry,d:number,box
 }
 export const STACK_GAP=7.5;
 
+// A driver with the pit assist off must reach the working lane and brake
+// before crossing the jacks. The tolerance allows a final short roll-in.
+const BOX_TOLERANCE=1.1;
+export const BOX_SPEED=30/3.6;
+export function manualPitEntry(car:Car,track:Track){
+ const [from,to]=track.pitOpenings[1];
+ return track.inZone(car.distance,from,to)&&car.offset*track.PIT_SIDE>track.trackHalfWidth(car.distance)+1.5;
+}
+export function alignedForService(car:Car,track:Track){
+ return Math.abs(car.offset-pitBoxOffset(track))<=BOX_TOLERANCE&&Math.abs(car.heading)<=.25;
+}
+export function arriveAtBox(car:Car,track:Track,box:number,duration:number,manual=false){
+ car.pitTime=0;
+ delete car.releaseDelay;
+ if(manual&&(!alignedForService(car,track)||car.speed>BOX_SPEED)){
+  car.pit='exit';
+  car.instruction.box=false;
+  delete car.totalStop;
+  return false;
+ }
+ car.distance-=boxGap(track,car.distance,box);
+ car.pit='stopped';
+ car.totalStop=duration;
+ car.speed=car.lateralVelocity=car.acceleration=car.lateralG=0;
+ car.steering=car.throttle=car.lockup=car.ersPowerKw=0;
+ car.brake=1;
+ car.drs=false;
+ return true;
+}
+
 /** Predict the crossing where the car accelerates out of its box into the
  * fast lane. Work in lap-relative metres. Cars queued behind the jacks or
  * already pulling into another bay do not block the release signal. */
@@ -73,7 +103,7 @@ export interface GarageVisit{entry:GridEntry;car:PitTelemetry;gap:number}
 export function garageVisits(track:Track,cars:Record<Team,PitTelemetry>,field:readonly FieldCar[]=[],visits=new Map<Constructor,GarageVisit>()){
  visits.clear();
  function add(entry:GridEntry,car:PitTelemetry){
-  if(!car.pit||car.pit==='none')return;
+  if(!car.pit||car.pit==='none'||(car.pit==='exit'&&car.pitTime===0))return;
   const gap=boxGap(track,car.distance,pitBox(track,entry.constructorId));
   if(gap < -135||gap>36)return;
   // A snapshot from an older race may still contain its index-based field stop.

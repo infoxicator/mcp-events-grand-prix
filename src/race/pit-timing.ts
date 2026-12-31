@@ -3,7 +3,7 @@ import {setAttributeIfChanged, setTextIfChanged} from './hud-dom';
 import {canRelease, cornerLocked, cornerOffsets, serviceClock, servicePhase, type GarageVisit} from './pit-service';
 import './pit-timing.css';
 
-/** Timing strip on the pit feed only. A paused frame never runs a wall timer. */
+/** Pit feed and in-car timing share the service clock, including on a paused replay. */
 export function mountPitTiming(viewport:HTMLElement){
  const panel=document.createElement('section');
  panel.className='pit-timing';panel.hidden=true;
@@ -15,8 +15,9 @@ export function mountPitTiming(viewport:HTMLElement){
  const lights=Array.from(panel.querySelectorAll('i'));
  viewport.append(panel);
  let lastDriver='',tyre='',lastClock=-1,previous='';
- return (visit?:GarageVisit)=>{
+ return (visit?:GarageVisit,dock=viewport)=>{
   if(!visit){if(!panel.hidden)panel.hidden=true;return;}
+  if(panel.parentElement!==dock)dock.append(panel);
   const {car,entry}=visit,step=servicePhase(car);
   const time=car.pit==='entry'?-1:Math.round((car.pitTime??0)*100);
   const fitted=(car.pit==='exit'?car.compound:car.instruction?.tyre)??car.compound??'';

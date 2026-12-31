@@ -43,6 +43,7 @@ import {radioOverlay} from './radio-overlay';
 import {replayControls} from './replay-controls';
 import type {ReplayClip} from './instant-replay';
 import {mountPitTiming} from './pit-timing';
+import {boxGap, pitBox, serviceClock} from './pit-service';
 import {getTrack, isCircuit, type CircuitId} from './track';
 import {classification, constructors, opponents, playerEntry} from './grid';
 import {activeIncident,incidentGap,nextSafetyCarLap,raceControlTelemetry, rainLabel, type Hazard, type RainLevel} from './race-control';
@@ -149,6 +150,8 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  const autostart = options.autostart ?? params.has('autostart');
 
  let cameraKind: DriveCameraKind = 'tcam';
+ const reduceMotion=matchMedia('(prefers-reduced-motion: reduce)');
+ let keepDrivingView=false,showingCrew=false;
  const feelPrefs = loadFeelPreferences();
  let assists = driverAssists();
  let brakeBias = 56;
@@ -718,6 +721,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  const driverRadio = room.live ? mountDriverRadio(el('drive-team-radio'), seat, () => conn, {sendDriverQuestion: options.sendDriverQuestion}) : null;
  const viewport = el('drive-viewport');
  const pitTiming=mountPitTiming(el('drive-root'));
+ const serviceDock=el('drive-radio-stack');
  const replay=replayControls(el('drive-root'),el('drive-live-exit'),angle=>{replayCamera=angle;},requestReplay);
  const hudEl = el('drive-hud');
  const loadingEl = el('drive-loading');
@@ -1427,6 +1431,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  audioButton.onclick = toggleAudio;
 
  function cycleCamera() {
+  if(conn.state?.race.cars[seat].pit==='stopped')keepDrivingView=true;
   cameraKind = CAMERA_CYCLE[(CAMERA_CYCLE.indexOf(cameraKind) + 1) % CAMERA_CYCLE.length];
   el('drive-cam-label').textContent = CAMERA_LABELS[cameraKind];
   audio.playTone('ui-click');
@@ -1550,7 +1555,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
      pitCueKey = cueKey;
      pitCueUntil = now + (card.state === 'lane' ? 4000 : 5200);
     }
-    const visible = now < pitCueUntil || pitCueHover;
+    const visible = car.pit === 'entry' || now < pitCueUntil || pitCueHover;
     box.hidden = !visible;
     if (visible) {
      setAttributeIfChanged(box, 'data-state', card.state);
@@ -1779,6 +1784,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
    engineerMode: currentEngineerMode(conn.state),
    engineerConnected: Boolean(conn.state?.engineerConnected?.[seat]),
    camera: cameraKind,
+   activeCamera: scene?.activeCamera,
    racingLine: assists.line,
    seat,
    room: room.room,
@@ -2188,7 +2194,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
    if(incident)moveMapDot(ring,track.pointAt(incident.station));
   }
   // T-cam 2026 Halo Overlay (when in T-Cam & racing)
-  if(!replay.active&&scene?.ready&&cameraKind==='tcam'&&haloVisible&&r.phase==='racing'&&!menuOpen&&!compactHud.matches){
+  if(!replay.active&&scene?.ready&&scene.activeCamera.startsWith('tcam-')&&car.pit!=='stopped'&&haloVisible&&r.phase==='racing'&&!menuOpen&&!compactHud.matches){
    tcam.update(
     seat,
     car,
@@ -2363,6 +2369,23 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
     else el('drive-live-exit').click();
    }
 
+   const driver=renderedRace.cars[seat];
+   const servicing=!replay.active&&driver.pit==='stopped';
+   if(!servicing)keepDrivingView=false;
+   // Give the driver the view back while the jacks are coming down. A
+   // camera override lasts for the whole stop, including a long repair.
+   const cutToCrew=servicing&&!keepDrivingView&&!reduceMotion.matches&&feelPrefs.motionIntensity>0&&
+    (cameraKind==='tcam'||cameraKind==='chase')&&!polled.lookBack&&serviceClock(driver)<2.23;
+   if(cutToCrew!==showingCrew){
+    showingCrew=cutToCrew;
+    el('drive-cam-label').textContent=showingCrew?'PIT BOX':CAMERA_LABELS[cameraKind];
+    if(showingCrew)tcam.hide();
+   }
+   if(!replay.active){
+    const gap=driver.pit==='exit'?boxGap(track,driver.distance,pitBox(track,seat)):0;
+    const show=servicing||(driver.pit==='exit'&&driver.pitTime>0&&gap>=0&&gap<7);
+    pitTiming(show?{car:driver,entry:playerEntry(seat),gap}:undefined,serviceDock);
+   }
    el('drive-rear-chip').toggleAttribute('hidden',!polled.lookBack||menuOpen||replay.active);
    if(scene)try{
     scene.setLookBack(polled.lookBack&&!menuOpen&&!replay.active);
@@ -2370,8 +2393,8 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
     if(presentedScene!==scene||hiddenCar!==hide){
      scene.setHideCar(hide);hiddenCar=hide;presentedScene=scene;
     }
-    const desiredCam=resolveSceneCamera();
-    if(scene.selectedCamera!==desiredCam)scene.setMode(desiredCam);
+    const desiredCam=cutToCrew?'pits':resolveSceneCamera();
+    if(scene.selectedCamera!==desiredCam)scene.setMode(desiredCam,cutToCrew?seat:undefined);
     scene.render(renderedRace,now,replay.playback);
     if(replay.active)pitTiming(scene.activeCamera==='pits'?scene.pitVisit:undefined);
     voiceLine.show(scene.canvas,now);

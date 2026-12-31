@@ -6,7 +6,7 @@ import {boostJoulesLeft,remainingOrderJoules} from './strategy-radio';
 import {applyImpact,damagedTurnIn,damageLevel,hitBarrier,resolveTraffic,type Impact} from './crashes';
 import {FIELD_STEP_TICKS, classification, opponents, gridSlot, playerEntry, startingField, teammateEntry, type FieldCar} from './grid';
 import {advanceField,clearRacingLine,trafficAhead} from './field-physics';
-import {pitBox,pitRoute,serviceComplete,teammateInBox,STACK_GAP} from './pit-service';
+import {arriveAtBox,manualPitEntry,pitBox,pitRoute,serviceComplete,teammateInBox,STACK_GAP} from './pit-service';
 import {getTrack,type Track,type CircuitId} from './track';
 import {VEHICLE,automaticGear,brakeCapacity,cornerLimit,drivetrain,engineRpm} from './vehicle';
 import {dryCompounds,followNeutralisedQueue,incidentGap,incidentPace,neutralisedQueue,reportIncident,sectorWetnessOf,speedRestriction,startingRaceControl,stepRaceControl,wetGrip} from './race-control';
@@ -509,8 +509,15 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
   c.temperature+=(baseTemp+dryOverheat+driverHeat+c.throttle*9+c.brake*12+Math.abs(c.lateralG)*2-(mode==='manage'?9:0)-c.temperature)*DT*.08;
   const driverFuelFactor=1+driverAttack*.06;
   c.fuel=Math.max(0,c.fuel-(FUEL_IDLE_BURN+FUEL_THROTTLE_BURN*c.throttle)*driverFuelFactor*DT);
-  if(c.instruction.box&&c.pit==='none'&&crossed(before,c.distance,PIT_ENTRY)){c.pit='entry';event(s,'pit',team,'BOX BOX · pit limiter on');}
-  if(c.pit==='entry'&&!waiting&&crossed(before,c.distance,PIT_STOP)){c.distance=Math.floor((c.distance-PIT_STOP)/LENGTH)*LENGTH+PIT_STOP;c.pit='stopped';c.pitTime=0;c.totalStop=PIT_STOP_SECONDS+damageRepairSeconds(c.damage);c.speed=0;}
+  if(c.pit==='none'&&(inputs?.pitAssist===false?manualPitEntry(c,track):c.instruction.box&&crossed(before,c.distance,PIT_ENTRY))){
+   c.pit='entry';c.drs=false;
+   event(s,'pit',team,'BOX BOX · pit limiter on');
+  }
+  if(c.pit==='entry'&&!waiting&&crossed(before,c.distance,PIT_STOP)){
+   if(!arriveAtBox(c,track,PIT_STOP,PIT_STOP_SECONDS+damageRepairSeconds(c.damage),inputs?.pitAssist===false)){
+    event(s,'pit',team,'MISSED BOX · Continue through the pit lane.');
+   }
+  }
   if(c.pit==='exit'&&crossed(before,c.distance,PIT_EXIT)){c.pit='none';event(s,'pit',team,'Pit exit clear. Push now.');}
   if(c.pit==='none'&&Math.abs(c.offset)>trackHalfWidth(c.distance)+.8&&s.time-c.lastLimit>5){c.lastLimit=s.time;c.warnings++;if(c.warnings%3===0)c.penalty+=5;event(s,'limits',team,`TRACK LIMITS · warning ${c.warnings}${c.warnings%3===0?' / +5s':''}`);}
   for(let i=0;i<DRS_ZONES.length;i++)if(crossed(before,c.distance,DRS_ZONES[i].detection)){const delta=wake.distance-c.distance;c.eligible[i]=delta>0&&delta/Math.max(wake.speed,25)<=1&&wake.finishTime===null&&(wake!==rival||rival.pit==='none');}

@@ -22,7 +22,7 @@ import {VEHICLE, brakeCapacity, drivetrain, forces} from './vehicle';
 import {applyImpact, damagedTurnIn, damageLevel, hitBarrier, resolveTraffic, type Impact} from './crashes';
 import {advanceField, trafficAhead} from './field-physics';
 import {classification, FIELD_STEP_TICKS, grid, gridSlot, opponents, playerEntry, type FieldCar} from './grid';
-import {pitBox, pitRoute, serviceComplete, STACK_GAP, teammateInBox} from './pit-service';
+import {arriveAtBox, manualPitEntry, pitBox, pitRoute, serviceComplete, STACK_GAP, teammateInBox} from './pit-service';
 import {
  followNeutralisedQueue,
  incidentGap,
@@ -588,6 +588,10 @@ function stepAiCar(
  c.offset += c.lateralVelocity * DT;
  c.distance += Math.max(0, progress) * DT;
  followNeutralisedQueue(c, before, neutralisedLeader);
+ if (waiting && c.distance - before >= Math.max(0, remaining - STACK_GAP)) {
+  c.distance = before + Math.max(0, remaining - STACK_GAP);
+  c.speed = c.lateralVelocity = 0;
+ }
 
  const wall = hitBarrier(c, track, before);
  if (wall && applyImpact(c, wall, s.time)) reportIncident(s, track, c);
@@ -618,11 +622,7 @@ function stepAiCar(
  if (crossed(before, c.distance, SPEED_TRAP)) c.speedTrap = c.speed * 3.6;
  if (c.instruction.box && c.pit === 'none' && crossed(before, c.distance, PIT_ENTRY)) c.pit = 'entry';
  if (c.pit === 'entry' && !waiting && crossed(before, c.distance, PIT_STOP)) {
-  c.distance = Math.floor((c.distance - PIT_STOP) / LENGTH) * LENGTH + PIT_STOP;
-  c.pit = 'stopped';
-  c.pitTime = 0;
-  c.totalStop = PIT_STOP_SECONDS + damageRepairSeconds(c.damage);
-  c.speed = 0;
+  arriveAtBox(c, track, PIT_STOP, PIT_STOP_SECONDS + damageRepairSeconds(c.damage));
  }
  if (c.pit === 'exit' && crossed(before, c.distance, PIT_EXIT)) c.pit = 'none';
  for (let i = 0; i < DRS_ZONES.length; i++) {
@@ -1040,8 +1040,8 @@ export function stepDriveSession(session: DriveSession, inputs: PlayerInputs) {
 
     // Pit limiter & pit stop braking assist
     const waiting = c.pit === 'entry' && teammateInBox(s, track, playerEntry(seat), before, PIT_STOP);
+    const remaining = c.pit === 'entry' ? wrap(PIT_STOP - before) : Infinity;
     if (c.pit === 'entry' && assists.pitAssist) {
-     const remaining = wrap(PIT_STOP - before);
      const toBox = Math.max(0, remaining - (waiting ? STACK_GAP : 0));
      const pitTarget = toBox < 38 ? Math.sqrt(2 * 8 * toBox) : PIT_LIMIT;
      if (c.speed > pitTarget) accel = Math.min(accel, clamp((pitTarget - c.speed) * 4, -18, 0));
@@ -1083,6 +1083,10 @@ export function stepDriveSession(session: DriveSession, inputs: PlayerInputs) {
     c.distance += Math.max(0, progress) * DT;
     followNeutralisedQueue(c, before, c.pit === 'none' ? queue?.get(c) : undefined);
 
+    if (waiting && c.distance - before >= Math.max(0, remaining - STACK_GAP)) {
+     c.distance = before + Math.max(0, remaining - STACK_GAP);
+     c.speed = c.lateralVelocity = 0;
+    }
     const preBarrierOffset = c.offset;
     // Barrier collision (also invalidates Time Trial laps just like EA F1)
     const wall = hitBarrier(c, track, before);
@@ -1137,21 +1141,20 @@ export function stepDriveSession(session: DriveSession, inputs: PlayerInputs) {
 
     // Pit entry / stop / exit
     if (session.config.session === 'race') {
-     const [openingStart, openingEnd] = track.pitOpenings[1];
-     const manualPitEntry = !assists.pitAssist && c.offset * track.PIT_SIDE > halfW + 1.5 && track.inZone(c.distance, openingStart, openingEnd);
-     const assistedPitEntry = assists.pitAssist && session.mfd.boxRequested && crossed(before, c.distance, PIT_ENTRY);
-     if (c.pit === 'none' && (assistedPitEntry || manualPitEntry)) {
+     if (c.pit === 'none' && (assists.pitAssist
+      ? session.mfd.boxRequested && crossed(before, c.distance, PIT_ENTRY)
+      : manualPitEntry(c, track))) {
       c.pit = 'entry';
       c.drs = session.drsArmed = tel.drsAvailable = tel.drsZone = false;
       event(s, 'pit', seat, 'BOX BOX · PIT LIMITER ON');
       pushDriveAlert(session, 'PIT LIMITER ENGAGED · 80 KM/H', 'amber', 2.4);
      }
      if (c.pit === 'entry' && !waiting && crossed(before, c.distance, PIT_STOP)) {
-      c.distance = Math.floor((c.distance - PIT_STOP) / LENGTH) * LENGTH + PIT_STOP;
-      c.pit = 'stopped';
-      c.pitTime = 0;
-      c.totalStop = PIT_STOP_SECONDS + damageRepairSeconds(c.damage);
-      c.speed = 0;
+      if (!arriveAtBox(c, track, PIT_STOP, PIT_STOP_SECONDS + damageRepairSeconds(c.damage), !assists.pitAssist)) {
+       session.mfd.boxRequested = false;
+       event(s, 'pit', seat, 'MISSED BOX · Continue through the pit lane.');
+       pushDriveAlert(session, 'MISSED BOX · CONTINUE TO EXIT', 'amber', 2.6);
+      }
      }
      if (c.pit === 'exit' && crossed(before, c.distance, PIT_EXIT)) {
       c.pit = 'none';

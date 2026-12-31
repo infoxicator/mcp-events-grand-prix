@@ -608,10 +608,29 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
      m.onBeforeCompile=shader=>{
       shader.vertexShader='varying vec2 matMetres;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nmatMetres=vec2(uv.x,1.-uv.y)*3.;');
       shader.fragmentShader='varying vec2 matMetres;\n'+shader.fragmentShader.replace('#include <roughnessmap_fragment>',`#include <roughnessmap_fragment>
-       float lane=step(10.,abs(matMetres.x)),along=mod(matMetres.y-${box.toFixed(3)}+14.,28.)-14.;
-       float led=exp(-.51*along*along)*exp(-.25*pow(matMetres.x+22.,2.))*lane;
-       diffuseColor.rgb+=led*vec3(.047,.054,.064);
-       roughnessFactor-=.15*led;`);
+       vec2 footprint=fwidth(matMetres);
+       if(matMetres.x< -20.){
+        float across=matMetres.x+23.,x=abs(across);
+        float along=mod(matMetres.y-${box.toFixed(3)}+14.,28.)-14.;
+        float px=max(.001,max(footprint.x,footprint.y));
+        float detail=1.-smoothstep(.032,.16,px);
+        float led=exp(-.51*along*along-.25*(across-1.)*(across-1.));
+        // Interlocking floor tiles and the two polished tyre paths.
+        vec2 seam=abs(fract(vec2(across,along)*2.)-.5)*.5;
+        float joint=1.-smoothstep(.001,.004+px,min(seam.x,seam.y));
+        float groove=1.-smoothstep(.008,.014+px,abs(fract((across+along)*11.)-.5)/11.);
+        float tread=1.-smoothstep(.11,.23+px,abs(x-.81));
+        float crosshatch=groove*(1.-smoothstep(.006,.032,px));
+        diffuseColor.rgb+=led*vec3(.047,.054,.064);
+        diffuseColor.rgb*=1.-detail*(joint*.36+crosshatch*.11+tread*.38);
+        roughnessFactor+=detail*(joint*.14-tread*.11)-.15*led;
+        // Corner indices on the mat line up with both axle centres.
+        float dz=abs(abs(along+.25)-1.8),dx=abs(x-1.46);
+        float tick=min(max(dx-.14,dz-.023),max(abs(x-1.60)-.021,dz-.10));
+        float jack=max(x-.026,abs(fract(along*2.)-.5)*.5-.135);
+        float paint=(1.-smoothstep(-px,px,min(tick,jack)))*detail;
+        diffuseColor.rgb=mix(diffuseColor.rgb,vec3(.48,.54,.56),paint*.81);
+       }`);
      };
     }
     if(m.name.startsWith('PitExit')){

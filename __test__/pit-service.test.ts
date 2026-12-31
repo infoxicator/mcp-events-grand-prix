@@ -1,5 +1,6 @@
 import {describe,expect,it} from 'vitest';
-import {createRace,stepRace} from '../src/race/physics';
+import {createRace,humanInputToControls,stepRace} from '../src/race/physics';
+import {pitCard} from '../src/race/pit-call';
 import {kerbHeight} from '../src/race/suspension';
 import {grid,opponents} from '../src/race/grid';
 import {advanceField} from '../src/race/field-physics';
@@ -7,6 +8,38 @@ import {getTrack} from '../src/race/track';
 import {BOX_OFFSET,canRelease,serviceComplete,servicePhase,releaseConflict,cornerLocked,garageVisits,pitRoute,cornerService,frontJackPose,jackLift,pitBox,pitBoxOffset,releaseGreen,serviceClock} from '../src/race/pit-service';
 
 describe('pit service',()=>{
+ it.each(['monza','silverstone','spa-francorchamps','las-vegas'] as const)('guides a manual pit entry past the wall to the assigned box at %s',id=>{
+  const track=getTrack(id),race=createRace(3,id),car=race.cars.a;
+  race.phase='racing';race.field=[];
+  const lap=track.LENGTH,station=lap+pitBox(track,'a'),side=track.PIT_SIDE;
+  const update=()=>stepRace(race,{a:humanInputToControls(car,{throttle:0,brake:0,steer:0,pitAssist:false})});
+  Object.assign(car,{lap:1,distance:lap+track.PIT_ENTRY-.03,speed:18,offset:0});
+  car.instruction.box=true;
+  update();
+  expect(car.pit).toBe('none');
+  Object.assign(car,{distance:lap+track.PIT_ENTRY+70,offset:side*12});
+  update();
+  expect(car.pit).toBe('entry');
+  Object.assign(car,{distance:station-19,offset:side*18,speed:22});
+  const cue=pitCard(race,'a',{next:'soft',pitAssist:false});
+  expect(cue?.detail).toBe('Box in 19 m · Brake · Move '+(side<0?'left':'right')+'.');
+  Object.assign(car,{distance:station-.01,offset:side*23,speed:3,heading:.04,lateralVelocity:1.3});
+  update();
+  expect(car).toMatchObject({pit:'stopped',speed:0,lateralVelocity:0,steering:0,lateralG:0,brake:1,throttle:0});
+  expect(car.distance).toBeCloseTo(station);
+ });
+ it.each([[-18,4],[-23,21],[-23,4,.35]])('skips unsafe service at offset %s and speed %s with the pit assist off',(offset,speed,heading=0)=>{
+  const track=getTrack('monza'),race=createRace(3,track.id),car=race.cars.a;
+  race.phase='racing';race.field=[];
+  Object.assign(car,{distance:pitBox(track,'a')-.01,offset,speed,heading,pit:'entry',pitTime:2.6});
+  car.instruction.box=true;
+  const compound=car.compound;
+  stepRace(race,{a:humanInputToControls(car,{throttle:0,brake:0,steer:0,pitAssist:false})});
+  expect(car).toMatchObject({pit:'exit',pitTime:0,compound,stops:0,instruction:{box:false}});
+  expect(car.speed).toBeGreaterThan(0);
+  expect(garageVisits(track,race.cars).size).toBe(0);
+  expect(pitCard(race,'a',{next:'soft',pitAssist:false})?.title).toMatch(/Missed box/);
+ });
  it.each(['monza','las-vegas'] as const)('services simultaneous arrivals in separate boxes on %s',id=>{
   const race=createRace(3,id),track=getTrack(id);race.phase='racing';
   for(const team of ['a','b'] as const){

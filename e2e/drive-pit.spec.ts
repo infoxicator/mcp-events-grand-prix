@@ -1,0 +1,74 @@
+import {test,expect} from '@playwright/test';
+import {createRace} from '../src/race/physics';
+import {pitBox,pitBoxOffset} from '../src/race/pit-service';
+import {getTrack} from '../src/race/track';
+import type {RaceState} from '../src/race/types';
+
+test('Drive follows its own crew and returns the camera before release',async({page,request})=>{
+ const links=await request.get('/api/default').then(r=>r.json());
+ const fixture=await request.get('/api/rooms/'+links.room+'/status').then(r=>r.json()) as RaceState;
+ fixture.drive=true;fixture.connected={a:true,b:true};fixture.driverMode={a:'autopilot',b:'human'};
+ const track=getTrack('monza');
+ const race=fixture.race=createRace(3,track.id);
+ Object.assign(race,{phase:'racing',time:180,tick:21600});
+ const own=race.cars.b,other=race.cars.a;
+ Object.assign(own,{pit:'entry',speed:12,distance:pitBox(track,'b')-20,offset:track.PIT_SIDE*18});
+ Object.assign(other,{pit:'stopped',speed:0,distance:pitBox(track,'a'),offset:pitBoxOffset(track),pitTime:.62});
+ const errors:string[]=[];
+ page.on('pageerror',e=>errors.push(e.message));
+ let send!:()=>void;
+ await page.routeWebSocket('**/api/rooms/*/ws',ws=>ws.onMessage(data=>{
+  const m=JSON.parse(String(data));
+  if(m.type==='ping')ws.send(JSON.stringify({type:'pong',sent:m.sent}));
+  if(m.type==='join'){
+   ws.send(JSON.stringify({type:'joined',team:'b',role:'driver',canReset:false}));
+   send=()=>{race.tick+=12;race.time+=.1;ws.send(JSON.stringify(fixture));};
+   send();
+  }
+ }));
+ const url=new URL(links.b);url.searchParams.set('drive','');
+ await page.goto(url.href);
+ const current=()=>page.evaluate(()=>(window as unknown as {__driveDebug:{getMode:()=>{activeCamera:string}}}).__driveDebug.getMode().activeCamera);
+ const panel=page.getByRole('region',{name:'Pit service'});
+ const capture=async(name:string)=>{
+  if(process.env.CAPTURE_REPLAY_SHOTS)await page.screenshot({path:process.env.CAPTURE_REPLAY_SHOTS+'/'+name+'.png'});
+ };
+ await expect(page.locator('#drive-hud')).toBeVisible({timeout:25000});
+ await expect.poll(current,{timeout:25000}).toBe('tcam-b');
+ await expect(page.locator('#pit-card-detail')).toContainText('Box in 20 m');
+ await expect(panel).toBeHidden();
+ Object.assign(own,{pit:'stopped',speed:0,distance:pitBox(track,'b'),offset:pitBoxOffset(track),pitTime:1.21});
+ send();
+ await expect.poll(current).toBe('pits');
+ await expect(panel.locator('time')).toHaveText('1.21');
+ await expect(panel.locator('[data-stage="off"]')).toHaveCount(4);
+ await expect(page.locator('#drive-pit-card')).toBeHidden();
+ await expect(page.locator('.tcam-telemetry')).toBeHidden();
+ await expect(page.locator('#drive-cam-label')).toHaveText('PIT BOX');
+ await capture('drive-service');
+ own.pitTime=2.35;send();
+ await expect.poll(current).toBe('tcam-b');
+ await expect(panel.locator('[data-stage="locked"]')).toHaveCount(4);
+ await expect(page.locator('#drive-cam-label')).toHaveText('T-CAM');
+ Object.assign(own,{pitTime:3.07,releaseDelay:.47});send();
+ await expect(panel).toContainText('Hold for traffic');
+ await page.setViewportSize({width:390,height:780});
+ await expect.poll(()=>panel.evaluate(p=>p.scrollWidth<=p.clientWidth+1&&p.getBoundingClientRect().right<=innerWidth)).toBe(true);
+ await capture('drive-hold');
+ delete own.releaseDelay;
+ Object.assign(own,{pit:'exit',distance:pitBox(track,'b')+2});send();
+ await expect(panel).toHaveAttribute('data-signal','green');
+ own.distance+=14;send();await expect(panel).toBeHidden();
+ await page.setViewportSize({width:1366,height:840});
+ await page.emulateMedia({reducedMotion:'reduce'});
+ Object.assign(own,{pit:'stopped',distance:pitBox(track,'b'),pitTime:.5});send();
+ await expect(panel).toContainText('Wheels off');
+ await expect.poll(current).toBe('tcam-b');
+ await page.emulateMedia({reducedMotion:'no-preference'});
+ await expect.poll(current).toBe('pits');
+ await page.locator('#drive-cam-btn').click();
+ await expect.poll(current).toBe('cockpit-b');
+ await expect(panel).toBeVisible();
+ await capture('drive-override');
+ expect(errors).toEqual([]);
+});

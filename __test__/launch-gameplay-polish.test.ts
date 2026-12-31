@@ -104,6 +104,15 @@ describe('drive session',()=>{
   stepDriveSession(session,idle);
   expect(session.race.cars.a.pit).toBe('entry');
  });
+ it('leaves the tyres on if the driver misses the box in a local session',()=>{
+  const session=driving(),car=session.race.cars.a;
+  session.config.assists.pitAssist=false;
+  toggleBoxRequest(session);
+  Object.assign(car,{pit:'entry',distance:pitBox(track,'a')-.01,offset:-18,speed:20});
+  stepDriveSession(session,idle);
+  expect(car).toMatchObject({pit:'exit',stops:0,pitTime:0});
+  expect(session.mfd.boxRequested).toBe(false);
+ });
  it('restores timing and resumes snapshot capture immediately after flashback',()=>{
   const session=driving({session:'time-trial'});
   for(let i=0;i<120;i++)stepDriveSession(session,idle);

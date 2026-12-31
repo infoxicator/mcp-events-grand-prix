@@ -44,3 +44,32 @@
  .pit-timing span,.pit-timing b {display:none}
  .pit-timing {bottom:5px}
 }
+/* Keep the centreline clear on the way out of the box. */
+.drive-radio-stack:has(> .pit-timing:not([hidden])) .drive-pit-card {display:none}
+.drive-radio-stack > .pit-timing {
+ position:static;
+ transform:none;
+ order:-1;
+ display:grid;
+ grid-template-columns:auto 1fr auto;
+ box-sizing:border-box;
+ width:min(248px,100%);
+ gap:8px;
+ padding:9px;
+}
+.drive-radio-stack > .pit-timing[hidden],.drive-radio-stack > .pit-timing b {display:none}
+.drive-radio-stack > .pit-timing strong {min-width:0;font-size:11px}
+.drive-radio-stack > .pit-timing .wheel-status {
+ grid-row:2;
+ grid-column:1/-1;
+ display:grid;
+ grid-template-columns:repeat(4,1fr);
+ gap:5px;
+ text-align:center;
+}
+.drive-radio-stack > .pit-timing i {font-size:9px;padding:4px 0 0}
+@media(max-width:700px){
+ .drive-radio-stack > .pit-timing {grid-template-columns:1fr auto;padding:6px;gap:5px}
+ .drive-radio-stack > .pit-timing strong {font-size:9px;letter-spacing:0}
+ .drive-radio-stack > .pit-timing span {display:none}
+}

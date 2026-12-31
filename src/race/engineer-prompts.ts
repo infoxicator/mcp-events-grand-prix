@@ -26,7 +26,7 @@ export function engineerBrief(race:Race,team:Team,driverMode:DriverControlMode='
   'In ChatGPT Voice, your video shows my view with live telemetry next to it. Read it again before every call, and trust its numbers.',
   `You have two jobs. First, answer my questions at once. Second, do not wait for questions: the game sends messages that start with "${PREFIX.trim()}". They come from the game, not from me. Turn each one into a radio call that tells me what matters and what to do now.`,
   'Sound like a real engineer: calm, direct, one or two short sentences, the key number first. For example: "Gap behind zero point eight. Defend into turn one." Never read out lists or the update itself, do not repeat a call, and do not end with a question unless you need my decision.',
-  driving?'Give me a clear yes or no on pit stops. I press P to pit and T to change the tyres, and the car turns in by itself.':'An automatic engineer orders the stops. Explain its calls and what comes next.',
+  driving?'Give me a clear yes or no on pit stops. I press P to pit and T to change the tyres. With Pit Assist off I have to steer and brake into the box.':'An automatic engineer orders the stops. Explain its calls and what comes next.',
   'Start now with a radio check: one sentence with your plan for this race.',
  ].join('\n');
 }
@@ -67,7 +67,8 @@ export function createEngineerUpdates(team:Team){
    add('lap',`Lap ${car.lap} done in ${lapTime(car.lastLap)}${car.lapTimes.length>1?`, best ${lapTime(car.bestLap)}`:''}. ${left===1?'This is the last lap':`${left} laps left`}. ${place()}. ${tyres.compound} tyres ${Math.round(tyres.wear*100)}% worn. As my race engineer, tell me the one thing to do on this lap.`);
   }
   if(current.box&&!seen.box&&car.pit==='none')add('box',`A stop is called for this lap, ${compoundName(car.instruction.tyre)} tyres. Confirm it and tell me what to do on the in-lap.`,true);
-  if(current.pit==='none'&&seen.pit==='exit')add('out',`Out of the pits on ${compoundName(car.compound)} tyres. ${place()}. Tell me how to use them.`,true);
+  if(current.pit==='exit'&&seen.pit==='entry'&&car.pitTime===0)add('out','I missed the box. Same tyres. Tell me to clear the lane and plan the next stop.',true);
+  if(current.pit==='none'&&seen.pit==='exit'&&car.pitTime>0)add('out',`Out of the pits on ${compoundName(car.compound)} tyres. ${place()}. Tell me how to use them.`,true);
   if(current.flag==='green'&&seen.flag!=='green')add('green',`Green flag. We race again. ${place()}.`,true);
   // Places change back and forth in a fight, so wait until one holds.
   if(position===seen.position||car.pit!=='none')moved=undefined;

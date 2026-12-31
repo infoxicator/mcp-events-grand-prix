@@ -9,7 +9,7 @@ import {surfaceEffects} from './surface-effects';
 import {impactEffects} from './impact-effects';
 import {liveryAtlas} from './liveries';
 import {createField} from './field-model';
-import type {FieldCar} from './grid';
+import {playerEntry,type FieldCar} from './grid';
 import * as T from 'three';
 import {gzipBytes} from './embedded-glb';
 import {circuitReflections} from './circuit-reflections';
@@ -54,7 +54,7 @@ export function circuitCamera(mode:CameraMode,circuit:Track['id']):CameraMode{
  if(mode==='wing'||mode==='fanzone'||mode==='maggotts')return circuit==='silverstone'?mode:'side';
  return mode;
 }
-export interface RenderCar{brake?:number;throttle?:number;lockup?:number;wheelspin?:number;damage?:[number,number,number,number];ersPowerKw?:number;lastImpact?:import('./types').ImpactStamp;distance:number;offset:number;speed:number;steering?:number;pit?:string;pitTime?:number;totalStop?:number;instruction?:{tyre?:string};heading?:number;acceleration?:number;lateralG?:number;compound?:string;drs?:boolean;gear?:number;rpm?:number;ers?:number;lastLap?:number;bestLap?:number}
+export interface RenderCar{brake?:number;throttle?:number;lockup?:number;wheelspin?:number;damage?:[number,number,number,number];ersPowerKw?:number;lastImpact?:import('./types').ImpactStamp;distance:number;offset:number;speed:number;steering?:number;pit?:string;pitTime?:number;totalStop?:number;releaseDelay?:number;instruction?:{tyre?:string};heading?:number;acceleration?:number;lateralG?:number;compound?:string;drs?:boolean;gear?:number;rpm?:number;ers?:number;lastLap?:number;bestLap?:number}
 export interface RenderRace{countdown?:number;field?:FieldCar[];control?:RaceControl;laps?:number;cars:Record<'a'|'b',RenderCar>;time:number;phase:string}
 const embeddedHDR=new Map<string,Promise<ReturnType<HDRLoader['parse']>>>();
 function reflectionData(url:string,signal:AbortSignal|undefined,embedded:boolean){
@@ -518,7 +518,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
  const visitMap=new Map<Constructor,GarageVisit>();
  const locationOnTrack={x:0,z:0},carTangent={x:0,z:0},roadHere={x:0,z:0},roadAhead={x:0,z:0};
  const carPosition=(c:Pick<RenderCar,'distance'|'offset'>,out=new T.Vector3())=>{const q=pointAt(c.distance,c.offset,locationOnTrack);return out.set(q.x,circuit.heightAt(c.distance),q.z);};
- let covering:Constructor|undefined;
+ let covering:Constructor|undefined,pitSeat:'a'|'b'|undefined;
  const garages=Object.keys(garageBay) as Constructor[];
  const boxOffset=pitBoxOffset(track);
  const crewFrustum=new T.Frustum(),crewProjection=new T.Matrix4();
@@ -1076,7 +1076,10 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    safetyCar.flash(race.time,safety.distance,safety.releaseDistance-safety.distance<150,!balanced);
   }else if(safetyCar)safetyCar.car.visible=false;
   const visits=garageVisits(track,race.cars,race.field,visitMap);
-  let featured=covering?visits.get(covering):undefined;
+  // A driving cutaway and a replay marker both belong to a specific car.
+  // The world feed can still frame two adjacent stops together.
+  const subject=pitSeat??(selectedMode==='broadcast'&&review?.mode==='pits'?review.subject:undefined);
+  let featured=subject?visits.get(playerEntry(subject).constructorId):covering?visits.get(covering):undefined;
   if(!inBox(featured)){
    featured=undefined;
    let stoppedFallback:GarageVisit|undefined;
@@ -1312,7 +1315,7 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
     camera.position.copy(rig.position);camera.lookAt(target.copy(rig.target));
     camera.fov=rig.fov;cameraLabel='PIT BOX / '+featured.entry.team.toUpperCase();
     let neighbour:GarageVisit|undefined;
-    if(car.pit==='stopped')for(const v of visits.values())if(v.entry.constructorId!==featured.entry.constructorId&&v.car.pit==='stopped'&&Math.abs(pitBox(track,v.entry.constructorId)-box)<=28.01){neighbour=v;break;}
+    if(!subject&&car.pit==='stopped')for(const v of visits.values())if(v.entry.constructorId!==featured.entry.constructorId&&v.car.pit==='stopped'&&Math.abs(pitBox(track,v.entry.constructorId)-box)<=28.01){neighbour=v;break;}
     if(car.pit==='stopped'&&neighbour){
      // Look over Silverstone's pit-wall stands into both working areas.
      const middle=(box+pitBox(track,neighbour.entry.constructorId))*.5;
@@ -1623,7 +1626,8 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
  return {render,canvas,get activeCamera(){return activeMode;},get selectedCamera(){return selectedMode;},get pitVisit(){return pitVisit;},get audioPose(){
   const right=camera.matrixWorld.elements;
   return {position:camera.position,right:{x:right[0],y:right[1],z:right[2]}};
- },audioElevation:(distance:number)=>circuit.heightAt(distance),get ready(){return presentationReady;},get contextLost(){return contextLost||gl.isContextLost();},get startupError(){return warmupError??cars.a.error??cars.b.error??circuit.error??(!embedded?(crew?.error??field.error):undefined)??(contextLost||gl.isContextLost()?'WebGL context lost':null);},setMode:(next:CameraMode)=>{
+ },audioElevation:(distance:number)=>circuit.heightAt(distance),get ready(){return presentationReady;},get contextLost(){return contextLost||gl.isContextLost();},get startupError(){return warmupError??cars.a.error??cars.b.error??circuit.error??(!embedded?(crew?.error??field.error):undefined)??(contextLost||gl.isContextLost()?'WebGL context lost':null);},setMode:(next:CameraMode,subject?:'a'|'b')=>{
+  pitSeat=next==='pits'?subject:undefined;
   selectedMode=circuitCamera(next,track.id);stillFrame=undefined;
   if(selectedMode!=='showroom'){releaseOrbit();turntable.pauseClock();}
   director.reset();aerial.reset();cable.reset();side.reset();chase.reset();
