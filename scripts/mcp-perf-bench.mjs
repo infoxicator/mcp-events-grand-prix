@@ -14,7 +14,7 @@ import {finished} from 'node:stream/promises';
 import {setTimeout as delay} from 'node:timers/promises';
 import {createRace} from '../src/race/physics.ts';
 import {getTrack} from '../src/race/track.ts';
-import {BOX_OFFSET,pitBox} from '../src/race/pit-service.ts';
+import {pitBoxOffset,pitBox} from '../src/race/pit-service.ts';
 import {circuitHeight} from '../src/race/elevation.ts';
 
 const folder='artifacts/perf-check/'+(process.argv[2]??'local');
@@ -179,6 +179,7 @@ try{
  const hardware=(await (await browser.newBrowserCDPSession()).send('SystemInfo.getInfo')).gpu.devices;
  for(const [name,circuit,width,height,drive,cycles,stress,scenario] of [
   ['monza-inline','monza',420,840,false,0],['monza-expanded','monza',1100,850,false,0],
+  ['spa-inline','spa-francorchamps',420,840,false,0],['spa-expanded','spa-francorchamps',1100,850,false,0],
   ['vegas-inline','las-vegas',420,840,false,0],['vegas-expanded','las-vegas',1100,850,false,0],
   ['drive','monza',1100,850,true,1],['lifecycle','monza',420,840,false,5],
   ['monza-inline-stress','monza',420,840,false,0,true],['vegas-expanded-stress','las-vegas',1100,850,false,0,true],
@@ -232,11 +233,14 @@ try{
    });
    await page.goto('http://127.0.0.1:'+(port+1)+'/?circuit='+circuit+'&driver='+(drive?'human':'autopilot'));
    const app=page.frameLocator('#app-frame').frameLocator('iframe');
-   await app.locator('#mcp-accept:enabled').waitFor();
+   // Select each item in its visible setup step, as a player would.
+   await app.locator('#mcp-accept:enabled').waitFor({state:'attached'});
    await app.locator('input[name=circuit][value="'+circuit+'"]').evaluate(input=>input.click());
+   await app.getByRole('button',{name:'Driver',exact:true}).click();
    await app.locator('input[name=driver][value="'+(drive?'human':'autopilot')+'"]').evaluate(input=>input.click());
    await app.getByRole('button',{name:'Pit wall',exact:true}).click();
    await app.locator('#mcp-accept').click();
+   await app.getByRole('button',{name:'Start without engineer',exact:true}).click();
    if(width===1100)await app.locator('#mcp-fullscreen').evaluate(b=>b.click());
    const frame=page.frames().find(f=>f.parentFrame()?.parentFrame());
    const ready=()=>frame.waitForFunction(()=>document.querySelector('canvas[aria-label]')?.style.visibility===''&&(!window.bench||window.bench.frames.length>=2),null,{timeout:45000});
@@ -271,7 +275,7 @@ try{
     rain:wetness?'light':'dry',wetness,sectorWetness:[wetness,wetness,wetness],
    });
    const stopAtBox=race=>Object.assign(race.cars.a,{
-    distance:pitBox(getTrack(circuit),'a'),offset:BOX_OFFSET,pit:'stopped',pitTime:1.2,totalStop:2.6,
+    distance:pitBox(getTrack(circuit),'a'),offset:pitBoxOffset(getTrack(circuit)),pit:'stopped',pitTime:1.2,totalStop:2.6,
    });
    if(scenario==='motion-gap'){
     const race=await freeze(),cars=[race.cars.a,race.cars.b,...race.field];
@@ -444,7 +448,7 @@ try{
       let fixedCamera=null;
       if(camera==='pits'){
        const track=getTrack(circuit),box=pitBox(track,'a'),floor=circuitHeight(circuit,box);
-       const eye=track.pointAt(box+5.9,BOX_OFFSET+4.4),target=track.pointAt(box,BOX_OFFSET);
+       const eye=track.pointAt(box+5.9,pitBoxOffset(track)-track.PIT_SIDE*4.4),target=track.pointAt(box,pitBoxOffset(track));
        fixedCamera={eye:[eye.x,floor+2.75,eye.z],target:[target.x,floor+.65,target.z],fov:52};
       }
       await frame.evaluate(pose=>{window.bench.fixedCamera=pose;},fixedCamera);
@@ -471,7 +475,7 @@ try{
       await delay(350);
       if(visualChecks)await frame.locator('#chatgpt-radio:visible').waitFor();
       await page.screenshot({path:folder+'/'+name+'-'+label+'-clean.png'});
-      await frame.locator('.return-wall').evaluate(button=>button.click());
+      await frame.locator('#exit-fullscreen').evaluate(button=>button.click());
      }
     }
    }

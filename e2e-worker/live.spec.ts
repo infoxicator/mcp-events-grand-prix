@@ -1,14 +1,18 @@
-import {test,expect,type APIRequestContext} from '@playwright/test';
+import {test,expect,type APIRequestContext,type FrameLocator} from '@playwright/test';
 import {Client,StreamableHTTPClientTransport} from '@modelcontextprotocol/client';
 import {WebSocket} from 'ws';
 import {liveInvitation,liveSpectatorURL,newLiveKey,pairingChallenge,parseLiveInvitation,parseStrategySeatInvitation} from '../src/race/live';
 import type {RaceState,ServerMessage} from '../src/race/types';
 import {sepCallbackTransport} from '../worker/sep-webhook';
+import {host} from './host';
 
 const fixture='http://127.0.0.1:8798';
-const host='http://127.0.0.1:8799';
 const accessPath='/owner/live';
 const pairPath='/api/live-pair';
+
+function setupStep(app:FrameLocator,name:'Circuit'|'Driver'|'Pit wall'){
+ return app.getByRole('navigation',{name:'Setup steps'}).getByRole('button',{name,exact:true}).click();
+}
 
 async function signedToken(request:APIRequestContext,query=''){
  return (await request.get(fixture+'/token'+query).then(r=>r.json())).token as string;
@@ -261,6 +265,7 @@ for(const driver of ['autopilot','human'] as const)test(`MCP ${driver} sends typ
  try{
   await page.goto(host+'/?driver='+driver);
   const app=page.frameLocator('#app-frame').frameLocator('iframe');
+  await setupStep(app,'Pit wall');
   const setup=app.getByRole('button',{name:'Set up race',exact:true});
   await expect(setup).toBeEnabled();
   expect(seat).toBeDefined();
@@ -431,6 +436,7 @@ test('one confirmed room plays through two MCP hosts and a separate browser, the
   const appA=pageA.frameLocator('#app-frame').frameLocator('iframe');
   await pageB.goto(host+'/');
   const appB=pageB.frameLocator('#app-frame').frameLocator('iframe');
+  await setupStep(appB,'Pit wall');
   await appB.locator('#mcp-join-panel summary').click();
   await appB.locator('#mcp-join').fill(code);
   await appB.getByRole('button',{name:'Watch race',exact:true}).click({timeout:10_000});
@@ -499,6 +505,7 @@ test('Worker strategy seats share one race with a browser spectator and Team B c
  let stop:{room:string;key:string}|undefined;
  try{
   await aPage.goto(host+'/?multiplayer=1&test-messages=1');
+  await setupStep(a,'Pit wall');
   const [configured]=await Promise.all([
    aPage.waitForResponse(response=>response.url().endsWith('/strategy-configure')&&response.request().method()==='POST'),
    a.getByRole('button',{name:'Set up race',exact:true}).click(),
@@ -640,9 +647,8 @@ test('the simplified MCP race menu fits a narrow host and launches ChatGPT strat
  const app=page.frameLocator('#app-frame').frameLocator('iframe');
  const menu=app.getByRole('dialog',{name:'Race setup'});
  const accept=menu.getByRole('button',{name:'Set up race',exact:true});
- await expect(accept).toBeEnabled();
- await expect(menu.locator('#mcp-mode-pill')).toHaveText('Engineer not ready');
- await expect(menu.locator('#mcp-driver-jev-option')).toBeHidden();
+ await expect(accept).toBeHidden();
+ await expect(menu.locator('input[name="driver"][value="jev"]')).toBeHidden();
  await expect(menu.getByText(/Mock mode|Mock race/i)).toHaveCount(0);
  expect(await menu.evaluate(element=>getComputedStyle(element).position==='fixed'&&
   document.documentElement.scrollWidth===document.documentElement.clientWidth&&
@@ -655,7 +661,12 @@ test('the simplified MCP race menu fits a narrow host and launches ChatGPT strat
  // Select Las Vegas, 10 laps, Manual, Add Multiplayer -> Accept
  await menu.locator('input[name="circuit"][value="las-vegas"]').check();
  await menu.locator('input[name="laps"][value="10"]').check();
+ await setupStep(app,'Driver');
+ await expect(menu.getByRole('radio',{name:'Jev System 1'})).toBeVisible();
  await menu.locator('input[name="driver"][value="human"]').check();
+ await setupStep(app,'Pit wall');
+ await expect(menu.locator('#mcp-mode-pill')).toHaveText('Engineer not ready');
+ await expect(accept).toBeEnabled();
  await menu.locator('#mcp-multiplayer').check();
  await accept.click();
  await expect(app.getByRole('button',{name:'Race menu',exact:true})).toHaveAttribute('aria-expanded','false');
@@ -673,9 +684,12 @@ test('the simplified MCP race menu fits a narrow host and launches ChatGPT strat
  const appTopOpen=await app.locator('#app').evaluate(el=>Math.round(el.getBoundingClientRect().top));
  expect(appTopOpen).toBe(appTopClosed);
  // Switch back via Race menu to Monza, 5 laps, Autopilot, solo
+ await setupStep(app,'Circuit');
  await menu.locator('input[name="circuit"][value="monza"]').check();
  await menu.locator('input[name="laps"][value="5"]').check();
+ await setupStep(app,'Driver');
  await menu.locator('input[name="driver"][value="autopilot"]').check();
+ await setupStep(app,'Pit wall');
  await menu.locator('#mcp-multiplayer').uncheck();
  await accept.click();
  await expect(menu.locator('#mcp-rival-invite')).toBeHidden();
@@ -689,6 +703,7 @@ for(const driver of ['autopilot','human'] as const)test(`Worker MCP ${driver} st
  const app=page.frameLocator('#app-frame').frameLocator('iframe');
  const menu=app.getByRole('dialog',{name:'Race setup'});
  const body=app.locator('body');
+ await setupStep(app,'Pit wall');
  await expect(menu.locator('#mcp-mode-pill')).toHaveText('Engineer not ready');
  await menu.getByRole('button',{name:'Set up race',exact:true}).click();
  const lobby=app.locator(driver==='human'?'#drive-lobby':'#waiting');
@@ -748,6 +763,7 @@ test('setting up the race keeps an active ChatGPT subscription without resetting
  // Change circuit, laps, and enable multiplayer, then click Accept: must keep the same room and subscription.
  await menu.locator('input[name="circuit"][value="las-vegas"]').check();
  await menu.locator('input[name="laps"][value="10"]').check();
+ await setupStep(app,'Pit wall');
  await menu.locator('#mcp-multiplayer').check();
  await menu.getByRole('button',{name:'Set up race',exact:true}).click();
  await expect(app.getByRole('button',{name:'Race menu',exact:true})).toHaveAttribute('aria-expanded','false');
@@ -760,7 +776,9 @@ test('setting up the race keeps an active ChatGPT subscription without resetting
  // Switch to Manual driving with multiplayer via Race menu: still the same room and subscription.
  await app.getByRole('button',{name:'Race menu',exact:true}).click();
  await expect(menu.locator('#mcp-mode-pill')).toHaveText('ChatGPT race engineer ready');
+ await setupStep(app,'Driver');
  await menu.locator('input[name="driver"][value="human"]').check();
+ await setupStep(app,'Pit wall');
  await menu.getByRole('button',{name:'Set up race',exact:true}).click();
  await expect(app.locator('body')).toHaveAttribute('data-room',initialFilter.room);
  await expect(app.locator('#drive-start-btn')).toBeEnabled();
@@ -769,9 +787,12 @@ test('setting up the race keeps an active ChatGPT subscription without resetting
  // Switch back to Monza, 5 laps, Autopilot, solo and click Accept: keeps subscription, auto-starts, and delivers telemetry.
  await app.getByRole('button',{name:'Race menu',exact:true}).click();
  await expect(menu.locator('#mcp-mode-pill')).toHaveText('ChatGPT race engineer ready');
+ await setupStep(app,'Circuit');
  await menu.locator('input[name="circuit"][value="monza"]').check();
  await menu.locator('input[name="laps"][value="5"]').check();
+ await setupStep(app,'Driver');
  await menu.locator('input[name="driver"][value="autopilot"]').check();
+ await setupStep(app,'Pit wall');
  await menu.locator('#mcp-multiplayer').uncheck();
  await menu.getByRole('button',{name:'Set up race',exact:true}).click();
  await expect(app.locator('body')).toHaveAttribute('data-room',initialFilter.room);
@@ -804,6 +825,7 @@ test('multiplayer Team B joins with their own ChatGPT strategist and solo browse
   const hostA=await context.newPage();
   await hostA.goto(host+'/?test-messages=1');
   const appA=hostA.frameLocator('#app-frame').frameLocator('iframe');
+  await setupStep(appA,'Pit wall');
   await appA.locator('#mcp-multiplayer').check();
   const panel=appA.locator('#mcp-menu #mcp-rival-invite');
   await expect(panel).toBeVisible();
@@ -828,6 +850,7 @@ test('multiplayer Team B joins with their own ChatGPT strategist and solo browse
   const hostB=await context.newPage();
   await hostB.goto(host+'/?test-messages=1');
   const appB=hostB.frameLocator('#app-frame').frameLocator('iframe');
+  await setupStep(appB,'Pit wall');
   await appB.locator('#mcp-join-panel summary').click();
   await appB.locator('#mcp-join').fill(teamBInvite);
   await appB.getByRole('button',{name:'Join Team B',exact:true}).click();
@@ -1038,9 +1061,12 @@ test('standalone Drive uses a seat-authorized key and makes decisions without MC
  expect((await request.post(endpoint,{headers:{Authorization:`Bearer ${token}`},data:{...settings,team:'b'}})).status()).toBe(403);
  const before=await readCalls(request);
  await page.goto(seat.href);
+ const next=page.getByRole('button',{name:'Next',exact:true});
+ await next.click();
  await page.getByRole('button',{name:'Luna',exact:true}).click();
  await page.locator('#lobby-driver-key').fill(settings.apiKey);
  await page.getByRole('combobox',{name:'Driving mode'}).selectOption(settings.controlStyle);
+ await next.click();
  await page.locator('#drive-start-btn').click();
  await expect(page.locator('#drive-lobby')).toBeHidden();
  await expect(page.locator('#race-event-log')).toHaveCount(0);
