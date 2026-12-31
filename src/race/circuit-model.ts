@@ -1486,6 +1486,18 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
   disposeCircuitRoot();error=String(e);console.error('Circuit asset failed',e);
  }).finally(()=>draco?.dispose());
  return {get root(){return circuitRoot;},mirrorObjects,setReflectionCadence(ms:number){reflectionMs=ms;},loaded,heightAt,spherePosition,people,signals,puddles,wheelPaths,britanniaCentre,sectorWater,chaletFloor,radarCentre,get ardennesShow(){return ardennesShow;},get britishShow(){return britishShow;},get sphereShow(){return sphereShow;},get ready(){return ready;},get error(){return error;},
+ shadowSamples(highQuality:boolean){
+  // The first close tree or trackside sign can introduce a textured depth
+  // program long after the grid. One caster per variant is sufficient.
+  const samples=new Map<string,T.Mesh>();
+  for(const mesh of highQuality?casters.concat(highCasters):casters){
+   const m=mesh.material;
+   if(!mesh.parent||!(m instanceof T.MeshStandardMaterial)||!m.map)continue;
+   const key=[mesh instanceof T.InstancedMesh,m.map.channel,m.alphaTest>0,m.shadowSide??m.side].join('/');
+   if(!samples.has(key))samples.set(key,mesh);
+  }
+  return samples.values();
+ },
  warmLake(renderer:T.WebGLRenderer,main:T.PerspectiveCamera,target:T.WebGLRenderTarget){
   if(!reflection)return;
   // Exercise the lake's half-float framebuffer, mip chain and reflected skyline
@@ -1511,7 +1523,10 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
   if(!camera&&!manualDetail)return;
   if(manualDetail!==!!camera){
    manualDetail=!!camera;
-   for(const lod of circuitLods)lod.autoUpdate=!manualDetail;
+   for(const lod of circuitLods){
+    lod.autoUpdate=!manualDetail;
+    if(!manualDetail)lod.visible=true;
+   }
    if(!camera){
     for(const {group} of crowdCells.values())group.visible=true;
     for(const pair of metalPairs.values())if(pair.near&&pair.far){pair.near.visible=true;pair.far.visible=false;pair.distant=false;}
@@ -1591,6 +1606,9 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
       if(distanceSq<range*range)break;
       selected=i;
      }
+     // All survey LODs end with an empty group. There is nothing for a
+     // camera or shadow pass to visit until the next range transition.
+     lod.visible=selected!==end;
      for(let i=0;i<=end;i++)levels[i].object.visible=i===selected;
     }
    }

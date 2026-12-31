@@ -8,6 +8,8 @@ import {SIDE_CAMERA,TrackingCameraRig} from '../src/race/tracking-camera';
 import {tracksideMotion} from '../src/race/trackside-motion';
 import {createInterpolator} from '../src/race/presentation-motion';
 import {createRace} from '../src/race/physics';
+import {applyHazard} from '../src/race/race-control';
+import {InstantReplay} from '../src/race/instant-replay';
 import {getTrack} from '../src/race/track';
 import type {RaceState} from '../src/race/types';
 import {batchCircuit} from '../src/race/embedded-batches';
@@ -15,6 +17,7 @@ import {surfaceEffects} from '../src/race/surface-effects';
 import {createSparks,sparkContact} from '../src/race/sparks';
 import {pitHoses} from '../src/race/pit-hoses';
 import {pitDisplays} from '../src/race/pit-display';
+import {pitCrew} from '../src/race/pit-crew';
 import {MeshResources} from '../src/race/mesh-resources';
 import {wetRoad} from '../src/race/wet-road';
 import {wheelStations} from '../src/race/suspension';
@@ -66,7 +69,7 @@ vi.mock('../src/race/constructor-trim',async importOriginal=>{
 vi.mock('../src/race/field-model',()=>({createField:()=>({
  root:new T.Group(),signage:new T.Group(),inkMap:new T.Texture(),loaded:Promise.resolve(),ready:true,update:gpu.fieldUpdates,dispose(){},
 })}));
-vi.mock('../src/race/pit-crew',()=>({pitCrew:()=>({ready:true,loaded:Promise.resolve(),update:gpu.crewUpdates,dispose(){},warmMeshes(){return [];},warmNextFabric(){},setMirrorHidden(){}})}));
+vi.mock('../src/race/pit-crew',()=>({pitCrew:vi.fn(()=>({ready:true,loaded:Promise.resolve(),update:gpu.crewUpdates,dispose(){},warmMeshes(){return [];},warmNextFabric(){},setVisible(){}}))}));
 vi.mock('../src/race/liveries',async importOriginal=>{
  const actual=await importOriginal<typeof import('../src/race/liveries')>();
  return {...actual,liveryAtlas:()=>new T.Texture(),helmetLivery:()=>new T.Texture()};
@@ -224,7 +227,7 @@ describe('camera cuts and presentation',()=>{
 });
 
 describe('rendering lifecycles',()=>{
- it.each(['standalone','embedded'])('rebuilds the %s venue after context loss and disposes its observers and renderer once',async mode=>{
+ function raceScene(mode:string){
   vi.stubEnv('MCP_APP',mode==='embedded'?'true':'false');
   setDocument();
   vi.stubGlobal('devicePixelRatio',1);vi.stubGlobal('location',{search:''});vi.stubGlobal('matchMedia',()=>({matches:false}));
@@ -240,7 +243,7 @@ describe('rendering lifecycles',()=>{
    return {root,chassis,ready:true,loaded:Promise.resolve(),error:null,setFinish(){},setMirror(){},setMirrorVisible(){},setLodRange(){},update(){},dispose(){}} as ReturnType<typeof createCar>;
   });
   const reset=vi.fn(),dispose=vi.fn(),restoreEnvironment=vi.fn();
-  vi.mocked(loadCircuit).mockReturnValue({ready:true,loaded:Promise.resolve(),heightAt:()=>0,update(){},viewDetail(){},dispose,restoreEnvironment,mirrorObjects:[],
+  vi.mocked(loadCircuit).mockReturnValue({ready:true,loaded:Promise.resolve(),heightAt:()=>0,update(){},viewDetail(){},shadowSamples(){return [];},dispose,restoreEnvironment,mirrorObjects:[],
    puddles:{visible:{value:0},reset},people:{update(){}},signals:{update:()=>'GREEN'},
   } as unknown as ReturnType<typeof loadCircuit>);
   const container={clientWidth:800,clientHeight:450,append(){},classList:{toggle(){},remove(){}}} as unknown as HTMLElement;
@@ -255,6 +258,10 @@ describe('rendering lifecycles',()=>{
     view.render(race,now);
    }
   }
+  return {view,renderer,race,frames,cancel,reset,restoreEnvironment,disconnect,dispose,present};
+ }
+ it.each(['standalone','embedded'])('rebuilds the %s venue after context loss and disposes its observers and renderer once',async mode=>{
+  const {view,renderer,race,frames,cancel,reset,restoreEnvironment,disconnect,dispose,present}=raceScene(mode);
   await settle();
   renderer.info.programs=[{program:{},getUniforms(){},getAttributes(){}}];
   renderer.context.getExtension=vi.fn(()=>({COMPLETION_STATUS_KHR:1}));
@@ -298,6 +305,106 @@ describe('rendering lifecycles',()=>{
   expect(renderer.dispose).toHaveBeenCalledOnce();expect(renderer.forceContextLoss).toHaveBeenCalledOnce();
  });
 
+ it('never uploads a temporary circuit board after the real kit has replaced it',async()=>{
+  vi.spyOn(FakeRenderer.prototype,'getContext').mockImplementation(function(this:FakeRenderer){
+   this.context.getExtension=()=>({COMPLETION_STATUS_KHR:1});return this.context;
+  });
+  const {view,renderer,race,present}=raceScene('embedded');
+  const circuit=vi.mocked(loadCircuit),scene=circuit.mock.calls.at(-1)![0];
+  let ready=false;
+  Object.defineProperty(circuit.mock.results.at(-1)!.value,'ready',{get:()=>ready});
+  const fallback=new T.Mesh(new T.PlaneGeometry(),new T.MeshBasicMaterial());
+  scene.add(fallback);
+  await settle();view.render(race,1000);
+  expect(renderer.compile.mock.calls.some(([frame])=>frame.children.includes(fallback))).toBe(true);
+  fallback.removeFromParent();fallback.geometry.dispose();fallback.material.dispose();
+  const wall=new T.Mesh(new T.PlaneGeometry(),new T.MeshBasicMaterial());
+  scene.add(wall);ready=true;
+  const submitted=new Set<T.Object3D>();
+  renderer.render.mockImplementation((frame,camera)=>{
+   if(camera.name==='Shader warmup')for(const mesh of frame.children)submitted.add(mesh);
+  });
+  await present(1000);expect(view.ready).toBe(true);
+  expect(submitted.has(wall)).toBe(true);
+  expect(submitted.has(fallback)).toBe(false);
+  view.dispose();
+ });
+
+ it('stages a late pit rig across frames before displaying it, including during a pause',async()=>{
+  const parts=Array.from({length:18},(_,i)=>new T.InstancedMesh(
+   i===0?new T.BoxGeometry():new T.PlaneGeometry(),new T.MeshStandardMaterial(),2));
+  const kit={ready:false,loaded:Promise.resolve(),update:vi.fn(),dispose(){},setVisible:vi.fn(),
+   warmMeshes(){return this.ready?parts:[];},warmNextFabric(){}};
+  vi.mocked(pitCrew).mockReturnValueOnce(kit as unknown as ReturnType<typeof pitCrew>);
+  const {view,renderer,race,present}=raceScene('embedded');
+  await settle();await present(1000);expect(view.ready).toBe(true);
+  const replay=new InstantReplay([race],1300);replay.paused=true;
+  view.render(race,1300,replay);
+  const uploaded=new Set<T.Object3D>(),compiled=new Set<T.Object3D>();
+  renderer.compile.mockImplementation((group:T.Group)=>{
+   for(const part of parts)if(group.children.includes(part))compiled.add(part);
+  });
+  renderer.render.mockImplementation((group,camera)=>{
+   for(const part of parts)if(group.children.includes(part)){
+    expect(camera.name).toBe('Shader warmup');
+    expect(compiled.has(part)).toBe(true);
+    expect(part.count).toBe(1);
+    // A multi-group mesh keeps its original ranges for every material.
+    expect(part.geometry.drawRange.count).toBe(part===parts[0]?Infinity:3);
+    uploaded.add(part);
+   }
+  });
+  kit.ready=true;kit.update.mockClear();
+  for(let step=1;step<=24;step++){
+   view.render(race,1300+step*16,replay);
+   if(step===1)expect(compiled.size).toBeLessThan(parts.length);
+   if(kit.setVisible.mock.lastCall?.[0]===true)break;
+   expect(kit.setVisible).toHaveBeenLastCalledWith(false);
+   expect(kit.update).not.toHaveBeenCalled();
+  }
+  expect(uploaded.size).toBe(parts.length);
+  expect(kit.setVisible).toHaveBeenLastCalledWith(true);
+  expect(kit.update).toHaveBeenCalled();
+  const calls=renderer.render.mock.calls.length;
+  view.render(race,1800,replay);expect(renderer.render.mock.calls).toHaveLength(calls);
+  for(const part of parts){
+   expect(part.count).toBe(2);expect(part.geometry.drawRange.count).toBe(Infinity);
+   part.dispose();part.geometry.dispose();part.material.dispose();
+  }
+  view.dispose();
+ });
+
+ it.each(['standalone','embedded'])('finishes loading a safety car in a paused %s shot and then stops redrawing',async mode=>{
+  const {view,renderer,race,present}=raceScene(mode);
+  view.setMode('chase-a');
+  await settle();await present(1000);expect(view.ready).toBe(true);
+  vi.mocked(embeddedGLB).mockResolvedValueOnce(gltf(new T.Group()));
+  applyHazard(race,getTrack('monza'),{kind:'safety-car',when:'now'});
+  const replay=new InstantReplay([race],1300);replay.paused=true;
+  view.setMode('safety');view.render(race,1300,replay);
+  expect(view.activeCamera).toBe('chase-a');
+  expect(view.info.safetyCarOnTrack).toBe(false);
+  await settle();
+  const shader={program:{},getUniforms:vi.fn(),getAttributes:vi.fn()};
+  renderer.context.getExtension=()=>({COMPLETION_STATUS_KHR:1});
+  renderer.context.getProgramParameter=()=>false;
+  renderer.compile.mockImplementationOnce(()=>renderer.info.programs.push(shader));
+  view.render(race,1316,replay);
+  expect(view.activeCamera).toBe('chase-a');
+  expect(shader.getUniforms).not.toHaveBeenCalled();
+  expect(view.info.safetyCarReady).toBe(false);
+  expect(view.info.safetyCarOnTrack).toBe(false);
+  renderer.context.getProgramParameter=()=>true;
+  view.render(race,1332,replay);
+  expect(shader.getUniforms).toHaveBeenCalledOnce();
+  expect(view.info.safetyCarReady).toBe(true);
+  expect(view.info.safetyCarOnTrack).toBe(true);expect(view.activeCamera).toBe('safety');
+  const calls=renderer.render.mock.calls.length;
+  view.render(race,1348,replay);
+  expect(renderer.render.mock.calls).toHaveLength(calls);
+  view.dispose();
+ });
+
  it('never draws unbound showroom contact shadows and disposes the reflector geometry',async()=>{
   let complete:Parameters<T.TextureLoader['load']>[1];
   const initUniforms=vi.spyOn(RectAreaLightUniformsLib,'init');
@@ -333,7 +440,7 @@ describe('rendering lifecycles',()=>{
   });
   vi.mocked(createCar).mockImplementation(team=>cars[team==='a'?0:1] as ReturnType<typeof createCar>);
   const venue=vi.fn(),crowd=vi.fn(),puddles=vi.fn();
-  vi.mocked(loadCircuit).mockReturnValue({ready:true,loaded:Promise.resolve(),heightAt:()=>0,update:venue,viewDetail(){},dispose(){},
+  vi.mocked(loadCircuit).mockReturnValue({ready:true,loaded:Promise.resolve(),heightAt:()=>0,update:venue,viewDetail(){},shadowSamples(){return [];},dispose(){},
    puddles:{visible:{value:0},update:puddles},people:{update:crowd},signals:{update:()=>'GREEN'},
   } as unknown as ReturnType<typeof loadCircuit>);
   const container={clientWidth:800,clientHeight:450,append(){},classList:{toggle(){},remove(){}}} as unknown as HTMLElement;

@@ -12,6 +12,37 @@ vi.mock('../src/race/embedded-glb',()=>({
  embeddedGLB:(url:string)=>loadCar(gunzipSync(readFileSync(new URL('..'+url,import.meta.url)))),
 }));
 
+it('uses the warmed full-detail suit batch for the first embedded stop and updates its poses',async()=>{
+ vi.stubEnv('MCP_APP','true');
+ const ctx={setTransform(){},fillRect(){},fillText(){},beginPath(){},arc(){},fill(){}};
+ vi.stubGlobal('document',{createElement:()=>({getContext:()=>ctx})});
+ const scene=new Scene(),track=getTrack('silverstone'),ink=new Texture(),camera=new Vector3();
+ const crew=pitCrew(scene,track,ink);
+ try{
+  await crew.loaded;expect(crew.error).toBeUndefined();
+  const meshes=crew.warmMeshes(true);
+  expect(meshes.map(m=>m.name)).toEqual(expect.arrayContaining(['Garage fascia signs','Garage service clocks','Service suits']));
+  const suits=meshes.find(m=>m.name==='Service suits') as InstancedMesh;
+  expect(suits.visible).toBe(false);
+  expect(suits.customDepthMaterial).toBeDefined();
+  const source=await loadCar(gunzipSync(readFileSync(new URL('../src/race/assets/service-suit.glb.gz',import.meta.url))));
+  const full=source.scene.getObjectByName('ServiceSuit') as SkinnedMesh;
+  expect(suits.geometry.attributes.position.count).toBe(full.geometry.attributes.position.count);
+  const box=pitBox(track,'Ferrari');
+  const car={pit:'stopped',pitTime:.1,totalStop:2.6,distance:box,offset:pitBoxOffset(track)};
+  crew.update('Ferrari',car,10,camera,'HAM');
+  expect(suits).toMatchObject({visible:true,castShadow:true,receiveShadow:true});
+  expect(suits.count).toBeGreaterThan(10);
+  const boots=meshes.find(m=>m.name.endsWith(' pit Boot')) as InstancedMesh;
+  expect(boots.count).toBe(suits.count*2);
+  const poses=Array.from(suits.morphTexture!.image.data as Float32Array);
+  car.pitTime=1.5;crew.update('Ferrari',car,11.4,camera,'HAM');
+  expect(Array.from(suits.morphTexture!.image.data as Float32Array)).not.toEqual(poses);
+  crew.update('Ferrari',undefined,12,camera);
+  expect(suits.parent?.visible).toBe(false);
+ }finally{crew.dispose();ink.dispose();vi.unstubAllGlobals();vi.unstubAllEnvs();}
+});
+
 it.each([
  ['monza',2.6,false],['silverstone',5.1,false],['spa-francorchamps',5.1,false],['las-vegas',2.6,false],
  ['monza',5.1,true],['spa-francorchamps',5.1,true],

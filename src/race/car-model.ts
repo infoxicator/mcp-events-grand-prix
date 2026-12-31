@@ -413,7 +413,7 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
   setFinish(finish);
  }
  const bodyGroups=new Set(['Chassis','Floor','ConformalDecals','NumberA','NumberB','DRS']);
- const detail=batchHardware&&!reviewPose?import('./distant-geometry').then(async m=>(await m.distanceGeometry())?m:undefined):undefined;
+ const detail=import.meta.env.MCP_APP!=='true'&&batchHardware&&!reviewPose?import('./distant-geometry').then(async m=>(await m.distanceGeometry())?m:undefined):undefined;
  const loaded=Promise.all([detail,assets(!!reviewPose),constructorKit(),team==='a'&&reviewPose?loadWireShell():undefined,reviewPose?gzipBytes(posesURL).then(b=>JSON.parse(new TextDecoder().decode(b)) as InspectionPoses):undefined]).then(([detail,models,kit,inspection,poseData])=>{if(dead)return;shell=inspection;poses=poseData;tyreContacts=trimMesh(kit,'Contact','#ffffff');root.add(tyreContacts);models.forEach((template,index)=>{
   const model=cloneSkeleton(template) as T.Group;const materials=new Map<T.Material,T.Material>();
   const hand=model.getObjectByName('HandR');
@@ -890,7 +890,13 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
    // small dedicated team and broadcast canvases at a live event.
    const compactRig=sharedDisplay||track.id==='silverstone';
    rigidUpdates.push(rigidCarParts(model,changing,owned.geometries,compactRig?detail?.simplifyShadowIndices:undefined));
-   if(batchHardware)hardware.push(batchCarHardware(model,plainFinishes));
+   if(batchHardware){
+    const batch=batchCarHardware(model,plainFinishes);
+    // The iframe can scan for mirror materials before the first pose.
+    // Keep shadow-only originals out of that colour pass from the start.
+    if(import.meta.env.MCP_APP==='true')batch.setActive(true);
+    hardware.push(batch);
+   }
    if(detail)shellDetails[index]=detail.shellDetail(model,owned.geometries,compactRig);
    model.traverse(o=>{
     if(!(o instanceof T.Mesh))return;

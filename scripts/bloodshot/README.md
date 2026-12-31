@@ -82,6 +82,8 @@ npm run compare:circuits -- artifacts/before artifacts/after
 
 The comparison checks each of the 24 views independently. It rejects mismatched camera sets, renderers, viewports and frame counts. It flags a drop of more than 0.1 fps, a rise of more than 0.2 ms in 99th-percentile frame time, additional frames over 25 ms or a decrease in render dimensions. Check the machine load and repeat a slow run before drawing conclusions. An unchanged rate at the display refresh limit does not measure spare GPU capacity.
 
+Run `PERF_SAFETY=1 npm run test:circuits -- auto dry` and `PERF_SAFETY=1 npm run test:circuits -- high wet` to test a moving safety car deployment at Monza and Silverstone. Each run records 900 intervals between completed render calls and checks that the camera covers tracking and pit entry without creating shader programs on live draws. These traces use a separate `safety-` filename prefix and do not count towards the 24 standard views.
+
 For the production three-window test on macOS, first run `npm run build`. Then run `PERF_HEADLESS=1 PERF_GPU_LOCKSTEP=1 RACE_CIRCUIT=monza npm run test:performance`, replacing the circuit ID for the other venues. This test waits for all three views to finish on the GPU before advancing. Its throughput can exceed display refresh rate.
 
 ### Embedded race
@@ -95,6 +97,13 @@ node --import tsx scripts/mcp-perf-bench.mjs after
 ```
 
 Measure the GT with `BENCH_CASE=silverstone-safety,vegas-safety-inline` and the same 15-second settings. The test follows the moving car in daylight and at night, starting on amber and requiring a green signal, an 80 km/h speed reading and a pit lane location. These scenarios require the tracking camera, so leave them out of comparisons to earlier builds without that camera.
+
+To reproduce a late pit kit at Silverstone, run the following diagnostic separately. It releases the equipment download one second into the safety car tracking shot. The test requires both the GT and the wheel crew to be drawn and fails if a live draw creates a shader program between deployment and pit entry. The `deploymentPacing` field includes the camera handoff before the timed tracking shot. Program tracing affects timings, so keep this report outside the comparison folders.
+
+```sh
+BENCH_CASE=silverstone-late-pit BENCH_SECONDS=15 BENCH_DRAW_ATTRIBUTION=0 \
+node --import tsx scripts/mcp-perf-bench.mjs late-pit
+```
 
 For the four stress cases, append `,drive-stress,monza-inline-stress,vegas-expanded-stress,silverstone-inline-stress` to the same `BENCH_CASE` value on both runs. These cases use Chromium's 4× CPU slowdown and a device scale factor of 2. Compare them separately from the normal 1× cases.
 

@@ -5,6 +5,8 @@
 // BENCH_AUDIT_STILLS=1 uses the original audit's positions and HUD timing.
 // BENCH_VISUAL_CHECKS=1 captures fixed audit checks with the live pit lens.
 // BENCH_DRAW_ATTRIBUTION=0 keeps frame and pass totals without per-draw timing.
+// BENCH_CASE=silverstone-late-pit holds back the pit kit and checks live draws
+// for shader creation from safety car deployment through garage approach.
 import {profileHost,installProfile} from './mcp-render-profile.mjs';
 import {chromium} from '@playwright/test';
 import {spawn} from 'node:child_process';
@@ -85,9 +87,15 @@ function observe(shortSuspend,startupDiagnostics,tracePrograms){
   if(tracePrograms){
    const direct=r.renderBufferDirect;
    const late=probe.latePrograms=[],keys=new WeakMap();
+   const draws=probe.trackedDraws={safety:0,crew:0,suits:0};
    r.renderBufferDirect=function(camera,scene,geometry,material,...rest){
-    const before=this.info.programs.length;
+    const before=this.info.programs.length,calls=this.info.render.calls;
     const result=direct.call(this,camera,scene,geometry,material,...rest);
+    if(camera.name==='Race camera'&&!this.getRenderTarget()&&this.info.render.calls>calls){
+     if(rest[0]?.name==='Podium_green')draws.safety++;
+     if(rest[0]?.name?.endsWith(' pit SpareWheel'))draws.crew++;
+     if(rest[0]?.name==='Service suits'||rest[0]?.isSkinnedMesh&&material.name.startsWith('Crew kit'))draws.suits++;
+    }
     const program=this.properties.get(material).currentProgram;
     if(program){
      if(!owners.has(program))owners.set(program,new Map());
@@ -212,6 +220,7 @@ try{
   ['silverstone-lifecycle-real','silverstone',420,840,false,1,false,'frozen'],
   ['silverstone-inline-stress','silverstone',420,840,false,0,true],
   ['silverstone-safety','silverstone',1100,850,false,0,false,'safety'],
+  ['silverstone-late-pit','silverstone',1100,850,false,0,false,'safety'],
   ['vegas-safety-inline','las-vegas',420,840,false,0,false,'safety']]){
   // The tracking shot is absent from earlier bundles used for comparison.
   if(scenario==='safety'&&!process.env.BENCH_CASE)continue;
@@ -224,7 +233,8 @@ try{
    viewport:{width,height},deviceScaleFactor:stress?2:1,
    ...(motion?{recordVideo:{dir:folder,size:{width,height}}}:{}),
   });
-  let video;
+  const latePit=name==='silverstone-late-pit',tracePrograms=latePit||process.env.BENCH_PROGRAM_TRACE==='1';
+  let video,releaseKit;
   try{
    // Init script order across registrations is unspecified.
    if(control&&shortSuspend)await ctx.addInitScript(()=>{
@@ -232,12 +242,19 @@ try{
     window.setTimeout=(fn,ms,...args)=>timeout(fn,ms===20000?350:ms,...args);
    });
    if(!control){
-    const flags=[shortSuspend,process.env.BENCH_STARTUP_PROFILE==='1',process.env.BENCH_PROGRAM_TRACE==='1'];
+    const flags=[shortSuspend,process.env.BENCH_STARTUP_PROFILE==='1',tracePrograms];
     const drawAttribution=process.env.BENCH_DRAW_ATTRIBUTION!=='0';
     const content='('+observe.toString()+')('+flags.join(',')+');('+installProfile.toString()+')('+drawAttribution+');';
     await ctx.addInitScript({content:content+(scenario==='motion-gap'?'('+recordPresentation.toString()+')();':'')});
    }
    const page=await ctx.newPage(),cdp=await ctx.newCDPSession(page);
+   let kitRequested=false,deployment;
+   if(latePit){
+    const held=new Promise(resolve=>{releaseKit=resolve;});
+    await page.route('**/mcp/assets/pit-equipment.glb-*.gz',async route=>{
+     kitRequested=true;await held;await route.continue();
+    });
+   }
    if(motion)video=page.video();
    const errors=[];
    page.on('pageerror',error=>{errors.push(String(error));console.error(error);});
@@ -265,6 +282,7 @@ try{
    const frame=page.frames().find(f=>f.parentFrame()?.parentFrame());
    const ready=()=>frame.waitForFunction(()=>document.querySelector('canvas[aria-label]')?.style.visibility===''&&(!window.bench||window.bench.frames.length>=2),null,{timeout:45000});
    await ready();
+   if(latePit&&!kitRequested)throw Error('Pit kit was not intercepted');
    if(startupProfile){
     await frame.waitForFunction(()=>bench.frames.length>=30);
     const {profile}=await cdp.send('Profiler.stop');
@@ -328,6 +346,10 @@ try{
    if(scenario&&scenario!=='cuts'){
     const race=await freeze();
     if(scenario==='safety'){
+     if(latePit)deployment=await frame.evaluate(()=>{
+      bench.trackedDraws.safety=bench.trackedDraws.crew=bench.trackedDraws.suits=0;
+      return performance.now();
+     });
      // Give the lead pack a rolling start. Reserve the last six seconds for
      // the turn-in, so a timed pass covers both signals and both camera heights.
      frozen.speed=1;
@@ -358,6 +380,8 @@ try{
     const start=performance.now();
     for(let packet=1;packet<=Math.floor(duration*30/1000);packet++){
      await delay(Math.max(0,start+packet*1000/30-performance.now()));
+     // Finish the equipment request with the camera already tracking the GT.
+     if(packet===30)releaseKit?.();
      for(let i=0;i<4;i++)stepRace(frozen.race);
      lastSocket.send(JSON.stringify(frozen));
     }
@@ -438,8 +462,18 @@ try{
     timeTo3DMs:await frame.evaluate(()=>bench.visibleAt),frame2Ms:times[1]-times[0],
     startupMaxFrameMs:pacing(times.slice(0,30)).maxFrameMs,...pacing(rendered),
    };
-   const latePrograms=process.env.BENCH_PROGRAM_TRACE==='1'?await frame.evaluate(()=>bench.latePrograms):undefined;
-   const result={name,control,profile,latePrograms,replayStress,deviceScaleFactor:stress?2:1,cpuRate:stress?4:1,
+   const latePrograms=tracePrograms?await frame.evaluate(()=>bench.latePrograms):undefined;
+   const trackedDraws=latePit?await frame.evaluate(()=>bench.trackedDraws):undefined;
+   let deploymentPacing;
+   if(latePit){
+    // Include the last frame before the request. A hitch while the GT loads
+    // would be missed by the timed run, which starts on the amber shot.
+    deploymentPacing=pacing(times.slice(times.findLastIndex(t=>t<=deployment)));
+    if(!trackedDraws.safety||!trackedDraws.crew||!trackedDraws.suits)errors.push('Expected the safety GT, mechanics and spare wheels in the shot');
+    const linked=latePrograms.filter(event=>event.at>=deployment);
+    if(linked.length)errors.push('Programs created during the safety shot: '+linked.map(p=>p.mesh||p.name||p.type).join(', '));
+   }
+   const result={name,control,profile,latePrograms,trackedDraws,deployment,deploymentPacing,replayStress,deviceScaleFactor:stress?2:1,cpuRate:stress?4:1,
     circuit,width,height,duration,chromium:browser.version(),hardware,samples,...timing,...await metrics(),cycles:[]};
    for(let i=0;i<cycles;i++){
     await page.locator('#app-frame').evaluate(f=>f.style.transform='translateY(200vh)');
@@ -605,6 +639,7 @@ try{
    if(errors.length)throw Error(errors.join('\n'));
    console.log(name,result.avgFps,result.cycles.length);
   }finally{
+   releaseKit?.();
    await ctx.close();
    if(video){await video.saveAs(folder+'/'+name+'-motion.webm');await video.delete();}
   }

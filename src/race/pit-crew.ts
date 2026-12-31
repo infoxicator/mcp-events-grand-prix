@@ -210,10 +210,17 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture,sharedDi
    for(const name of ['Helmet','Boot','Glove','SocketGun','JackFoot','JackHandle','SpareWheel','CompoundBand','SoleContact'])
     if(!kit.has(name))throw Error('Missing Blender service part '+name);
    const people=Array.from({length:20},(_,i)=>serviceSuit(source,fabrics.get(team)!,.96+.08*((i*13)%20)/19,suitLod));
-   crews.set(group,people);for(const actor of people)group.add(actor.mesh);
+   crews.set(group,people);
+   // The compact feed uses the full suit in a single draw. Bones and shape
+   // weights go straight into the shared pose textures, with no extra GLB.
+   if(suitLod)for(const actor of people)group.add(actor.mesh);
+   else for(const actor of people)resources.skeletons.add(actor.mesh.skeleton);
+   if(farSuit||!suitLod){
+    const batch=batchedServiceSuits(farSuit??source.geometry,people,fabrics.get(team)!);
+    if(!suitLod)batch.reset(false);
+    suitBatches.set(group,batch);group.add(batch.mesh);
+   }
    if(farSuit){
-    const distant=batchedServiceSuits(farSuit,people,fabrics.get(team)!);
-    suitBatches.set(group,distant);group.add(distant.mesh);
     const gear=batchDistantGear(kit);group.add(gear.mesh);distantGear.set(group,gear);
    }
    const lines=pitHoses();group.add(lines.mesh);hoses.set(group,lines);
@@ -544,7 +551,9 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture,sharedDi
   const kit=kits.get(group)!,people=crews.get(group)!;
   batchedActors=undefined;compactHardware=false;
   const distantCrew=suitBatches.get(group);
-  if(distantCrew){
+  if(distantCrew&&!suitLod){
+   distantCrew.reset(false);batchedActors=distantCrew;
+  }else if(distantCrew){
    const previous=distantCrew.active;
    // Multiple driver feeds can reach the pits together. Their batched
    // suit still follows the same service clock, bones and tool positions.
@@ -805,11 +814,14 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture,sharedDi
   batchedActors?.finish();gearBatch?.finish();
  }
  return {update,loaded,warmMeshes(embedded=false){
-  // The equipment can finish loading after the first scene scan. One
-  // mechanic and one set of tools cover the close-up and depth shaders.
+  // The equipment can finish loading after the first scene scan. Use the
+  // same suit and tool buffers that the first working garage will draw.
   if(embedded){
-   const group=kits.keys().next().value;
-   return group?[crews.get(group)![0].mesh,...kits.get(group)!.values()]:[];
+   const group=freeGroups.at(-1)??kits.keys().next().value;
+   // The clocks and fascia sit outside each team's movable rig. They can
+   // enter the shot several seconds before the first mechanic.
+   return group?[...root.children.filter(o=>o instanceof T.Mesh),suitBatches.get(group)?.mesh??crews.get(group)![0].mesh,
+    ...kits.get(group)!.values(),hoses.get(group)!.mesh]:[];
   }
   const meshes:T.Mesh[]=[];
   for(const [i,group] of freeGroups.entries()){
@@ -822,7 +834,7 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture,sharedDi
  },warmNextFabric(renderer:T.WebGLRenderer){
   const texture=fabricUploads.pop();if(texture)renderer.initTexture(texture);
   return fabricUploads.length>0;
- },setMirrorHidden(hidden:boolean){root.visible=!hidden;},
+ },setVisible(visible:boolean){root.visible=visible;},
  get distantSuit(){return suitBatches.values().next().value?.mesh;},get ready(){return ready},get error(){return error},dispose(){
   if(disposed)return;
   disposed=true;ready=false;loadingAssets.abort();build=undefined;batchedActors=undefined;freeGroups.length=0;fabricUploads.length=0;fabrics.clear();

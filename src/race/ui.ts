@@ -585,7 +585,7 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
   el('race-conditions').hidden=r.phase!=='racing'||!conditions.length;
   text('race-conditions',conditions.join(' / '));
   const safety=r.phase==='racing'?control?.safetyCar:undefined,marker=el('map-safety-car');
-  const offerSafety=!!safety&&!replay.active&&feedView==='3d'&&!!scene?.ready;
+  const offerSafety=!!safety&&!replay.active&&feedView==='3d'&&!!scene?.ready&&scene.info.safetyCarReady;
   if(safetyView.hidden===offerSafety)safetyView.hidden=!offerSafety;
   if(camera==='safety'&&!offerSafety)setCamera('broadcast');
   setAttributeIfChanged(marker,'visibility',safety?'visible':'hidden');
