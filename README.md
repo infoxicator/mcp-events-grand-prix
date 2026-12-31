@@ -145,7 +145,13 @@ Choose **Manual** under **Who’s driving** in the MCP Race menu—or open `/?dr
 | `G` | Switch Driver Mode (Manual / Autopilot) |
 | `Esc` | Cockpit Menu |
 
-Configurable assists include **Gearbox** (`auto` / `manual`), **Traction Control** (`off` / `medium` / `full`), **Anti-Lock Brakes (ABS)**, **Dynamic Racing Line**, and **Pit Assist**.
+**Driving help** has three settings. Choose one under **Manual** in the race setup, or during a race in the cockpit menu (`Esc`):
+
+- **Easy** (default in ChatGPT): hold the throttle. The car follows the racing line and brakes for corners. Steer to change lane.
+- **Some help:** you drive. The car nudges you to the line and brakes if you are much too fast.
+- **Full control** (default on the website): no help with steering or braking.
+
+Configurable assists include **Steering & braking help** (`high` / `low` / `off`), **Gearbox** (`auto` / `manual`), **Traction Control** (`off` / `medium` / `full`), **Anti-Lock Brakes (ABS)**, **Dynamic Racing Line**, and **Pit Assist**.
 
 ### 6. Broadcast cameras, ChatGPT Radio & Event Log
 

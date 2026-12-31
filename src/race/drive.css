@@ -1059,6 +1059,7 @@ body.drive-active {
  flex: 1;
  min-width: 0;
  min-height: 34px;
+ margin: 0;
  padding: 6px 4px;
  border-radius: 5px;
  border: 1px solid transparent;
@@ -1107,6 +1108,12 @@ body.drive-active {
  grid-template-columns: minmax(0, 1fr) auto;
  align-items: center;
  gap: 4px 12px;
+}
+.drive-assist-note {
+ margin: 0;
+ font-size: 12px;
+ line-height: 1.4;
+ color: #aab8ca;
 }
 .drive-assist-row > span {
  font-size: 12px;

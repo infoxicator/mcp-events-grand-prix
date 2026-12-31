@@ -197,6 +197,11 @@ for(const driver of ['autopilot','human']){
    expect(expandedHeight).toBeGreaterThan(collapsedHeight);
    await menu.getByRole('radio',{name:driver==='human'?'Manual':'Autopilot'}).check();
    await expect(key).toBeHidden();
+   const help=menu.getByRole('group',{name:'Driving help'});
+   if(driver==='human'){
+    await expect(help.getByRole('radio',{name:'Easy'})).toBeChecked();
+    await help.getByRole('radio',{name:'Some help'}).check();
+   }else await expect(help).toBeHidden();
    await expect.poll(()=>menu.locator('.mcp-setup-fields').evaluate(fields=>fields.scrollHeight)).toBeLessThan(expandedHeight);
    await menu.getByRole('button',{name:'Next',exact:true}).click();
    await accept.click();
@@ -218,6 +223,12 @@ for(const driver of ['autopilot','human']){
     await menuButton.click();
     const cockpitMenu=app.getByRole('dialog',{name:'Cockpit menu'});
     await expect(cockpitMenu).toBeVisible();
+    const choice=(row:string,name:string)=>cockpitMenu.getByRole('group',{name:row,exact:true}).getByRole('button',{name,exact:true});
+    await expect(choice('Driving','Some help')).toHaveAttribute('aria-pressed','true');
+    await choice('Driving','Easy').click();
+    await expect(choice('Steering & braking help','High')).toHaveAttribute('aria-pressed','true');
+    await choice('Traction Control','Off').click();
+    await expect(choice('Driving','Easy')).toHaveAttribute('aria-pressed','false');
     await cockpitMenu.getByRole('button',{name:'Close menu'}).click();
     await expect(cockpitMenu).toBeHidden();
    }

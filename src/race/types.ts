@@ -19,7 +19,9 @@ export const isStrategyDriver=(value:unknown):value is StrategyDriver=>value==='
 export const isJevProvider=(value:unknown):value is JevProvider=>value==='typesafe'||value==='openrouter'||value==='vercel';
 export type EngineerControlMode='mock'|'joined';
 export type PeerRole='driver'|'engineer';
-export interface HumanControlInput {throttle:number;brake:number;steer:number;ersOvertake?:boolean;ersMode?:ErsMode;drs?:boolean;brakeBias?:number;gear?:number;tc?:'off'|'medium'|'full';abs?:boolean;pitAssist?:boolean;}
+/** Help with steering and braking for the person who drives. High needs only the throttle. */
+export type DrivingHelp='off'|'low'|'high';
+export interface HumanControlInput {throttle:number;brake:number;steer:number;ersOvertake?:boolean;ersMode?:ErsMode;drs?:boolean;brakeBias?:number;gear?:number;tc?:'off'|'medium'|'full';abs?:boolean;pitAssist?:boolean;help?:DrivingHelp;}
 export interface TeamOrder {kind:'swap'|'swap-back';issuedLap:number;expiresLap:number;completed?:boolean}
 export interface Instruction {pace:'push'|'balanced'|'manage';ers:ErsMode;box:boolean;tyre:Compound;tactic:'attack'|'defend'|'hold';line:string;energy?:EnergyOrder;fuelSave?:{sector:number;expiresLap:number};yieldUntilLap?:number;yieldTarget?:string;teamOrder?:TeamOrder;revisit?:string}
 export interface DriverIntent {offset:number;speedBias:number;brakeAggression:number;side:'left'|'right'|'hold';ers:boolean;drs:boolean;reply:string}
