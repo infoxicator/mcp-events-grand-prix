@@ -74,6 +74,12 @@ test('MCP embeds the historical replay with playback, telemetry, and content-siz
  await app.getByRole('button',{name:'3D track'}).click();
  const scene=app.getByRole('img',{name:'3D view of recorded race positions'});
  await expect.poll(()=>scene.evaluate(canvas=>(canvas as HTMLCanvasElement).width)).toBeGreaterThan(300);
+ await expect(scene).toHaveAttribute('data-model','ready');
+ const cameras=app.getByRole('group',{name:'3D replay camera'});
+ await cameras.getByRole('button',{name:'Follow'}).click();
+ await expect(app.locator('.history-marker')).toHaveText('NOR');
+ await cameras.getByRole('button',{name:'Chase'}).click();
+ await expect(app.locator('.history-marker')).toBeHidden();
  const gl=await scene.evaluateHandle(canvas=>(canvas as HTMLCanvasElement).getContext('webgl2')!);
  try{
   await app.getByRole('button',{name:'2D telemetry'}).click();

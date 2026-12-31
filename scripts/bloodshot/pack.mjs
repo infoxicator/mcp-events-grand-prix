@@ -14,7 +14,7 @@ function surface(name,material,count){
   if(name==='blade'&&count===192)return 4;
   if(material.metalness>.74&&material.roughness<.2)return 5; // curtain wall
   if((name==='hauler'||name==='estate')&&Math.abs(material.metalness-.36)<.002)return 6; // vehicle paint
-  if((name==='workshop'||name==='trolley')&&Math.abs(material.metalness-.31)<.002)return 7; // constructor stripe
+  if((name==='workshop'||name==='trolley'||name==='timing-car')&&Math.abs(material.metalness-.31)<.002)return 7; // constructor stripe
   if(name==='aircraft'&&Math.abs(material.metalness-.32)<.002)return 8;
   if(name==='aircraft'&&Math.abs(material.metalness-.33)<.002)return 9;
   return 0;
@@ -67,7 +67,7 @@ export async function pack(parts,revision){
       for(let i=0;i<g.index.count;i++)indices.push(offset+g.index.getX(i));
     });
     assert.ok(indices.length&&position.length<65536*3);
-    const expectedKind={portal:1,tribuna:1,beacon:2,flag:3,blade:4,hauler:6,estate:6,workshop:7,trolley:7,aircraft:8}[name];
+    const expectedKind={portal:1,tribuna:1,beacon:2,flag:3,blade:4,hauler:6,estate:6,workshop:7,trolley:7,aircraft:8,'timing-car':7}[name];
     if(expectedKind)assert.ok(finish.some((n,i)=>i%4===3&&n===expectedKind),'Missing surface in '+name);
     const attributes={
       POSITION:stream(new Float32Array(position),'VEC3',5126,{min:bounds.min.toArray().map(Math.fround),max:bounds.max.toArray().map(Math.fround)}),

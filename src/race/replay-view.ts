@@ -4,7 +4,7 @@ import '@fontsource/space-grotesk/400.css';
 import '@fontsource/space-grotesk/600.css';
 import '@fontsource/space-grotesk/700.css';
 import '@fontsource/space-mono/400.css';
-import {createReplayMap,type ReplayMap} from './replay-map';
+import {createReplayMap,type ReplayCamera,type ReplayMap} from './replay-map';
 import {isArchiveReplay,replayCatalog,replayAt,replayDriverAt,replayFlag,replayRaceName,replayStandings,replayWeather,type ReplayPositions,type ReplayRace,type ReplayTiming} from './replay';
 import {copyField} from '../clipboard';
 import {archiveMotion,bundledMotion,type ReplayMotion} from './replay-motion';
@@ -74,7 +74,15 @@ export function mountReplay(params:URLSearchParams,options:ReplayOptions={}){
       <div class="history-track-header"><div class="history-status"><strong id="replay-lap"></strong><span id="replay-flag"></span><span id="replay-weather"></span></div>
        <div class="history-toggle" role="group" aria-label="Track view"><button type="button" id="replay-3d">3D track</button><button type="button" id="replay-2d">2D telemetry</button></div>
       </div>
-      <div class="history-canvas"><div id="replay-canvas"></div><p id="replay-map-status" role="status" hidden></p></div>
+      <div class="history-canvas">
+       <div id="replay-canvas"></div>
+       <div class="history-shots" id="replay-shots" role="group" aria-label="3D replay camera" hidden>
+        <button type="button" data-angle="overview" aria-pressed="true">Overview</button>
+        <button type="button" data-angle="follow" aria-pressed="false">Follow</button>
+        <button type="button" data-angle="chase" aria-pressed="false">Chase</button>
+       </div>
+       <p id="replay-map-status" role="status" hidden></p>
+      </div>
       <div class="history-controls" id="replay-controls">
        <div class="history-progress"><time id="replay-elapsed"></time><input id="replay-seek" type="range" min="0" step="1" aria-label="Race time"><time id="replay-duration"></time></div>
        <div class="history-buttons">
@@ -141,6 +149,14 @@ export function mountReplay(params:URLSearchParams,options:ReplayOptions={}){
  const downloads=new Map<string,number>();
  const prompt=app.querySelector<HTMLInputElement>('#replay-prompt'),copy=app.querySelector<HTMLButtonElement>('#replay-copy');
  let resultCount=-1,disposed=false,suspended=false,benchRevision=0;
+ const shots=element('shots');
+ const angles=shots.querySelectorAll<HTMLButtonElement>('button[data-angle]');
+ let angle:ReplayCamera='overview';
+ for(const choice of angles)choice.addEventListener('click',()=>{
+  angle=choice.dataset.angle as ReplayCamera;
+  for(const other of angles)other.setAttribute('aria-pressed',String(other===choice));
+  map?.setCamera?.(angle);
+ },{signal});
  const resize=new ResizeObserver(()=>{if(!suspended)map?.draw(time,selected);});
  resize.observe(element('canvas'));
  if(openLink)for(const link of app.querySelectorAll<HTMLAnchorElement>('a')){
@@ -159,6 +175,7 @@ export function mountReplay(params:URLSearchParams,options:ReplayOptions={}){
  function mountCanvas(){
   if(!timing||!positions)return;
   const revision=++mapVersion;
+  shots.hidden=true;
   map?.dispose();map=undefined;
   button2d.disabled=button3d.disabled=!positions.track.length;
   element('canvas').replaceChildren();
@@ -182,6 +199,7 @@ export function mountReplay(params:URLSearchParams,options:ReplayOptions={}){
   void import('./replay-three').then(({createReplayScene})=>{
    if(revision!==mapVersion||disposed)return;
    map=createReplayScene(canvas,race,data);
+   map.setCamera?.(angle);shots.hidden=false;
    element('canvas').removeAttribute('aria-busy');
    draw();
   }).catch(()=>{

@@ -28,7 +28,20 @@ test('historical race picker plays recorded telemetry and switches 2D and 3D vie
  const scene=page.getByRole('img',{name:'3D view of recorded race positions'});
  await expect(scene).toBeVisible();
  await expect.poll(()=>scene.evaluate(canvas=>(canvas as HTMLCanvasElement).width)).toBeGreaterThan(300);
+ await expect(scene).toHaveAttribute('data-model','ready');
+ const cameras=page.getByRole('group',{name:'3D replay camera'});
+ const recordedTime=await page.locator('#replay-elapsed').textContent();
+ for(const name of ['Follow','Chase','Overview']){
+  const choice=cameras.getByRole('button',{name,exact:true});
+  await choice.click();
+  await expect(choice).toHaveAttribute('aria-pressed','true');
+  const marker=page.locator('.history-marker');
+  if(name==='Chase')await expect(marker).toBeHidden();else await expect(marker).toBeVisible();
+  await expect(page.locator('#replay-elapsed')).toHaveText(recordedTime!);
+ }
+ await expect(page.locator('.history-marker')).toHaveText('NOR');
  await page.getByRole('button',{name:'2D telemetry'}).click();
+ await expect(cameras).toBeHidden();
  await expect(page.getByRole('img',{name:'3D view of recorded race positions'})).toHaveCount(0);
  await page.getByLabel('Race',{exact:true}).selectOption('9558');
  await expect(page.getByRole('heading',{name:'2024 British Grand Prix'})).toBeVisible();

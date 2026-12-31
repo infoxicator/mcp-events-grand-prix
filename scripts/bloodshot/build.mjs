@@ -11,7 +11,7 @@ import {packCrowns,packWoodland} from './pack-woodland.mjs';
 const here=fileURLToPath(new URL('./',import.meta.url));
 const installed=resolve(process.env.BLOODSHOT_HOME??join(homedir(),'Documents/tools/bloodshot'));
 const revision=execFileSync('git',['rev-parse','HEAD'],{cwd:installed,encoding:'utf8'}).trim();
-const cwd=resolve(here,'../../artifacts/bloodshot',revision);
+const cwd=resolve(process.env.BLOODSHOT_BUILD_ROOT??resolve(here,'../../artifacts/bloodshot'),revision);
 const pin=readFileSync(join(installed,'scripts/BLOOD_SHA'),'utf8').trim().slice(0,9);
 const bin=join(installed,'.toolchain','blood-0.0.23-'+pin,'bin');
 // Blood requires a private cache outside every source checkout.
@@ -60,4 +60,10 @@ if(process.argv.includes('--woodland')){
  const archive=gzipSync(kit,{level:9});
  writeFileSync(resolve(here,'../../src/race/assets/circuits/trackside.glb.gz'),archive);
  console.log('Bloodshot scenery',parts.length,'castings,',archive.length,'bytes');
+ // The archived-race map downloads only its own single instanced car.
+ run('./target/trackside',['--export-glb','target/timing-car.glb','--at','f'+parts.length]);
+ const replay=await pack([['timing-car',readFileSync(join(cwd,'target/timing-car.glb'))]],revision);
+ const car=gzipSync(replay,{level:9});
+ writeFileSync(resolve(here,'../../src/race/assets/circuits/timing-car.glb.gz'),car);
+ console.log('Bloodshot replay car',car.length,'bytes');
 }

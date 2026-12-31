@@ -1421,10 +1421,57 @@ priv fn aircraft(mut s: bloodshot.Scene3D, k: Kit) {
     }
 }
 
+// Open-wheel timing model, viewed from above or from a chase camera.
+// Positive Z is the nose. Surface 7 is the constructor's removable paint.
+priv fn timing_car(mut s: bloodshot.Scene3D, k: Kit) {
+    let coat = Finish { rgb: v(0.99,0.99,0.99), metal: 0.31, rough: 0.28 }
+    let tyre = paint(22,26,30)
+    let carbon = paint(37,43,54)
+    let glass = paint(21,37,48)
+    let driver = paint(255,207,74)
+    box(mut s,k,v(0.0,0.155,-0.38),v(1.515,0.128,3.085),carbon)
+    member(mut s,k.fuselage,v(0.0,0.39,-2.04),v(0.0,0.423,1.65),0.756,0.91,coat)
+    member(mut s,k.slab,v(0.0,0.357,0.63),v(0.0,0.238,2.47),0.258,0.331,coat)
+    member(mut s,k.slab,v(0.0,0.473,1.17),v(0.0,0.375,2.43),0.027,0.074,porcelain())
+    box(mut s,k,v(0.0,0.13,2.517),v(1.956,0.073,0.422),carbon)
+    box(mut s,k,v(0.0,0.199,2.57),v(1.915,0.057,0.211),coat)
+    box(mut s,k,v(0.0,0.36,-2.081),v(0.73,0.18,0.55),carbon)
+    box(mut s,k,v(0.0,0.921,-2.108),v(1.364,0.143,0.401),coat)
+    box(mut s,k,v(0.0,0.991,-2.261),v(1.39,0.084,0.086),porcelain())
+    member(mut s,k.fuselage,v(0.0,0.48,-1.77),v(0.0,0.912,0.12),0.481,0.408,coat)
+    box(mut s,k,v(0.0,0.947,-0.278),v(0.362,0.329,0.316),coat)
+    box(mut s,k,v(0.0,0.978,-0.11),v(0.23,0.151,0.056),glass)
+    part(mut s,k.dome,at(0.0,0.717,0.349).scaled(0.31,0.159,0.467),glass)
+    part(mut s,k.dome,at(0.0,0.862,0.306).scaled(0.188,0.18,0.169),driver)
+    box(mut s,k,v(0.0,0.877,0.456),v(0.278,0.087,0.065),glass)
+    pipe(mut s,k,v(0.0,0.618,0.95),v(0.0,0.979,0.725),0.054,carbon)
+    for side in [-1.0f32, 1.0f32] {
+        member(mut s,k.fuselage,v(side*0.29,0.352,-1.481),v(side*0.497,0.44,0.68),0.502,0.548,coat)
+        box(mut s,k,v(side*0.482,0.417,0.593),v(0.368,0.175,0.097),glass)
+        pipe(mut s,k,v(0.0,0.979,0.725),v(side*0.291,0.96,0.603),0.067,carbon)
+        pipe(mut s,k,v(side*0.291,0.96,0.603),v(side*0.321,0.703,-0.044),0.074,carbon)
+        box(mut s,k,v(side*0.96,0.194,2.425),v(0.057,0.251,0.56),coat)
+        box(mut s,k,v(side*0.662,0.81,-2.109),v(0.068,0.405,0.497),carbon)
+        box(mut s,k,v(side*0.164,0.657,-2.074),v(0.063,0.601,0.108),carbon)
+        for axle in [-1.707f32, 1.727f32] {
+            let w = if axle < 0.0 { 0.414 } else { 0.346 }
+            let hub = v((0.982-0.5*w)*side,0.36,axle)
+            member(mut s,k.wheel,hub.sub(v(w*0.5,0.0,0.0)),hub.add(v(w*0.5,0.0,0.0)),0.72,0.72,tyre)
+            let rim = hub.add(v(side*w*0.5,0.0,0.0))
+            member(mut s,k.wheel,rim, rim.add(v(side*0.012,0.0,0.0)),0.43,0.43,steel())
+            member(mut s,k.post,rim, rim.add(v(side*0.018,0.0,0.0)),0.159,0.159,alloy())
+            for arm in [-0.338f32,0.341f32] {
+                pipe(mut s,k,v(0.149*side,0.346+arm*0.32,axle+arm),hub,0.079,carbon)
+            }
+        }
+    }
+    box(mut s,k,v(0.0,0.402,-2.391),v(0.126,0.176,0.056),luminous(v(1.0,0.021,0.004),4.0))
+}
+
 impl bloodshot.Painter for Kit {
     fn draw(k: Kit, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut view: ui.View<bloodshot.PreviewMsg>) {
         view.stack("Survey", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
-            let size: f32 = if sample.frame == 8 { 8.0 } else if sample.frame == 12 { 0.066 } else if sample.frame == 14 || sample.frame == 16 { 0.22 } else if sample.frame == 13 { 0.46 } else if sample.frame >= 4 { 1.82 } else { 1.0 }
+            let size: f32 = if sample.frame == 30 { 0.184 } else if sample.frame == 8 { 8.0 } else if sample.frame == 12 { 0.066 } else if sample.frame == 14 || sample.frame == 16 { 0.22 } else if sample.frame == 13 { 0.46 } else if sample.frame >= 4 { 1.82 } else { 1.0 }
             let camera = bloodshot.Camera3D {
                 eye: v(11.0,13.0,34.0).mul(size), target: v(0.0,if sample.frame == 8 { 8.4 } else { 5.2 },0.0).mul(size), fov_y_deg: 34.0, focus_distance: 36.0
             }
@@ -1462,7 +1509,8 @@ impl bloodshot.Painter for Kit {
                 26 => control(mut stage.scene3d,k)
                 27 => auberge(mut stage.scene3d,k)
                 28 => cabaret(mut stage.scene3d,k)
-                _ => aircraft(mut stage.scene3d,k)
+                29 => aircraft(mut stage.scene3d,k)
+                _ => timing_car(mut stage.scene3d,k)
             }
         }
     }
@@ -1473,9 +1521,9 @@ priv fn film() -> bloodshot.Scene<Kit> fails { bloodshot.Error } {
     let k = geometry(mut g)
     let seq = bloodshot.Seq.new()
     let _ = seq.beat("Circuit equipment")
-    seq.seek(bloodshot.ms(500))
+    seq.seek(bloodshot.ms(534))
     bloodshot.Scene<Kit> {
-        title: "Trackside", duration_ns: bloodshot.ms(500), rig: k, geometry: move g
+        title: "Trackside", duration_ns: bloodshot.ms(534), rig: k, geometry: move g
         spec: bloodshot.CanvasSpec.hd1080p60(), tl: seq.compile_timeline()?, audio: []
     }
 }
