@@ -153,7 +153,8 @@ function pacing(times){
  const dt=times.slice(1).map((v,i)=>v-times[i]).sort((a,b)=>a-b);
  if(dt.length<2)throw Error('Missing presented 3D frames');
  const p=q=>dt[Math.ceil(dt.length*q)-1];
- return {avgFps:1000*dt.length/(times.at(-1)-times[0]),minFps:1000/p(1),p95FrameMs:p(.95),p99FrameMs:p(.99),maxFrameMs:p(1)};
+ return {avgFps:1000*dt.length/(times.at(-1)-times[0]),minFps:1000/p(1),p95FrameMs:p(.95),p99FrameMs:p(.99),maxFrameMs:p(1),
+  over25Ms:dt.filter(ms=>ms>25).length};
 }
 async function saveHeap(cdp,path){
  const stream=createWriteStream(path);

@@ -81,4 +81,6 @@ BENCH_SECONDS=15 BENCH_STILLS=0 BENCH_DRAW_ATTRIBUTION=0 \
 node --import tsx scripts/mcp-perf-bench.mjs after
 ```
 
-Compare the JSON reports in `artifacts/perf-check/after` with the same cases from the base build. Check frame times and drawing buffer dimensions together. The lifecycle case checks that a hidden app releases its canvas and GPU resources and that a single canvas returns on resume. To diagnose a hitch, repeat the affected case with `BENCH_PROGRAM_TRACE=1` and inspect `latePrograms` for shaders linked during racing. Keep tracing off for timing runs.
+Run `npm run compare:mcp -- artifacts/perf-check/before artifacts/perf-check/after` against the base build. The comparison checks each baseline case, reports any new cases separately and compares the smallest drawing buffers sampled during the race and after each resume. It flags a drop of more than 0.1 fps, a p99 increase above 1 ms, more frames over 25 ms or reduced resolution. Older reports with only a maximum frame time can detect the first interval over 25 ms. Repeat a flagged case on an idle machine to distinguish a repeatable stall from scheduling noise.
+
+The lifecycle case checks that a hidden app releases its canvas and GPU resources and that a single canvas returns on resume. To diagnose a hitch, repeat the affected case with `BENCH_PROGRAM_TRACE=1` and inspect `latePrograms` for shaders linked during racing. Keep tracing off for timing runs.

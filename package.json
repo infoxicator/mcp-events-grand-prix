@@ -28,6 +28,7 @@
     "test:performance": "node scripts/performance.mjs",
     "test:circuits": "node scripts/circuit-performance.mjs",
     "compare:circuits": "node scripts/compare-circuit-performance.mjs",
+    "compare:mcp": "node scripts/compare-mcp-performance.mjs",
     "demo:luna": "node scripts/demo.mjs --matchup=jev-vs-luna",
     "test:luna": "vitest run __test__/luna.test.ts",
     "demo:realistic": "RACE_SPEED=1 node scripts/demo.mjs",
