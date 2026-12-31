@@ -1,4 +1,5 @@
 import {InstantReplay,replayRates,type ReplayClip,type ReplayMoment} from './instant-replay';
+import {opponents,playerEntry} from './grid';
 import type {CameraMode} from './scene';
 import type {Race} from './types';
 import './replay-controls.css';
@@ -31,11 +32,11 @@ export function replayControls(host:HTMLElement,exit:HTMLElement,
   host.removeAttribute('data-instant');
   clip=panel=drawer=updateCamera=undefined;
  };
- function open(frames:Race[],now:number,which:ReplayClip,initial:CameraMode='broadcast'){
+ function open(frames:Race[],now:number,which:ReplayClip,finished=false){
   const pace=clip?.rate??.65;
   close();
   if(!frames.length)return;
-  const movie=clip=new InstantReplay(frames,now);
+  const movie=clip=new InstantReplay(frames,now,which);
   movie.speed(pace);
   const bar=panel=document.createElement('section');
   bar.className='instant-controls';
@@ -43,6 +44,7 @@ export function replayControls(host:HTMLElement,exit:HTMLElement,
   bar.innerHTML=`
    <div class="instant-track">
     <span class="instant-badge">Replay</span>
+    <button type="button" class="instant-finish" hidden></button>
     <div class="instant-rail"><input type="range" min="0" step="1" aria-label="Replay position"></div>
     <span class="instant-time"></span>
    </div>
@@ -59,7 +61,7 @@ export function replayControls(host:HTMLElement,exit:HTMLElement,
    </div>`;
   const find=<E extends HTMLElement>(name:string)=>bar.querySelector<E>('.instant-'+name)!;
   const toggle=find<HTMLButtonElement>('play'),speed=find<HTMLSelectElement>('rate'),angle=find<HTMLSelectElement>('camera');
-  const event=find<HTMLButtonElement>('event'),switcher=find<HTMLButtonElement>('clip');
+  const event=find<HTMLButtonElement>('event'),switcher=find<HTMLButtonElement>('clip'),finish=find<HTMLButtonElement>('finish');
   const rail=find<HTMLElement>('rail'),slider=rail.querySelector('input')!,clock=find<HTMLElement>('time');
   slider.max=String(Math.max(1,Math.round(movie.duration*1000)));
   for(const rate of replayRates)speed.add(new Option(rate+'×',String(rate)));
@@ -71,9 +73,19 @@ export function replayControls(host:HTMLElement,exit:HTMLElement,
   speed.onchange=()=>movie.speed(Number(speed.value));
   switcher.textContent=which==='recent'?'Highlight':'Latest';
   switcher.title=which==='recent'?'Watch the best moment of the race':'Watch the last eight seconds';
-  switcher.onclick=()=>{
-   if(requestClip(which==='recent'?'highlight':'recent'))switcher.disabled=true;
-  };
+  function changeClip(next:ReplayClip){
+   if(requestClip(next))switcher.disabled=finish.disabled=true;
+  }
+  switcher.onclick=()=>changeClip(which==='recent'?'highlight':'recent');
+  finish.hidden=!finished;
+  finish.textContent=which==='finish'?'Highlight':'Race finish';
+  finish.title=which==='finish'?'Watch the race highlight':'Follow the winner across the line';
+  finish.onclick=()=>changeClip(which==='finish'?'highlight':'finish');
+  const winner=movie.winner;
+  if(winner){
+   const entry=winner.team?playerEntry(winner.team):opponents[winner.field!];
+   find('badge').textContent='P1 · '+entry.code;
+  }
   const marks=movie.moments;
   for(const mark of marks){
    const pip=document.createElement('i');pip.dataset.kind=mark.kind;
@@ -84,7 +96,7 @@ export function replayControls(host:HTMLElement,exit:HTMLElement,
   const cue=()=>marks.find(m=>m.at>movie.current+.05)??marks[0];
   function jump(mark:ReplayMoment){
    movie.seek(movie.paused?mark.at:Math.max(0,mark.at-1.1));
-   select(mark.kind==='Pit stop'?'pits':mark.kind==='Impact'?'trackside':'cable');
+   select(mark.kind==='Pit stop'?'pits':mark.kind==='Impact'||mark.kind==='Finish'?'trackside':'cable');
    draw();
   }
   if(marks.length){
@@ -134,7 +146,7 @@ export function replayControls(host:HTMLElement,exit:HTMLElement,
   exit.replaceWith(anchor);exit.hidden=false;
   find('actions').append(exit);
   host.dataset.instant='true';host.append(bar);
-  select(initial);draw();lastDraw=now;
+  select('broadcast');draw();lastDraw=now;
   resize=new ResizeObserver(([entry])=>{
    if(entry.target===panel)host.style.setProperty('--instant-height',bar.offsetHeight+'px');
   });
@@ -148,7 +160,7 @@ export function replayControls(host:HTMLElement,exit:HTMLElement,
   get label(){return clip?.paused?'PAUSED':(clip?.rate??.65)+'×';},
   setCamera(camera:CameraMode){updateCamera?.(camera);},
   suspend(){clip?.suspend();},
-  failed(){panel?.querySelector('.instant-clip')?.removeAttribute('disabled');},
+  failed(){panel?.querySelectorAll('.instant-clip,.instant-finish').forEach(button=>button.removeAttribute('disabled'));},
   sample(now:number){
    if(!clip)return;
    const frame=clip.sample(now);

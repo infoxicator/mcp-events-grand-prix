@@ -98,6 +98,22 @@ describe('race presentation clock',()=>{
   expect(largestStep).toBeLessThan(1.03);
   expect(previous[2]).toBeGreaterThan(track.LENGTH+40);
  });
+ it('drops the queued lap on the first interpolated frame of a new deployment',()=>{
+  const sample=createInterpolator(.1);
+  const packets=[0,.1,.2,.3].map((t,i)=>{
+   const s=snapshot(t);
+   s.race.control={revision:i<2?2:3,change:'Safety car',rain:'dry',wetness:0,
+    safetyCar:{distance:6100+t*30,speed:30,offset:0,releaseDistance:i<2?9000:12000}};
+   if(i<2)s.race.control.queuedSafetyCarLap=3;
+   return s;
+  });
+  packets.forEach((s,i)=>sample.push(s,i*100));
+  const latest=packets[3];
+  expect(sample(latest,300,150).control?.queuedSafetyCarLap).toBe(3);
+  const after=sample(latest,300,350).control!;
+  expect(after.safetyCar!.distance).toBeCloseTo(6107.5);
+  expect(after.queuedSafetyCarLap).toBeUndefined();
+ });
  it('keeps player snapshots intact when the field is interpolated at an exact player tick',()=>{
   const sample=createInterpolator(.125);
   const packets=[.125,.1875,.25].map(t=>snapshot(t));

@@ -27,11 +27,16 @@ export interface RaceControl {
  /** A debris warning on the approach to a heavy impact, in lap metres. */
  localYellow?:Readonly<{time:number;station:number}>;
  yellowUntil?:number;
- safetyCar?:{distance:number;speed:number;offset:number;releaseDistance:number};
+ safetyCar?:{distance:number;speed:number;offset:number;releaseDistance:number;pitEntry?:number;heading?:number};
  queuedSafetyCarLap?:number;
  safetyCarInLap?:number;
 }
 
+/** Illuminate the release signal before turn-in. A late recall past the
+ * pit commitment point completes on the road at the restart line. */
+export function safetyReleaseSignal(car:NonNullable<RaceControl['safetyCar']>){
+ return (car.pitEntry??car.releaseDistance)-car.distance<150;
+}
 const safetyPace=110/3.6, safetyLimit=145/3.6, yellowLimit=160/3.6;
 const clearAfter=7;
 
@@ -116,10 +121,18 @@ export function startingRaceControl(rain:RainLevel,circuit?:Track['id'],schedule
  return control;
 }
 
-function deploy(control:RaceControl,leader:number,track:Track){
+function deploy(control:RaceControl,leader:number,track:Track,atLapStart=false){
  delete control.localYellow;
  const distance=leader+65;
- control.safetyCar={distance,speed:safetyPace,offset:Math.min(5,track.trackHalfWidth(distance)-1),releaseDistance:leader+track.LENGTH};
+ // Aim for one lap, then return through the real pit entrance. For an
+ // immediate deployment mid-sector, use the nearest start/finish crossing
+ // to that target. A queued deployment runs one full lap from its first tick.
+ const target=leader+track.LENGTH;
+ const line=Math.round(target/track.LENGTH)*track.LENGTH;
+ control.safetyCar={
+  distance,speed:safetyPace,offset:Math.min(5,track.trackHalfWidth(distance)-1),
+  releaseDistance:atLapStart?target:line,pitEntry:line-track.LENGTH+track.PIT_ENTRY,
+ };
  record(control,'Safety car deployed');
 }
 
@@ -144,6 +157,11 @@ export function applyHazard(race:Race,track:Track,hazard:Hazard){
    const nextLap=nextSafetyCarLap(race,track);
    if(!control.safetyCar||control.safetyCarInLap||nextLap>race.laps)return false;
    control.safetyCarInLap=nextLap;
+   const line=(nextLap-1)*track.LENGTH,entry=line-track.LENGTH+track.PIT_ENTRY;
+   control.safetyCar.releaseDistance=line;
+   // A late recall must not send the safety car through the divider.
+   if(control.safetyCar.distance<entry+32)control.safetyCar.pitEntry=entry;
+   else delete control.safetyCar.pitEntry;
    delete control.queuedSafetyCarLap;
    record(control,`Safety car in at start of lap ${nextLap}`);
    return true;
@@ -229,7 +247,7 @@ export function stepRaceControl(race:Race,track:Track,dt:number){
  const releaseDistance=restartLine??control.safetyCar?.releaseDistance;
  if(control.queuedSafetyCarLap&&leader>=(control.queuedSafetyCarLap-1)*track.LENGTH){
   delete control.queuedSafetyCarLap;
-  deploy(control,leader,track);
+  deploy(control,leader,track,true);
  }else if(releaseDistance!==undefined&&leader>=releaseDistance){
   delete control.safetyCar;
   delete control.safetyCarInLap;
@@ -237,11 +255,15 @@ export function stepRaceControl(race:Race,track:Track,dt:number){
  }
  const safety=control.safetyCar;
  if(safety){
+  const approach=safety.pitEntry===undefined?Infinity:safety.pitEntry-safety.distance;
+  const speed=Math.min(safetyPace,Math.sqrt(track.PIT_LIMIT**2+13*Math.max(0,approach-1)));
+  safety.speed+=Math.max(-7*dt,Math.min(3.4*dt,speed-safety.speed));
   safety.distance+=safety.speed*dt;
-  const enteringPits=restartLine!==undefined&&
-   safety.distance>=restartLine-track.LENGTH+track.PIT_ENTRY&&safety.distance<restartLine+track.PIT_EXIT;
-  const targetOffset=enteringPits?track.pitOffset(safety.distance):track.racingLineOffset(safety.distance);
-  safety.offset+=(targetOffset-safety.offset)*Math.min(1,dt*.8);
+  const targetOffset=approach<50?track.pitOffset(safety.distance+safety.speed*.24):track.racingLineOffset(safety.distance+safety.speed*.4);
+  const rate=approach<50?4:1.2;
+  const lateral=Math.max(-7.4,Math.min(7.4,(targetOffset-safety.offset)*rate));
+  safety.offset+=lateral*dt;
+  safety.heading=-Math.atan2(lateral,safety.speed);
  }
 }
 
@@ -254,8 +276,12 @@ export function neutralisedQueue(race:Race){
  if(!Number.isFinite(speedRestriction(race.control)))return;
  const order=[race.cars.a,race.cars.b,...race.field].filter(onTrack).sort((a,b)=>b.distance-a.distance);
  const queue=new Map<FieldCar,QueueEntry>();
+ const safety=race.control?.safetyCar;
+ // The leader still observes the speed restriction until the line but
+ // needn't trail a car now separated by the concrete pit wall.
+ const paceCar=safety?.pitEntry!==undefined&&Math.abs(safety.offset)>15?undefined:safety;
  for(let index=0;index<order.length;index++){
-  const car=order[index],ahead=index?order[index-1]:race.control?.safetyCar;
+  const car=order[index],ahead=index?order[index-1]:paceCar;
   if(ahead)queue.set(car,{distance:ahead.distance,speed:ahead.speed,clearance:Math.min(8,Math.max(0,ahead.distance-car.distance))});
  }
  return queue;

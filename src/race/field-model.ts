@@ -4,7 +4,7 @@ import {exposedRim} from './wheel-exposure';
 import {kerbHeight} from './suspension';
 import {MeshResources} from './mesh-resources';
 import {finishRotor} from './brake-rotor';
-import {cornerService,jackLift} from './pit-service';
+import {cornerService,jackLift,visibleCompound} from './pit-service';
 import tyrePrintURL from './assets/slick-print.png?url';
 import {applyLivery} from './liveries';
 import * as T from 'three';
@@ -347,7 +347,7 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
    tier.palettes.push(palette);root.add(batch);tier.batches.push(batch);
   });sources.dispose(new MeshResources().collect(root));ready=true;
  }).catch(e=>{error=String(e);});
- const lift={front:0,rear:0,dropBounce:0},service={distance:0,pit:'stopped',pitTime:0};
+ const lift={front:0,rear:0,dropBounce:0},service={distance:0,pit:'stopped',pitTime:0,totalStop:track.PIT_STOP_SECONDS};
  return {root,signage,inkMap,loaded,get ready(){return ready;},get error(){return error;},update(field:readonly FieldCar[]|undefined,camera:T.PerspectiveCamera,focus:T.Vector3,shadowExtent:number,mirror=false,balanced=false,drawShadows=true,viewHeight=0,time=0){
   tails.count=0;
   root.visible=!!field?.length;if(!ready||!field)return;
@@ -359,7 +359,7 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
   const casterRadiusSq=drawShadows&&!mirror?((balanced?1:1.42)*shadowExtent+6)**2:0;
   let casters=0,others=order.length;
   for(let i=0;i<field.length;i++){
-   const c=field[i];if(c.finishTime!==null)continue;
+   const c=field[i];if(c.finishTime!==null&&(!c.lineSpeed||!c.speed))continue;
    const p=track.pointAt(c.distance,c.offset,carPoint),centre=centres[i];
    centre.set(p.x,heightAt(c.distance)+.55,p.z);bounds.center.copy(centre);
    visibleInCamera[i]=Number(frustum.intersectsSphere(bounds));
@@ -380,7 +380,7 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
    const t=track.tangentAt(c.distance,carTangent);pose.position.copy(bounds.center);pose.position.y-=.524;
    pose.rotation.set(Math.atan2(heightAt(c.distance-3)-heightAt(c.distance+3),6),Math.atan2(t.x,t.z)+(c.pitHeading??0)+(c.impactYaw??0),0,'YXZ');pose.updateMatrix();
    const distanceSq=bounds.center.distanceToSquared(camera.position);
-   const stopped=c.pit==='stopped',seconds=track.PIT_STOP_SECONDS-(c.service??0);
+   const stopped=c.pit==='stopped',seconds=(c.totalStop??track.PIT_STOP_SECONDS)-(c.service??0);
    const movingRange=balanced?(wasClose[i]?24:19):(wasClose[i]?38:32);
    const pixelRange=viewHeight?viewHeight/(2*Math.tan(camera.fov*Math.PI/360))*2/48:Infinity;
    const serviceRange=balanced?Math.min(65,pixelRange*(wasClose[i]?2:1.7)):65;
@@ -412,8 +412,7 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
    if(stopped)for(let w=0;w<4;w++)if(cornerService(seconds,w).off)off|=1<<w;
    if(tier.removedWheels.getX(slot)!==off){tier.removedWheels.setX(slot,off);tier.removedWheels.needsUpdate=true;}
    const module=modules.get(near?profiles[i]:farModules[i])!,contact=modules.get('Contact')!;
-   service.pitTime=seconds;
-   if(stopped)jackLift(service,lift);
+   if(stopped){service.pitTime=seconds;service.totalStop=c.totalStop??track.PIT_STOP_SECONDS;jackLift(service,lift);}
    if(inCamera&&(!stopped||Math.max(lift.front,lift.rear)<.025))contact.setMatrixAt(contact.count++,pose.matrix);
    if(!mirror&&!balanced&&near&&!stopped){
     pose.rotation.x+=heat[i]*.018;
@@ -440,7 +439,7 @@ export function createField(track:Track,heightAt:(distance:number)=>number,paint
    // Every material in this LOD draws the same ordered cars.
    pose.matrix.toArray(tier.matrices.array,slot*16);
    for(const [j,batch] of tier.batches.entries()){
-    if(batch.name==='Field Tyre'){compoundColor.set(compoundColors[(stopped&&seconds<=1.66?c.previousCompound??c.compound:c.compound)??'medium']);const color=batch.instanceColor!;
+    if(batch.name==='Field Tyre'){compoundColor.set(compoundColors[visibleCompound(c)]);const color=batch.instanceColor!;
      if(color.getX(slot)!==Math.fround(compoundColor.r)||color.getY(slot)!==Math.fround(compoundColor.g)||color.getZ(slot)!==Math.fround(compoundColor.b)){batch.setColorAt(slot,compoundColor);color.needsUpdate=true;}}
     else if(tier.entries[slot]!==i)batch.setColorAt(slot,tier.palettes[j][i]);
    }

@@ -348,7 +348,11 @@ export function tracksideMotion(night:boolean,circuit:string,zones:readonly numb
  }
  return {bind,packFan,caution,dispose:()=>sections?.map.dispose(),update(time:number,a:T.Vector3,b:T.Vector3,openingA:boolean,openingB:boolean,finished:boolean,signal:string){
   clock.value=time;carA.value.set(a.x,a.z);carB.value.set(b.x,b.z);
-  green.value.set(+openingA,+openingB);finish.value=+finished;waveFlag.value=Number(signal!=='GREEN');safetyBoard.value=Number(signal==='SC'||signal==='VSC');
-  flag.value.setHex(signal==='GREEN'?0x18bd55:signal==='BLUE'?0x347bff:signal==='RED'?0xfe3324:signal==='WHITE'?0xffffff:0xffd02b);
+  // Only the starter waves the chequered flag at the line. Leave
+  // marshals at rest once the finish boards take over.
+  const clear=signal==='GREEN'||signal==='FINISH';
+  green.value.set(+(openingA&&!finished),+(openingB&&!finished));
+  finish.value=+finished;waveFlag.value=+!clear;safetyBoard.value=Number(signal==='SC'||signal==='VSC');
+  flag.value.setHex(clear?0x18bd55:signal==='BLUE'?0x347bff:signal==='RED'?0xfe3324:signal==='WHITE'?0xffffff:0xffd02b);
  }};
 }

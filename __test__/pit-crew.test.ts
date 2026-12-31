@@ -4,7 +4,7 @@ import {expect,it,vi} from 'vitest';
 import {Group,InstancedMesh,Matrix4,Mesh,Scene,SkinnedMesh,Texture,Vector3} from 'three';
 import {OBB} from 'three/addons/math/OBB.js';
 import {pitCrew} from '../src/race/pit-crew';
-import {pitBox} from '../src/race/pit-service';
+import {pitBox,pitBoxOffset} from '../src/race/pit-service';
 import {getTrack} from '../src/race/track';
 import {loadCar} from './load-car';
 
@@ -12,7 +12,10 @@ vi.mock('../src/race/embedded-glb',()=>({
  embeddedGLB:(url:string)=>loadCar(gunzipSync(readFileSync(new URL('..'+url,import.meta.url)))),
 }));
 
-it.each([['monza',2.6],['silverstone',5.1],['las-vegas',2.6]] as const)('keeps the %s crew separate during service and in position after release',async(circuit,totalStop)=>{
+it.each([
+ ['monza',2.6,false],['silverstone',5.1,false],['spa-francorchamps',5.1,false],['las-vegas',2.6,false],
+ ['monza',5.1,true],['spa-francorchamps',5.1,true],
+] as const)('keeps the %s crew separate during %ss service and after release (rear repair %s)',async(circuit,totalStop,rear)=>{
  const ctx={setTransform(){},fillRect(){},fillText(){},beginPath(){},arc(){},fill(){}};
  vi.stubGlobal('document',{createElement:()=>({getContext:()=>ctx})});
  const scene=new Scene(),track=getTrack(circuit),camera=new Vector3(),ink=new Texture();
@@ -21,7 +24,7 @@ it.each([['monza',2.6],['silverstone',5.1],['las-vegas',2.6]] as const)('keeps t
   await crew.loaded;
   expect(crew.error).toBeUndefined();
   const box=pitBox(track,'Ferrari');
-  const car={pit:'stopped',pitTime:1.2,totalStop,distance:box,offset:-23};
+  const car={pit:'stopped',pitTime:1.2,totalStop,distance:box,offset:pitBoxOffset(track),damage:rear?[0,0,.32,0] as [number,number,number,number]:undefined};
   crew.update('Ferrari',car,10,camera,'HAM');
   const boot=scene.getObjectsByProperty('type','Mesh').find(o=>o instanceof InstancedMesh&&o.name.endsWith(' pit Boot')&&o.count>0) as InstancedMesh;
   const group=boot.parent as Group;
@@ -65,7 +68,8 @@ it.each([['monza',2.6],['silverstone',5.1],['las-vegas',2.6]] as const)('keeps t
     expect(ankle.distanceTo(tip),`boot ${i}/${j} at ${car.pitTime}`).toBeLessThan(.008);
    }
   }
-  for(let t=0;t<totalStop;t+=.05){
+  // Sample mid-transfer as the carrier passes the gun operator.
+  for(let t=0;t<totalStop;t+=.025){
    car.pitTime=t;crew.update('Ferrari',car,10+t,camera,'HAM');
    checkBoots();
    const hips=places();

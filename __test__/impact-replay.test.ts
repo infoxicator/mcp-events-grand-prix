@@ -43,6 +43,29 @@ it('can seek straight into debris flight after the car has driven away and repro
  fx.dispose();expect(scene.children).toHaveLength(0);
 });
 
+it('keeps a light tyre brush intact and grounds heavy debris on the surveyed pavement',()=>{
+ const scene=new Scene(),camera=new PerspectiveCamera(),track=getTrack('las-vegas');
+ const fx=impactEffects(scene,track,()=>2),r=createRace(3,track.id);
+ const [chips,sparks]=fx.pools;
+ try{
+  r.time=6.03;
+  const hit=r.cars.a.lastImpact={time:6,strength:.025,lateral:true,source:'RUS',speed:57,station:216,offset:1.2};
+  fx.update(r,camera);
+  expect(chips.count).toBe(0);expect(sparks.count).toBe(0);
+  hit.strength=.97;
+  fx.update(r,camera);
+  expect(chips.count).toBeGreaterThan(15);expect(sparks.count).toBeGreaterThan(0);
+  r.time=9;fx.update(r,camera);
+  expect(sparks.count).toBe(0);
+  const matrix=new Matrix4();
+  for(let i=0;i<chips.count;i++){
+   chips.getMatrixAt(i,matrix);
+   expect(matrix.elements[13]).toBeGreaterThan(2);
+   expect(matrix.elements[13]).toBeLessThan(2.09);
+  }
+ }finally{fx.dispose();}
+});
+
 it('keeps debris above the road, with decreasing bounce heights',()=>{
  const peaks:number[]=[];
  let height=0,peak=0;

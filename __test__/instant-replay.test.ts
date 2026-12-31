@@ -1,6 +1,8 @@
 import {describe,expect,it} from 'vitest';
 import {asClientMessage} from '../server/room-protocol';
 import {InstantReplay} from '../src/race/instant-replay';
+import {finishPicture,lineCoverage} from '../src/race/finish-line';
+import {getTrack} from '../src/race/track';
 import {createRace} from '../src/race/physics';
 import {newRecording,recordedFrames,recordReplay,replayMessage,rewindRecording} from '../src/race/replay-recording';
 
@@ -118,6 +120,64 @@ describe('shared room recorder',()=>{
   expect(buffer.history).toHaveLength(2);
   expect(new InstantReplay(buffer.history,0).moments[0].kind).toBe('Finish');
  });
+ it('holds a field winner and the run through the line while the rest finish much later',()=>{
+  const r=frame(300),t=getTrack('monza'),buffer=newRecording(),finish=t.LENGTH*r.laps;
+  for(let i=-120;i<=600;i++){
+   r.time=300+i/15;r.tick=36000+i*8;
+   r.cars.a.distance=finish-1300;r.cars.b.distance=finish-1500;
+   Object.assign(r.field[4],i<0?{distance:finish+i*5,speed:75}:{finishTime:300,distance:finish,lineSpeed:75,speed:0});
+   if(i===600){r.phase='finished';r.tick++;}
+   recordReplay(buffer,r,r.leader);
+  }
+  const all=recordedFrames(buffer,'finish'),{message,raw}=replayMessage(all);
+  const film=new InstantReplay(message.frames,0,'finish');
+  expect(raw.length).toBeLessThan(1024*1024);
+  expect(all.length).toBeLessThanOrEqual(115);
+  expect(film.winner?.field).toBe(4);
+  expect(film.winner?.at).toBeGreaterThan(4);
+  expect(recordedFrames(buffer,'recent')[0].time).toBeGreaterThan(330);
+  expect(buffer.history.at(-1)!.phase).toBe('finished');
+  expect(film.shot).toMatchObject({mode:'helicopter',field:4});
+  film.seek(film.winner!.at-2);expect(film.shot).toMatchObject({mode:'cable',field:4});
+  film.seek(film.winner!.at);
+  expect(film.shot).toMatchObject({mode:'trackside',field:4,finish:true});
+  const at=film.sample(0)!;
+  expect(lineCoverage(at,t)).toMatchObject({mode:'trackside',field:4});
+  expect(finishPicture(at,t).field[4].speed).toBeCloseTo(75);
+  expect(at.field[4].speed).toBe(0);
+  film.seek(film.current+1);
+  const later=finishPicture(film.sample(0)!,t);
+  expect(later.field[4].distance).toBeGreaterThan(finish+55);
+  expect(later.field[4].finishTime).toBe(300);
+  expect(later.field[4].speed).toBeLessThan(75);
+  expect(finishPicture(r,t).field[4].speed).toBe(0);
+ });
+ it('revises the finish for penalties, and removes the future when a driver rewinds',()=>{
+  const buffer=newRecording(),r=frame(300),t=getTrack('monza'),finish=t.LENGTH*r.laps;
+  recordReplay(buffer,r,r.leader);
+  r.time=301;r.tick+=120;
+  Object.assign(r.cars.a,{distance:finish,speed:70,finishTime:306,penalty:5});
+  recordReplay(buffer,r,r.leader);
+  r.time=302;r.tick+=120;
+  Object.assign(r.cars.b,{distance:finish,speed:70,finishTime:302});
+  recordReplay(buffer,r,r.leader);
+  const movie=()=>new InstantReplay(recordedFrames(buffer,'finish'),0,'finish');
+  expect(movie().winner?.team).toBe('b');
+  expect(finishPicture(r,t).cars.a.distance).toBeGreaterThan(finish+50);
+  rewindRecording(buffer,{tick:301*120,time:301});
+  expect(movie().winner?.team).toBe('a');
+  rewindRecording(buffer,{tick:300*120,time:300});
+  expect(buffer.finishClip).toBeUndefined();
+ });
+ it('directs a major collision away from the player seats and merges both impact reports',()=>{
+  const a=frame(8),b=frame(9),buffer=newRecording();
+  const crash={time:8.99,source:'CAR',strength:.4,station:2260,side:1};
+  b.field[3].lastImpact=crash;b.field[7].lastImpact={...crash,strength:.36};
+  recordReplay(buffer,a,a.leader);recordReplay(buffer,b,b.leader);
+  const reel=new InstantReplay(buffer.replay,0,'highlight');
+  expect(reel.moments).toHaveLength(1);
+  expect(reel.shot).toMatchObject({mode:'trackside',field:3,hit:{station:2260}});
+ });
  it('bounds the real UTF-8 message while preserving the end, without changing the stored clip',()=>{
   const r=frame(1);r.cars.a.intent.reply='🏁'.repeat(1500);
   const last=frame(9);
@@ -127,6 +187,6 @@ describe('shared room recorder',()=>{
   expect(JSON.parse(raw).frames.length).toBe(message.frames.length);
   expect(message.frames.at(-1)).toBe(last);expect(frames).toHaveLength(165);
   expect(asClientMessage({type:'replay',clip:'all'})).toBeNull();
-  for(const clip of [undefined,'highlight','recent'])expect(asClientMessage({type:'replay',clip})).toBeTruthy();
+  for(const clip of [undefined,'highlight','recent','finish'])expect(asClientMessage({type:'replay',clip})).toBeTruthy();
  });
 });

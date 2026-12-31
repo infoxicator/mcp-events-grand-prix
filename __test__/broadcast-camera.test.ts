@@ -1,6 +1,15 @@
 import {describe,it,expect} from 'vitest';
 import {BroadcastDirector,BROADCAST_SHOTS} from '../src/race/broadcast-camera';
 describe('broadcast camera direction',()=>{
+ it('gives the safety car a single timed lead shot per hold and resets when recalled',()=>{
+  const d=new BroadcastDirector();
+  expect(d.safetyShot(4000,true)).toBe(true);
+  expect(d.safetyShot(9200,true)).toBe(true);
+  expect(d.safetyShot(9400,true)).toBe(false);
+  expect(d.safetyShot(36000,true)).toBe(true);
+  expect(d.safetyShot(41500,false)).toBe(false);
+  expect(d.safetyShot(41600,true)).toBe(true);
+ });
  it('holds every shot for its duration and loops through both drivers and external views',()=>{
   const director=new BroadcastDirector();let now=100000;
   for(let loop=0;loop<2;loop++)for(const shot of BROADCAST_SHOTS){

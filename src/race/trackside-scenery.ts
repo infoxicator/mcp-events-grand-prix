@@ -4,7 +4,7 @@ import {barrierFace} from './crashes';
 import {circuitHeight} from './elevation';
 import type {Track} from './track';
 import {constructors} from './grid';
-import {garageBay,garageStation,type Constructor} from './pit-service';
+import {GARAGE_FACE,garageBay,garageStation,type Constructor} from './pit-service';
 import {printAreas} from './venue-print';
 
 const footprints={portal:1,flag:.4,blade:.3,lift:4.4,marquee:7,gallery:14,rotunda:8,lodge:9,resort:52,spire:2.8,beacon:1.8,mast:2.3,
@@ -204,7 +204,7 @@ export function scenerySites(track:Track,land:CircuitLand){
    roof.setPosition(deck.x,circuitHeight(track.id,centre)+level,deck.z);
    sites.push({name:solar?'solar':'plant',d:centre,offset:side*location,matrix:roof});
    for(const delta of [-9,0,9]){
-    const d=centre+delta,offset=24.7*side;
+    const d=centre+delta,offset=GARAGE_FACE*side;
     const p=track.pointAt(d,offset),t=track.tangentAt(d);
     const matrix=new T.Matrix4().makeRotationY(Math.atan2(-t.x,-t.z)-side*Math.PI/2).setPosition(p.x,y,p.z);
     sites.push({name:'workshop',d,offset,matrix,tint});

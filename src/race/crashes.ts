@@ -1,5 +1,6 @@
 import type {FieldCar} from './grid';
 import type {Track} from './track';
+import {GARAGE_FACE,PIT_DIVIDER} from './pit-service';
 import {reportIncident} from './race-control';
 import type {Car, ImpactStamp, PanelDamage, Race} from './types';
 
@@ -7,16 +8,24 @@ export function damageLevel(panels?:PanelDamage){
  return panels?Math.min(1,Math.max(...panels)*.7+(panels[0]+panels[1]+panels[2]+panels[3])*.3):0;
 }
 
+/** Heavy wing/body damage requires extra pit box time (up to +8 s) to repair. */
+export function damageRepairSeconds(damage?:PanelDamage){
+ const level=damageLevel(damage);
+ return level<=.15?0:Math.round(level*8*10)/10;
+}
+
 type MovingCar=FieldCar & {lateralVelocity?:number};
 export interface Impact{closing:number;side:number;rear:boolean;source:string;lateralRate?:number;headOn?:boolean}
 
 // Small, quantised additions to incident snapshots only. Anchor both cars in
 // a traffic collision at the common contact patch, including across lap zero.
-function stamp(hit:Impact,time:number,strength:number,station:number,offset:number,speed:number):ImpactStamp {
+function stamp(hit:Impact,time:number,strength:number,station:number,offset:number,speed:number,lateral=hit.lateralRate!==undefined):ImpactStamp {
  const point:ImpactStamp={time,source:hit.source,side:hit.side,
   station:Math.round(station*100)/100,offset:Math.round(offset*100)/100,
   speed:Math.round(speed*10)/10,strength:Math.round(strength*1000)/1000};
  if(hit.headOn)point.headOn=true;
+ if(lateral)point.lateral=true;
+ if(hit.rear)point.rear=true;
  return point;
 }
 
@@ -68,18 +77,35 @@ export function barrierFace(track:Track,distance:number,side:number){
  return Math.max(edge,pitEdge,16+15*(1-Math.min(1,Math.max(0,(finish-255)/100))))-.205;
 }
 
+// Resolve velocity along a rigid rail. The normal impulse also rubs the
+// car along the barrier. A grazing tyre costs little, while a high-angle
+// strike can no longer turn a flat-out car around a hairpin for free.
+export function railExitSpeed(speed:number,closing:number){
+ const normal=Math.min(speed,Math.max(0,closing));
+ const tangent=Math.sqrt(Math.max(0,speed*speed-normal*normal));
+ const friction=.38+.19*Math.min(1,normal/24);
+ return Math.max(0,tangent-normal*friction);
+}
+
 export function hitBarrier(car:Car,track:Track,before:number):Impact|undefined{
  if(Math.abs(car.offset)<4)return;
  const halfWidth=Math.abs(Math.cos(car.heading))+2.8*Math.abs(Math.sin(car.heading));
  const nose=2.8*Math.cos(car.heading);
  const d=track.wrap(car.distance+nose);
- const splitter=track.inZone(d,track.PIT_WALL_START,track.PIT_EXIT-90)&&car.offset*track.PIT_SIDE>0;
- const noseStrike=splitter&&track.wrap(d-track.PIT_WALL_START)<=Math.max(0,car.distance-before)&&Math.abs(car.offset-12*track.PIT_SIDE)<halfWidth+.34;
+ const across=car.offset*track.PIT_SIDE;
+ const splitter=across>0&&track.inZone(d,track.PIT_WALL_START,track.PIT_EXIT-90);
+ const noseStrike=splitter&&track.wrap(d-track.PIT_WALL_START)<=Math.max(0,car.distance-before)&&Math.abs(across-PIT_DIVIDER)<halfWidth+.34;
+ // Test the garage frontage as well as the divider. The outer wall starts
+ // upstream of the splitter, where the first garage already faces the apron.
+ const atGarages=across>(PIT_DIVIDER+GARAGE_FACE)/2&&track.inZone(d,track.PIT_ENTRY+24,track.PIT_EXIT-90);
  let side=Math.sign(car.offset),limit:number;
- if(splitter){
+ if(atGarages){
+  const face=splitter?GARAGE_FACE:Math.min(GARAGE_FACE,barrierFace(track,car.distance,side));
+  limit=side*(face-halfWidth);
+ }else if(splitter){
   // Either lane can touch the divider. Resolve onto the side of approach.
-  side=car.offset*track.PIT_SIDE>12?-track.PIT_SIDE:track.PIT_SIDE;
-  limit=12*track.PIT_SIDE-side*(halfWidth+(track.wrap(d-track.PIT_WALL_START)<1.5?.34:.225));
+  side=across>PIT_DIVIDER?-track.PIT_SIDE:track.PIT_SIDE;
+  limit=PIT_DIVIDER*track.PIT_SIDE-side*(halfWidth+(track.wrap(d-track.PIT_WALL_START)<1.5?.34:.225));
  }else{
   const face=barrierFace(track,car.distance,side);
   if(!Number.isFinite(face))return;
@@ -90,9 +116,20 @@ export function hitBarrier(car:Car,track:Track,before:number):Impact|undefined{
  car.offset=limit;
  if(closing<=0)return;
  // Align smoothly along the barrier with a gentle deflection away from the wall so cars slide free without chattering.
- car.heading=noseStrike?0:side*Math.min(.06,Math.max(.025,Math.abs(car.heading)*.22));
  if(side*car.lateralVelocity>0)car.lateralVelocity=0;
- if(closing<1.5)return;
+ // A walking-speed brush shouldn't instantly straighten a crooked box entry.
+ if(closing<1.5){
+  // Only the fraction of lateral velocity straightened this tick can
+  // generate friction. Charging the entire slide each tick traps slow cars.
+  const scrub=.07+.93*Math.max(0,Math.min(1,(car.speed-16)/14));
+  // A damaged wheel held against a rail keeps scrubbing along its length,
+  // even once the normal velocity has settled. Charge that drag per metre.
+  const travel=Math.max(0,Math.min(car.distance-before,car.speed/60));
+  const rub=.35*travel*Math.max(0,Math.min(1,(car.speed-18)/16));
+  car.speed=Math.max(0,railExitSpeed(car.speed,closing*scrub)-rub);
+  car.heading*=1-scrub;return;
+ }
+ car.heading=noseStrike?0:side*Math.min(.06,Math.max(.025,Math.abs(car.heading)*.22));
  return {closing,side:noseStrike?0:side,rear:false,source:'BARRIER',headOn:noseStrike};
 }
 
@@ -100,7 +137,8 @@ export function applyImpact(car:Car,hit:Impact,time:number,manual=false){
  const entrySpeed=car.speed;
  if(hit.source==='BARRIER'){
   // Keep the wall solid during the damage notification cooldown.
-  car.speed=hit.headOn?car.speed*.06:Math.sqrt(Math.max(0,car.speed**2-Math.min(car.speed,hit.closing)**2))*.99;
+  car.speed=hit.headOn?car.speed*.06:railExitSpeed(car.speed,hit.closing);
+  if(hit.closing>9){car.throttle=0;car.drs=false;}
  }
  if(car.lastImpact?.source===hit.source&&time-car.lastImpact.time<.8)return false;
  // Cars of similar mass share the impulse. A fixed wall absorbs no motion.
@@ -115,7 +153,7 @@ export function applyImpact(car:Car,hit:Impact,time:number,manual=false){
  // The wheel rebounds away from the rail after a heavy strike. Dissipate
  // normal energy, retain tangential momentum, and let shallow brushes slide.
  if(manual&&hit.source==='BARRIER'&&!hit.headOn&&hit.closing>6){
-  const deflection=Math.min(.145,Math.atan2(.16*hit.closing,Math.max(9,car.speed)));
+  const deflection=Math.min(.21,Math.atan2(.18*hit.closing,Math.max(9,car.speed)));
   car.heading=hit.side*Math.max(Math.abs(car.heading),deflection);
   car.lateralVelocity=-car.speed*Math.sin(car.heading);
  }
@@ -141,7 +179,7 @@ export function longitudinalImpulse(hit:Impact){
 type ContactCar = FieldCar & {team?:Car['team'];heading?:number;lateralVelocity?:number;impactSideSpeed?:number;impactYaw?:number;impactTimes?:Record<string,number>;damage?:PanelDamage;lastImpact?:Car['lastImpact']};
 type ContactNotice = (car:Car,hit:Impact)=>void;
 
-export function resolveTraffic(cars:ContactCar[],names:readonly string[],track:Track,time:number,dt:number,notice?:ContactNotice,race?:Pick<Race,'control'>){
+export function resolveTraffic(cars:ContactCar[],names:readonly string[],track:Track,time:number,dt:number,notice?:ContactNotice,race?:Pick<Race,'control'>,fieldAge=0){
  const halfLength=2.81,halfWidth=.97;
  const maxPasses=dt?1:Math.max(64,2*cars.length*cars.length);
  let impulsed:Set<number>|undefined;
@@ -153,9 +191,18 @@ export function resolveTraffic(cars:ContactCar[],names:readonly string[],track:T
     const b=cars[j];if(b.finishTime!==null)continue;
     let z=b.distance-a.distance;
     if(Math.abs(z)>track.LENGTH/2)z-=Math.round(z/track.LENGTH)*track.LENGTH;
+    // The field advances every four driver ticks. Project a mixed pair
+    // onto one clock for both the sweep and the separation pass. Never
+    // advance the field state itself here or it would travel twice.
     const vz=a.speed-b.speed;
-    if(Math.abs(z)>6+Math.abs(vz)*dt)continue;
-    const x=b.offset-a.offset,vx=(a.lateralVelocity??0)-(b.lateralVelocity??0);
+    const reach=6+Math.abs(vz)*dt;
+    if(Math.abs(z)>reach+Math.max(a.speed,b.speed)*fieldAge)continue;
+    const ageA=fieldAge&&!a.team&&b.team?fieldAge:0;
+    const ageB=fieldAge&&a.team&&!b.team?fieldAge:0;
+    z+=b.speed*ageB-a.speed*ageA;
+    if(Math.abs(z)>reach)continue;
+    const axSpeed=a.lateralVelocity??0,bxSpeed=b.lateralVelocity??0;
+    const x=b.offset+bxSpeed*ageB-a.offset-axSpeed*ageA,vx=axSpeed-bxSpeed;
     if(Math.abs(x)>6+Math.abs(vx)*dt)continue;
     const ha=a.heading??((a.pitHeading??0)+(a.impactYaw??0)),hb=b.heading??((b.pitHeading??0)+(b.impactYaw??0));
     const ca=Math.cos(ha),sa=-Math.sin(ha),cb=Math.cos(hb),sb=-Math.sin(hb);
@@ -193,6 +240,9 @@ export function resolveTraffic(cars:ContactCar[],names:readonly string[],track:T
     const ix=nx*impulse+nz*friction,iz=nz*impulse-nx*friction;
     const applyYaw=closing>=.35;
     const contactSpeed=(a.speed+b.speed)*.5;
+    // The same contact patch can lie on different laps for the two cars.
+    const stationA=a.distance+a.speed*ageA+z*.5,stationB=b.distance+b.speed*ageB-z*.5;
+    const offset=a.offset+axSpeed*ageA+x*.5;
     for(let slot=0;slot<2;slot++){
      const c=slot?b:a,weight=slot?wb:wa,sign=slot?1:-1;
      if(weight){
@@ -221,7 +271,7 @@ export function resolveTraffic(cars:ContactCar[],names:readonly string[],track:T
      if(side>=0)next[panel]=Math.min(1,next[panel]+severity);
      if(side<=0)next[panel+1]=Math.min(1,next[panel+1]+severity);
      c.damage=next;
-     c.lastImpact=stamp(hit,time,severity,c.distance-sign*z*.5,c.offset-sign*x*.5,contactSpeed);
+     c.lastImpact=stamp(hit,time,severity,slot?stationB:stationA,offset,contactSpeed,Math.abs(nx)>.62);
      if(race)reportIncident(race,track,c);
      if(c.team)notice?.(c as Car,hit);
     }

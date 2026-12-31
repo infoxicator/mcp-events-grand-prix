@@ -235,6 +235,8 @@ body.drive-active {
  font-size: 11px;
  color: #cad5e2;
 }
+.drive-st-row.separated { box-shadow:inset 0 1px 0 #ffffff42; }
+.drive-hud.post-finish :is(.drive-mfd,.drive-tacho,#drive-cam-btn,#drive-flashback-btn,#drive-pit-btn) {display:none}
 .drive-st-row.is-player {
  background: var(--accent-soft);
  color: #ffffff;
@@ -413,6 +415,50 @@ body.drive-active {
 }
 .drive-rear-chip[hidden] { display: none; }
 
+/* Keep the apex and the mirrors clear, including at inline app sizes. */
+.drive-spotter {
+ position: absolute;
+ inset: 40% 0 auto;
+ display: flex;
+ justify-content: center;
+ align-items: center;
+ pointer-events: none;
+ z-index: 3;
+}
+.drive-spotter[hidden],.drive-spotter b[hidden],.drive-spotter i:not([data-state]),.drive-spotter i[data-state="clear"] { display: none; }
+.drive-spotter i {
+ position: absolute;
+ width: clamp(15px, 1.6vw, 25px);
+ aspect-ratio: .86;
+ color: #ffd067;
+ filter: drop-shadow(0 1px 2px #10141d) drop-shadow(0 0 1px #10141d);
+}
+.drive-spotter .spot-left { right: 73%; }
+.drive-spotter .spot-right { left: 73%; transform: scaleX(-1); }
+.drive-spotter i::before,.drive-spotter i::after {
+ content: "";
+ position: absolute;
+ inset: 0 42% 0 0;
+ background: currentColor;
+ clip-path: polygon(0 50%, 80% 0, 100% 0, 48% 50%, 100% 100%, 80% 100%);
+}
+.drive-spotter i[data-state="alongside"] { color: #ff503e; }
+.drive-spotter i::after { display: none; }
+.drive-spotter i[data-state="alongside"]::after { display: block; transform: translateX(76%); }
+.drive-spotter b {
+ position: absolute;
+ transform: translateY(-145%);
+ padding: 3px 8px 3px 10px;
+ font: 800 clamp(10px,1vw,14px)/1.12 var(--drive-font,system-ui);
+ letter-spacing: .16em;
+ text-transform: uppercase;
+ background: #b61915ed;
+ color: white;
+ border: 1px solid #ff9172;
+ border-radius: 3px;
+ box-shadow: 0 2px 6px #17030354;
+}
+
 /* ======================== TOP-RIGHT: STATUS & QUICK BUTTONS ======================== */
 .drive-topbar {
  position: absolute;
@@ -524,10 +570,10 @@ body.drive-active {
  stroke-linejoin: round;
 }
 .drive-minimap .dm-field circle {
- fill: #8fa0b5;
+ stroke:#111822;
+ stroke-width:9;
 }
 .drive-minimap .dm-rival {
- fill: #94a3b8;
  stroke: #0b0f16;
  stroke-width: 14;
 }
@@ -1987,38 +2033,7 @@ dialog.drive-overlay::backdrop{background:#070b12a6}
  grid-template-columns:repeat(2,minmax(0,1fr));
  gap:8px;
 }
-#drive-lobby.race-setup-stage #lobby-circuit-seg > button {
- display:flex;
- flex-direction:column;
- align-items:center;
- justify-content:center;
- min-height:clamp(64px,13vh,110px);
-}
-.drive-circuit-outline {
- order:-1;
- width:clamp(58px,12vw,120px);
- height:clamp(26px,6vh,50px);
- margin-bottom:4px;
- color:#a1b2c7;
-}
-.drive-circuit-outline path {
- fill:none;
- stroke:currentColor;
- stroke-width:1.65;
- stroke-linecap:round;
- stroke-linejoin:round;
- vector-effect:non-scaling-stroke;
-}
-.drive-circuit-outline circle {fill:var(--accent)}
-.selected .drive-circuit-outline {color:#fff}
-#drive-lobby.race-setup-stage .drive-setup-summary {
- margin:0;
- padding:12px;
- background:#111a25;
- border:1px solid #364657;
- border-radius:3px;
- color:#eef3fa;
-}
+
 
 
 /* ======================== SECOND NATURE GAME FEEL HUD ======================== */
@@ -2028,15 +2043,10 @@ dialog.drive-overlay::backdrop{background:#070b12a6}
  z-index: 12;
  pointer-events: none;
  opacity: 0;
- box-shadow: inset 0 0 85px 18px rgba(237, 52, 70, 0.72);
+ background: radial-gradient(ellipse at center, transparent 58%, #f04b3540 81%, #ed3446b8);
 }
-.drive-impact-flash.active {
- animation: drive-impact-pulse 0.36s ease-out forwards;
-}
-@keyframes drive-impact-pulse {
- 0% { opacity: 1; }
- 100% { opacity: 0; }
-}
+.drive-impact-flash[data-side="left"] { background: linear-gradient(to right, #fa432ace, #d82f1840 9%, transparent 26%); }
+.drive-impact-flash[data-side="right"] { background: linear-gradient(to left, #fa432ace, #d82f1840 9%, transparent 26%); }
 .drive-damage-pill {
  display: inline-flex;
  align-items: center;
@@ -2194,7 +2204,93 @@ dialog.drive-overlay::backdrop{background:#070b12a6}
  color: #4ade80;
 }
 @media (prefers-reduced-motion: reduce) {
- .drive-impact-flash.active { animation: none; opacity: 0; }
+ .drive-impact-flash { display: none; }
  .drive-launch-fill { transition: none; }
  .drive-pit-card { animation: none; }
+}
+
+/* Three rows stay visible in the compact timing tower. The controls must
+   leave the sightline through the windscreen open on narrow displays. */
+@media(max-width:700px), (max-height:570px), (pointer:coarse) and (max-height:860px) {
+ .drive-left-stack .drive-timing-head {padding:3px 7px}
+ .drive-pos strong {font-size:18px}
+ .drive-lap-box {display:flex;align-items:baseline;gap:5px}
+ .drive-lap-box b {font-size:14px}
+ .drive-clock-row {padding:3px 6px;gap:4px}
+ .drive-cur-lap {font-size:15px;letter-spacing:0}
+ .drive-clock-row .drive-delta {font-size:10px;line-height:1.05;padding:2px 4px}
+ .drive-best-row {padding:0 6px 3px;font-size:9px}
+ .drive-best-row :is(b,.drive-pb-delta) {font-size:10px}
+ .drive-sectors {padding:0 6px 3px}
+ .drive-sectors i {font-size:9px;padding-bottom:1px;border-width:2px}
+ .drive-timing .drive-standings {padding:2px 0}
+ .drive-st-row {padding:1px 6px;gap:4px;font-size:10px;line-height:14px}
+ .drive-st-pos {width:14px}
+ .drive-st-tyre {height:13px;width:13px}
+ .drive-st-gap {font-size:9px}
+ .drive-st-code small {font-size:8px;line-height:10px;padding:0 2px}
+}
+@media(max-width:700px) {
+ .drive-left-stack .drive-timing {max-height:min(29dvh,162px)}
+ .drive-mfd-body {padding:6px}
+ .drive-mfd-row {margin-bottom:4px}
+ .drive-mfd-row span {font-size:9px;letter-spacing:0}
+ .drive-mfd-row b {font-size:11px;white-space:nowrap}
+ .drive-mfd-row kbd {display:none}
+ .drive-tyre-grid {gap:3px;margin-bottom:4px}
+ .drive-tyre-card {padding:3px 4px}
+ .drive-tyre-card b {font-size:11px}
+ .drive-tacho-main {min-height:64px}
+ .drive-radio-stack > .radio-overlay {max-height:82px;width:100%}
+ .drive-radio-stack .radio-transmission {grid-template-rows:minmax(0,1fr);border-left:2px solid var(--radio-accent)}
+ .drive-radio-stack .radio-transmission header {position:absolute;clip-path:inset(50%);width:1px;min-height:1px}
+ .drive-radio-stack .radio-transcript {font-size:11px;line-height:1.2;width:100%;transform:none;padding:4px 6px 6px}
+ .drive-radio-stack .drive-pit-card {padding:6px;gap:3px}
+ .drive-radio-stack .drive-pit-card > span {font-size:10px;line-height:1.25}
+ .drive-radio-stack .drive-pit-card b {font-size:10px;letter-spacing:.01em}
+ .drive-pit-card-actions kbd,.drive-radio-stack .drive-pit-odds {display:none}
+ .drive-pit-card-actions button {min-height:30px;padding:3px;font-size:10px}
+ .drive-tacho .tach-arc {left:0;top:-3px}
+ .drive-tacho .drive-gear-box {margin-right:10px}
+ .drive-quick-actions,.drive-topbar .drive-brand-nav {backdrop-filter:none;-webkit-backdrop-filter:none}
+ .mode-topbar + .drive-mode .drive-topbar .drive-quick-actions {flex-shrink:0;flex-wrap:wrap}
+ .mode-topbar + .drive-mode .drive-topbar .drive-brand-nav {min-width:0;overflow:hidden}
+ .mode-topbar + .drive-mode .drive-topbar .drive-corner-pill {min-width:0;padding:3px 5px;gap:2px}
+ .drive-topbar .drive-corner-pill b {font-size:11px}
+ .drive-topbar .drive-corner-pill span {font-size:9px;letter-spacing:0}
+}
+@media(max-width:500px) {
+ .mode-topbar + .drive-mode .drive-topbar .drive-damage-pill {display:none}
+ .mode-topbar + .drive-mode .drive-topbar .drive-chip-btn {padding-inline:4px}
+ .mode-topbar + .drive-mode .drive-topbar .drive-corner-pill span {display:none}
+ .mode-topbar + .drive-mode .drive-topbar .drive-brand-nav {align-self:stretch}
+ .drive-mfd-tabs button {font-size:9px;letter-spacing:0}
+}
+@media(max-width:350px) {
+ .drive-st-code small,.drive-best-row:has(.drive-invalid-tag:not([hidden])) .drive-pb-delta {display:none}
+ .drive-clock-row .drive-cur-lap {font-size:13px}
+ .drive-mfd-row b {font-size:10px}
+ .drive-tyre-card {flex-direction:column}
+ .drive-tyre-card small {font-size:8px}
+ .drive-tacho .drive-speed-num {font-size:19px}
+ .drive-tacho .drive-gear-val {font-size:26px}
+ .drive-tacho .drive-rpm-readout {font-size:7px}
+}
+@media(max-width:370px), (max-width:700px) and (max-height:620px) {
+ .drive-mfd-body {padding:4px 5px}
+ .drive-mfd-row {margin-bottom:2px}
+ .drive-mfd-row span {font-size:8px;line-height:1.05}
+ .drive-tyre-card {padding:2px;gap:0;line-height:1.15}
+ .drive-tyre-grid {margin-bottom:3px}
+ .drive-status-pills {gap:3px;margin:3px 0 4px}
+ .drive-status-pills>span {padding:3px;min-width:21px;letter-spacing:0;font-size:8px}
+ .drive-tacho .drive-ers-head>span>span {display:none}
+ .drive-tacho .drive-ers-mode {white-space:nowrap;font-size:9px}
+ .drive-tacho .drive-fuel-row {margin-top:4px}
+ .drive-tacho .drive-fuel-row span:nth-child(2) {display:none}
+ .drive-tacho .drive-fuel-row b {font-size:9px;white-space:nowrap}
+ .drive-lights-gantry {top:calc(63px + min(27dvh,148px));gap:5px}
+ .drive-light-pod {padding:4px;gap:4px}
+ .drive-launch-label {font-size:9px}
+ .drive-launch-meter {margin-top:4px}
 }

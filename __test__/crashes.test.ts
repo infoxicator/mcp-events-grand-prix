@@ -1,11 +1,30 @@
 import {describe,expect,it} from 'vitest';
 import {BufferGeometry,BufferAttribute,Mesh,Vector3} from 'three';
 import {bindBodyDamage} from '../src/race/damaged-body';
-import {barrierFace,damageLevel,trafficImpact} from '../src/race/crashes';
+import {barrierFace,damageLevel,railExitSpeed,trafficImpact} from '../src/race/crashes';
 import {mockEngineer} from '../src/race/brains';
-import {createRace,damageRepairSeconds,DT,stepRace} from '../src/race/physics';
+import {createRace,damageRepairSeconds,DT,humanInputToControls,stepRace} from '../src/race/physics';
 import {pitBox} from '../src/race/pit-service';
 import {getTrack,type CircuitId} from '../src/race/track';
+
+it('charges sliding friction to a rail strike without moving or accelerating a stopped car',()=>{
+ expect(railExitSpeed(55,0)).toBe(55);
+ expect(railExitSpeed(0,1)).toBe(0);
+ expect(railExitSpeed(55,3)).toBeGreaterThan(53);
+ expect(railExitSpeed(55,26)).toBeLessThan(36);
+ expect(railExitSpeed(55,55)).toBe(0);
+});
+
+it('cannot beat the clean assisted Las Vegas lap by pinning the throttle against the walls',()=>{
+ const r=createRace(3,'las-vegas'),car=r.cars.a,t=getTrack(r.circuit);
+ r.phase='racing';r.field=[];r.cars.b.finishTime=0;
+ Object.assign(car,{distance:0,offset:0});
+ while(r.time<115&&car.lap===0){
+  stepRace(r,{a:humanInputToControls(car,{throttle:1,brake:0,steer:0,pitAssist:false})});
+ }
+ expect(car.lastImpact?.source).toBe('BARRIER');
+ expect(car.distance).toBeLessThan(t.LENGTH*.91);
+});
 
 function setup(id:CircuitId){
  const race=createRace(3,id);

@@ -1270,6 +1270,7 @@ export class GameRoom extends DurableObject<Env> {
    }
    const beforeRace=room.race,beforePhase=beforeRace.phase;
    const team=peer.team??'a',beforeDriver=room.driverMode[team],beforeEngineer=room.engineerMode[team];
+   const beforeTyre=beforeRace.cars[team].compound;
    await room.message(peer,message);
    if(this.room!==room||!this.peers.has(ws))return;
    if(message.type==='join'||message.type==='event-log'||message.type==='voice-line')this.savePeer(ws,socket);
@@ -1277,6 +1278,7 @@ export class GameRoom extends DurableObject<Env> {
     await roomStub(this.env,socket.caller).fetch(new Request(`${room.origin}/internal-voice-line`,{method:'POST',body:JSON.stringify({room:room.id})}));
    }
    const configChanged=beforeRace!==room.race||(message.type==='start'&&beforePhase!==room.race.phase)||
+    (message.type==='grid-tyre'&&beforeTyre!==room.race.cars[team].compound)||
     (message.type==='driver-mode'&&beforeDriver!==room.driverMode[team])||
     (message.type==='engineer-mode'&&beforeEngineer!==room.engineerMode[team])||
     (message.type==='join'&&peer.role==='engineer');

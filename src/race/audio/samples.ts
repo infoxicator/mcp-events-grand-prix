@@ -1,13 +1,13 @@
-import {clamp} from './mix';
+import {clamp, type MusicCue} from './mix';
 import type {RadioClip} from './radio-clips';
 
 export type LoopSample = 'engine-idle' | 'engine-low' | 'engine-mid' | 'engine-high' | 'engine-overrun' | 'engine-body'
  | 'gearbox' | 'turbo' | 'inverter' | 'tyre' | 'tyre-roll' | 'gravel' | 'grass' | 'brakes' | 'skid'
- | 'rotor' | 'wind' | 'rain' | 'spray' | 'crowd' | 'radio-static';
+ | 'safety-v8' | 'rotor' | 'wind' | 'rain' | 'spray' | 'crowd' | 'radio-static';
 export type EffectSample = 'kerb' | 'impact' | 'carbon' | 'guardrail' | 'pit-gun' | 'pit-jack' | 'pit-release'
- | 'pit-socket' | 'pit-seat' | 'pit-torque'
+ | 'pit-socket' | 'pit-seat' | 'pit-torque' | 'contact' | 'sideswipe' | 'shift-up' | 'shift-down'
  | 'radio-on' | 'radio-off' | 'red-light' | 'lights-out' | 'drs' | 'tyre-pickup' | 'rewind';
-export type Sample = LoopSample | EffectSample | RadioClip | 'music-grid' | 'music-lights' | 'music-race' | 'music-finish';
+export type Sample = LoopSample | EffectSample | RadioClip | MusicCue;
 
 const urls = import.meta.glob<string>(['../assets/audio/*.mp3', '../assets/audio/radio/*.mp3'],
  {eager: true, import: 'default', query: '?url&no-inline'});

@@ -2,8 +2,9 @@ import type {Compound, Race} from './types';
 import {FEEL} from './feel-tuning';
 import {opponents, playerEntry, type FieldCar} from './grid';
 import type {Track} from './track';
-import {pitBox,pitRoute,releaseBlocked,teammateInBox,STACK_GAP} from './pit-service';
+import {giveMergeRoom,pitBox,pitQueueSpeed,pitRoute,releaseBlocked,teammateInBox,STACK_GAP} from './pit-service';
 import {cornerLimit} from './vehicle';
+import {damageLevel,damageRepairSeconds} from './crashes';
 import {followNeutralisedQueue,incidentGap,incidentPace,sectorWetnessOf,speedRestriction,weatherTyre,wetGrip,type neutralisedQueue} from './race-control';
 
 const OPPONENT_TYRE_GRIP:Record<Compound,number>={soft:1.05,medium:1,hard:.965,intermediate:1,wet:1};
@@ -73,6 +74,10 @@ export function advanceField(race:Race,track:Track,dt:number,queue?:ReturnType<t
   const wear=car.wear??0;
   const wearGrip=OPPONENT_TYRE_GRIP[current]*(1-wear*.22-Math.max(0,wear-.65)*.55);
   let target=Math.min(speedLimit*pace*Math.sqrt(Math.max(.35,wearGrip*wetGrip(current,sectorWet))),restriction);
+  // Apply the same aero loss to a damaged opponent as to either seat.
+  // It persists until a mechanic has completed the repair.
+  const damage=damageLevel(car.damage);
+  if(damage)target*=1-.23*damage;
   // Teammate swap cooperation: if our player teammate issued a swap order, yield cleanly.
   let yieldToTeammate=false;
   for(const seat of ['a','b'] as const){
@@ -95,8 +100,9 @@ export function advanceField(race:Race,track:Track,dt:number,queue?:ReturnType<t
   const scheduled=plannedStopLap>0?plannedStopLap*track.LENGTH-(track.LENGTH-track.PIT_ENTRY):-1;
   // Opportunistic SC stop when tyres are worn and car isn't already pitting or about to hit a planned stop.
   const scStop=Boolean(race.control?.safetyCar)&&race.laps>=6&&wear>.35&&car.weatherPit===undefined&&(!car.pit||car.pit==='none')&&(scheduled<0||scheduled-car.distance>track.LENGTH);
-  if(car.weatherPit!==undefined&&car.weatherPit-car.distance>=120&&desiredTyre===current&&!race.control?.safetyCar)delete car.weatherPit;
-  if(car.weatherPit===undefined&&(desiredTyre!==current||scStop)&&(!car.pit||car.pit==='none')){
+  const needsRepair=damage>.45;
+  if(car.weatherPit!==undefined&&car.weatherPit-car.distance>=120&&desiredTyre===current&&!needsRepair&&!race.control?.safetyCar)delete car.weatherPit;
+  if(car.weatherPit===undefined&&(desiredTyre!==current||scStop||needsRepair)&&(!car.pit||car.pit==='none')){
    const distance=track.wrap(track.PIT_ENTRY-car.distance);
    const entryMark=car.distance+distance+(distance<120?track.LENGTH:0);
    if(entryMark+track.LENGTH-track.PIT_ENTRY<finish)car.weatherPit=entryMark;
@@ -108,21 +114,23 @@ export function advanceField(race:Race,track:Track,dt:number,queue?:ReturnType<t
   const pitting=stopPlanned&&pitEntry>0&&car.distance>=pitEntry&&car.distance<exit;
   if(car.weatherPit!==undefined&&car.distance>=exit)delete car.weatherPit;
   if(pitting)car.pit=car.service>0?'stopped':car.distance<box?'entry':'exit';
-  else if(car.pit)delete car.pit;
+  else if(car.pit){delete car.pit;delete car.totalStop;delete car.previousCompound;}
   const waiting=pitting&&car.distance<box&&teammateInBox(race,track,entry,car.distance,box);
   const targetBox=box-(waiting?STACK_GAP:0);
   let desiredOffset=track.racingLineOffset(car.distance+car.speed*.18);
-  if(stopPlanned&&pitEntry>0&&car.distance<pitEntry&&pitEntry-car.distance<240)
-   target=Math.min(target,Math.sqrt(track.PIT_LIMIT**2+2*23*(pitEntry-car.distance)));
+  if(stopPlanned&&pitEntry>0&&car.distance<pitEntry&&pitEntry-car.distance<260)
+   target=Math.min(target,Math.sqrt(track.PIT_LIMIT**2+2*18*Math.max(0,pitEntry-car.distance-2)),pitQueueSpeed(race,track,car,true));
   if(pitting){
-   desiredOffset=pitRoute(track,car.distance,box);target=Math.min(target,track.PIT_LIMIT);
+   desiredOffset=pitRoute(track,car.distance,box);target=Math.min(target,track.PIT_LIMIT,pitQueueSpeed(race,track,car));
    if(car.distance<box)target=Math.min(target,Math.sqrt(14*Math.max(0,targetBox-car.distance)));
   }else{
    const launch=Math.max(0,1-race.time/6);
    const lane=(i%2===0?-1:1)*(1.32+1.68*launch);
    const margin=track.trackHalfWidth(car.distance)-1.15;
    desiredOffset=yieldToTeammate?Math.max(-margin,Math.min(margin,desiredOffset+2.6)):Math.max(-margin,Math.min(margin,desiredOffset*(1-launch)+lane));
-   if(!queue&&!yieldToTeammate)desiredOffset=clearRacingLine(car,desiredOffset,margin,order,undefined,firstNeighbour,lastNeighbour);
+   if(stopPlanned&&pitEntry>car.distance&&pitEntry-car.distance<95)
+    desiredOffset=pitRoute(track,car.distance+car.speed*.18,box);
+   if(!queue&&!yieldToTeammate)desiredOffset=clearRacingLine(car,giveMergeRoom(race,track,car,desiredOffset),margin,order,undefined,firstNeighbour,lastNeighbour);
   }
   if(car.service>0){
    car.lateralVelocity=0;
@@ -130,16 +138,28 @@ export function advanceField(race:Race,track:Track,dt:number,queue?:ReturnType<t
     car.releaseDelay=(car.releaseDelay??0)+Math.max(0,dt-car.service);
     car.service=Math.max(1e-8,car.service-dt);
    }else{
-    delete car.releaseDelay;
     car.service=Math.max(0,car.service-dt);
+    if(!car.service){
+     if(car.releaseDelay)car.totalStop=(car.totalStop??track.PIT_STOP_SECONDS)+car.releaseDelay;
+     delete car.damage;delete car.lastImpact;
+     car.pit='exit';
+    }
+    delete car.releaseDelay;
    }
    continue;
   }
   let leader:typeof order[number]|undefined;
+  // A queue for the pit entrance can be 50 m/s slower than through
+  // traffic. At that closing speed, the usual 25 m lookahead is too late.
+  const lookAhead=25+Math.max(0,car.speed-20)**2/44;
   for(let j=rank-1;j>=0;j--){
    const ahead=order[j];
-   if(ahead.distance-car.distance>=25)break;
-   if(Math.abs(ahead.offset-car.offset)<2.12){leader=ahead;break;}
+   const gap=ahead.distance-car.distance;
+   if(gap>=lookAhead)break;
+   if(Math.abs(ahead.offset-car.offset)>=2.12)continue;
+   if(gap<25){leader=ahead;break;}
+   const closing=car.speed-ahead.speed;
+   if(closing>12)target=Math.min(target,ahead.speed+Math.sqrt(40*(gap-9)));
   }
   if(leader){
    const gap=leader.distance-car.distance;
@@ -199,31 +219,36 @@ export function advanceField(race:Race,track:Track,dt:number,queue?:ReturnType<t
    car.lap=newLap;
   }
   if(pitting&&!waiting&&before<box&&car.distance>=box){
-   car.pit='stopped';car.distance=box;car.service=track.PIT_STOP_SECONDS;car.speed=0;
+   car.pit='stopped';car.distance=box;car.speed=0;
+   car.totalStop=track.PIT_STOP_SECONDS+damageRepairSeconds(car.damage);
+   car.service=car.totalStop;
    const nextPlanned=car.plannedCompounds?.[stops]??(current==='hard'?'medium':'hard');
    const nextCompound=desiredTyre==='wet'||desiredTyre==='intermediate'||desiredTyre!==current?desiredTyre:nextPlanned;
    car.previousCompound=current;car.compound=nextCompound;
    if(nextCompound==='intermediate'||nextCompound==='wet')race.wetRace=true;
    car.wear=0;car.tyreAge=0;car.stops=stops+1;
   }
-  if(car.distance>=finish){car.finishTime=race.time-dt+(finish-before)/Math.max(.01,car.speed);car.distance=finish;car.speed=0;}
+  if(car.distance>=finish){car.finishTime=race.time-dt+(finish-before)/Math.max(.01,car.speed);car.lineSpeed=car.speed;car.distance=finish;car.speed=0;}
  }
 }
 
 // Protect the occupied lane through an overlap. Both controllers use the same
 // clearance, so a racing-line change cannot sweep across a car on its flank.
-export function clearRacingLine(car:FieldCar,desired:number,margin:number,others:readonly FieldCar[],rival?:FieldCar,first=0,end=others.length){
+export function clearRacingLine(car:FieldCar,desired:number,margin:number,others:readonly FieldCar[],rival?:FieldCar,first=0,end=others.length,highAssist=false){
+ // Easy steers toward a target a quarter of a second ahead, then still
+ // needs steering response time. Reserve enough road for a rotating nose.
+ const clearance=highAssist?2.65:2.20;
  let left=-margin,right=margin;
  function reserve(other:FieldCar){
   if(other===car||other.finishTime!==null)return;
   const gap=other.distance-car.distance,delta=other.offset-car.offset;
   if(Math.abs(delta)>5.0||Math.abs(gap)>16)return;
-  const future=gap+(other.speed-car.speed)*.30;
-  if(Math.abs(gap)>5.9&&Math.abs(future)>6.7)return;
+  const future=gap+(other.speed-car.speed)*(highAssist?.37:.30);
+  if(Math.abs(gap)>(highAssist?6.8:5.9)&&Math.abs(future)>(highAssist?7.6:6.7))return;
   // Longitudinal queue control handles nose-to-tail running.
   if(Math.abs(delta)<.55)return;
-  if(delta>0)right=Math.min(right,other.offset-2.20);
-  else left=Math.max(left,other.offset+2.20);
+  if(delta>0)right=Math.min(right,other.offset-clearance);
+  else left=Math.max(left,other.offset+clearance);
  }
  for(let i=first;i<end;i++)reserve(others[i]);
  if(rival)reserve(rival);

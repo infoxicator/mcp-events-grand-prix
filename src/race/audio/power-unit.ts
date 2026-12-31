@@ -34,6 +34,7 @@ export function createPowerUnit(context: AudioContext, bank: SampleBank, master:
  pan.connect(circuit).connect(master.reverbs.circuit);
  pan.connect(street).connect(master.reverbs.street);
 
+ const faders = engineBlend(4000, 0);
  const bands = engineBands.map((band, index) => loopLayer(context, bank, band.id, engineGain, seed + index));
  const chassis = detailed && loopLayer(context, bank, 'engine-body', engineGain, seed);
  const fallbackTone = context.createBiquadFilter();
@@ -53,6 +54,7 @@ export function createPowerUnit(context: AudioContext, bank: SampleBank, master:
  const inverter = detailed && loopLayer(context, bank, 'inverter', mechanicalFilter, seed);
 
  let lastGear = 0, lastRpm = 0, boost = 0, lastCut = -1, limiterNext = 0, lastUpdate = 0;
+ let lastShift = -1;
  let revMatch: {start: number; rpmRise: number} | undefined;
  function quiet() {
   const now = context.currentTime;
@@ -71,6 +73,7 @@ export function createPowerUnit(context: AudioContext, bank: SampleBank, master:
    lastCut = -1;
   }
   lastGear = 0;
+  lastShift = -1;
   revMatch = undefined;
   boost = 0;
   lastUpdate = 0;
@@ -85,12 +88,20 @@ export function createPowerUnit(context: AudioContext, bank: SampleBank, master:
   quiet,
   update(sample: PowerSample, profile: Perspective, spatial: PositionMix, streetCircuit: boolean, weight = 1) {
    const now = context.currentTime, {rpm, throttle, gear, speed, ersPower} = sample;
+   let change: 'shift-up' | 'shift-down' | undefined;
    if (lastGear && gear > 0 && lastGear !== gear) {
+    // Only sound one mechanical engagement for a continuous gear change.
+    // Large jumps are normally a camera cut, a seek or a lost snapshot.
+    if (detailed && speed > 12 && !sample.pitLimit && now - lastUpdate < .24 && now - lastShift > .085
+     && Math.abs(gear - lastGear) === 1 && (gear < lastGear || throttle > .12)) {
+     change = gear > lastGear ? 'shift-up' : 'shift-down';
+     lastShift = now;
+    }
     revMatch = undefined;
     if (gear > lastGear && now - lastCut > .044) {
      shift.gain.cancelScheduledValues(now);
-     shift.gain.setTargetAtTime(.47, now, .008);
-     shift.gain.setTargetAtTime(1, now + .032, .016);
+     shift.gain.setTargetAtTime(.55 - .32 * throttle, now, .006);
+     shift.gain.setTargetAtTime(1, now + .038, .013);
      lastCut = now;
     } else if (gear < lastGear && !sample.pitLimit && speed > 12 && rpm > 4600) {
      revMatch = {start: now, rpmRise: clamp(rpm - lastRpm, 0, 2500)};
@@ -114,13 +125,15 @@ export function createPowerUnit(context: AudioContext, bank: SampleBank, master:
     }
    }
 
-   const mix = engineBlend(engineRpm, engineThrottle, spatial.pitch);
+   const mix = engineBlend(engineRpm, engineThrottle, spatial.pitch, faders);
    const ratio = clamp(speed / 95);
    const load = (detailed ? .81 : .46) * profile.exhaust * spatial.gain * weight * (.53 + .47 * engineThrottle);
-   const pitchSmooth = revMatch ? .012 : .029;
+   // Let the new ratio settle during the ignition cut, before power returns.
+   const changing = revMatch || now - lastCut < .082;
+   const pitchSmooth = changing ? .009 : .026;
    let missingPower = 0;
    for (let i = 0; i < bands.length; i++) {
-    if (!bands[i](mix[i].gain * load, mix[i].rate, revMatch ? .019 : .05, pitchSmooth)) missingPower += mix[i].gain ** 2;
+    if (!bands[i](mix[i].gain * load, mix[i].rate, changing ? .013 : .043, pitchSmooth)) missingPower += mix[i].gain ** 2;
    }
    if (missingPower > .001 && !pulse) {
     const level = gain(context);
@@ -139,7 +152,7 @@ export function createPowerUnit(context: AudioContext, bank: SampleBank, master:
    chassis && chassis(load * (.46 + .15 * engineThrottle), clamp(engineRpm / 9000 * spatial.pitch, .3, 2.2), .05, pitchSmooth);
 
    const cutoff = Math.min(profile.cutoff * (.78 + .22 * throttle), spatial.cutoff);
-   target(engineFilter.frequency, cutoff, now, .074);
+   target(engineFilter.frequency, cutoff, now, .050);
    target(body.gain, 12 * profile.cabin + .6 + .8 * throttle, now, .10);
    target(mechanicalFilter.frequency, Math.min(spatial.cutoff, cutoff * .90, 2800), now, .07);
    target(pan.pan, spatial.pan, now, .040);
@@ -167,12 +180,18 @@ export function createPowerUnit(context: AudioContext, bank: SampleBank, master:
    lastUpdate = now;
    const spool = (.18 + throttle * .82) * clamp((rpm - 3700) / 8700);
    boost += (spool - boost) * (1 - Math.exp(-elapsed / (throttle < .1 ? .19 : .39)));
-   gearbox && gearbox(mechanicalLevel * (throttle * .037 + .012) * clamp(speed / 25), gearboxPitch(speed, gear) * spatial.pitch);
-   turbo && turbo(mechanicalLevel * boost * .025, (.45 + boost * .82) * spatial.pitch);
+   // The straight-cut gears are still driven by the rear wheels on lift.
+   // Spool decays more slowly than the throttle plate closes.
+   const coast = (1 - throttle) * clamp((rpm - 5200) / 6200);
+   gearbox && gearbox(mechanicalLevel * (throttle * .035 + coast * .032 + .016) * clamp(speed / 25),
+    gearboxPitch(speed, gear) * spatial.pitch, .035, pitchSmooth);
+   turbo && turbo(mechanicalLevel * (boost * .027 + Math.max(0, boost - spool) * .043),
+    (.45 + boost * .82) * spatial.pitch);
    const electricalLoad = clamp(ersPower / (VEHICLE.ersPower / 1e3), -1, 1);
    const motorWhine = .027 * Math.max(0, electricalLoad) + .043 * Math.max(0, -electricalLoad);
    inverter && inverter(mechanicalLevel * motorWhine * clamp(speed / 22),
     (.63 + ratio * .63 + electricalLoad * .22) * spatial.pitch);
+   return change;
   },
  };
 }

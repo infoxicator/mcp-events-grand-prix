@@ -33,7 +33,7 @@ export function circuitReflections(track:Track){
  function car(water:{value:number}){
   const frame={value:new T.Vector4()},lane={value:0};
   function bind(m:T.MeshPhysicalMaterial){
-   if(!/^(Livery|DeepLivery|Ivory|HelmetPaint|HelmetVisor|HaloComposite|WheelDish|AeroLaminate|Upper flap laminate|RearFenceCarbon)$/.test(m.name))return;
+   if(!/^(Livery|DeepLivery|Ivory|HelmetPaint|HelmetVisor|HaloComposite|WheelDish|AeroLaminate|Upper flap laminate|RearFenceCarbon|Podium green)$/.test(m.name))return;
    const base=m.onBeforeCompile,key=m.customProgramCacheKey();
    m.onBeforeCompile=function(shader,renderer){
     base.call(this,shader,renderer);

@@ -60,7 +60,7 @@ async function mount(signal:AbortSignal){
   }
   case 'home':
   case 'drive':{
-   const {mountDrive}=await import('./race/drive-view');
+   const [{mountDrive}]=await Promise.all([import('./race/drive-view'),import('./race/circuit-cards.css')]);
    const room=await acquireRoom(route,params,signal);
    signal.throwIfAborted();return mountDrive(room,{launchPad:route.view==='home'}).dispose;
   }

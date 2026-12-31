@@ -115,7 +115,10 @@ for(const viewport of [{width:1280,height:900},{width:320,height:570}]){
   }));
   const [header,...rows]=await edges();
   for(const row of rows)expect(row).toEqual(header);
-  if(viewport.width===1280)expect(await fields.evaluate(el=>el.scrollHeight-el.clientHeight)).toBe(0);
+  expect(await fields.evaluate(el=>el.scrollHeight-el.clientHeight)).toBe(0);
+  for(const card of await circuit.locator('button').all()){
+   await expect.poll(()=>card.evaluate(el=>getComputedStyle(el,'::before').backgroundImage)).toContain('card');
+  }
   await next.click();
   await expect(lobby.getByRole('heading',{name:'Choose your driver'})).toBeFocused();
 
@@ -176,11 +179,16 @@ for(const viewport of [{width:1280,height:900},{width:320,height:570}]){
 
   await next.click();
   await expect(lobby.getByRole('heading',{name:'Ready to race'})).toBeFocused();
+  const tyres=lobby.getByRole('group',{name:'Starting tyres'});
+  await tyres.getByRole('button',{name:'Hard'}).click();
+  await expect(tyres.getByRole('button',{name:'Hard'})).toHaveAttribute('aria-pressed','true');
+  await expect.poll(()=>tyres.evaluate(el=>el.scrollWidth-el.clientWidth)).toBe(0);
   await expect(lobby.getByText('Join by invitation',{exact:true})).toBeVisible();
   const share=lobby.getByRole('button',{name:'Add Multiplayer · Share race'});
   await share.click();
   await expect(lobby.getByRole('button',{name:'Share race',exact:true})).toHaveAttribute('aria-expanded','true');
   await expect(lobby.locator('#drive-share-panel #drive-share-links')).toBeVisible();
+  await expect.poll(()=>page.evaluate(()=>(window as any).__raceState?.race.cars.a.compound)).toBe('hard');
   await expect(start).toHaveText('Waiting for the invited driver…');
   await expect(start).toBeInViewport({ratio:1});
   const cta=await start.boundingBox();
@@ -417,6 +425,24 @@ test('invalid rooms offer recovery and a circuit tour exits to its own cameras',
  await expect(page.locator('body')).toHaveAttribute('data-circuit','las-vegas');
 });
 
+for (const width of [320,375]) test(`compact cockpit keeps the driver, timing and controls visible at ${width}px`,async({page})=>{
+ await page.setViewportSize({width,height:width===320?568:667});
+ await page.goto('/?drive&circuit=spa-francorchamps');
+ await page.getByRole('button',{name:'Quick race'}).click();
+ await expect(page.locator('#drive-hud')).toBeVisible();
+ await page.evaluate(()=>document.fonts.ready);
+ const rows=page.locator('#drive-standings .drive-st-row:visible');
+ await expect(rows).toHaveCount(3);
+ await expect(page.locator('#drive-standings .is-player:visible')).toHaveCount(1);
+ for(const selector of ['#drive-standings','.drive-mfd-body']){
+  const panel=page.locator(selector);
+  await expect(panel).toBeVisible();
+  expect(await panel.evaluate(el=>el.scrollHeight-el.clientHeight)).toBeLessThanOrEqual(1);
+ }
+ await expect.poll(()=>separated(page.locator('.drive-corner-pill'),page.locator('.drive-quick-actions'))).toBe(true);
+ await expect.poll(()=>separated(page.locator('#drive-mfd'),page.locator('#drive-tacho'))).toBe(true);
+});
+
 test('narrow race and cockpit instruments have separate space and cockpit reset respects the seat',async({page,request})=>{
  await page.setViewportSize({width:390,height:700});
  const links=await request.get('/api/default').then(r=>r.json());
@@ -442,6 +468,7 @@ test('narrow race and cockpit instruments have separate space and cockpit reset 
  const stage=page.locator('#viewport');
  await expect(stage).toHaveAttribute('data-camera','broadcast');
  await expect(page.locator('#battle')).toBeVisible();
+ await expect(page.locator('#battle-gap')).toHaveText('20 m');
  await expect.poll(()=>separated(page.locator('.timing-tower'),page.locator('#battle'))).toBe(true);
  await expect.poll(()=>separated(page.locator('.timing-tower'),page.locator('.broadcast-bug'))).toBe(true);
  const zone=getTrack(state.race.circuit).DRS_ZONES[0];

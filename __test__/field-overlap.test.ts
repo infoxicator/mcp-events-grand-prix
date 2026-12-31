@@ -1,6 +1,7 @@
 import {expect,it} from 'vitest';
 import {advanceField,clearRacingLine} from '../src/race/field-physics';
-import {createRace,stepRace} from '../src/race/physics';
+import {FIELD_STEP_TICKS} from '../src/race/grid';
+import {createRace,DT,stepRace} from '../src/race/physics';
 import {createDriveSession,defaultDriveConfig,stepDriveSession} from '../src/race/drive-physics';
 import {resolveTraffic} from '../src/race/crashes';
 import {getTrack} from '../src/race/track';
@@ -36,6 +37,24 @@ it('keeps space for an overlapping car through a racing-line change',()=>{
  Object.assign(a,{distance:500,speed:50,offset:-1});Object.assign(b,{distance:501,speed:50,offset:1.5});
  expect(clearRacingLine(a,3,5,[b])).toBeCloseTo(-.7);
  b.distance+=30;expect(clearRacingLine(a,3,5,[b])).toBe(3);
+});
+it('resolves the same physical gap at every field sampling phase without advancing stored stations',()=>{
+ const track=getTrack('monza');
+ for(let i=0;i<FIELD_STEP_TICKS;i++){
+  const race=createRace(),car=race.cars.a,rival=race.field[0],age=i*DT;
+  Object.assign(car,{distance:800,speed:86,offset:0});
+  Object.assign(rival,{distance:807-age*74,speed:74,offset:0});
+  const before=rival.distance;
+  resolveTraffic([car,rival],['A','ANT'],track,10,DT,undefined,race,age);
+  resolveTraffic([car,rival],['A','ANT'],track,10,0,undefined,race,age);
+  expect(car.lastImpact).toBeUndefined();
+  expect(car.distance).toBe(800);
+  expect(rival.distance).toBe(before);
+  rival.distance=805.67-age*74;
+  resolveTraffic([rival,car],['ANT','A'],track,10,DT,undefined,race,age);
+  expect(car.lastImpact?.source).toBe('ANT');
+  expect(car.lastImpact?.station).toBeCloseTo(802.835,2);
+ }
 });
 it('lets a field car follow the distance a moving player covered in this field tick',()=>{
  const r=createRace(3,'monza'),track=getTrack('monza'),a=r.cars.a,car=r.field[0],dt=1/30;
@@ -83,7 +102,11 @@ it.each(['manual','strategy'])('separates a rotated rear-quarter strike with a f
   x:x+w*Math.cos(yaw)-z*Math.sin(yaw),z:d+z*Math.cos(yaw)+w*Math.sin(yaw)
  })));
  const yaw=other.impactYaw??0;
- const a=corners(player.distance,player.offset,player.heading),b=corners(other.distance,other.offset,yaw);
+ // Stored field poses are 30 Hz. Compare both sets of corners at
+ // this 120 Hz driver tick, just as the collision manifold must.
+ const age=(race.tick%FIELD_STEP_TICKS)*DT;
+ const a=corners(player.distance,player.offset,player.heading);
+ const b=corners(other.distance+other.speed*age,other.offset+(other.lateralVelocity??0)*age,yaw);
  const axes=[player.heading,yaw].flatMap(t=>[t,t+Math.PI/2]);
  expect(axes.some(t=>{
   const dot=(p:{x:number;z:number})=>Math.cos(t)*p.x+Math.sin(t)*p.z;

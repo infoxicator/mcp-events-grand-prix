@@ -4,7 +4,7 @@ import {copyFileSync,cpSync,existsSync,mkdirSync,mkdtempSync,readFileSync,rmSync
 import {homedir,tmpdir} from 'node:os';
 import {join,resolve} from 'node:path';
 import {fileURLToPath} from 'node:url';
-import {gzipSync} from 'node:zlib';
+import {gunzipSync,gzipSync} from 'node:zlib';
 import {pack} from './pack.mjs';
 import {packCrowns,packWoodland} from './pack-woodland.mjs';
 
@@ -29,7 +29,20 @@ if(!existsSync(join(cwd,'pkg'))){
   execFileSync('tar',['-xf','-'],{cwd,input:snapshot});
   cpSync(join(installed,'pkg'),join(cwd,'pkg'),{recursive:true});
 }
-if(process.argv.includes('--woodland')){
+if(process.argv.includes('--safety')){
+ copyFileSync(join(here,'safety-gt.blood'),join(cwd,'src/examples/flagship/safety_gt.blood'));
+ run('./scripts/bloodshot',['verify','safety_gt']);
+ const parts=['hardware','wrap','wheel'].map((name,index)=>{
+  const path='target/gt-'+name+'.glb';
+  run('./target/safety_gt',['--export-glb',path,'--at','f'+index]);
+  return readFileSync(join(cwd,path));
+ });
+ const {packSafety}=await import('./pack-safety.mjs');
+ const shell=gunzipSync(readFileSync(join(here,'gt-shell.glb.gz')));
+ const car=gzipSync(await packSafety(shell,parts,revision),{level:9});
+ writeFileSync(resolve(here,'../../src/race/assets/safety-gt.glb.gz'),car);
+ console.log('Bloodshot safety GT',car.length,'bytes');
+}else if(process.argv.includes('--woodland')){
  const target=join(cwd,'target/tree-views');
  mkdirSync(target,{recursive:true});
  copyFileSync(join(here,'woodland.blood'),join(cwd,'src/examples/flagship/woodland.blood'));
@@ -50,7 +63,7 @@ if(process.argv.includes('--woodland')){
   'solar','plant',
   'cascina','control',
   'auberge','cabaret',
-  'aircraft','timing-car','club','dock','rotors'];
+  'aircraft','timing-car','club','dock','rotors','timing','video-wall'];
  copyFileSync(join(here,'trackside.blood'),join(cwd,'src/examples/flagship/trackside.blood'));
  run('./scripts/bloodshot',['verify','trackside']);
  for(const [index,name] of parts.entries()){

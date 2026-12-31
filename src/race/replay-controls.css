@@ -39,6 +39,28 @@
 }
 .instant-track, .instant-actions, .instant-shuttle { display: flex; align-items: center; }
 .instant-track { gap: 12px; margin-bottom: 5px; }
+.instant-finish:not([hidden]) {
+ display: inline-flex;
+ align-items: center;
+ gap: 6px;
+ height: 26px;
+ padding: 0 7px;
+ background: #28343f;
+ color: #fbfcff;
+ border: 1px solid #ffffff25;
+ border-radius: 6px;
+ font: 700 11px/1 'Space Grotesk', sans-serif;
+ white-space: nowrap;
+ cursor: pointer;
+}
+.instant-finish::before {
+ content: "";
+ width: 12px;
+ height: 9px;
+ background: repeating-conic-gradient(#e7ecf3 0 25%,#141824 0 50%) 0 0/6px 6px;
+}
+.instant-finish:hover { background: #415264; }
+.instant-finish:focus-visible { outline: 2px solid #90dcff; outline-offset: 2px; }
 .instant-badge {
  color: #fff;
  border-left: 3px solid var(--scrub);
@@ -80,6 +102,7 @@
 }
 .instant-rail [data-kind="Impact"] { background: #ffb354; }
 .instant-rail [data-kind="Pit stop"] { background: #c89aff; }
+.instant-rail [data-kind="Finish"] { background: #fff; width: 4px; }
 .instant-actions { gap: 6px; }
 .instant-shuttle { gap: 3px; }
 .instant-controls .instant-actions :is(button, select, #live-exit, #drive-live-exit) {
@@ -130,11 +153,15 @@
  .instant-badge { font-size: 9px; }
  .instant-time { font-size: 10px; min-width: auto; }
 }
+@container instant (max-width: 355px) {
+ .instant-badge { display: none; }
+ .instant-finish:not([hidden]) { padding-inline: 4px; gap: 4px; font-size: 10px; }
+}
 @container instant (max-width: 295px) {
  .instant-controls .instant-actions :is(select, button, #live-exit, #drive-live-exit) {
   font-size: 11px;
   padding-inline: 3px;
  }
  .instant-controls .instant-actions .instant-shuttle button { width: 28px; }
- .instant-badge { font-size: 0; width: 0; padding: 0; }
+ .instant-finish::before { display: none; }
 }

@@ -1,4 +1,4 @@
-import {recordedFrames,recordReplay,replayMessage} from '../src/race/replay-recording';
+import {recordedFrames,recordReplay,replayMessage,type Recording} from '../src/race/replay-recording';
 import {racingCopy} from '../src/race/branding';
 import {asClientMessage,canJoinLive,sameCredential} from './room-protocol';
 import type {LivePhase} from '../src/race/live';
@@ -6,7 +6,7 @@ import {observeStrategy,projectFuelAtFlag,sectorGaps} from '../src/race/strategy
 import {strategistDue} from '../src/race/strategy-radio';
 import {pitCommitmentPoint} from '../src/race/strategy-calls';
 import {getTrack,isCircuit,type CircuitId} from '../src/race/track';
-import {createRace,dryCompoundRuleSatisfied,DT,FIA_MIN_FUEL_KG,stepRace,event,other,humanInputToControls,type DriverControls} from '../src/race/physics';
+import {createRace,dryCompoundRuleSatisfied,restartGrid,selectGridTyre,DT,FIA_MIN_FUEL_KG,stepRace,event,other,humanInputToControls,type DriverControls} from '../src/race/physics';
 import {describeTelemetry} from '../src/race/race-telemetry';
 import {TEAMS,isStrategyDriver,type Team,type Race,type RaceState,type Radio,type DriverConsultRadio,type Decision,type RoomLinks,type Compound,type Instruction,type ClientMessage,type ServerMessage,type DriverControlMode,type EngineerControlMode,type PeerRole,type HumanControlInput,type StrategyDriver,type JevProvider} from '../src/race/types';
 import {mockDriver,mockEngineer,autopilotIntent} from '../src/race/brains';
@@ -67,6 +67,7 @@ export class RaceRoom {
  private loggedTelemetryReads:Partial<Record<Team,string>>={};
  race:Race;readonly peers=new Set<Peer>();readonly tokens={owner:crypto.randomUUID(),a:crypto.randomUUID(),b:crypto.randomUUID()};mcpToken:string=crypto.randomUUID();expiresAt=Date.now()+2*60*60_000;
  decisions:Record<Team,Decision|null>={a:null,b:null};intents={a:0,b:0};engineerCalls={a:0,b:0};driverStats={a:{attempts:0,successes:0,fallbacks:0},b:{attempts:0,successes:0,fallbacks:0}};paidCalls=0;history:Race[]=[];replay:Race[]=[];bestReplayScore=0;captureUntil=0;
+ finishClip?:Recording['finishClip'];
  private gapHistory:Record<Team,ReturnType<typeof sectorGaps>[]>={a:[],b:[]};
  private observedFieldStops:Record<Team,Map<number,number>>={a:new Map(),b:new Map()};
  private lastSector:Partial<Record<Team,number>>={};
@@ -184,7 +185,7 @@ export class RaceRoom {
    this.recomputeMode();
   }
  }
- private reset(){this.cancelPendingWork();this.clearCustomDrivers();this.race=createRace(this.race.laps,this.race.circuit);this.decisions={a:null,b:null};this.intents={a:0,b:0};this.engineerCalls={a:0,b:0};this.engineerWindow={};this.lastRivalPitEventAt={};this.lastStrategyOfferAt={};this.gapHistory={a:[],b:[]};this.observedFieldStops={a:new Map(),b:new Map()};this.lastSector={};this.pendingBox={};this.driverPit={};this.radioRevision={a:0,b:0};this.awaitingChatReply.clear();this.latestChatRadio=undefined;this.driverConsultRadio=undefined;this.strategyEvents?.clearDriverQuestion();this.guestStrategyEvents?.clearDriverQuestion();this.history=[];this.replay=[];this.bestReplayScore=0;this.manualUntil={a:0,b:0};this.humanInputs={};this.captureUntil=0;this.clearEventLog();this.broadcast();}
+ private reset(){this.cancelPendingWork();this.clearCustomDrivers();this.race=this.driveLobby?restartGrid(this.race):createRace(this.race.laps,this.race.circuit);this.decisions={a:null,b:null};this.intents={a:0,b:0};this.engineerCalls={a:0,b:0};this.engineerWindow={};this.lastRivalPitEventAt={};this.lastStrategyOfferAt={};this.gapHistory={a:[],b:[]};this.observedFieldStops={a:new Map(),b:new Map()};this.lastSector={};this.pendingBox={};this.driverPit={};this.radioRevision={a:0,b:0};this.awaitingChatReply.clear();this.latestChatRadio=undefined;this.driverConsultRadio=undefined;this.strategyEvents?.clearDriverQuestion();this.guestStrategyEvents?.clearDriverQuestion();this.history=[];this.replay=[];this.finishClip=undefined;this.bestReplayScore=0;this.manualUntil={a:0,b:0};this.humanInputs={};this.captureUntil=0;this.clearEventLog();this.broadcast();}
 
  connected(){if(this.live||this.watchMode)return {a:true,b:true};let a=false,b=this.solo;for(const p of this.peers){if(p.role==='engineer')continue;if(p.team==='a')a=true;else if(p.team==='b')b=true;if(a&&b)break;}return {a,b};}
  engineerConnected(){let a=false,b=false;for(const p of this.peers){if(p.role!=='engineer')continue;if(p.team==='a')a=true;else if(p.team==='b')b=true;}return {a:a||this.voiceEngineers.a===true,b:b||this.voiceEngineers.b===true};}
@@ -996,6 +997,7 @@ export class RaceRoom {
     }
    }
    stepRace(this.race,controls,undefined,this.appliedAiControls);
+   recordReplay(this,this.race,oldLeader);
    if((this.race.phase as Race['phase'])==='finished'){
     this.clearCustomDrivers();
     this.broadcast();
@@ -1020,7 +1022,6 @@ export class RaceRoom {
     this.expireStrategyEvent(this.guestStrategyEvents);
     for(const team of TEAMS)this.updateStrategy(team);
    }
-   recordReplay(this,this.race,oldLeader);
    if(locked&&!this.stepTicks&&TEAMS.some(team=>this.isStepLocked(team))){
     this.stepDeadline=nowMs+STEP_LOCK_TIMEOUT_MS;
     this.driveLive(nowMs);
@@ -1114,6 +1115,10 @@ export class RaceRoom {
      }
     }
    }
+   return;
+  }
+  if(msg.type==='grid-tyre'){
+   if(this.driveLobby&&p.team&&p.role==='driver'&&selectGridTyre(this.race,p.team,msg.tyre))this.broadcast();
    return;
   }
   if(msg.type==='start'&&(p.owner||p.team)){this.start();return;}

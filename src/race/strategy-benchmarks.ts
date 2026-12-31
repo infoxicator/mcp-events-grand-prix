@@ -18,7 +18,11 @@ export function cornerDriver(o: CornerInput): DriverControls {
  const brake = (distance <= stoppingDistance || distance < 30) && o.speed > cornerSpeed;
  const track = getTrack();
  const lookahead = clamp(o.speed * .25,7,24);
- const offset = track.racingLineOffset(o.distance + lookahead) + (occupied ? 3 : -1.5);
+ // Leave a full car width and a steering margin alongside the other car,
+ // even as the racing line crosses over the inside kerb of the chicane.
+ const line = track.racingLineOffset(o.distance + lookahead);
+ const edge = track.trackHalfWidth(o.distance + lookahead) - 1.05;
+ const offset = clamp(occupied ? Math.max(line + 3, o.rivalLateral + 2.85) : line - 1.5, -edge, edge);
  return {steering: steeringTo(track,o.distance,o.lateral,o.heading,lookahead,offset), brake: brake ? .88 : 0, throttle: brake ? 0 : o.speed < target ? 1 : .2};
 }
 

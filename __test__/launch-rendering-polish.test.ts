@@ -14,6 +14,8 @@ import {batchCircuit} from '../src/race/embedded-batches';
 import {surfaceEffects} from '../src/race/surface-effects';
 import {createSparks,sparkContact} from '../src/race/sparks';
 import {pitHoses} from '../src/race/pit-hoses';
+import {pitDisplays} from '../src/race/pit-display';
+import {MeshResources} from '../src/race/mesh-resources';
 import {wetRoad} from '../src/race/wet-road';
 import {wheelStations} from '../src/race/suspension';
 import {createRedArrows} from '../src/race/red-arrows';
@@ -575,6 +577,66 @@ describe('circuits and effects',()=>{
   jets.update(race,10,false,false);
   expect(jets.flightSeconds).toBe(0);
   jets.dispose();
+ });
+
+ it('shares one clock texture across the eleven teams through holds, release and replay',()=>{
+  setDocument();
+  const root=new T.Group(),clocks=pitDisplays(root,getTrack('spa-francorchamps'));
+  const {mesh}=clocks,cam=new T.Vector3(),map=mesh.material.map!;
+  const state=mesh.geometry.getAttribute('pitState') as T.InstancedBufferAttribute;
+  expect(mesh.count).toBe(11);
+  const version=map.version,car=snapshot(1,false).race.cars.a;
+  Object.assign(car,{pit:'stopped',pitTime:2.95,releaseDelay:.35});
+  clocks.update('Ferrari',cam,car,'HAM');
+  const i=Array.from({length:mesh.count},(_,j)=>j).find(j=>state.getX(j)===295)!;
+  expect(state.getZ(i)).toBe(15);
+  const held=state.getY(i),upload=state.version;
+  clocks.update('Ferrari',cam,car,'HAM');
+  expect(state.version).toBe(upload);
+  car.pit='exit';delete car.releaseDelay;clocks.update('Ferrari',cam,car,'HAM');
+  expect(state.getY(i)).not.toBe(held);
+  expect(state.getX(i)).toBe(295);
+  car.pit='stopped';car.pitTime=.54;clocks.update('Ferrari',cam,car,'HAM');
+  expect(state.getX(i)).toBe(54);expect(state.getZ(i)).toBe(0);
+  clocks.update('Ferrari',cam);
+  expect(state.getX(i)).toBe(-1);
+  expect(map.version).toBe(version);
+  new MeshResources().collect(root).dispose();
+ });
+
+ it('keeps the timing bridge cached and awards a corrected finish inside a single second',()=>{
+  setDocument();
+  const scene=new T.Scene(),kit=new T.Group(),root=new T.Group(),track=getTrack('monza');
+  const signals=circuitSignals(scene,track,()=>0);
+  for(const name of ['timing','video-wall']){
+   const mesh=new T.Mesh(new T.BoxGeometry(),new T.MeshStandardMaterial());
+   mesh.name=name;kit.add(mesh);
+  }
+  signals.install(root,kit,{ground:()=>0,develop(){}} as unknown as Parameters<typeof signals.install>[2]);
+  const race=snapshot(100,false).race,cam=new T.Vector3(),finish=race.laps*track.LENGTH;
+  const [,live,tower,,bridge]=signals.textures;
+  const write=vi.fn();
+  Object.assign(bridge.image.getContext('2d')!,{fillText:write});
+  race.cars.a.distance=finish-100;race.cars.b.distance=finish-104;
+  signals.update(race,cam,0);
+  expect(write).toHaveBeenCalledWith('LAST LAP',384,48,232);
+  const version=bridge.version;
+  race.time=100.15;signals.update(race,cam,160);
+  expect(bridge.version).toBe(version);
+  Object.assign(race.cars.a,{distance:finish+5,finishTime:105,penalty:5});
+  signals.update(race,cam,200,true);
+  expect(write).toHaveBeenLastCalledWith('P1 HAM',384,48,230);
+  const placed=tower.version;
+  Object.assign(race.cars.b,{distance:finish,finishTime:100.25});
+  race.time=100.25;signals.update(race,cam,250,true);
+  expect(write).toHaveBeenLastCalledWith('P1 RUS',384,48,230);
+  expect(tower.version).toBe(placed+1);
+  const final=bridge.version,screen=live.version;
+  race.time=101;signals.update(race,new T.Vector3(50_000,0,0),1000,true);
+  expect(bridge.version).toBe(final);
+  expect(live.version).toBe(screen);
+  expect(root.children.every(o=>!o.visible)).toBe(true);
+  signals.dispose();
  });
 
  it('refreshes the pit exit signal on a same-second phase change and a missed television on approach',()=>{

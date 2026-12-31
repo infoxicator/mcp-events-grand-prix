@@ -6,7 +6,9 @@ import {damageLevel} from './crashes';
 import {mountTcamTelemetry,updateHudGauge} from './tcam-telemetry';
 import {broadcastView} from './broadcast-view';
 import {mountPitTiming} from './pit-timing';
-import {classification, opponents, paints, type GridEntry} from './grid';
+import {classification, opponents, type GridEntry} from './grid';
+import {freshTyresFitted,visibleCompound} from './pit-service';
+import {TimingTrace,timingColour as stripe} from './live-timing';
 import '@fontsource/space-grotesk/400.css';import '@fontsource/space-grotesk/500.css';import '@fontsource/space-grotesk/600.css';import '@fontsource/space-grotesk/700.css';import '@fontsource/space-mono/400.css';
 import './style.css';
 import {bindEngineerHelp,engineerHelp,type EngineerRaceStart} from './engineer-invite';
@@ -14,6 +16,7 @@ import {createScene,type CameraMode} from './scene';
 import {createVoiceLine} from './voice-line';
 import {connect,createInterpolator,type Connection} from './network';
 import {replayControls} from './replay-controls';
+import {finishPicture} from './finish-line';
 import type {ReplayClip} from './instant-replay';
 import {createWebRoom,escapeHtml,httpLink,pendingRaceCommand,watchURL,webURL} from './web-links';
 import {PERSONAS,TEAMS,type ChatStrategyRadio,type Compound,type ErsMode,type HostedRoom,type Instruction,type Radio,type Team,type Race,type RaceState} from './types';
@@ -24,8 +27,7 @@ import {connectionNeedsAttention,webTopbar} from './web-topbar';
 import {radioOverlay} from './radio-overlay';
 import {mountDriverRadio,type SendDriverQuestion} from './driver-radio';
 import {mountEventLog} from './event-log-view';
-import {activeIncident,incidentGap,nextSafetyCarLap,raceControlTelemetry,rainLabel,rainLevels,type Hazard,type RainLevel} from './race-control';
-const stripe=(entry:GridEntry)=>paints(entry)[entry.constructorId==='Mercedes'?1:0];
+import {activeIncident,incidentGap,nextSafetyCarLap,raceControlTelemetry,safetyReleaseSignal,rainLabel,rainLevels,type Hazard,type RainLevel} from './race-control';
 const timing=(seconds:number)=>!seconds?'—:—.———':`${Math.floor(seconds/60)}:${(seconds%60).toFixed(3).padStart(6,'0')}`;
 const rcSvg=(body:string)=>`<svg class="rc-svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">${body}</svg>`;
 const rcIcons={
@@ -64,14 +66,15 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
  const requests=new AbortController(),startCommand=pendingRaceCommand(),replayCommand=pendingRaceCommand(),resetCommand=pendingRaceCommand();
  const raceStatus='<div class="top-status"><i></i><span id="connection" role="status">CONNECTING</span><span class="mock-badge" id="mode">AUTOPILOT</span></div>';
  const featuredCameras=`<button data-camera="eau-rouge" id="eau-rouge-camera" hidden>Eau Rouge</button><button data-camera="radar" id="radar-camera" hidden>Weather radar</button><button data-camera="pouhon" id="pouhon-camera" hidden>Pouhon</button><button data-camera="sphere" id="sphere-camera" hidden>◉ Sphere</button><button data-camera="strip" id="strip-camera" hidden>↗ The Strip</button><button data-camera="wing" id="wing-camera" hidden>◉ The Wing</button><button data-camera="maggotts" id="maggotts-camera" hidden>↗ Maggotts</button><button data-camera="fanzone" id="fanzone-camera" hidden>Fan zone</button>`;
- const embeddedCameras=`<div class="camera-controls"><div class="camera-group" role="group" aria-label="Track cameras"><button data-camera="broadcast">◉ Broadcast</button><button data-camera="chase">Chase</button><button data-camera="pits">Pit lane</button><button data-camera="trackside">Trackside</button><button data-camera="side">Side</button></div><div class="camera-group" role="group" aria-label="Onboard cameras"><button data-camera="cockpit-a">44 Onboard</button><button data-camera="cockpit-b">63 Onboard</button><button data-camera="tcam-a">44 T-cam</button><button data-camera="tcam-b">63 T-cam</button></div><div class="camera-group" role="group" aria-label="Featured cameras"><button data-camera="detail">Car detail</button><button data-camera="showroom">Showroom</button><button data-camera="helicopter">↗ Aerial</button><button data-camera="cable">Cable cam</button>${featuredCameras}</div></div>`;
+ const safetyCamera='<button data-camera="safety" hidden>Safety car</button>';
+ const embeddedCameras=`<div class="camera-controls"><div class="camera-group" role="group" aria-label="Track cameras"><button data-camera="broadcast">◉ Broadcast</button><button data-camera="chase">Chase</button><button data-camera="pits">Pit lane</button><button data-camera="trackside">Trackside</button><button data-camera="side">Side</button>${safetyCamera}</div><div class="camera-group" role="group" aria-label="Onboard cameras"><button data-camera="cockpit-a">44 Onboard</button><button data-camera="cockpit-b">63 Onboard</button><button data-camera="tcam-a">44 T-cam</button><button data-camera="tcam-b">63 T-cam</button></div><div class="camera-group" role="group" aria-label="Featured cameras"><button data-camera="detail">Car detail</button><button data-camera="showroom">Showroom</button><button data-camera="helicopter">↗ Aerial</button><button data-camera="cable">Cable cam</button>${featuredCameras}</div></div>`;
  const webCameras=`<div class="camera-controls">
   <div class="camera-group" role="group" aria-label="Primary cameras">
    <button data-camera="broadcast">Broadcast</button><button data-camera="cockpit-a">Onboard</button><button data-camera="chase">Chase</button><button data-camera="helicopter">Aerial</button><button data-camera="showroom">Showroom</button>
   </div>
   <details class="camera-more"><summary>More cameras</summary><div class="camera-panel">
    <div class="camera-group" role="group" aria-label="Track cameras">
-    <button data-camera="pits">Pit lane</button><button data-camera="trackside">Trackside</button><button data-camera="side">Side</button><button data-camera="cable">Cable cam</button><button data-camera="detail">Car detail</button>
+    <button data-camera="pits">Pit lane</button><button data-camera="trackside">Trackside</button><button data-camera="side">Side</button><button data-camera="cable">Cable cam</button><button data-camera="detail">Car detail</button>${safetyCamera}
    </div>
    <div class="camera-group" role="group" aria-label="Onboard seats">
     <button data-camera="cockpit-a">44 Onboard</button><button data-camera="cockpit-b">63 Onboard</button><button data-camera="tcam-a">44 T-cam</button><button data-camera="tcam-b">63 T-cam</button>
@@ -123,7 +126,7 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
  <div id="viewport" class="viewport"><div class="vignette"></div><div class="hud-grid"><div class="hud-side"><div class="broadcast-bug">MCP <span>GP</span><small id="circuit-bug">MONZA / ITALY</small></div>
  <div class="race-conditions" id="race-conditions" role="status" hidden></div>
  <div id="battle" class="battle" hidden><span id="battle-label">Battle</span><b>${PERSONAS.a.name} <i>vs</i> ${PERSONAS.b.name}</b><strong id="battle-gap"></strong></div></div><div class="tower-stack"><div class="timing-tower"><div class="tower-header"><button id="grid-toggle" aria-expanded="false" aria-controls="timing-rows">Show full grid</button><b id="lap-counter">LAP 1 / 3</b></div><div id="timing-rows"></div><div class="tower-footer"><span id="race-phase">WAITING FOR TEAMS</span><span id="clock">00:00</span></div></div><div id="event-flash" class="event-flash" hidden></div></div></div>
- <div class="corner-chip"><span>TRACK POSITION</span><b id="corner">Rettifilo</b></div>
+ <div class="corner-chip"><span id="position-label">TRACK POSITION</span><b id="corner">Rettifilo</b></div>
  <div class="feed-side">
   <section id="chatgpt-radio" class="radio-overlay" aria-label="ChatGPT radio" hidden></section>
   <div id="radio-announcement" class="radio-announcement" role="status" aria-atomic="true"></div>
@@ -164,7 +167,13 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
   <div class="camera-replay"><button id="replay-button" disabled>Instant replay</button><span id="replay-status" role="status" hidden></span></div>
  </div><button id="live-exit" hidden>Back to live</button><button id="results-open" hidden>Race results</button></div>
  ${strategySeat?`<section id="autopilot-radio" class="autopilot-radio" aria-label="Driver radio" style="--team:${PERSONAS[strategySeat].colour}" hidden></section>`:''}
- <div class="telemetry-strip"${standalone?' hidden':''}><div class="speed-stat"><span>SPEED <small id="speed-trap">TRAP 0</small></span><strong id="speed"><span id="speed-value">000</span><small>KM/H</small></strong><svg id="speed-graph" viewBox="0 0 160 35" preserveAspectRatio="none" aria-hidden="true"><path class="trace-line"/><path class="trace-area"/></svg><div class="rpm-track"><i id="dock-rpm"></i></div></div><div><span>GEAR</span><strong id="gear">N</strong><small id="inputs">THR 0% / BRK 0%</small><div class="pedal-tracks" aria-hidden="true"><i><b id="dock-thr"></b></i><i><b id="dock-brk"></b></i></div></div><div><span>ENERGY <b id="ers-mode">BALANCED</b></span><strong id="ers">90<small>%</small></strong><div class="meter"><i id="ers-bar"></i></div></div><div><span>TYRES <b id="compound">SOFT</b></span><strong id="wear">100<small>%</small></strong><div class="life-track"><i id="dock-life"></i></div><small id="tyre-temp">85°C / 0.0 LAPS</small></div><div><span>LAST LAP <b id="sector-label">S1</b></span><strong class="lap-time" id="last-lap">—:—.———</strong><div class="sector-bars"><i>S1</i><i>S2</i><i>S3</i></div></div></div>
+ <div class="telemetry-strip"${standalone?' hidden':''}>
+  <div class="sc-stat"><span>SAFETY CAR</span><strong><span id="sc-speed"></span><small>KM/H</small></strong></div>
+  <div class="sc-stat"><span>LIGHTS</span><strong id="sc-lamps"></strong></div>
+  <div class="sc-stat"><span>FIELD LIMIT</span><strong><span id="sc-limit"></span><small>KM/H</small></strong></div>
+  <div class="sc-stat"><span>RACE LEADER</span><strong id="sc-leader"></strong></div>
+  <div class="sc-stat"><span id="sc-target"></span><strong><span id="sc-remaining"></span><small>M</small></strong></div>
+  <div class="speed-stat"><span>SPEED <small id="speed-trap">TRAP 0</small></span><strong id="speed"><span id="speed-value">000</span><small>KM/H</small></strong><svg id="speed-graph" viewBox="0 0 160 35" preserveAspectRatio="none" aria-hidden="true"><path class="trace-line"/><path class="trace-area"/></svg><div class="rpm-track"><i id="dock-rpm"></i></div></div><div><span>GEAR</span><strong id="gear">N</strong><small id="inputs">THR 0% / BRK 0%</small><div class="pedal-tracks" aria-hidden="true"><i><b id="dock-thr"></b></i><i><b id="dock-brk"></b></i></div></div><div><span>ENERGY <b id="ers-mode">BALANCED</b></span><strong id="ers">90<small>%</small></strong><div class="meter"><i id="ers-bar"></i></div></div><div><span>TYRES <b id="compound">SOFT</b></span><strong id="wear">100<small>%</small></strong><div class="life-track"><i id="dock-life"></i></div><small id="tyre-temp">85°C / 0.0 LAPS</small></div><div><span>LAST LAP <b id="sector-label">S1</b></span><strong class="lap-time" id="last-lap">—:—.———</strong><div class="sector-bars"><i>S1</i><i>S2</i><i>S3</i></div></div></div>
  <p id="driver-warning" class="driver-warning" role="status" hidden></p>
  ${isEngineer?`<section id="engineer-console" class="engineer-console" aria-label="Engineer console">
   <div class="eng-head">
@@ -341,12 +350,14 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
  text('grand-prix-name',track.grandPrix);text('country-flag',track.id==='spa-francorchamps'?'🇧🇪':track.id==='silverstone'?'🇬🇧':track.night?'🇺🇸':'🇮🇹');el('country-flag').setAttribute('aria-label',track.id==='spa-francorchamps'?'Belgium':track.id==='silverstone'?'United Kingdom':track.night?'United States':'Italy');text('circuit-details',`${(track.OFFICIAL_LENGTH/1000).toFixed(3)} KM • ${track.corners} CORNERS • ${c.state?.race.laps??3} LAPS`);text('circuit-weather',`${track.night?'NIGHT':'DRY'} ${track.temperature}°C`);text('circuit-bug',`${track.name.toUpperCase()} / ${track.country}`);text('map-name',track.name.toUpperCase());document.body.dataset.circuit=track.id;for(const lens of ['sphere','strip'])el(lens+'-camera').hidden=track.id!=='las-vegas';for(const lens of ['eau-rouge','radar','pouhon'])el(lens+'-camera').hidden=track.id!=='spa-francorchamps';el('fanzone-camera').hidden=track.id!=='silverstone'&&track.id!=='spa-francorchamps';for(const lens of ['wing','maggotts'])el(lens+'-camera').hidden=track.id!=='silverstone';document.title=`${seriesTitle} · ${track.name}`;}updateCircuit();
  let fullGrid=false;
  el('grid-toggle').onclick=()=>{fullGrid=!fullGrid;el('grid-toggle').setAttribute('aria-expanded',String(fullGrid));text('grid-toggle',fullGrid?'Show key cars':'Show full grid');el('timing-rows').classList.toggle('expanded',fullGrid);};
+ const fieldPoint={x:0,z:0};
  const markers=opponents.map(entry=>{
   const dot=document.createElementNS('http://www.w3.org/2000/svg','circle');
-  dot.setAttribute('r','20');dot.setAttribute('fill',paints(entry)[0]);el('map-field').append(dot);return dot;
+  dot.setAttribute('r','30');dot.setAttribute('fill',stripe(entry));el('map-field').append(dot);return dot;
  });
  const moreCameras=viewport.querySelector<HTMLDetailsElement>('.camera-more');
  const cameras=viewport.querySelectorAll<HTMLButtonElement>('button[data-camera]');
+ const safetyView=viewport.querySelector<HTMLButtonElement>('button[data-camera="safety"]')!;
  function setCamera(next:CameraMode){
   camera=next;
   replay.setCamera(next);
@@ -455,7 +466,7 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
   }
   results.close();
   if(!replay.active)liveCamera=camera;
-  replay.open(frames,performance.now(),requestedClip);
+  replay.open(frames,performance.now(),requestedClip,c.state.race.phase==='finished');
   syncReplayControls();
  };
  const newRace=el('new-race') as HTMLButtonElement;
@@ -516,6 +527,7 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
  const trace=el('speed-graph').querySelectorAll('path');
  const sectorBars=Array.from(document.querySelectorAll<HTMLElement>('.sector-bars i'));
  const timingRows=el('timing-rows');
+ const timingTrace=new TimingTrace(),duelTrace=new TimingTrace();
  const timingByDriver=new Map<number,ReturnType<typeof createTimingRow>>();
  function createTimingRow(entry:GridEntry){
   const row=document.createElement('div');
@@ -547,7 +559,11 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
   driverRadio?.sync(replay.active);
   setAttributeIfChanged(document.body,'data-phase',s.race.phase);setAttributeIfChanged(document.body,'data-room',s.room);setAttributeIfChanged(document.body,'data-tick',String(s.race.tick));setAttributeIfChanged(document.body,'data-connected',String(s.connected.a&&s.connected.b));setAttributeIfChanged(document.body,'data-replay',String(replay.active));
   const view=shot??camera;
-  const focus:Team=view==='cockpit-a'||view==='tcam-a'?'a':view==='cockpit-b'||view==='tcam-b'?'b':team??r.leader,car=r.cars[focus],rival=r.cars[focus==='a'?'b':'a'],gap=Math.abs(car.distance-rival.distance)/Math.max(30,car.speed),order=classification(r);speedTrap=car.speedTrap;
+  const focus:Team=view==='cockpit-a'||view==='tcam-a'?'a':view==='cockpit-b'||view==='tcam-b'?'b':team??r.leader,car=r.cars[focus],rival=r.cars[focus==='a'?'b':'a'],order=classification(r);speedTrap=car.speedTrap;
+  duelTrace.update(r,Math.max(car.distance,rival.distance),LENGTH);
+  const gap=duelTrace.secondsBack(Math.min(car.distance,rival.distance));
+  const separation=Math.abs(car.distance-rival.distance);
+  const inBattle=gap===undefined?separation<Math.max(8,car.speed,rival.speed):gap<1;
   const control=r.control,{flag,speedLimitKph,safetyCarScheduledLap,safetyCarInLap}=raceControlTelemetry(r);
   const incident=r.phase==='racing'?activeIncident(control,r.time):undefined;
   const caution=!!incident&&Number.isFinite(incidentGap(control,r.time,track,car));
@@ -569,9 +585,13 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
   el('race-conditions').hidden=r.phase!=='racing'||!conditions.length;
   text('race-conditions',conditions.join(' / '));
   const safety=r.phase==='racing'?control?.safetyCar:undefined,marker=el('map-safety-car');
+  const offerSafety=!!safety&&!replay.active&&feedView==='3d'&&!!scene?.ready;
+  if(safetyView.hidden===offerSafety)safetyView.hidden=!offerSafety;
+  if(camera==='safety'&&!offerSafety)setCamera('broadcast');
   setAttributeIfChanged(marker,'visibility',safety?'visible':'hidden');
   if(safety){
    const position=pointAt(safety.distance,safety.offset);
+   setAttributeIfChanged(marker,'style',safetyReleaseSignal(safety)?'fill:#62f59a':'');
    moveMapDot(marker,position);
   }
   if(raceControlButtons){
@@ -643,20 +663,19 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
   text('mode',controlStyle&&controlStyle!=='tactical'?AI_CONTROL_LABELS[controlStyle]:modeLabel);
   if(standalone)el('mode').hidden=s.mode==='mock'&&!controlStyle;
   el('mode').classList.toggle('api-fallback',hasFallback);text('lap-counter',`LAP ${Math.min(r.laps,Math.max(0,Math.floor(order[0].car.distance/LENGTH))+1)} / ${r.laps}`);text('clock',`${Math.floor(r.time/60).toString().padStart(2,'0')}:${Math.floor(r.time%60).toString().padStart(2,'0')}`);text('race-phase',replay.active?'INSTANT REPLAY':s.stepLockWaiting?'WAITING ON AI':r.phase==='racing'?(order.some(x=>x.car.finishTime!==null)?'CHEQUERED · '+order.filter(x=>x.car.finishTime!==null).length+'/'+order.length:flagLabel):r.phase.toUpperCase());
-  const leader=order[0].car;
+  timingTrace.update(r,order[0].car.distance,LENGTH);
   let visibleRows=0;
   for(const [i,{entry,car:x}] of order.entries()){
    if(!fullGrid&&(!entry.seat||solo&&entry.seat==='b')&&(!presentation.clean||i>=3))continue;
-   const delta=leader.finishTime!==null&&x.finishTime!==null?x.finishTime-leader.finishTime:(leader.distance-x.distance)/Math.max(30,x.speed);
-   const status=x.finishTime!==null?'FIN':i===0?'LEADER':r.phase==='racing'?'+'+delta.toFixed(1)+'s':'GRID';
+   const status=timingTrace.label(x,i===0?'LEADER':undefined);
    const player=entry.seat?r.cars[entry.seat]:undefined;
-   const compound=x.compound??'medium';
-   const damage=damageLevel(player?.damage);
-   const inPit=Boolean(player?.pit&&player.pit!=='none');
+   const compound=visibleCompound(x);
+   const damage=damageLevel(x.damage);
+   const inPit=Boolean(x.pit&&x.pit!=='none');
    const isYourCar=(strategySeat&&strategySeat===entry.seat)||(solo&&entry.seat==='a');
    const isPlayer=Boolean(isYourCar||(!solo&&entry.seat));
    const isAlert=Boolean(damage||inPit);
-   const detail=damage?(player?.pit==='stopped'?'REPAIRING':Math.round(damage*100)+'% DAMAGE'):inPit?'PIT LANE':player?.drs?'AERO / OVERTAKE':entry.team+' · #'+entry.number;
+   const detail=damage?(x.pit==='stopped'?'REPAIRING':Math.round(damage*100)+'% DAMAGE'):inPit?'PIT LANE':player?.drs?'AERO / OVERTAKE':entry.team+' · #'+entry.number;
    const roleTag=isYourCar?'YOUR CAR':solo&&entry.seat?(entry.seat==='a'?'YOUR CAR':'AI'):entry.seat?'PLAYER '+entry.seat.toUpperCase():entry.code;
    const rowClass=`timing-row${i===0?' is-leader':''}${isPlayer?' is-player':''}${damage?' has-damage':''}${inPit?' in-pit':''}`;
    let cell=timingByDriver.get(entry.number);
@@ -668,12 +687,12 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
    setTextIfChanged(cell.gap,presentation.clean&&damage&&x.finishTime===null?detail:status);
    setTextIfChanged(cell.role,roleTag);
    setAttributeIfChanged(cell.tyre,'class',`tyre-icon ${compound}`);
-   setTextIfChanged(cell.compound,compound[0].toUpperCase());setTextIfChanged(cell.age,(x.tyreAge??0).toFixed(1));
+   setTextIfChanged(cell.compound,compound[0].toUpperCase());setTextIfChanged(cell.age,(freshTyresFitted(x)?0:x.tyreAge??0).toFixed(1));
    const current=timingRows.children[visibleRows++];
    if(current!==cell.row)timingRows.insertBefore(cell.row,current??null);
   }
   while(timingRows.children.length>visibleRows)timingRows.lastElementChild!.remove();
-  markers.forEach((dot,i)=>{const x=r.field?.[i];setAttributeIfChanged(dot,'visibility',x?'visible':'hidden');if(x)moveMapDot(dot,pointAt(x.distance));});
+  markers.forEach((dot,i)=>{const x=r.field?.[i];setAttributeIfChanged(dot,'visibility',x?'visible':'hidden');if(x)moveMapDot(dot,pointAt(x.distance,x.offset,fieldPoint));});
   const seatsReady=s.connected.a&&s.connected.b;
   const inLobby=s.race.phase==='lobby'&&(!s.live||s.live==='running');
   const canStart=options.canStart?.()??(c.canReset||c.team!==null);
@@ -715,16 +734,42 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
    if(waitingTitle.textContent!==heading)waitingTitle.textContent=heading;
    if(waitingMessage.textContent!==message)waitingMessage.textContent=message;
   }
-  el('lights').hidden=r.phase!=='lights';for(let i=0;i<lightBulbs.length;i++)lightBulbs[i].classList.toggle('lit',5-r.countdown>=i);el('battle').hidden=gap>=1||r.phase!=='racing'||car.pit!=='none'||rival.pit!=='none';text('battle-gap',`${gap.toFixed(3)}s`);
-  text('corner',cornerName(car.distance));text('map-lap',`${String(Math.min(r.laps,car.lap+1)).padStart(2,'0')}/${String(r.laps).padStart(2,'0')}`);for(const t of ['a','b'] as const){const p=pointAt(r.cars[t].distance);moveMapDot(el(`map-${t}`),p);}
+  el('lights').hidden=r.phase!=='lights';for(let i=0;i<lightBulbs.length;i++)lightBulbs[i].classList.toggle('lit',5-r.countdown>=i);
+  el('battle').hidden=!inBattle||r.phase!=='racing'||flag!=='green'||caution||car.pit!=='none'||rival.pit!=='none'||car.finishTime!==null||rival.finishTime!==null;
+  text('battle-gap',gap===undefined?`${Math.round(separation)} m`:`${gap.toFixed(3)}s`);
+  // The broadcast director can cut to the GT too. Follow the shot on
+  // screen, so it never inherits a driver's revs, tyre wear or corner.
+  const escort=shot==='safety'?safety:undefined;
+  if(escort){
+   const returning=safetyReleaseSignal(escort);
+   const inPit=escort.pitEntry!==undefined&&Math.abs(escort.offset)>12;
+   const speed=String(Math.round(escort.speed*3.6));
+   setAttributeIfChanged(telemetryStrip,'data-escort',returning?'green':'amber');
+   text('sc-speed',speed);
+   text('sc-lamps',returning?'GREEN':'AMBER');
+   text('sc-limit',String(speedLimitKph??'—'));
+   text('sc-leader',order[0].entry.code);
+   const target=safetyCarScheduledLap?(safetyCarScheduledLap-1)*LENGTH:escort.releaseDistance;
+   const line=Math.min(r.laps*LENGTH,target);
+   text('sc-target',safetyCarScheduledLap?'NEXT LAP':line===r.laps*LENGTH?'TO FLAG':'TO RELEASE');
+   text('sc-remaining',String(Math.max(0,Math.ceil(line-order[0].car.distance))));
+   text('position-label','SAFETY CAR · '+speed+' KM/H');
+   text('corner',inPit?'Pit lane':cornerName(escort.distance));
+  }else{
+   if(telemetryStrip.hasAttribute('data-escort'))telemetryStrip.removeAttribute('data-escort');
+   text('position-label','TRACK POSITION');
+   text('corner',cornerName(car.distance));
+  }
+  text('map-lap',`${String(Math.min(r.laps,car.lap+1)).padStart(2,'0')}/${String(r.laps).padStart(2,'0')}`);for(const t of ['a','b'] as const){const p=pointAt(r.cars[t].distance);moveMapDot(el(`map-${t}`),p);}
   const cameraLabel=replay.active?'REPLAY / '+replay.label:feedView==='3d'?scene?.label??'LOADING':'CIRCUIT OVERVIEW';
   if(standalone)setAttributeIfChanged(viewport,'data-camera-label',cameraLabel);
   else text('camera-name',cameraLabel);
-  text('speed-value',`${Math.round(car.speed*3.6).toString().padStart(3,'0')}`);text('speed-trap',`TRAP ${Math.round(speedTrap)}`);text('gear',String(car.gear));text('inputs',`THR ${Math.round(car.throttle*100)}% / BRK ${Math.round(car.brake*100)}%`);text('ers',`${Math.round(car.ers)}%`);text('ers-mode',car.instruction.ers.toUpperCase());gauge(4,car.ers/100);text('wear',`${Math.round((1-car.wear)*100)}%`);text('compound',car.compound.toUpperCase());text('tyre-temp',`${Math.round(car.temperature)}°C / ${car.tyreAge.toFixed(1)} L / ${car.fuel.toFixed(1)}KG`);text('last-lap',timing(car.lastLap));text('sector-label',`S${car.sector+1}`);for(let i=0;i<sectorBars.length;i++)sectorBars[i].style.borderColor=({purple:'#bd7bff',green:'#b8f56b',yellow:'#f6cb68'}[car.splitColours[i]]);
-  gauge(0,car.rpm/12800);gauge(1,car.throttle);gauge(2,car.brake);gauge(3,1-car.wear);
+  const fresh=freshTyresFitted(car),fitted=visibleCompound(car),life=fresh?1:1-car.wear;
+  text('speed-value',`${Math.round(car.speed*3.6).toString().padStart(3,'0')}`);text('speed-trap',`TRAP ${Math.round(speedTrap)}`);text('gear',String(car.gear));text('inputs',`THR ${Math.round(car.throttle*100)}% / BRK ${Math.round(car.brake*100)}%`);text('ers',`${Math.round(car.ers)}%`);text('ers-mode',car.instruction.ers.toUpperCase());gauge(4,car.ers/100);text('wear',`${Math.round(life*100)}%`);text('compound',fitted.toUpperCase());text('tyre-temp',`${Math.round(fresh?75:car.temperature)}°C / ${(fresh?0:car.tyreAge).toFixed(1)} L / ${car.fuel.toFixed(1)}KG`);text('last-lap',timing(car.lastLap));text('sector-label',`S${car.sector+1}`);for(let i=0;i<sectorBars.length;i++)sectorBars[i].style.borderColor=({purple:'#bd7bff',green:'#b8f56b',yellow:'#f6cb68'}[car.splitColours[i]]);
+  gauge(0,car.rpm/12800);gauge(1,car.throttle);gauge(2,car.brake);gauge(3,life);
   const modeBadge=el('ers-mode'),compoundBadge=el('compound');
   if(modeBadge.dataset.mode!==car.instruction.ers)modeBadge.dataset.mode=car.instruction.ers;
-  if(compoundBadge.dataset.compound!==car.compound)compoundBadge.dataset.compound=car.compound;
+  if(compoundBadge.dataset.compound!==fitted)compoundBadge.dataset.compound=fitted;
   if(lastTick!==r.tick){
    graph.push(car.speed/102);if(graph.length>60)graph.shift();lastTick=r.tick;
    const line=graph.map((v,i)=>`${i?'L':'M'}${(i*160/59).toFixed(1)},${(33-v*30).toFixed(1)}`).join(' ');
@@ -820,8 +865,9 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
    const recorded=state.race.phase==='lobby'?undefined:replay.sample(now);
    if(recorded)race=recorded;else endReplay();
   }
+  const picture=finishPicture(race,track);
   if(scene)try{
-   scene.render(race,now,replay.playback);
+   scene.render(picture,now,replay.playback);
   voiceLine?.show(scene.canvas,now);
   }catch(error){
    renderFailed=true;
@@ -847,7 +893,7 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
   const focus:Team=audioCamera.endsWith('-b')?'b':audioCamera.endsWith('-a')?'a':
    shot==='pits'&&scene?.pitVisit?.entry.seat?scene.pitVisit.entry.seat:
    race.cars.b.pit==='stopped'?'b':race.cars.a.pit==='stopped'?'a':race.leader;
-  presentation.audio.update(race,focus,{
+  presentation.audio.update(picture,focus,{
    camera:audioCamera,replay:replay.active,paused:replay.paused,connected:replay.active||c.status==='CONNECTED'&&(
     race.phase!=='racing'||(state.connected.a&&state.connected.b&&now-c.received<500)),
    listener:shot?scene?.audioPose:undefined,elevation:shot?scene?.audioElevation:undefined,

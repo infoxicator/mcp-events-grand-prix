@@ -1,13 +1,129 @@
 import {describe,expect,it} from 'vitest';
-import {createRace,humanInputToControls,stepRace} from '../src/race/physics';
+import {createRace,DT,humanInputToControls,steeringTo,stepRace} from '../src/race/physics';
 import {pitCard} from '../src/race/pit-call';
+import {startingRaceControl} from '../src/race/race-control';
 import {kerbHeight} from '../src/race/suspension';
 import {grid,opponents} from '../src/race/grid';
 import {advanceField} from '../src/race/field-physics';
+import {GARAGE_FACE,giveMergeRoom,pitQueueSpeed,freshTyresFitted,visibleCompound,TYRE_REFIT_S} from '../src/race/pit-service';
 import {getTrack} from '../src/race/track';
-import {BOX_OFFSET,canRelease,serviceComplete,servicePhase,releaseConflict,cornerLocked,garageVisits,pitRoute,cornerService,frontJackPose,jackLift,pitBox,pitBoxOffset,releaseGreen,serviceClock} from '../src/race/pit-service';
+import {BOX_OFFSET,repairEnd,repairFit,canRelease,serviceComplete,servicePhase,releaseConflict,cornerLocked,garageVisits,pitRoute,cornerService,frontJackPose,jackLift,pitBox,pitBoxOffset,releaseGreen,serviceClock} from '../src/race/pit-service';
 
 describe('pit service',()=>{
+ it('shows the tyres that are fitted even during a long repair or a traffic hold',()=>{
+  const r=createRace(),a=r.cars.a,other=r.field[0];
+  Object.assign(a,{pit:'stopped',pitTime:.5,totalStop:6,compound:'intermediate'});
+  a.instruction.tyre='medium';
+  Object.assign(other,{pit:'stopped',service:5.5,totalStop:6,compound:'medium',previousCompound:'intermediate'});
+  for(const [seconds,expected] of [[.5,'intermediate'],[TYRE_REFIT_S+.01,'medium'],[5,'medium'],[7,'medium']] as const){
+   a.pitTime=seconds;other.service=Math.max(0,6-seconds);
+   for(const car of [a,other]){
+    expect(visibleCompound(car)).toBe(expected);
+    expect(freshTyresFitted(car)).toBe(expected==='medium');
+   }
+  }
+  expect(a.compound).toBe('intermediate');
+  expect(other.compound).toBe('medium');
+ });
+ const venues=['monza','silverstone','spa-francorchamps','las-vegas'] as const;
+ it.each(venues)('tucks behind a car on the pit side before turning across its lane at %s',id=>{
+  const t=getTrack(id),r=createRace(3,id),through=r.cars.a,boxing=r.field[0];
+  r.field=[boxing];r.cars.b.finishTime=40;
+  Object.assign(boxing,{distance:t.PIT_ENTRY-10,offset:0,speed:17});
+  Object.assign(through,{distance:t.PIT_ENTRY-11,offset:t.PIT_SIDE*2.3,speed:17});
+  expect(pitQueueSpeed(r,t,boxing,true)).toBeLessThan(through.speed);
+  through.offset*=-1;
+  expect(pitQueueSpeed(r,t,boxing,true)).toBe(Infinity);
+  through.offset*=-1;through.distance+=16;
+  expect(pitQueueSpeed(r,t,boxing,true)).toBe(Infinity);
+ });
+ for(const assisted of [true,false])it.each(venues)(`drives through a full ${assisted?'assisted':'manual'} stop on %s without teleporting or clipping the walls`,id=>{
+  const t=getTrack(id),r=createRace(3,id),car=r.cars.a,box=pitBox(t,'a');
+  r.phase='racing';r.field=[];r.time=65;r.cars.b.finishTime=64;
+  Object.assign(car,{distance:t.PIT_ENTRY-(assisted?245:48),offset:0,speed:assisted?54:21,damage:[.25,0,0,0]});
+  car.instruction.box=true;car.instruction.tyre='hard';
+  const phases=[car.pit];
+  let peakDecel=0,laneSpeed=0,arrivalSpeed=Infinity,arrivalError=Infinity;
+  for(let i=0;i<7200;i++){
+   const prior=car.pit,speed=car.speed;
+   const target=prior==='exit'?18:prior==='stopped'?0:Math.min(22,Math.sqrt(10*Math.max(0,box-car.distance-speed*.35))+.35);
+   const aim=pitRoute(t,car.distance+7,box);
+   const steer=steeringTo(t,car.distance,car.offset,car.heading,7,aim)/(.38*Math.max(.18,1-speed/95*.76));
+   stepRace(r,{a:humanInputToControls(car,assisted?{throttle:1,brake:0,steer:0,pitAssist:true}:
+    {throttle:Math.max(0,(target-speed)*.33),brake:Math.max(0,(speed-target)*.3),steer,pitAssist:false})});
+   peakDecel=Math.max(peakDecel,(speed-car.speed)/DT);
+   if(car.pit!=='none')laneSpeed=Math.max(laneSpeed,car.speed);
+   if(prior===car.pit)continue;
+   phases.push(car.pit);
+   if(car.pit==='stopped'){arrivalSpeed=speed;arrivalError=Math.abs(car.offset-pitBoxOffset(t));}
+   if(car.pit==='none')break;
+  }
+  expect(phases).toEqual(['none','entry','stopped','exit','none']);
+  expect(peakDecel).toBeLessThan(5*9.81);
+  expect(laneSpeed).toBeLessThanOrEqual(t.PIT_LIMIT+.01);
+  expect(arrivalSpeed).toBeLessThan(.6);expect(arrivalError).toBeLessThan(.3);
+  expect(car.offset*t.PIT_SIDE).toBeGreaterThan(3);
+  expect(car).toMatchObject({stops:1,warnings:0,compound:'hard'});
+  expect(car.damage).toBeUndefined();expect(car.lastImpact).toBeUndefined();
+ });
+ it.each(venues)('keeps a manually steered car outside the garage at %s',id=>{
+  const t=getTrack(id),r=createRace(3,id),c=r.cars.a;
+  r.phase='racing';r.field=[];r.cars.b.finishTime=0;
+  Object.assign(c,{pit:'entry',speed:18,offset:t.PIT_SIDE*18,distance:pitBox(t,'a')-80});
+  let outer=0;
+  for(let i=0;i<360;i++){
+   stepRace(r,{a:humanInputToControls(c,{steer:-t.PIT_SIDE*.6,throttle:.4,brake:0,pitAssist:false})});
+   outer=Math.max(outer,c.offset*t.PIT_SIDE+Math.abs(Math.cos(c.heading))+2.8*Math.abs(Math.sin(c.heading)));
+  }
+  expect(outer).toBeLessThanOrEqual(GARAGE_FACE+.01);
+  expect(c.lastImpact?.source).toBe('BARRIER');expect(c.speed).toBeGreaterThan(10);
+ });
+ it('brakes earlier on wet slicks behind a slow queue at pit entry',()=>{
+  const t=getTrack('las-vegas'),r=createRace(3,t.id),a=r.cars.a,b=r.cars.b;
+  r.field=[];
+  Object.assign(a,{pit:'entry',distance:t.PIT_ENTRY+62,speed:22,offset:-14});
+  Object.assign(b,{pit:'entry',distance:t.PIT_ENTRY+103,speed:4,offset:-18});
+  const wet=pitQueueSpeed(r,t,a,false,.34);
+  expect(wet).toBeLessThan(16);
+  expect(wet).toBeGreaterThan(b.speed);
+  expect(pitQueueSpeed(r,t,a,false,1)).toBeGreaterThan(a.speed);
+ });
+ it.each(['wet','intermediate','medium'] as const)('brakes for the inside radius of the Vegas pit exit on %s tyres',compound=>{
+  const t=getTrack('las-vegas'),r=createRace(3,t.id),c=r.cars.a;
+  r.phase='racing';r.time=65;r.field=[];r.cars.b.finishTime=64;
+  r.control=startingRaceControl('dry');
+  const water=compound==='medium'?.65:.25;
+  r.control.wetness=water;r.control.sectorWetness=[water,water,water];
+  Object.assign(c,{pit:'exit',distance:t.LENGTH+51,offset:t.PIT_SIDE*18,speed:t.PIT_LIMIT,lap:1,temperature:49,compound});
+  let drift=0;
+  for(let tick=0;tick<2400&&c.distance<t.LENGTH+245;tick++){
+   stepRace(r);
+   drift=Math.max(drift,Math.abs(c.offset-t.pitOffset(c.distance)));
+  }
+  expect(c.distance).toBeGreaterThanOrEqual(t.LENGTH+245);
+  expect(drift).toBeLessThan(.5);
+  expect(c.lastImpact).toBeUndefined();
+  expect(c.damage).toBeUndefined();
+ });
+ it('allows a manual driver to back out before the splitter',()=>{
+  const t=getTrack('monza'),r=createRace(3,t.id),c=r.cars.a;
+  r.phase='racing';r.field=[];r.cars.b.finishTime=0;
+  Object.assign(c,{pit:'entry',speed:18,offset:-11.6,distance:t.PIT_ENTRY+55});
+  c.instruction.box=true;
+  stepRace(r,{a:humanInputToControls(c,{steer:-.5,throttle:1,brake:0,pitAssist:false})});
+  expect(c).toMatchObject({pit:'none',warnings:0,instruction:{box:false}});
+ });
+ it('keeps a gap to lapped traffic at the entrance and leaves space when it rejoins',()=>{
+  const t=getTrack('spa-francorchamps'),r=createRace(3,t.id),a=r.cars.a,b=r.cars.b;r.field=[];
+  Object.assign(a,{distance:t.LENGTH+t.PIT_ENTRY+1,pit:'entry',speed:22});
+  Object.assign(b,{distance:t.PIT_ENTRY+9,pit:'entry',speed:17});
+  expect(pitQueueSpeed(r,t,a)).toBeLessThan(b.speed);
+  b.pit='none';expect(pitQueueSpeed(r,t,a)).toBe(Infinity);
+  Object.assign(b,{distance:t.PIT_EXIT-40,pit:'exit'});
+  a.distance=t.LENGTH+t.PIT_EXIT-80;a.pit='none';
+  expect(giveMergeRoom(r,t,a,3)).toBeLessThan(0);
+  b.finishTime=0;expect(giveMergeRoom(r,t,a,3)).toBe(3);
+ });
  it.each(['monza','silverstone','spa-francorchamps','las-vegas'] as const)('guides a manual pit entry past the wall to the assigned box at %s',id=>{
   const track=getTrack(id),race=createRace(3,id),car=race.cars.a;
   race.phase='racing';race.field=[];
@@ -158,6 +274,47 @@ describe('pit service',()=>{
   car.pitTime=2.43;expect(jackLift(car).dropBounce).toBeLessThan(0);
   car.pitTime=2.65;expect(jackLift(car).dropBounce).toBe(0);
  });
+ it('recognises a damaged opponent and charges the same repair time as a player',()=>{
+  const t=getTrack('monza'),race=createRace(3),car=race.field[0];
+  race.phase='racing';race.time=72;
+  race.cars.a.finishTime=race.cars.b.finishTime=0;
+  race.field=[car];
+  const team=opponents[0].constructorId,box=pitBox(t,team);
+  Object.assign(car,{speed:33,offset:0,distance:t.PIT_ENTRY-240,plannedStops:[],damage:[0,0,.75,0]});
+  advanceField(race,t,1/30);
+  expect(car.weatherPit).toBeCloseTo(t.PIT_ENTRY);
+  Object.assign(car,{speed:5,distance:box-.025,offset:pitBoxOffset(t)});
+  advanceField(race,t,1/30);
+  expect(car.pit).toBe('stopped');
+  expect(car.service).toBeCloseTo(8.6);
+  for(let i=0;i<120;i++)advanceField(race,t,1/30);
+  const visit=garageVisits(t,race.cars,race.field).get(team)!;
+  expect(visit.car.pitTime).toBeCloseTo(4);
+  expect(repairEnd(visit.car)).toBe(-1);
+  expect(servicePhase(visit.car)).toBe('Repairs');
+  expect(jackLift(visit.car).rear).toBeGreaterThan(.08);
+  expect(car.damage).toBeDefined();
+  for(let i=0;i<140;i++)advanceField(race,t,1/30);
+  expect(car.pit).toBe('exit');
+  expect(car.damage).toBeUndefined();
+  expect(servicePhase(garageVisits(t,race.cars,race.field).get(team)!.car)).toBe('Release');
+ });
+
+ it('fits the new wing before lowering the jacks and restores it when seeking backwards',()=>{
+  const car=createRace(2).cars.a;
+  Object.assign(car,{pit:'stopped',pitTime:4.2,totalStop:6.6,damage:[.5,.1,0,0]});
+  expect(repairEnd(car)).toBe(1);
+  expect(repairFit(car)).toBe(0);
+  car.pitTime=5;
+  expect(repairFit(car)).toBeGreaterThan(0);
+  expect(repairFit(car)).toBeLessThan(1);
+  car.pitTime=5.82;
+  expect(repairFit(car)).toBe(1);
+  expect(jackLift(car).front).toBeGreaterThan(.08);
+  car.pitTime=4;
+  expect(repairFit(car)).toBe(0);
+ });
+
  it('holds the jack and release signal throughout a damage repair',()=>{
   const car={distance:0,pit:'stopped',pitTime:5,totalStop:8.6};
   expect(jackLift(car)).toEqual({front:.086,rear:.086,dropBounce:0});

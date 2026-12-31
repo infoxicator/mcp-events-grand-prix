@@ -119,12 +119,18 @@ describe('developer branding modes',()=>{
  it('removes baked decals and swaps car, pit and circuit prints before GLTF assembly',()=>{
   const root='src/race/assets/';
   const assets=readdirSync(root,{recursive:true,encoding:'utf8'}).filter(f=>f.endsWith('.glb.gz'));
+  // Exercise the original badged road shell too. The Bloodshot conversion
+  // strips its bonnet emblem offline before batching the metal details.
+  assets.push('../../../scripts/bloodshot/gt-shell.glb.gz');
   const replaced=new Set<string>(),removed=new Set<string>();
   for(const file of assets){
    const glb=gunzipSync(readFileSync(root+file));
    const model=JSON.parse(glb.toString('utf8',20,20+glb.readUInt32LE(12)));
    const before=structuredClone(model.nodes);
    cleanModel(model);
+   if(file==='safety-gt.glb.gz'){
+    expect(model.nodes.find((node:{name:string})=>node.name==='Machined_alloy')?.mesh).toBeDefined();
+   }
    for(const [i,node] of model.nodes.entries())if(node.mesh===undefined&&before[i].mesh!==undefined)removed.add(node.name);
    for(const image of model.images??[])if(image.uri){
     expect(image.bufferView).toBeUndefined();expect(image.uri).toBe(image.name==='slick-print'?rubberImage:neutralImage);

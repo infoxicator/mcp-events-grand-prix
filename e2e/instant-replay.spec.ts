@@ -34,8 +34,16 @@ for(const view of ['watch','drive'])test(view+' controls recorded pit stops, cam
   return r;
  });
  const result=state.race=createRace(3,track.id);
- Object.assign(result,{phase:'finished',time:341,tick:40920,winner:'a'});
+ Object.assign(result,{phase:'finished',time:341,tick:40920,winner:'VER'});
  for(const [i,car] of [result.cars.a,result.cars.b,...result.field].entries())car.finishTime=308+i;
+ result.field[2].finishTime=300;
+ const finish=frames.slice(0,115).map((frame,i)=>{
+  const r=structuredClone(frame),gap=(i-87)/15;
+  r.time=300+gap;r.tick=36000+(i-87)*8;
+  Object.assign(r.field[2],{distance:3*track.LENGTH+Math.min(gap,0)*74,offset:1.1,
+   finishTime:gap>=0?300:null,speed:gap>=0?0:74,lineSpeed:gap>=0?74:undefined});
+  return r;
+ });
  const requests:string[]=[],errors:string[]=[];
  page.on('pageerror',e=>errors.push(e.message));
  await page.routeWebSocket('**/api/rooms/*/ws',socket=>socket.onMessage(raw=>{
@@ -47,7 +55,7 @@ for(const view of ['watch','drive'])test(view+' controls recorded pit stops, cam
   if(message.type==='ping')socket.send(JSON.stringify({type:'pong',sent:message.sent}));
   if(message.type==='replay'){
    requests.push(message.clip);
-   socket.send(JSON.stringify({type:'replay',frames}));
+   socket.send(JSON.stringify({type:'replay',frames:message.clip==='finish'?finish:frames}));
   }
   if(message.type==='control')errors.push('Control sent during replay');
  }));
@@ -99,8 +107,17 @@ for(const view of ['watch','drive'])test(view+' controls recorded pit stops, cam
  await panel.getByRole('button',{name:'Latest'}).click();
  await expect(panel.getByRole('button',{name:'Highlight'})).toBeEnabled();
  await expect(panel.getByLabel('Replay speed')).toHaveValue('0.25');
+ await panel.getByRole('button',{name:'Race finish'}).click();
+ await panel.getByRole('button',{name:'Pause replay'}).click();
+ await panel.getByRole('button',{name:/Jump to finish/}).click();
+ await expect(slider).toHaveValue('5800');
+ await expect(camera).toHaveValue('trackside');
+ await expect.poll(()=>fits(panel)).toBe(true);
+ await page.setViewportSize({width:1280,height:800});
+ await expect(panel.locator('.instant-badge')).toHaveText('P1 · VER');
+ await capture('chequered');
  await panel.getByRole('button',{name:'Back to live'}).click();
  await expect(panel).toHaveCount(0);await expect(results).toBeVisible();
- expect(requests).toEqual(['highlight','recent']);
+ expect(requests).toEqual(['highlight','recent','finish']);
  expect(errors).toEqual([]);
 });

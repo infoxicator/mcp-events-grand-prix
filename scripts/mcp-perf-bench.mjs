@@ -12,7 +12,8 @@ import {mkdir,writeFile,rm} from 'node:fs/promises';
 import {createWriteStream} from 'node:fs';
 import {finished} from 'node:stream/promises';
 import {setTimeout as delay} from 'node:timers/promises';
-import {createRace} from '../src/race/physics.ts';
+import {createRace,stepRace} from '../src/race/physics.ts';
+import {applyHazard} from '../src/race/race-control.ts';
 import {getTrack} from '../src/race/track.ts';
 import {pitBoxOffset,pitBox} from '../src/race/pit-service.ts';
 import {circuitHeight} from '../src/race/elevation.ts';
@@ -209,7 +210,11 @@ try{
   ['silverstone-lifecycle','silverstone',420,840,false,20,false,'frozen'],
   ['silverstone-lifecycle-40','silverstone',420,840,false,40,false,'frozen'],
   ['silverstone-lifecycle-real','silverstone',420,840,false,1,false,'frozen'],
-  ['silverstone-inline-stress','silverstone',420,840,false,0,true]]){
+  ['silverstone-inline-stress','silverstone',420,840,false,0,true],
+  ['silverstone-safety','silverstone',1100,850,false,0,false,'safety'],
+  ['vegas-safety-inline','las-vegas',420,840,false,0,false,'safety']]){
+  // The tracking shot is absent from earlier bundles used for comparison.
+  if(scenario==='safety'&&!process.env.BENCH_CASE)continue;
   if(control&&!cycles)continue;
   const shortSuspend=cycles>1;
   if(cycles===40&&!process.env.BENCH_CASE)continue;
@@ -322,15 +327,41 @@ try{
    }
    if(scenario&&scenario!=='cuts'){
     const race=await freeze();
+    if(scenario==='safety'){
+     // Give the lead pack a rolling start. Reserve the last six seconds for
+     // the turn-in, so a timed pass covers both signals and both camera heights.
+     frozen.speed=1;
+     const track=getTrack(circuit),pace=110/3.6;
+     const leader=track.PIT_ENTRY-65-Math.max(7,duration/1000-6)*pace;
+     for(const [slot,car] of [race.cars.a,race.cars.b,...race.field].entries()){
+      const distance=leader-11*slot;
+      Object.assign(car,{distance,offset:track.racingLineOffset(distance),speed:pace,gear:2});
+     }
+     applyHazard(race,track,{kind:'safety-car',when:'now'});
+     applyHazard(race,track,{kind:'safety-car-in'});
+    }
     if(scenario==='wet'){setWetness(race,.6);await selectCamera('wing');}
     if(scenario==='pit'){frozen.speed=1;stopAtBox(race);if(!drive)await selectCamera('pits');}
     sendFrozen();
     await frame.waitForFunction(()=>window.__raceState.race.tick===10201);
+    if(scenario==='safety'){
+     await frame.waitForFunction(()=>document.querySelector('button[data-camera=safety]')?.hidden===false);
+     await selectCamera('safety');
+     await frame.waitForFunction(()=>document.querySelector('.telemetry-strip')?.dataset.escort==='amber');
+    }
     if(drive&&scenario==='pit'){
      await app.getByRole('region',{name:'Pit service'}).waitFor({state:'visible'});
      await frame.waitForFunction(()=>window.__driveDebug.getMode().activeCamera==='pits');
     }
    }
+   const animateSafety=async()=>{
+    const start=performance.now();
+    for(let packet=1;packet<=Math.floor(duration*30/1000);packet++){
+     await delay(Math.max(0,start+packet*1000/30-performance.now()));
+     for(let i=0;i<4;i++)stepRace(frozen.race);
+     lastSocket.send(JSON.stringify(frozen));
+    }
+   };
    const animatePit=async()=>{
     const race=frozen.race;
     const start=performance.now();
@@ -367,7 +398,7 @@ try{
    const start=await frame.evaluate(()=>{window.bench?.begin();return performance.now();});
    const runtimeProfile=process.env.BENCH_RUNTIME_PROFILE==='1';
    if(runtimeProfile){await cdp.send('Profiler.enable');await cdp.send('Profiler.start');}
-   const pitMotion=scenario==='pit'?animatePit():null;
+   const pitMotion=scenario==='pit'?animatePit():scenario==='safety'?animateSafety():null;
    const samples=[];
    const deadline=Date.now()+duration;
    do{
@@ -385,6 +416,10 @@ try{
     window.bench?.end();
     return window.bench?.frames??[];
    });
+   if(scenario==='safety'&&duration>=12000){
+    await frame.waitForFunction(()=>document.querySelector('.telemetry-strip')?.dataset.escort==='green'
+     &&document.getElementById('sc-speed')?.textContent==='80'&&document.getElementById('corner')?.textContent==='Pit lane');
+   }
    const rendered=times.filter(t=>t>=start);
    const metrics=async(inspectDOM=false)=>{
     await cdp.send('HeapProfiler.collectGarbage');

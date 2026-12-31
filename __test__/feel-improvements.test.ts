@@ -132,6 +132,18 @@ describe('Second Nature game-feel improvements', () => {
   expect(midLap.deltaSeconds!).toBeLessThan(-0.3);
  });
 
+ it('requires a complete, clean manual lap for a personal best and re-arms at the line',()=>{
+  const t=createPbDeltaTracker('monza',5793);
+  t.update(1,0,.1,0,5793,true);
+  t.update(2500,0,32,0,5793,false);
+  expect(t.update(5794,1,.02,78,5793,true).newPb).toBe(false);
+  t.invalidate();
+  expect(t.update(11587,2,.02,77,5793,true).newPb).toBe(false);
+  expect(t.update(17380,3,.02,79,5793,true).newPb).toBe(true);
+  t.reset('monza',5793);
+  expect(t.update(9000,1,43,73,5793,true).newPb).toBe(false);
+ });
+
  it('reports pit strategy rejoin position and compound rule odds without changing pitCard', () => {
   const race = createRace(5, 'monza');
   race.phase = 'racing';
@@ -143,7 +155,7 @@ describe('Second Nature game-feel improvements', () => {
   expect(odds!.ruleText).toBe('2nd dry compound required');
  });
 
- it('prefers newest steering direction when left and right overlap', () => {
+ it('balances digital launch revs, then gives full throttle and prefers the newest steering direction', () => {
   const listeners = new Map<string, ((e: unknown) => void)[]>();
   const add = (type: string, fn: (e: unknown) => void) => {
    const arr = listeners.get(type) ?? [];
@@ -175,6 +187,15 @@ describe('Second Nature game-feel improvements', () => {
     fn({code, repeat: false, defaultPrevented: false, isComposing: false, metaKey: false, ctrlKey: false, altKey: false, target: null, preventDefault: noop});
    }
   };
+
+  emit('keydown','KeyW');
+  for(let i=0;i<30;i++)ctrl.poll(1/60,true,true);
+  expect(ctrl.poll(1/60,true,true).inputs.throttle).toBe(.72);
+  expect(ctrl.poll(1/60,true,false).inputs.throttle).toBe(1);
+  emit('keyup','KeyW');
+  ctrl.touch.throttle=1;
+  expect(ctrl.poll(1/60,true,true).inputs.throttle).toBe(.72);
+  ctrl.touch.throttle=0;
 
   emit('keydown', 'KeyA');
   let state = ctrl.poll(0.05, true);

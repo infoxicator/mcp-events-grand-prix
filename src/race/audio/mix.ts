@@ -11,19 +11,27 @@ export const engineBands = [
  {id: 'engine-overrun', rpm: 8100},
 ] as const;
 
-export function engineBlend(rpm: number, throttle: number, doppler = 1) {
+// The detailed engines and the nearby field all update on every audio tick.
+// Each voice reuses its faders instead of allocating new objects per frame.
+export function engineBlend(rpm: number, throttle: number, doppler = 1,
+ layers = engineBands.map(() => ({gain: 0, rate: 1}))) {
  const speed = clamp(rpm, 2700, 14100);
  const high = speed < engineBands[1].rpm ? 1 : speed < engineBands[2].rpm ? 2 : 3;
  const low = high - 1;
  const fraction = clamp((speed - engineBands[low].rpm) / (engineBands[high].rpm - engineBands[low].rpm));
- const coast = (1 - clamp(throttle / .45)) * clamp((speed - 3900) / 2200);
+ // Keep the upper harmonics as the driver lifts near the redline. As the
+ // revs fall the open exhaust gives way to the deeper engine-braking loop.
+ const coast = (1 - clamp(throttle / .48)) * clamp((speed - 3900) / 2200)
+  * (1 - .24 * clamp((speed - 9000) / 3400));
  const load = Math.cos(coast * Math.PI / 2);
- return engineBands.map((band, index) => ({
-  rate: clamp(speed / band.rpm * doppler, .31, 2.45),
-  gain: index === 4 ? Math.sin(coast * Math.PI / 2)
-   : index === low ? Math.cos(fraction * Math.PI / 2) * load
-   : index === high ? Math.sin(fraction * Math.PI / 2) * load : 0,
- }));
+ for (let index = 0; index < engineBands.length; index++) {
+  layers[index].rate = clamp(speed / engineBands[index].rpm * doppler, .31, 2.45);
+  layers[index].gain = 0;
+ }
+ layers[low].gain = Math.cos(fraction * Math.PI / 2) * load;
+ layers[high].gain = Math.sin(fraction * Math.PI / 2) * load;
+ layers[4].gain = Math.sin(coast * Math.PI / 2);
+ return layers;
 }
 
 const profiles = {
@@ -76,7 +84,7 @@ export function gearboxPitch(speed: number, gear: number) {
 
 export const startLights = (countdown: number) => clamp(Math.ceil(5 - countdown), 0, 5);
 
-export type MusicCue = 'music-grid' | 'music-lights' | 'music-race' | 'music-finish';
+export type MusicCue = 'music-grid' | 'music-lights' | 'music-race' | 'music-last-lap' | 'music-finish';
 export interface MusicState {
  phase: Race['phase'];
  finalLap: boolean;
@@ -88,8 +96,9 @@ export interface MusicState {
 export function musicMix(state: MusicState, enabled: boolean, duck: number): {cue: MusicCue; gain: number; loop: boolean} | null {
  if (!state.visible || !enabled || state.replay && state.paused) return null;
  const cue = state.replay ? 'music-race' : state.phase === 'lights' ? 'music-lights'
-  : state.phase === 'finished' ? 'music-finish' : state.phase === 'racing' && !state.paused ? 'music-race' : 'music-grid';
+  : state.phase === 'finished' ? 'music-finish' : state.phase !== 'racing' || state.paused ? 'music-grid'
+  : state.finalLap ? 'music-last-lap' : 'music-race';
  const gain = cue === 'music-grid' ? .43 : cue === 'music-lights' ? .31 : cue === 'music-finish' ? .44
-  : state.replay ? .30 : state.finalLap ? .20 : .12;
- return {cue, gain: gain * (1 - .84 * clamp(duck)), loop: cue === 'music-grid' || cue === 'music-race'};
+  : state.replay ? .30 : state.finalLap ? .265 : .12;
+ return {cue, gain: gain * (1 - .84 * clamp(duck)), loop: cue === 'music-grid' || cue === 'music-race' || cue === 'music-last-lap'};
 }

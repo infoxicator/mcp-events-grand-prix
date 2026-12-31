@@ -24,12 +24,12 @@ it('ships the Bloodshot meshes and the material channels used by the instanced s
  const buffer=gunzipSync(asset('trackside.glb.gz'));
  const model=await new GLTFLoader().parseAsync(Uint8Array.from(buffer).buffer,'');
  expect(model.asset.generator).toBe('Bloodshot');
- const required=new Set<string>(['grass','hauler','estate','rooftop','belvedere','aircraft','rotors']);
+ const required=new Set<string>(['grass','hauler','estate','rooftop','belvedere','aircraft','rotors','timing','video-wall']);
  for(const id of ids){
   const track=getTrack(id);
   for(const site of scenerySites(track,surveyLand(new T.Group(),track)))required.add(site.name);
  }
- const finishes:Record<string,number>={portal:1,tribuna:1,beacon:2,flag:3,blade:4,hauler:6,estate:6,workshop:7,trolley:7,club:7,dock:7,aircraft:8};
+ const finishes:Record<string,number>={portal:1,tribuna:1,beacon:2,flag:3,blade:4,hauler:6,estate:6,workshop:7,trolley:7,club:7,dock:7,aircraft:8,timing:10,'video-wall':12};
  for(const name of required){
   const mesh=model.scene.getObjectByName(name) as T.Mesh;
   expect(mesh,name).toBeInstanceOf(T.Mesh);
@@ -38,6 +38,10 @@ it('ships the Bloodshot meshes and the material channels used by the instanced s
   expect(surface.normalized).toBe(true);
   expect(geo.getAttribute('normal').normalized).toBe(true);
   expect(geo.getAttribute('uv').normalized).toBe(true);
+  if(name==='timing'){
+   expect(surface.array.some((v,i)=>i%4===3&&v===11)).toBe(true);
+   expect(geo.index!.count/3).toBeLessThan(2000);
+  }
   if(name==='aircraft')expect(surface.array.some((v,i)=>i%4===3&&v===9)).toBe(true);
   expect(geo.index!.count%3).toBe(0);
   expect(geo.boundingSphere!.radius).toBeGreaterThan(0);

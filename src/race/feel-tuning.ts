@@ -364,6 +364,7 @@ export function saveCircuitPb(circuit: CircuitId, bestLap: number, trace: number
 
 export interface PbDeltaTracker {
  reset(circuit: CircuitId, trackLength: number): void;
+ invalidate(): void;
  update(distance: number, lap: number, lapElapsed: number, lastLap: number, trackLength: number, valid: boolean): {
   deltaSeconds: number | null;
   bestLap: number;
@@ -381,6 +382,7 @@ export function createPbDeltaTracker(initialCircuit: CircuitId, initialLength: n
  let bestTrace: number[] | null = null;
  let bestLap = 0;
  let trackedLap = 0;
+ let clean = true, started = false;
 
  function loadFor(c: CircuitId, len: number) {
   circuit = c;
@@ -388,6 +390,7 @@ export function createPbDeltaTracker(initialCircuit: CircuitId, initialLength: n
   buckets = Math.ceil(len / TRACE_STEP_M) + 2;
   currentTrace = new Array<number>(buckets).fill(NaN);
   trackedLap = 0;
+  clean = true; started = false;
   const saved = loadCircuitPb(c);
   if (saved && saved.trace.length >= Math.floor(buckets * 0.9)) {
    bestLap = saved.bestLap;
@@ -415,6 +418,7 @@ export function createPbDeltaTracker(initialCircuit: CircuitId, initialLength: n
   reset(c: CircuitId, len: number) {
    loadFor(c, len);
   },
+  invalidate() { clean = false; },
   update(distance: number, lap: number, lapElapsed: number, lastLap: number, trackLength: number, valid: boolean) {
    if (trackLength !== length) loadFor(circuit, trackLength);
    let newPb = false;
@@ -423,8 +427,9 @@ export function createPbDeltaTracker(initialCircuit: CircuitId, initialLength: n
    if (lap < trackedLap) {
     currentTrace.fill(NaN);
     trackedLap = lap;
+    clean = false;
    } else if (lap > trackedLap) {
-    if (valid && lastLap > 10 && Number.isFinite(lastLap)) {
+    if (started && clean && valid && lap===trackedLap+1 && lastLap > 10 && Number.isFinite(lastLap)) {
      const prevBest = bestLap;
      if (!bestLap || lastLap < bestLap) {
       improvementSeconds = prevBest > 0 ? prevBest - lastLap : 0;
@@ -436,7 +441,12 @@ export function createPbDeltaTracker(initialCircuit: CircuitId, initialLength: n
     }
     currentTrace.fill(NaN);
     trackedLap = lap;
+    clean = true; started = false;
    }
+   // A clean reading at the line cannot erase an earlier assisted or
+   // off-track sector. A late join also lacks a usable reference trace.
+   if (!started) { started = true; clean &&= lapElapsed < 2; }
+   clean &&= valid;
 
    if (distance > 0 && lapElapsed >= 0 && Number.isFinite(lapElapsed)) {
     const wrapped = ((distance % length) + length) % length;
@@ -444,7 +454,7 @@ export function createPbDeltaTracker(initialCircuit: CircuitId, initialLength: n
     if (bucket >= 0 && bucket < currentTrace.length && Number.isNaN(currentTrace[bucket])) {
      currentTrace[bucket] = lapElapsed;
     }
-    if (bestTrace && bestTrace.length > 1) {
+    if (clean && bestTrace && bestTrace.length > 1) {
      const fIdx = wrapped / TRACE_STEP_M;
      const i0 = Math.min(bestTrace.length - 1, Math.floor(fIdx));
      const i1 = Math.min(bestTrace.length - 1, i0 + 1);

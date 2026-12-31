@@ -607,6 +607,13 @@
 .telemetry-strip>div>span{color:var(--silver);font:650 10px var(--numeric);align-items:center;letter-spacing:.08em}
 .telemetry-strip span b,.telemetry-strip span small,.telemetry-strip>div>small{font:600 9px var(--numeric);color:var(--silver)}
 .telemetry-strip strong,.telemetry-strip .lap-time{font:650 clamp(24px,2.3vw,36px)/1.2 var(--numeric);letter-spacing:-.04em;color:#fff}
+.telemetry-strip:not([data-escort])>.sc-stat,
+.telemetry-strip[data-escort]>div:not(.sc-stat){display:none}
+.telemetry-strip[data-escort]{--lamps:#ffce50}
+.telemetry-strip[data-escort=green]{--lamps:#62f59a}
+.telemetry-strip[data-escort]>.sc-stat:nth-child(5){border-right:0}
+.telemetry-strip[data-escort] .sc-stat strong{margin-top:4px}
+.telemetry-strip[data-escort] #sc-lamps{color:var(--lamps);font-size:clamp(20px,2vw,31px);line-height:1.42}
 .telemetry-strip #gear{width:max-content;min-width:32px;border-left:2px solid var(--red);padding-left:7px;margin:1px 0}
 .telemetry-strip .lap-time{font-size:clamp(18px,1.6vw,26px);line-height:1.6}
 .speed-stat svg{display:block;right:8%;bottom:7px;width:42%;height:23px;opacity:1;overflow:visible}

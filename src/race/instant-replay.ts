@@ -1,19 +1,20 @@
 import {blendRace} from './presentation-motion';
+import {classification,opponents} from './grid';
 import type {ImpactStamp,Race,Team} from './types';
 
-export type ReplayClip='recent'|'highlight';
-export type ReplayMoment={kind:'Impact'|'Pit stop'|'Pass'|'Finish';team:Team;at:number;hit?:ImpactStamp};
-export type ReplayShot={mode:'trackside'|'cable'|'pits'|'side'|'helicopter'|'chase-a'|'chase-b';subject?:Team;hit?:ImpactStamp};
+export type ReplayClip='recent'|'highlight'|'finish';
+export type ReplayMoment={kind:'Impact'|'Pit stop'|'Pass'|'Finish';team?:Team;field?:number;at:number;hit?:ImpactStamp};
+export type ReplayShot={mode:'trackside'|'cable'|'pits'|'side'|'helicopter'|'chase-a'|'chase-b';subject?:Team;field?:number;hit?:ImpactStamp;finish?:boolean};
 export const replayRates=[.25,.5,.65,1,2] as const;
 
 function moments(frames:Race[],times:number[]){
  const found:ReplayMoment[]=[];
- function add(kind:ReplayMoment['kind'],team:Team,at:number,hit?:ImpactStamp){
+ function add(kind:ReplayMoment['kind'],team:Team|undefined,at:number,hit?:ImpactStamp,field?:number){
   // The two cars in a contact can report it on the same tick.
   const other=found.find(m=>m.kind===kind&&Math.abs(m.at-at)<.25);
-  if(!other)found.push({kind,team,at,hit});
+  if(!other)found.push({kind,team,at,hit,field});
   else if(hit&&(other.hit?.strength??0)<(hit.strength??0)){
-   other.team=team;other.hit=hit;other.at=at;
+   other.team=team;other.hit=hit;other.at=at;other.field=field;
   }
  }
  for(let i=0;i<frames.length;i++){
@@ -26,6 +27,12 @@ function moments(frames:Race[],times:number[]){
    if(car.pit==='stopped'&&prior?.pit!=='stopped')add('Pit stop',seat,times[i]);
    if(prior&&prior.finishTime===null&&car.finishTime!==null)add('Finish',seat,times[i]);
   }
+  for(let j=0;j<current.field.length;j++){
+   const car=current.field[j],hit=car.lastImpact,prior=previous?.field[j];
+   if(hit&&(hit.strength??0)>=.18&&hit.time!==prior?.lastImpact?.time&&hit.time>=frames[0].time&&hit.time<=current.time)
+    add('Impact',undefined,times[i],hit,j);
+   if(prior&&prior.finishTime===null&&car.finishTime!==null)add('Finish',undefined,times[i],undefined,j);
+  }
   if(previous&&current.leader!==previous.leader&&current.cars.a.finishTime===null&&current.cars.b.finishTime===null
     &&current.cars.a.pit==='none'&&current.cars.b.pit==='none')add('Pass',current.leader,times[i]);
  }
@@ -35,16 +42,21 @@ function moments(frames:Race[],times:number[]){
 /** Pick the same angle on a seek as on uninterrupted playback. A fixed
  * camera at the recorded contact point can show the approach even if the
  * victim was running behind the leader and has no impact stamp yet. */
-function directedShot(at:number,duration:number,marks:ReplayMoment[],frame:Race):ReplayShot{
+function directedShot(at:number,duration:number,marks:ReplayMoment[],frame:Race,winner?:ReplayMoment):ReplayShot{
+ if(winner){
+  const gap=winner.at-at;
+  const mode=gap>3.6?'helicopter':gap>1.25?'cable':gap>-.58?'trackside':'side';
+  return {mode,subject:winner.team,field:winner.field,finish:true};
+ }
  const impact=marks.find(m=>m.kind==='Impact'&&at>=m.at-1.15&&at<=m.at+1.75);
- if(impact)return {mode:'trackside',subject:impact.team,hit:impact.hit};
+ if(impact)return {mode:'trackside',subject:impact.team,field:impact.field,hit:impact.hit};
  const pit=marks.find(m=>m.kind==='Pit stop'&&at>=m.at-.8&&
-  (at<=m.at+3||frame.cars[m.team].pit==='stopped'));
+  (at<=m.at+3||m.team&&frame.cars[m.team].pit==='stopped'));
  if(pit)return {mode:'pits',subject:pit.team};
  const pass=marks.find(m=>m.kind==='Pass'&&at>=m.at-1.6&&at<=m.at+1.8);
  if(pass)return {mode:'cable',subject:pass.team};
  const finish=marks.find(m=>m.kind==='Finish'&&at>=m.at-1.25&&at<=m.at+1);
- if(finish)return {mode:'trackside',subject:finish.team};
+ if(finish)return {mode:'trackside',subject:finish.team,field:finish.field,finish:true};
  if(duration<4)return {mode:'side'};
  if(at<2.25)return {mode:'helicopter'};
  if(duration-at<2)return {mode:'side'};
@@ -58,6 +70,7 @@ export class InstantReplay{
  readonly frames:Race[]=[];
  readonly times:number[];
  readonly moments:ReplayMoment[];
+ readonly winner?:ReplayMoment;
  readonly duration:number;
  current=0;
  rate:number=.65;
@@ -65,9 +78,9 @@ export class InstantReplay{
  private previous:number|null;
  private cursor=0;
  private cached?:Race;
- get shot(){return directedShot(this.current,this.duration,this.moments,this.frames[this.cursor]);}
+ get shot(){return directedShot(this.current,this.duration,this.moments,this.frames[this.cursor],this.winner);}
  get pictureTime(){return this.origin+this.current*1000;}
- constructor(input:readonly Race[],private readonly origin:number){
+ constructor(input:readonly Race[],private readonly origin:number,which:ReplayClip='recent'){
   if(!input.length)throw new Error('Empty replay');
   const timed=input.some(frame=>frame.time>input[0].time);
   for(const frame of input){
@@ -79,7 +92,15 @@ export class InstantReplay{
    this.frames.push(frame);
   }
   this.times=this.frames.map((frame,i)=>timed?frame.time-this.frames[0].time:i/30);
-  this.moments=moments(this.frames,this.times);
+  if(which==='finish'){
+   const {entry,car}=classification(this.frames.at(-1)!)[0];
+   if(car.finishTime!==null){
+    const index=entry.seat?undefined:opponents.indexOf(entry);
+    const crossed=this.frames.findIndex(r=>(entry.seat?r.cars[entry.seat]:r.field[index!])?.finishTime!=null);
+    this.winner={kind:'Finish',team:entry.seat,field:index,at:this.times[Math.max(0,crossed)]};
+   }
+  }
+  this.moments=this.winner?[this.winner]:moments(this.frames,this.times);
   this.duration=this.times.at(-1)!;
   this.previous=origin;
  }

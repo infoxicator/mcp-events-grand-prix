@@ -1701,6 +1701,115 @@ priv fn dock(mut s: bloodshot.Scene3D, k: Kit) {
     }
 }
 
+// Start gantry conversion. Working clearances are relative to the surveyed
+// pair of uprights 20 m apart. Keep the five starting lights unobstructed.
+priv fn timing(mut s: bloodshot.Scene3D, k: Kit) {
+    let seal = paint(16,20,25)
+    let fairing = paint(52,60,68)
+    let rail = alloy()
+    let lamp = luminous(v(0.91,0.94,1.0),2.8)
+    box(mut s,k,v(0.0,8.09,0.0),v(20.75,0.14,1.94),steel())
+    for side in [-1.0f32,1.0f32] {
+        let end = 10.0*side
+        for y in [8.23f32,8.64f32,9.15f32] {
+            box(mut s,k,v(0.0,y,side*0.83),v(20.49,0.041,0.044),rail)
+        }
+        for j in 0..13 {
+            box(mut s,k,v((j.to_f32()-6.0)*1.69,8.64,side*0.83),v(0.041,1.07,0.049),rail)
+        }
+        for y in [2.26f32,4.48f32,6.65f32,8.61f32] {
+            box(mut s,k,v(end,y,0.0),v(0.23,0.14,1.7),fairing)
+        }
+        for j in 0..4 {
+            let z = if j%2 == 0 { 0.58f32 } else { -0.58f32 }
+            let y = 0.24+j.to_f32()*2.15
+            member(mut s,k.slab,v(end,y,z),v(end,y+2.15,-z),0.12,0.09,rail)
+        }
+        // Line-scan camera, lens barrel, weather cap and radio whip.
+        box(mut s,k,v(side*8.92,8.54,0.0),v(0.13,0.84,0.16),rail)
+        box(mut s,k,v(side*8.92,9.06,0.0),v(0.49,0.48,0.78),fairing)
+        box(mut s,k,v(side*8.92,9.31,0.0),v(0.56,0.043,0.96),porcelain())
+        for sign in [-1.0f32,1.0f32] {
+            pipe(mut s,k,v(side*8.92,9.06,sign*0.29),v(side*8.92,9.06,sign*0.52),0.29,seal)
+            member(mut s,k.wheel,v(side*8.92,9.06,sign*0.47),v(side*8.92,9.06,sign*0.54),0.21,0.21,tint())
+            box(mut s,k,v(side*8.72,9.21,sign*0.402),v(0.062,0.043,0.04),luminous(v(1.0,0.033,0.01),2.5))
+        }
+        pipe(mut s,k,v(side*9.94,8.12,0.0),v(side*9.94,10.34,0.0),0.043,seal)
+        let x = side*4.97
+        for dx in [-1.63f32,1.63f32] {
+            box(mut s,k,v(x+dx,6.87,0.0),v(0.20,0.64,0.96),steel())
+            for z in [-0.61f32,0.61f32] {
+                box(mut s,k,v(x+dx,6.97,z),v(0.37,0.095,0.29),rail)
+            }
+        }
+        box(mut s,k,v(x,6.24,0.0),v(5.08,1.30,1.45),seal)
+        box(mut s,k,v(x,5.61,0.0),v(5.13,0.11,1.55),fairing)
+        box(mut s,k,v(x,6.89,0.0),v(5.23,0.095,1.95),steel())
+        for sign in [-1.0f32,1.0f32] {
+            part(mut s,k.panel,at(x,6.24,sign*0.747).scaled(4.77*sign,1.14,sign),porcelain())
+            for j in 0..6 {
+                box(mut s,k,v(x+side*2.553,5.79+j.to_f32()*0.17,sign*0.34),v(0.044,0.056,0.55),steel())
+            }
+            for j in 0..3 {
+                let a = x+(j.to_f32()-1.0)*1.32
+                box(mut s,k,v(a,5.533,sign*0.28),v(0.95,0.055,0.25),seal)
+                box(mut s,k,v(a,5.50,sign*0.28),v(0.86,0.026,0.21),lamp)
+            }
+        }
+    }
+}
+
+// Tripod-braced travelling video wall. The LED plane sits proud of a
+// weatherproof cabinet. The rear has removable driver modules and a catwalk.
+priv fn video_wall(mut s: bloodshot.Scene3D, k: Kit) {
+    let edge = paint(31,36,45)
+    let rubber = paint(14,16,20)
+    let silver = alloy()
+    let warning = paint(240,172,43)
+    box(mut s,k,v(0.0,6.92,-0.27),v(9.22,4.22,0.63),edge)
+    box(mut s,k,v(0.0,9.09,-0.18),v(9.42,0.18,1.11),steel())
+    box(mut s,k,v(0.0,4.76,-0.23),v(9.43,0.20,0.92),steel())
+    part(mut s,k.panel,at(0.0,6.92,0.062).scaled(8.94,3.91,1.0),porcelain())
+    for j in 0..10 {
+        let x = (j.to_f32()-4.5)*0.90
+        box(mut s,k,v(x,6.94,-0.63),v(0.84,3.93,0.13),steel())
+        box(mut s,k,v(x,6.94,-0.78),v(0.29,0.72,0.22),edge)
+        box(mut s,k,v(x,7.12,-0.898),v(0.092,0.063,0.028),luminous(v(0.021,0.94,0.52),1.5))
+    }
+    box(mut s,k,v(0.0,4.64,-1.27),v(9.2,0.11,1.42),silver)
+    for h in [5.12f32,5.64f32] {
+        box(mut s,k,v(0.0,h,-1.91),v(9.13,0.047,0.047),silver)
+    }
+    for j in 0..7 {
+        box(mut s,k,v((j.to_f32()-3.0)*1.5,5.17,-1.91),v(0.047,1.04,0.047),silver)
+    }
+    for side in [-1.0f32,1.0f32] {
+        let x = 2.78*side
+        box(mut s,k,v(x,0.22,-0.74),v(1.68,0.62,5.48),paint(113,116,117))
+        box(mut s,k,v(x,0.60,-0.74),v(1.09,0.21,5.14),steel())
+        for z in [-0.89f32,0.08f32] {
+            for a in [-0.41f32,0.41f32] {
+                box(mut s,k,v(x+a,2.67,z),v(0.14,4.22,0.14),silver)
+                member(mut s,k.slab,v(x+a,0.69,-2.83),v(x+a,4.65,-0.89),0.125,0.16,steel())
+            }
+            for j in 0..4 {
+                let step = if j%2 == 0 { -0.41f32 } else { 0.41f32 }
+                let h = 0.67+j.to_f32()
+                member(mut s,k.slab,v(x+step,h,z),v(x-step,h+1.0,z),0.082,0.095,silver)
+            }
+        }
+        box(mut s,k,v(x,0.61,1.83),v(1.19,0.23,0.066),warning)
+        for j in 0..3 {
+            let y = 8.51-j.to_f32()*0.67
+            box(mut s,k,v(side*5.01,y,-0.24),v(0.73,0.63,0.81),edge)
+            box(mut s,k,v(side*5.01,y,0.18),v(0.62,0.55,0.061),rubber)
+            box(mut s,k,v(side*5.01,y-0.23,0.22),v(0.12,0.037,0.032),porcelain())
+        }
+        box(mut s,k,v(side*4.66,7.74,-0.30),v(0.41,0.091,0.63),silver)
+        box(mut s,k,v(side*4.47,9.24,0.04),v(0.13,0.16,0.13),luminous(v(1.0,0.048,0.011),2.24))
+    }
+}
+
 impl bloodshot.Painter for Kit {
     fn draw(k: Kit, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut view: ui.View<bloodshot.PreviewMsg>) {
         view.stack("Survey", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
@@ -1746,7 +1855,9 @@ impl bloodshot.Painter for Kit {
                 30 => timing_car(mut stage.scene3d,k)
                 31 => club(mut stage.scene3d,k)
                 32 => dock(mut stage.scene3d,k)
-                _ => rotors(mut stage.scene3d,k)
+                33 => rotors(mut stage.scene3d,k)
+                34 => timing(mut stage.scene3d,k)
+                _ => video_wall(mut stage.scene3d,k)
             }
         }
     }
@@ -1757,9 +1868,9 @@ priv fn film() -> bloodshot.Scene<Kit> fails { bloodshot.Error } {
     let k = geometry(mut g)
     let seq = bloodshot.Seq.new()
     let _ = seq.beat("Circuit equipment")
-    seq.seek(bloodshot.ms(567))
+    seq.seek(bloodshot.ms(600))
     bloodshot.Scene<Kit> {
-        title: "Trackside", duration_ns: bloodshot.ms(567), rig: k, geometry: move g
+        title: "Trackside", duration_ns: bloodshot.ms(600), rig: k, geometry: move g
         spec: bloodshot.CanvasSpec.hd1080p60(), tl: seq.compile_timeline()?, audio: []
     }
 }

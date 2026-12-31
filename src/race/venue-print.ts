@@ -140,16 +140,20 @@ export function pitWallPrint(m:T.MeshStandardMaterial,track:Track,print:T.Textur
     vec3 wallPoint=cameraPosition-vViewPosition*mat3(viewMatrix);
     float stationOnWall=dot(wallPoint.xz-wallAxis.xy,wallAxis.zw);
     float alongWall=fract((stationOnWall+4.7)/36.);
-    float wallV=${track.night?'vMapUv.y':'vMapUv.y-8.'};
+    // Each side is a separate sheet. The Strip's vertical UV also
+    // reverses on the track face of the divider.
+    vec3 wallNormal=normal*mat3(viewMatrix);
+    float trackFace=step(0.,dot(wallNormal.xz,vec2(-wallAxis.w,wallAxis.z)));
+    float wallV=${track.night?'abs(trackFace-vMapUv.y)':'vMapUv.y-8.'};
     vec2 wallPrintScale=vec2(${w}.,${h}.)/vec2(2048.,1024.);
     vec2 wallFlow=vec2(stationOnWall/14.65,wallV*1.25)*wallPrintScale;
     vec2 gradX=dFdx(wallFlow),gradY=dFdy(wallFlow);
     if(${side}){
      float vertical=smoothstep(.058,.073,wallV)*(1.-smoothstep(.88,.90,wallV));
-     float coat=1.-smoothstep(.18,.32,abs((normal*mat3(viewMatrix)).y));
+     float coat=1.-smoothstep(.18,.32,abs(wallNormal.y));
      float bannerU=alongWall*2.4573;
      float banner=smoothstep(.0,.002,bannerU)*(1.-smoothstep(.998,1.,bannerU));
-     vec2 sheet=vec2(bannerU,(wallV-.07)*1.227);
+     vec2 sheet=vec2(mix(1.-bannerU,bannerU,trackFace),(wallV-.07)*1.227);
      vec2 wallUV=vec2(${x}.,${y}.)/vec2(2048.,1024.)+clamp(sheet,0.,1.)*wallPrintScale;
      vec3 wallInk=textureGrad(wallPrint,wallUV,gradX,gradY).rgb;
      float dye=.59+.44*clamp(dot(diffuseColor.rgb,vec3(.73)),.0,1.);

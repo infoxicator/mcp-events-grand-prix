@@ -19,7 +19,7 @@ import {shapeBody} from './constructor-form';
 import {constructorKit,trimMesh} from './constructor-trim';
 import {clone as cloneSkeleton} from 'three/addons/utils/SkeletonUtils.js';
 import {fingerCurl,poseForearms,bindGloveCompression} from './grip';
-import {jackLift,cornerService} from './pit-service';
+import {jackLift,cornerService,repairEnd,repairFit,TYRE_REFIT_S} from './pit-service';
 import {Suspension,wheelStations} from './suspension';
 import type {Track} from './track';
 import {embeddedGLB,gzipBytes} from './embedded-glb';
@@ -1047,15 +1047,19 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
   const showInstruments=showDash;
   for(const mesh of instruments)mesh.visible=showInstruments;
   if(tyreContacts)tyreContacts.visible=!studio&&liftHeight<.025;
-  const panels=studio?intact:c.damage??intact;
+  // Refit the visible panels at the latch, before the jack drops. Race
+  // damage and official repair time still belong to the simulation.
+  const restored=!!c.damage&&repairEnd(c)!==0&&repairFit(c)===1;
+  const panels=studio||restored?intact:c.damage??intact;
   if(ready&&panels.some((value,index)=>value!==currentPanels[index])){
    currentPanels=[...panels];damageRevision++;
   }
   // Both shadow meshes follow the deformed vertices through contact and repair.
   for(const update of rigidUpdates)update(studio,!highQuality&&!studio);
-  tyreWear.value=studio?0:T.MathUtils.clamp(c.wear??0,0,1);
   const service=c.pit==='stopped'&&!studio,seconds=c.pitTime??0;
-  const compound=service&&seconds>1.66?(c.instruction?.tyre??c.compound):c.compound;
+  const refitted=service&&seconds>=TYRE_REFIT_S;
+  tyreWear.value=studio||refitted?0:T.MathUtils.clamp(c.wear??0,0,1);
+  const compound=refitted?(c.instruction?.tyre??c.compound):c.compound;
   const ink=studio?'#b7b4a9':(compoundColors[compound??'hard']??compoundColors[compound?.toLowerCase()??'hard']??compoundColors.hard);
   if(ink!==lastInk){compoundInk.value.set(ink);lastInk=ink;}
   suspension.update(track,c,now,studio);
@@ -1070,7 +1074,7 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
   for(const node of frontFlaps){
    node.rotation.x=node.userData.restPitch+(studio?0:suspension.flap*.38);
    placeAtHinge(node);
-   const left=node.name.includes('Left');node.visible=studio||(c.damage?.[left?1:0]??0)<.92;
+   const left=node.name.includes('Left');node.visible=panels[left?1:0]<.92;
   }
   if(c.gear!==undefined&&c.gear!==lastGear){shiftSide=c.gear>lastGear?1:-1;shiftTime=now;lastGear=c.gear;}
   for(const paddle of paddles){paddle.rotation.y=paddle.userData.restYaw+(studio?0:(paddle.name.includes('Left')?-1:1)===shiftSide?shiftSide*.18*Math.max(0,1-(now-shiftTime)/120):0);placeAtHinge(paddle);}

@@ -1458,6 +1458,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
    const scenery=installScenery(track,gltf.scene,kit.scene,sites,print,animation,!!track.night,roofs,sharedDisplay);
    detailProps.push(...scenery.groups);
    fly=scenery.fly;
+   signals.install(gltf.scene,kit.scene,land);
   }
   if(track.night)gltf.scene.add(nightLights(track,kit?sites:[],surfaceWater));
   if(forest&&treeLight){

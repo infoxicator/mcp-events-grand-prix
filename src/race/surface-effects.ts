@@ -3,6 +3,7 @@ import {cornerService,serviceClock} from './pit-service';
 import type {RenderRace} from './scene';
 import type {Track} from './track';
 import {pavementHeight} from './pavement';
+import {surfaceAt} from './physics';
 import {wheelStations} from './suspension';
 
 type Puff={d:number;x:number;time:number;vx:number;vz:number;size:number;dust:number;seed:number};
@@ -89,16 +90,20 @@ export function surfaceEffects(scene:T.Scene,track:Track,heightAt:(d:number)=>nu
    const velocity=car.speed,lateral='lateralVelocity' in car?car.lateralVelocity??0:0;
    const locked=pit==='none'&&'lockup' in car&&(car.lockup??0)>.12;
    const wheelspin=pit==='none'&&'throttle' in car&&(car.throttle??0)>.85&&velocity>3&&velocity<14;
-   const dirt=pit==='none'&&Math.abs(car.offset)>track.trackHalfWidth(car.distance)+.6;
+   const ground=pit==='none'&&Math.abs(car.offset)>track.trackHalfWidth(car.distance)+.6
+    ?surfaceAt(track,car.distance,car.offset):'track';
+   const dirt=ground==='gravel'||ground==='grass';
    const hit=car.lastImpact;
-   if(highQuality&&hit&&hit.time<=r.time&&r.time-hit.time<.75&&impactTime[i]!==hit.time){
+   const strength=hit?.strength??.55;
+   const sliding=hit&&pit==='none'&&(hit.strength??0)>.18&&r.time>hit.time&&r.time-hit.time<.13+.38*strength;
+   if(hit&&hit.time<=r.time&&r.time-hit.time<.75&&impactTime[i]!==hit.time&&strength>=.09){
     impactTime[i]=hit.time;
-    const power=Math.sqrt(hit.strength??.55),rail=hit.source==='BARRIER';
-    const total=Math.round((rail?14:8)*power);
+    const power=Math.sqrt(strength),rail=hit.source==='BARRIER';
+    const total=Math.round((highQuality?(rail?14:8):4)*power);
     for(let j=0;j<total;j++){
      const lateral=rail&&hit.side?-hit.side*(.22+.18*j):Math.sin(j*2.4)*1.7;
      emit((hit.station??car.distance)-j*.09,hit.offset??car.offset,hit.time,lateral,
-      (hit.speed??velocity)*(.08+.014*j),(.14+.028*j)*power,.25);
+      (hit.speed??velocity)*(.08+.014*j),(.17+.035*j)*power,dirt?1:0);
     }
    }
    if(highQuality&&velocity>48&&(r.control?.wetness??0)>.32){
@@ -108,10 +113,11 @@ export function surfaceEffects(scene:T.Scene,track:Track,heightAt:(d:number)=>nu
      pose.scale.set(.065,2.6,1);pose.updateMatrix();ribbons.setMatrixAt(ribbons.count++,pose.matrix);
     }
    }
-   if((locked||wheelspin||dirt||launch)&&velocity>(launch?.1:2)){
-    const axle=wheelStations[locked?0:2].z;
-    const halfTrack=Math.abs(wheelStations[locked?0:2].x);
-    const yaw='heading' in car?car.heading??0:0;
+   if((locked||wheelspin||dirt||launch||sliding)&&velocity>(launch?.1:2)){
+    const front=locked||(sliding&&!hit.rear);
+    const axle=wheelStations[front?0:2].z;
+    const halfTrack=Math.abs(wheelStations[front?0:2].x);
+    const yaw='heading' in car?car.heading??0:'impactYaw' in car?car.impactYaw??0:0;
     if(lastAxle[i]!==axle){trail[i]=NaN;lastAxle[i]=axle;}
     if(!launch&&r.time>last[i]){
      const dt=Math.min(.09,r.time-last[i]),spacing=dirt?1.05:.65;
@@ -143,7 +149,7 @@ export function surfaceEffects(scene:T.Scene,track:Track,heightAt:(d:number)=>nu
       pose.position.set((a.x+b.x)*.5,(h0+h1)*.5+.032,(a.z+b.z)*.5);
       pose.rotation.set(-Math.PI/2-Math.atan2(h1-h0,length),Math.atan2(b.x-a.x,b.z-a.z),0,'YXZ');
       pose.scale.set(1,Math.hypot(length,h1-h0)+.013,1);pose.updateMatrix();
-      pressure.setX(markIndex,T.MathUtils.clamp('brake' in car?car.brake??.6:.6,0,1));pressure.needsUpdate=true;laid.setX(markIndex,r.time);laid.needsUpdate=true;lastMark=r.time;
+      pressure.setX(markIndex,T.MathUtils.clamp(sliding?strength:'brake' in car?car.brake??.6:.6,0,1));pressure.needsUpdate=true;laid.setX(markIndex,r.time);laid.needsUpdate=true;lastMark=r.time;
       marks.setMatrixAt(markIndex,pose.matrix);markIndex=(markIndex+1)%384;marks.count=Math.min(384,marks.count+1);
      }marks.instanceMatrix.needsUpdate=true;trail[i]=car.distance;lastOffset[i]=car.offset;lastYaw[i]=yaw;
     }else if(!Number.isFinite(travel)||travel<0||travel>=10){trail[i]=car.distance;lastOffset[i]=car.offset;lastYaw[i]=yaw;}

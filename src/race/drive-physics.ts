@@ -22,7 +22,8 @@ import {VEHICLE, brakeCapacity, drivetrain, forces} from './vehicle';
 import {applyImpact, damagedTurnIn, damageLevel, hitBarrier, resolveTraffic, type Impact} from './crashes';
 import {advanceField, trafficAhead} from './field-physics';
 import {classification, FIELD_STEP_TICKS, grid, gridSlot, opponents, playerEntry, type FieldCar} from './grid';
-import {arriveAtBox, manualPitEntry, pitBox, pitRoute, serviceComplete, STACK_GAP, teammateInBox} from './pit-service';
+import {abortedPitEntry, arriveAtBox, boxApproachSpeed, giveMergeRoom, manualPitEntry, pitApproachSpeed,
+ pitBox, pitQueueSpeed, pitRoute, serviceComplete, STACK_GAP, teammateInBox} from './pit-service';
 import {
  followNeutralisedQueue,
  incidentGap,
@@ -453,6 +454,7 @@ function fitDriveTyres(car: Car, requested: Compound, temperature: number) {
  const used = (car.compoundsUsed ??= [car.compound]);
  if (!used.includes(fitted)) used.push(fitted);
  if (sets) sets[fitted] = Math.max(0, sets[fitted] - 1);
+ car.previousCompound = car.compound;
  car.compound = fitted;
  car.wear = 0;
  car.temperature = temperature;
@@ -528,20 +530,20 @@ function stepAiCar(
  const outOfFuel = c.fuel <= .01;
  if (outOfFuel) target = Math.min(target, 40);
  if (saveFuel) target *= .92;
- if (c.pit !== 'none') target = Math.min(target, PIT_LIMIT);
+ if (c.pit !== 'none') target = Math.min(target, PIT_LIMIT, pitQueueSpeed(s,track,c));
  const toEntry = wrap(PIT_ENTRY - c.distance);
- if (c.instruction.box && c.pit === 'none' && toEntry < 260) target = Math.min(target, Math.sqrt(PIT_LIMIT ** 2 + 2 * 28 * toEntry));
+ if (c.instruction.box && c.pit === 'none' && toEntry < 260) target = Math.min(target, pitApproachSpeed(track,toEntry),pitQueueSpeed(s,track,c,true));
  const waiting = c.pit === 'entry' && teammateInBox(s, track, playerEntry(aiSeat), before, PIT_STOP);
  const remaining = wrap(PIT_STOP - before);
  if (c.pit === 'entry') {
   const toBox = Math.max(0, remaining - (waiting ? STACK_GAP : 0));
-  if (toBox < 35) target = Math.min(target, Math.sqrt(2 * 7 * toBox));
+  target = Math.min(target, boxApproachSpeed(toBox,c.speed));
  }
 
  const lookahead = clamp(c.speed * 0.25, 7, 24);
  const base = c.pit !== 'none' ? pitRoute(track, c.distance + lookahead, PIT_STOP) : racingLineOffset(c.distance + lookahead);
  const margin = trackHalfWidth(c.distance) - 1.05;
- const desired = c.pit !== 'none' || neutralised ? base : clamp(base + c.intent.offset * 0.45, -margin, margin);
+ const desired = c.pit !== 'none' || neutralised ? base : clamp(giveMergeRoom(s,track,c,base + c.intent.offset * 0.45), -margin, margin);
  const steerTarget = steeringTo(track, c.distance, c.offset, c.heading, lookahead, desired);
  c.steering += clamp(steerTarget - c.steering, -1.5 * DT, 1.5 * DT);
 
@@ -624,7 +626,10 @@ function stepAiCar(
  if (c.pit === 'entry' && !waiting && crossed(before, c.distance, PIT_STOP)) {
   arriveAtBox(c, track, PIT_STOP, PIT_STOP_SECONDS + damageRepairSeconds(c.damage));
  }
- if (c.pit === 'exit' && crossed(before, c.distance, PIT_EXIT)) c.pit = 'none';
+ if (c.pit === 'exit' && crossed(before, c.distance, PIT_EXIT)) {
+  c.pit = 'none';
+  delete c.previousCompound;
+ }
  for (let i = 0; i < DRS_ZONES.length; i++) {
   if (crossed(before, c.distance, DRS_ZONES[i].detection)) {
    const delta = wake.distance - c.distance;
@@ -783,7 +788,7 @@ export function stepDriveSession(session: DriveSession, inputs: PlayerInputs) {
   event(s,'collision',car.team,`${playerEntry(car.team).code} · ${hit.source} CONTACT · ${Math.round(damageLevel(car.damage)*100)}% DAMAGE`);
   if(car.team===seat)pushDriveAlert(session,'CAR CONTACT','red',2.4);
  };
- if(session.config.session==='race')resolveTraffic(cars,contactNames,track,s.time,DT,notify,s);
+ if(session.config.session==='race')resolveTraffic(cars,contactNames,track,s.time,DT,notify,s,((s.tick-1)%FIELD_STEP_TICKS)*DT);
  // === PLAYER CAR INTEGRATION ===
  if (c.finishTime === null) {
   const before = c.distance;
@@ -1026,7 +1031,9 @@ export function stepDriveSession(session: DriveSession, inputs: PlayerInputs) {
 
     // Off-track drag (grass/gravel slows you noticeably, just like real F1!)
     const halfW = trackHalfWidth(c.distance);
-    const offTrack = c.pit === 'none' && Math.abs(c.offset) > halfW + 0.85;
+    const enteringPits = session.config.session==='race' && c.offset*track.PIT_SIDE>0 &&
+     track.inZone(c.distance,track.pitOpenings[1][0],track.PIT_WALL_START);
+    const offTrack = c.pit === 'none' && !enteringPits && Math.abs(c.offset) > halfW + 0.85;
     tel.offTrack = offTrack;
     const offTrackDrag = offTrack ? (6.5 + c.speed * 0.14) : 0;
 
@@ -1041,11 +1048,15 @@ export function stepDriveSession(session: DriveSession, inputs: PlayerInputs) {
     // Pit limiter & pit stop braking assist
     const waiting = c.pit === 'entry' && teammateInBox(s, track, playerEntry(seat), before, PIT_STOP);
     const remaining = c.pit === 'entry' ? wrap(PIT_STOP - before) : Infinity;
-    if (c.pit === 'entry' && assists.pitAssist) {
-     const toBox = Math.max(0, remaining - (waiting ? STACK_GAP : 0));
-     const pitTarget = toBox < 38 ? Math.sqrt(2 * 8 * toBox) : PIT_LIMIT;
-     if (c.speed > pitTarget) accel = Math.min(accel, clamp((pitTarget - c.speed) * 4, -18, 0));
-     else if (c.speed < pitTarget - 0.5) accel = Math.max(accel, clamp((pitTarget - c.speed) * 3, 0, 8));
+    if (assists.pitAssist && session.config.session==='race') {
+     if(c.pit !== 'none'){
+      const toBox = remaining - (waiting ? STACK_GAP : 0);
+      const pitTarget = Math.min(PIT_LIMIT,boxApproachSpeed(toBox,c.speed),pitQueueSpeed(s,track,c));
+      accel = clamp((pitTarget-c.speed)*3.5,-18,8);
+     }else if(session.mfd.boxRequested && wrap(PIT_ENTRY-c.distance)<260){
+      const approach=Math.min(pitApproachSpeed(track,wrap(PIT_ENTRY-c.distance)),pitQueueSpeed(s,track,c,true));
+      accel=Math.min(accel,clamp((approach-c.speed)*3.5,-brakeMax,12));
+     }
     }
 
     c.acceleration = accel;
@@ -1141,10 +1152,15 @@ export function stepDriveSession(session: DriveSession, inputs: PlayerInputs) {
 
     // Pit entry / stop / exit
     if (session.config.session === 'race') {
-     if (c.pit === 'none' && (assists.pitAssist
-      ? session.mfd.boxRequested && crossed(before, c.distance, PIT_ENTRY)
-      : manualPitEntry(c, track))) {
+     if (!assists.pitAssist && abortedPitEntry(c,track)) {
+      c.pit='none';
+      session.mfd.boxRequested=c.instruction.box=false;
+      event(s,'pit',seat,'PIT ENTRY ABORTED · Limiter off');
+     }
+     if (c.pit === 'none' && ((assists.pitAssist && session.mfd.boxRequested && crossed(before, c.distance, PIT_ENTRY))
+      || manualPitEntry(c, track))) {
       c.pit = 'entry';
+      c.speed = Math.min(c.speed,PIT_LIMIT);
       c.drs = session.drsArmed = tel.drsAvailable = tel.drsZone = false;
       event(s, 'pit', seat, 'BOX BOX · PIT LIMITER ON');
       pushDriveAlert(session, 'PIT LIMITER ENGAGED · 80 KM/H', 'amber', 2.4);
@@ -1158,20 +1174,24 @@ export function stepDriveSession(session: DriveSession, inputs: PlayerInputs) {
      }
      if (c.pit === 'exit' && crossed(before, c.distance, PIT_EXIT)) {
       c.pit = 'none';
+      delete c.previousCompound;
       event(s, 'pit', seat, 'PIT EXIT CLEAR');
       pushDriveAlert(session, 'PIT EXIT CLEAR · PUSH NOW', 'green', 2.0);
      }
     }
 
     // Track limits warnings & Time Trial lap invalidation
-    if (c.pit === 'none' && Math.max(Math.abs(c.offset), Math.abs(preBarrierOffset)) > halfW + 1.05) {
+    if (c.pit!=='none'||Math.abs(c.offset)<=halfW) {
+     if(c.outsideTrack)delete c.outsideTrack;
+    } else if (!enteringPits && Math.max(Math.abs(c.offset), Math.abs(preBarrierOffset)) > halfW + 1.05) {
      if (session.config.session === 'time-trial') {
       if (!session.lapInvalid) {
        session.lapInvalid = true;
        tel.lapInvalid = true;
        pushDriveAlert(session, 'LAP INVALIDATED · TRACK LIMITS', 'red', 2.6);
       }
-     } else if (s.time - c.lastLimit > 4.5) {
+     } else if (!c.outsideTrack && s.time - c.lastLimit > 4.5) {
+      c.outsideTrack = true;
       c.lastLimit = s.time;
       c.warnings++;
       const pen = c.warnings % 3 === 0;
@@ -1284,9 +1304,9 @@ export function stepDriveSession(session: DriveSession, inputs: PlayerInputs) {
  if (session.config.session === 'race') {
   stepAiCar(s, aiSeat, priorPlayer, track, paceScale, restriction, neutralised, queue, wearScale);
   if (s.tick % FIELD_STEP_TICKS === 0 && s.field.length) {
-   advanceField(s, track, FIELD_STEP_TICKS * DT * paceScale, queue);
+   advanceField(s, track, FIELD_STEP_TICKS * DT, queue, {paceScale});
   }
-  resolveTraffic(cars,contactNames,track,s.time,0,notify,s);
+  resolveTraffic(cars,contactNames,track,s.time,0,notify,s,(s.tick%FIELD_STEP_TICKS)*DT);
   s.leader = s.cars.a.distance >= s.cars.b.distance ? 'a' : 'b';
   if (c.finishTime !== null && ai.finishTime !== null && s.field.every(car => car.finishTime !== null)) {
    s.phase = 'finished';

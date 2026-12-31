@@ -101,6 +101,8 @@ Each webhook carries a rich telemetry **summary** (`compound`, `tyreWear`, `avai
 
 ### 2. Tyres, compounds & FIA sporting rules
 
+In the standalone game, use **Quick race** to go straight to the grid or open **Race** to choose starting tyres. The briefing shows the forecast, starting position and estimated laps to 65% wear at a balanced dry pace. You can change the fitted set until the lights come on. The garage returns the previous set to your allocation each time.
+
 - **Five compounds:** `soft`, `medium`, `hard`, `intermediate`, and `wet`, each with distinct peak grip, thermal window, wear curve, and wet-grip crossover characteristics.
 - **Finite weekend tyre sets:** Starting allocation is `3 Soft / 2 Medium / 2 Hard / 3 Intermediate / 2 Wet` (minus the fitted starting set). Boxing requires at least one remaining set of the requested compound.
 - **Two-compound dry rule:** In dry races (3+ laps), every car must use at least **two distinct dry compounds** or incur a **`+30 s` post-race penalty**.
@@ -109,7 +111,7 @@ Each webhook carries a rich telemetry **summary** (`compound`, `tyreWear`, `avai
 ### 3. Pit stops, double-stacking & crash damage
 
 - **Pit commitment & traffic projection:** Strategy telemetry tracks `distanceToPitCommitmentM`, `estimatedRejoinPosition`, and nearby rejoin traffic so you can time undercuts and overcuts cleanly.
-- The **pit limiter** caps speed at 80 km/h. A normal tyre change takes 2.6 seconds. Each wheel has its own status light. Repairs, a teammate in the box or traffic in the fast lane can delay release.
+- The **pit limiter** caps speed at 80 km/h. A normal tyre change takes 2.6 seconds. Each garage has a live stop clock and four wheel indicators. The crew can repair the front or rear of the car and will hold it on the jacks if needed. If you see **Hold for traffic** after the wheels are locked, wait for the green release.
 - With **Pit Assist** off, steer through the pit opening and follow the distance and braking cues. Cross the box marker straight, within 1.1 m of the centre and at 30 km/h or less. If you miss, continue to the exit on the same tyres.
 - In **Drive**, T-cam and chase cut to your crew while the car is stationary. The driving view returns before release. Press **C** to override the cut. Cockpit, nose and reduced-motion views stay with the driver.
 - **Collisions & wing damage:** Car-to-car contact and barrier impacts apply panel/wing damage that degrades aero performance and adds up to **`+8.0 s` pit repair time** (`estimatedRepairSeconds`).
@@ -122,11 +124,13 @@ Open **Open spectator ↗** in a browser during a live race to access the **Race
 
 ![Live Race Control panel with Safety Car deployed and heavy rain falling on Ferrari 44 T-cam view](docs/screenshots/race-control-rain.png)
 
-- **Safety Car:** Deploy immediately or queue for the start of the next leader lap; call **Safety car in next lap** to clear the neutralised queue.
+- Deploy the **Safety Car** immediately or queue it for the start of the leader’s next lap. The GT has alternating amber lights and its own V8 sound. During deployment, open **More cameras → Safety car** in Watch for a rear tracking shot with GT speed, field limit and distance to release. By default it leads for about a lap, using the pit entrance before the nearest restart line. Choose **Safety car in next lap** for an earlier restart at the next crossing. The lights and map marker turn green on the final approach to pit entry. Broadcast resumes automatically at the restart. Hold position until the restart line, even after the car has entered the pit lane.
 - **Full-Course Yellow:** Neutralises the field with speed limits for 30 race seconds (or until cleared).
 - **Rain & track wetness:** Switch between **Dry**, **Light**, **Moderate**, and **Heavy** rain. Wetness evolves dynamically with per-sector drying/wetting rates (`sectorWetness`) and compound grip curves so strategists must judge the slick ↔ intermediate ↔ wet crossover themselves.
 
 Every race control change triggers a fresh strategy event for subscribed strategists.
+
+![Tracking the safety car into Maggotts at Silverstone, with the amber lights, field limit, race leader and distance to release](docs/screenshots/safety-car.png)
 
 ### 5. Manual cockpit driving
 
@@ -141,13 +145,22 @@ Choose **Manual** under **Who’s driving** in the MCP Race menu—or open `/?dr
 | `W` / `↑` | Throttle |
 | `S` / `↓` | Brake |
 | `A` / `D` | Steer |
-| `Space` | DRS (when eligible in DRS zones) |
+| `Space` / `F` | DRS when eligible in a DRS zone |
+| `E` / `Q` | Shift up / down with the manual gearbox |
+| `1` / `2` | Cycle ERS modes |
+| `[` / `]` | Decrease / increase front brake bias |
 | `Shift` | ERS Overtake Boost |
 | `P` | Pit this lap, or stay out if a stop is already called |
 | `T` | Next tyres, also after the stop is called |
-| `C` / `V` | Cycle Camera / Rear View |
+| `C` / `B` | Cycle camera / Rear view |
+| `V` | Toggle sound |
+| `Backspace` / `R` | Rewind four seconds / Quick restart in a local race |
 | `G` | Switch Driver Mode (Manual / Autopilot) |
 | `Esc` | Cockpit Menu |
+
+Hold the throttle during the start lights to balance launch revs with a keyboard or touch button. An analogue trigger lets you set the revs yourself. An amber chevron warns of a car closing from behind on that side. Two red chevrons mean the car is alongside. **Brake** warns of an imminent rear-end collision.
+
+The timing tower measures the gap at the same point on track. When you join a race in progress or rewind, it shows metres until it has a reference time. The compact tower keeps your car and the nearest rivals visible. A lap invalidated by track limits or a rewind cannot replace your circuit best.
 
 **Driving help** has three settings. Choose one under **Manual** in the race setup, or during a race in the cockpit menu (`Esc`):
 
@@ -160,8 +173,8 @@ Configurable assists include **Steering & braking help** (`high` / `low` / `off`
 ### 6. Broadcast cameras, ChatGPT Radio & Event Log
 
 - **Cameras:** **44 Onboard**, **63 Onboard** (driver’s-eye view with physical halo, rear-view mirrors, live steering-wheel dash, and articulated gloves), **44 T-cam**, **63 T-cam**, **Broadcast** (stabilised auto-director), **Aerial**, **Side**, **Chase**, **Pits**, **Sphere / The Strip** (Las Vegas), **The Wing / Maggotts** (Silverstone), **Eau Rouge / Pouhon / Fan Zone / Weather Radar** (Spa), and **Showroom** (Colour / Clay / Wireframe turntable).
-- After the flag in **Watch** or **Drive**, open **Replay** and switch between the race highlight and the last eight seconds. Use the markers to jump to a pass, pit stop, impact or finish. Pause, scrub, step with the arrow keys, or change speed from 0.25× to 2×. **Director** follows the action automatically. You can switch to the cable, aerial, trackside, pit or driver cameras at any point.
-- **Sound** and **Music** have separate controls. The mix follows the selected camera, with an original score for the grid, lights, race and finish. Wheel guns, seating, torque and release follow the service clock.
+- After the flag, choose **Instant replay** in Drive or **Replay the battle** in Watch. **Race finish** follows the classified winner across the line, including drivers from the wider field. **Latest** shows the final seconds of the session. **Highlight** returns to the featured incident. Use the markers to jump to a pass, pit stop, impact or finish. Pause, scrub, step with the arrow keys, or change speed from 0.25× to 2×. **Director** follows the action automatically. You can switch to the cable, aerial, trackside, pit or driver cameras at any point.
+- **Sound** and **Music** have separate controls. Each camera has its own engine and road mix. Listen for the ignition cut on upshifts, the rev match on downshifts, and distinct sounds for light contact, a sustained scrape and broken carbon. The original score changes between the grid, lights, race, last lap and finish. Wheel guns, seating, torque and release follow the service clock.
 - **ChatGPT Radio:** Pinned radio banner inside the race feed with car number, team waveform, progressive transcript, and optional browser speech readout when audio is unmuted.
 - **Event Log:** Open by default below the broadcast with filter pills (**All**, **Strategist**, **Radio**), unread counter / jump-to-latest button, preserved scroll position, and expandable formatted JSON payloads with one-click copy.
 
@@ -312,6 +325,7 @@ npm run test:mcp         # Playwright MCP Apps & host sandbox E2E tests
 npm run test:worker      # Playwright Cloudflare workerd + Durable Object + webhook E2E tests
 npm run test:e2e         # Playwright web and cockpit E2E tests
 npm run test:visual      # Opt-in car and circuit reference captures
+npm run test:pit-traffic          # Eight full-grid races, including a storm and safety car recall at each circuit
 npm run test:circuits -- auto dry  # 1080p frame times across 12 camera and circuit combinations
 npm run test:circuits -- high wet  # Repeat in heavy rain with projected reflections
 npm run compare:circuits -- artifacts/before artifacts/after  # Compare matched runs for both presets

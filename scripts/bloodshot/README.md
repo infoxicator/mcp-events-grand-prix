@@ -9,8 +9,10 @@ Run the following from the game root after `npm ci`. The model and tree builds u
 ```sh
 export BLOODSHOT_HOME="$HOME/Documents/tools/bloodshot"
 npm run scenery:build
+npm run safety:build
 npm run woodland:build
 npm run lighting:build
+npm run cards:build
 ```
 
 Set `BLOODSHOT_HOME` only if the installation is elsewhere. The [build script](build.mjs) copies a Git snapshot and its packages into `artifacts/bloodshot/<revision>`. For an isolated build, set `BLOODSHOT_BUILD_ROOT` to your scratch directory. The default compiler cache lives in a private temporary folder. To reuse it between builds, set `BLOOD_CACHE_DIR` to a private folder with mode 0700 outside all source checkouts. You can override `BLOOD_BIN`, `BLOOD_STD_STORE`, `BLOOD_CACHE_DIR` and `CLANG_MODULE_CACHE_PATH`. The installed scenes and the rest of the artist's checkout stay untouched.
@@ -32,10 +34,17 @@ Set `BLOODSHOT_HOME` only if the installation is elsewhere. The [build script](b
 | 30 | Historical replay car, packed independently in `timing-car.glb.gz` |
 | 31–32 | Hospitality suite with a sun deck, garage loading bay and apron |
 | 33 | Exposure surfaces for the main and tail rotors in the opening shot |
+| 34–35 | Double-sided timing bridge and trackside video wall |
 
-The script verifies the scene, exports each frame as glTF, then [packs](pack.mjs) each scenery model into one indexed primitive in `trackside.glb.gz`. The historical map draws the entire field with instances of its own model and applies team colours only to the painted bodywork. Positions retain floating-point precision. Normals use signed normalized bytes. UVs and linear vertex colours use normalized 16-bit values. The two three-component integer streams have a fourth padding component for alignment. The four normalized `_SURFACE` bytes encode roughness, metalness, emissive intensity divided by eight, and a material ID divided by 255. Surface ID 7 applies the constructor colour to enamel stripes. IDs 8 and 9 follow the main and tail rotor shafts. If a print panel's topology changes, update the ID selection in the packer. [Trackside scenery](../../src/race/trackside-scenery.ts) places and animates the models and [venue print](../../src/race/venue-print.ts) draws the panels at runtime.
+The script verifies the scene, exports each frame as glTF, then [packs](pack.mjs) each scenery model into one indexed primitive in `trackside.glb.gz`. The historical map draws the entire field with instances of its own model and applies team colours only to the painted bodywork. Positions retain floating-point precision. Normals use signed normalized bytes. UVs and linear vertex colours use normalized 16-bit values. The two three-component integer streams have a fourth padding component for alignment. The four normalized `_SURFACE` bytes encode roughness, metalness, emissive intensity divided by eight, and a material ID divided by 255. Surface ID 7 applies the constructor colour to enamel stripes. IDs 8 and 9 follow the main and tail rotor shafts. IDs 10 and 11 select the two sides of the live timing display and ID 12 selects the video feed. Keep each display panel as one quad. The [signal controller](../../src/race/circuit-signals.ts) supplies the leader, lap count, flags, classification, speeds and map without a second scene render. If a print panel's topology changes, update the ID selection in the packer. [Trackside scenery](../../src/race/trackside-scenery.ts) places and animates the models and [venue print](../../src/race/venue-print.ts) draws the panels at runtime.
 
 The helicopter's glass, sill, paint and body panels use the same moulded cross sections. The rotor vertices carry separate surface codes for rotation in the aircraft draw. Inside 40 m the tour camera also draws a four-triangle shutter effect, using the same two angular speeds as the blades. Shared displays skip that pass.
+
+### Safety car
+
+[safety-gt.blood](safety-gt.blood) uses +Z forward and Y up. The three frames export fixed equipment and crew, the vinyl pattern, and a single wheel face. The [packer](pack-safety.mjs) fits the pattern to the body panels of the game's original [GT shell](gt-shell.glb.gz), combines fixed trim by material and shares the rolling assembly across all four wheels. Run `npm run safety:build` to regenerate [the race model](../../src/race/assets/safety-gt.glb.gz). Only this packed model is sent to the browser.
+
+Keep `BeaconL` and `BeaconR` separate, with emitters at the front, rear and roof of the car. The [runtime](../../src/race/safety-car-model.ts) changes the active bank every quarter second using race time. Both banks glow steadily during recall or reduced motion. Check the wheel centres and the spray anchors together when changing the wheelbase. [Car asset tests](../../__test__/car-assets.test.ts) check the contact patches, geometry and beacon layout.
 
 ### Trees
 
@@ -46,6 +55,10 @@ The helicopter's glass, sill, paint and body panels use the same moulded cross s
 If a sky changes, run `node scripts/pack-skies.mjs /path/to/hdrs` before baking lighting. Use the four 4K Pure Sky HDR files listed in the [asset credits](../../src/race/assets/ATTRIBUTION.md), keeping the original filenames. Silverstone uses its existing six-face sky.
 
 Rebuild lighting after changing models, placement, skies or lights. For one venue, use `npm run lighting:build -- spa-francorchamps`. Other IDs are `monza`, `silverstone` and `las-vegas`. [The bake](bake-probes.mjs) opens a local, unbranded copy of the race environment, blocks external requests and waits for the circuit textures. [The capture camera](probe-camera.mjs) samples 256 positions at car height around the lap. A 16 × 16 atlas holds 128 × 64 directional maps with four pixels of padding per side. The shaders recover linear radiance with `8 * rgb³` and blend adjacent views across the start line.
+
+### Race setup images
+
+Run `npm run cards:build` after lighting or livery changes. [The capture script](circuit-cards.mjs) renders the four circuits and both drivers locally in Chromium, checking for WebGL errors before encoding the WebP files. Use `npm run cards:build -- monza driver-a` to regenerate a subset. The standalone menu loads the images. They are excluded from the embedded MCP app.
 
 ## Check the result
 
@@ -80,6 +93,10 @@ BENCH_CASE=monza-inline,monza-expanded,spa-inline,spa-expanded,vegas-inline,vega
 BENCH_SECONDS=15 BENCH_STILLS=0 BENCH_DRAW_ATTRIBUTION=0 \
 node --import tsx scripts/mcp-perf-bench.mjs after
 ```
+
+Measure the GT with `BENCH_CASE=silverstone-safety,vegas-safety-inline` and the same 15-second settings. The test follows the moving car in daylight and at night, starting on amber and requiring a green signal, an 80 km/h speed reading and a pit lane location. These scenarios require the tracking camera, so leave them out of comparisons to earlier builds without that camera.
+
+For the four stress cases, append `,drive-stress,monza-inline-stress,vegas-expanded-stress,silverstone-inline-stress` to the same `BENCH_CASE` value on both runs. These cases use Chromium's 4× CPU slowdown and a device scale factor of 2. Compare them separately from the normal 1× cases.
 
 Run `npm run compare:mcp -- artifacts/perf-check/before artifacts/perf-check/after` against the base build. The comparison checks each baseline case, reports any new cases separately and compares the smallest drawing buffers sampled during the race and after each resume. It flags a drop of more than 0.1 fps, a p99 increase above 1 ms, more frames over 25 ms or reduced resolution. Older reports with only a maximum frame time can detect the first interval over 25 ms. Repeat a flagged case on an idle machine to distinguish a repeatable stall from scheduling noise.
 

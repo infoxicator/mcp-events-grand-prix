@@ -20,7 +20,7 @@ function surface(name,material,count){
   return 0;
 }
 
-export async function pack(parts,revision){
+export function glbWriter(revision){
   const chunks=[];
   const doc={asset:{version:'2.0',generator:'Bloodshot',extras:{revision}},
     extensionsUsed:['KHR_mesh_quantization'],extensionsRequired:['KHR_mesh_quantization'],
@@ -34,6 +34,24 @@ export async function pack(parts,revision){
     const count=byteStride?bytes.length/byteStride:array.length/(type==='SCALAR'?1:Number(type.at(-1)));
     return doc.accessors.push({bufferView,type,componentType,count,...options})-1;
   }
+  function finish(){
+    const json=Buffer.from(JSON.stringify(doc)),padded=(json.length+3)&~3,bin=Buffer.concat(chunks);
+    const header=Buffer.alloc(28+padded,32);
+    header.write('glTF');
+    header.writeUInt32LE(2,4);
+    header.writeUInt32LE(header.length+bin.length,8);
+    header.writeUInt32LE(padded,12);
+    header.write('JSON',16);
+    json.copy(header,20);
+    header.writeUInt32LE(bin.length,20+padded);
+    header.write('BIN\0',24+padded);
+    return Buffer.concat([header,bin]);
+  }
+  return {doc,stream,finish};
+}
+
+export async function pack(parts,revision){
+  const {doc,stream,finish:encode}=glbWriter(revision);
   for(const [name,bytes] of parts){
     const gltf=await new GLTFLoader().parseAsync(bytes.buffer.slice(bytes.byteOffset,bytes.byteOffset+bytes.byteLength),'');
     assert.equal(gltf.asset.generator,'bloodshot');
@@ -45,7 +63,9 @@ export async function pack(parts,revision){
       const {geometry:g,material:m,matrixWorld:world}=mesh;
       const {position:pos,normal:norm,uv:tex}=g.attributes;
       const offset=position.length/3;
-      const kind=surface(name,m,g.index.count);
+      // Both sides of the start gantry read left to right on approach.
+      const kind=name==='timing'&&g.index.count===6?(world.elements[12]*world.elements[14]<0?10:11):
+        name==='video-wall'&&g.index.count===6?12:surface(name,m,g.index.count);
       assert.ok(world.determinant()>0,'Mirrored or collapsed casting in '+name);
       nm.getNormalMatrix(world);
       const gain=m.emissive.r+m.emissive.g+m.emissive.b>0?m.emissiveIntensity:0;
@@ -67,7 +87,7 @@ export async function pack(parts,revision){
       for(let i=0;i<g.index.count;i++)indices.push(offset+g.index.getX(i));
     });
     assert.ok(indices.length&&position.length<65536*3);
-    const expectedKind={portal:1,tribuna:1,beacon:2,flag:3,blade:4,hauler:6,estate:6,workshop:7,trolley:7,aircraft:8,'timing-car':7,club:7,dock:7}[name];
+    const expectedKind={portal:1,tribuna:1,beacon:2,flag:3,blade:4,hauler:6,estate:6,workshop:7,trolley:7,aircraft:8,'timing-car':7,club:7,dock:7,timing:10,'video-wall':12}[name];
     if(expectedKind)assert.ok(finish.some((n,i)=>i%4===3&&n===expectedKind),'Missing surface in '+name);
     const attributes={
       POSITION:stream(new Float32Array(position),'VEC3',5126,{min:bounds.min.toArray().map(Math.fround),max:bounds.max.toArray().map(Math.fround)}),
@@ -79,15 +99,5 @@ export async function pack(parts,revision){
     const mesh=doc.meshes.push({name,primitives:[{attributes,indices:stream(new Uint16Array(indices),'SCALAR',5123)}]})-1;
     doc.scenes[0].nodes.push(doc.nodes.push({name,mesh})-1);
   }
-  const json=Buffer.from(JSON.stringify(doc)),padded=(json.length+3)&~3,bin=Buffer.concat(chunks);
-  const header=Buffer.alloc(28+padded,32);
-  header.write('glTF');
-  header.writeUInt32LE(2,4);
-  header.writeUInt32LE(header.length+bin.length,8);
-  header.writeUInt32LE(padded,12);
-  header.write('JSON',16);
-  json.copy(header,20);
-  header.writeUInt32LE(bin.length,20+padded);
-  header.write('BIN\0',24+padded);
-  return Buffer.concat([header,bin]);
+  return encode();
 }

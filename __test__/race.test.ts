@@ -12,7 +12,18 @@ describe('deterministic fixed-step race',()=>{
  it('tyre wear, temperature and fuel change grip and pace',()=>{const s=run(20);expect(s.cars.a.wear).toBeGreaterThan(0);expect(s.cars.a.fuel).toBeLessThan(34);const g=grip(s.cars.a);s.cars.a.wear=1;expect(grip(s.cars.a)).toBeLessThan(g);});
  it('slipstream rewards a following car and dirty air reduces cornering grip',()=>{const s=createRace(),c=s.cars.b,r=s.cars.a;c.distance=r.distance-25;c.offset=r.offset;expect(aero(c,r).slipstream).toBeGreaterThan(0);expect(aero(c,r).dirtyAir).toBeGreaterThan(0);c.offset=8;expect(aero(c,r).slipstream).toBe(0);});
  it('stops for exactly 2.6s, fits tyres and enforces the limiter',()=>{const s=createRace();s.phase='racing';const c=s.cars.a;c.pit='stopped';c.instruction.tyre='hard';c.wear=.7;for(let i=0;i<Math.round(PIT_STOP_SECONDS/DT)-1;i++)stepRace(s);expect(c.stops).toBe(0);stepRace(s);expect(c.stops).toBe(1);expect(c.compound).toBe('hard');expect(c.wear).toBe(0);run(4,s);expect(c.speed).toBeLessThanOrEqual(PIT_LIMIT);});
- it('issues track-limit warnings and five-second penalties',()=>{const s=createRace();s.phase='racing';s.cars.a.offset=12;s.cars.a.intent.offset=12;for(let i=0;i<12/DT;i++)stepRace(s);expect(s.cars.a.warnings).toBeGreaterThanOrEqual(3);expect(s.cars.a.penalty).toBe(5);});
+ it('counts each trip beyond the line once, with five seconds for three distinct excursions',()=>{
+  const s=createRace();s.phase='racing';s.field=[];s.cars.b.finishTime=0;
+  const car=s.cars.a,controls={a:{throttle:0,brake:1,steering:0}};
+  Object.assign(car,{distance:600,offset:12});
+  for(let excursion=1;excursion<=3;excursion++){
+   car.offset=12;
+   for(let i=0;i<12/DT;i++)stepRace(s,controls);
+   expect(car.warnings).toBe(excursion);
+   expect(car.penalty).toBe(excursion===3?5:0);
+   car.offset=0;stepRace(s,controls);
+  }
+ });
 });
 describe('two-speed mock agents',()=>{
  it('engineer calls the undercut; the fast driver obeys manage and attack',()=>{const s=createRace();s.cars.a.distance=4400;const call=mockEngineer(s,'a');expect(call.box).toBe(true);expect(call.tyre).toBe('hard');expect(call.line).toContain('undercut');s.cars.a.instruction={...call,pace:'manage',tactic:'attack',ers:'deploy'};s.cars.b.distance=4430;const d=mockDriver(s,'a');expect(d.speedBias).toBeLessThan(0);expect(d.side).not.toBe('hold');expect(d.ers).toBe(true);});
