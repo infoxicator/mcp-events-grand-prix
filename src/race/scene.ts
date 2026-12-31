@@ -563,8 +563,8 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
   mirrorLights.environment=scene.environment;mirrorLights.fog=scene.fog;
   scene.traverse(o=>{
    if(!(o instanceof T.Mesh)||Array.isArray(o.material)||o instanceof T.LOD||!o.layers.test(camera.layers))return;
-   // Water reflectors launch a nested scene pass and must only draw in the live venue.
-   if('isReflector' in o)return;
+   // The lake skips its reflection pass for the named warmup camera.
+   // Compile the water surface now to avoid a synchronous link on the Strip.
    // InstancedMesh and BatchedMesh both inherit the public type "Mesh".
    // Their program keys differ even without per-instance colours.
    const kind=o instanceof T.BatchedMesh?'batch':o instanceof T.InstancedMesh?'instances':o.type;
@@ -678,8 +678,11 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    if(o instanceof T.Mesh&&(!embedded||o.castShadow||/haloink|glove|wheeldish|wheel exposure/i.test(o.name)))objects.push(o);
   });
   field.root.traverse(o=>{if(o instanceof T.InstancedMesh)objects.push(o);});
+  // Signage loads with the field, sometimes after the first circuit scan.
+  // Submit the DRS boards with the other field instances before a TV cut.
+  field.signage.traverse(o=>{if(o instanceof T.InstancedMesh)objects.push(o);});
+  objects.push(...crew.warmMeshes(embedded));
   if(!embedded){
-   objects.push(...crew.warmMeshes());
    // compile() links the survey shaders but does not upload their meshes
    // or textures. Submit one primitive from each static geometry before
    // the first camera cut can reveal an entire district in one frame.
@@ -1336,8 +1339,17 @@ export function createScene(container:HTMLElement,track:Track=getTrack(),quality
    target.setFromMatrixPosition(flight(race.time,flightPose));
    towardsPits.set(straight.x,circuit.heightAt(-133-125*t)+3,straight.z);
    camera.position.subVectors(target,towardsPits).normalize().multiplyScalar(17+9*t).add(target);
-   camera.position.y+=3.3;
-   camera.lookAt(target);camera.fov=31+4*t;cameraLabel='FLIGHT / PADDOCK';
+   // Drift past the nose to reveal the pit straight over the tail.
+   const forward=towardsPits.setFromMatrixColumn(flightPose,2);
+   camera.position.addScaledVector(forward,9.6-16*t);
+   camera.position.y+=2.9+1.4*t;
+   target.addScaledVector(forward,-.88);
+   // Protect the rotor tips in portrait without stretching the lens past 66°.
+   const tangent=Math.tan(T.MathUtils.degToRad((31+4*t)*.5))*Math.max(1,1.45/camera.aspect);
+   const limit=Math.tan(T.MathUtils.degToRad(33));
+   if(tangent>limit)camera.position.sub(target).multiplyScalar(tangent/limit).add(target);
+   camera.lookAt(target);camera.fov=T.MathUtils.radToDeg(2*Math.atan(Math.min(tangent,limit)));
+   cameraLabel='FLIGHT / PADDOCK';
   }else if(mode==='flythrough'){
    // Keep the tour over the track in Vegas and follow the height of the
    // terrain through Eau Rouge. Smooth the heading across short chicanes.

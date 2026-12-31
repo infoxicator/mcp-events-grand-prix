@@ -50,7 +50,7 @@ if(process.argv.includes('--woodland')){
   'solar','plant',
   'cascina','control',
   'auberge','cabaret',
-  'aircraft','timing-car','club','dock'];
+  'aircraft','timing-car','club','dock','rotors'];
  copyFileSync(join(here,'trackside.blood'),join(cwd,'src/examples/flagship/trackside.blood'));
  run('./scripts/bloodshot',['verify','trackside']);
  for(const [index,name] of parts.entries()){

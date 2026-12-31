@@ -332,6 +332,42 @@ export function scenerySites(track:Track,land:CircuitLand){
  return sites;
 }
 
+// Integrate the passage of each blade over a short camera exposure.
+// This single transparent pass only runs close enough to see the blades.
+function shutterMaterial(clock:{value:number},night:boolean){
+ const material=new T.ShaderMaterial({
+  name:'Helicopter shutter',transparent:true,side:T.DoubleSide,depthWrite:false,
+  uniforms:{seconds:clock},
+  vertexShader:`
+   varying vec3 disc;
+   void main(){
+    bool mainRotor=abs(position.y-1.85)<.001;
+    disc=mainRotor?vec3(position.z,-position.x,0.):vec3(position.y-1.43,position.z+7.18,1.);
+    gl_Position=projectionMatrix*modelViewMatrix*vec4(position,1.);
+   }`,
+  fragmentShader:`
+   varying vec3 disc;
+   uniform float seconds;
+   void main(){
+    bool tail=disc.z>.5;
+    float radius=length(disc.xy),rate=tail?187.7:35.61;
+    float interval=tail?3.14159265:2.09439510;
+    float behind=mod(seconds*rate-atan(disc.y,disc.x)+.06,interval);
+    float trail=1.-smoothstep(.03,rate/82.+.06,behind);
+    float tip=tail?1.087:6.024;
+    float px=max(.002,fwidth(radius));
+    float cover=smoothstep(.14,.43,radius)*(1.-smoothstep(tip-px,tip+px,radius));
+    float paint=smoothstep(tip-(tail?.132:.304),tip-(tail?.108:.281),radius);
+    vec3 tone=mix(vec3(.032,.042,.063),tail?vec3(.63,.66,.68):vec3(.86,.51,.03),paint);
+    gl_FragColor=vec4(tone*${night?'.24':'1.'},cover*trail*(tail?.135:.19));
+    #include <tonemapping_fragment>
+    #include <colorspace_fragment>
+   }`,
+ });
+ material.forceSinglePass=true;
+ return material;
+}
+
 function sceneryMaterial(print:T.Texture,time:{value:number},night:boolean,flight:{value:number}){
  const m=new T.MeshStandardMaterial({map:print,vertexColors:true,side:T.DoubleSide,envMapIntensity:night?1.25:1});
  m.name='Circuit architecture';
@@ -519,14 +555,26 @@ export function installScenery(track:Track,root:T.Object3D,kit:T.Object3D,sites:
  aircraft.matrixAutoUpdate=aircraft.matrixWorldAutoUpdate=false;
  aircraft.visible=false;
  root.add(aircraft);
- const orbit=helicopterOrbit(track);
- function fly(seconds?:number){
+ const discs=kit.getObjectByName('rotors');
+ const shutter=!sharedDisplay&&discs instanceof T.Mesh?new T.Mesh(discs.geometry,shutterMaterial(flight,night)):undefined;
+ if(shutter){
+  shutter.matrixAutoUpdate=shutter.matrixWorldAutoUpdate=false;
+  shutter.visible=false;
+  root.add(shutter);
+ }
+ const orbit=helicopterOrbit(track),centre=new T.Vector3();
+ function fly(seconds?:number,camera?:T.Vector3){
+  if(shutter)shutter.visible=false;
   aircraft.visible=seconds!==undefined;
   if(seconds===undefined)return;
   flight.value=seconds;
   // The rest of the survey is static. Update this world transform alone,
   // leaving the cached instance buffer and the tree of parent nodes intact.
   orbit(seconds,aircraft.matrixWorld);
+  if(shutter&&camera&&centre.setFromMatrixPosition(aircraft.matrixWorld).distanceToSquared(camera)<40**2){
+   shutter.matrixWorld.copy(aircraft.matrixWorld);
+   shutter.visible=true;
+  }
  }
  return {groups,fly};
 }

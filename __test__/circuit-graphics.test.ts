@@ -11,9 +11,10 @@ import {rubberMap} from '../src/race/rubber-map';
 import {wetWheelPaths} from '../src/race/wet-wheel-paths';
 import {startingRaceControl} from '../src/race/race-control';
 import {garageBay,pitBox,pitBoxOffset,type Constructor} from '../src/race/pit-service';
-import {constructors} from '../src/race/grid';
+import {constructors,playerEntry} from '../src/race/grid';
+import {PitCameraRig} from '../src/race/pit-camera';
 import {getTrack} from '../src/race/track';
-import {helicopterOrbit,hospitalityRoofs,scenerySites,stripRoofs,tribunaSeats} from '../src/race/trackside-scenery';
+import {helicopterOrbit,hospitalityRoofs,installScenery,scenerySites,stripRoofs,tribunaSeats} from '../src/race/trackside-scenery';
 import {vegetationTiles} from '../src/race/vegetation-tiles';
 
 const ids=['monza','silverstone','spa-francorchamps','las-vegas'] as const;
@@ -23,7 +24,7 @@ it('ships the Bloodshot meshes and the material channels used by the instanced s
  const buffer=gunzipSync(asset('trackside.glb.gz'));
  const model=await new GLTFLoader().parseAsync(Uint8Array.from(buffer).buffer,'');
  expect(model.asset.generator).toBe('Bloodshot');
- const required=new Set<string>(['grass','hauler','estate','rooftop','belvedere','aircraft']);
+ const required=new Set<string>(['grass','hauler','estate','rooftop','belvedere','aircraft','rotors']);
  for(const id of ids){
   const track=getTrack(id);
   for(const site of scenerySites(track,surveyLand(new T.Group(),track)))required.add(site.name);
@@ -43,6 +44,21 @@ it('ships the Bloodshot meshes and the material channels used by the instanced s
   if(finishes[name]){
    expect(surface.array.some((v,i)=>i%4===3&&v===finishes[name]),name).toBe(true);
   }
+ }
+ const track=getTrack('monza'),centre=new T.Vector3().setFromMatrixPosition(helicopterOrbit(track)(3,new T.Matrix4()));
+ for(const shared of [true,false]){
+  const root=new T.Group();
+  const {fly}=installScenery(track,root,model.scene,[],new T.Texture(),{value:0},false,[],shared);
+  const shutter=root.children.find(child=>child instanceof T.Mesh&&child.material.name==='Helicopter shutter') as T.Mesh|undefined;
+  if(shared){expect(shutter).toBeUndefined();continue;}
+  expect(shutter!.geometry.index!.count).toBe(12);
+  fly(3,centre);
+  expect(shutter!.visible).toBe(true);
+  expect(shutter!.matrixWorld).toEqual(root.getObjectByName('Television helicopter')!.matrixWorld);
+  fly(3,centre.clone().addScalar(60));
+  expect(shutter!.visible).toBe(false);
+  fly(3,centre);fly(undefined);
+  expect(shutter!.visible).toBe(false);
  }
  const trees=await sharp(asset('woodland.webp')).metadata();
  expect(trees).toMatchObject({width:2048,height:1536,hasAlpha:true});
@@ -123,6 +139,23 @@ it.each(ids)('%s has a complete light atlas and over-track bridges outside both 
   for(const side of [-1,1])expect(halfSpan).toBeGreaterThan(barrierFace(track,d,side)+1);
  }
  expect(first.every(s=>s.matrix.determinant()>0&&s.matrix.elements.every(Number.isFinite))).toBe(true);
+});
+
+it.each(ids)('%s frames both jacks from the portrait pit camera',id=>{
+ const track=getTrack(id),box=pitBox(track,'a'),offset=pitBoxOffset(track),rig=new PitCameraRig();
+ const camera=new T.PerspectiveCamera(50,390/800);
+ for(const pitTime of [0,.5,1.25,2.1,2.6]){
+  const car={distance:box,pit:'stopped',offset,pitTime};
+  rig.update(track,{car,gap:0,entry:playerEntry('a')},()=>0,camera.aspect,false);
+  camera.fov=rig.fov;camera.updateProjectionMatrix();
+  camera.position.copy(rig.position);camera.lookAt(rig.target);camera.updateMatrixWorld();
+  for(const end of [-3.35,3.35]){
+   const p=track.pointAt(box+end,offset);
+   const q=new T.Vector3(p.x,.25,p.z).project(camera);
+   expect(Math.abs(q.x)).toBeLessThan(.98);
+   expect(Math.abs(q.y)).toBeLessThan(.80);
+  }
+ }
 });
 
 it.each(ids)('%s replays the orbit with a closed flight path, even after a time jump',id=>{

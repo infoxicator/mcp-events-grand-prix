@@ -1112,6 +1112,31 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
        totalEmissiveRadiance=totalEmissiveRadiance*vec3(1.+.14*sweep,.93+.08*sweep,.85+.19*sweep)+edge*tubing;`);
      };
     }
+    if(track.night&&m.name.startsWith('Upper')&&m.map){
+     // The survey spans each elevation continuously from eave to pavement.
+     // Use that UV space so details join across the curved resort wings.
+     const base=m.onBeforeCompile,key=m.customProgramCacheKey();
+     const piping=m.name==='UpperCurtain'?new T.Vector3(.062,.51,.87):
+      m.name==='UpperRibbon'?new T.Vector3(.84,.086,.31):new T.Vector3(.93,.52,.16);
+     m.customProgramCacheKey=()=>key+'-crown';
+     m.onBeforeCompile=function(shader,renderer){
+      base.call(this,shader,renderer);
+      shader.uniforms.cornice={value:piping};
+      shader.fragmentShader='uniform vec3 cornice;\n'+shader.fragmentShader.replace('#include <lights_physical_fragment>',`
+       vec2 fw=max(fwidth(vMapUv),vec2(.0001));
+       vec2 edge=vec2(min(vMapUv.x,1.-vMapUv.x),vMapUv.y);
+       vec2 rail=1.-smoothstep(vec2(0.),vec2(.004,.007)+fw,abs(edge-vec2(.018,.027)));
+       rail*=min(vec2(1.),vec2(.007,.013)/fw);
+       float corniceGlow=1.-smoothstep(.001,.075+fw.y,abs(edge.y-.027));
+       float fixture=abs(fract(vMapUv.x*12.)-.5);
+       float lamps=1.-smoothstep(.08,.21+min(.24,fw.x*8.),fixture);
+       float service=1.-smoothstep(.005,.017+fw.y,abs(edge.y-.086));
+       float fillet=rail.x*(1.-smoothstep(.46,.71,edge.y))*.29;
+       totalEmissiveRadiance+=cornice*(1.68*rail.y+.115*corniceGlow+fillet);
+       totalEmissiveRadiance+=vec3(.86,.61,.37)*service*lamps*.56*min(1.,.016/fw.y);
+       #include <lights_physical_fragment>`);
+     };
+    }
     if(!embedded&&track.night&&/^(Upper|Marquee|StoreGlass|Ice$|Gold$|Pink$)/.test(m.name)){
      const base=m.onBeforeCompile,key=m.customProgramCacheKey();
      m.onBeforeCompile=function(shader,renderer){
@@ -1571,7 +1596,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
   }else previousCamera=null;
   distantInstances?.(camera);
  },update(time:number,focus:T.Vector3,camera:T.Vector3,shadowExtent:number,balanced:boolean,highQuality:boolean,view?:T.PerspectiveCamera,flightSeconds?:number){
-  fly?.(flightSeconds);
+  fly?.(flightSeconds,camera);
   if(view){updateWoodland?.(view,embedded||sharedDisplay);updateVerge?.(view,highQuality);}
   if(!batchCrowds&&lastPropCamera.distanceToSquared(camera)>36){
    lastPropCamera.copy(camera);updateProps(camera);

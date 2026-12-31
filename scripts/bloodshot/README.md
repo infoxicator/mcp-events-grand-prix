@@ -31,8 +31,11 @@ Set `BLOODSHOT_HOME` only if the installation is elsewhere. The [build script](b
 | 29 | Broadcast helicopter with separate main and tail rotor surfaces |
 | 30 | Historical replay car, packed independently in `timing-car.glb.gz` |
 | 31–32 | Hospitality suite with a sun deck, garage loading bay and apron |
+| 33 | Exposure surfaces for the main and tail rotors in the opening shot |
 
 The script verifies the scene, exports each frame as glTF, then [packs](pack.mjs) each scenery model into one indexed primitive in `trackside.glb.gz`. The historical map draws the entire field with instances of its own model and applies team colours only to the painted bodywork. Positions retain floating-point precision. Normals use signed normalized bytes. UVs and linear vertex colours use normalized 16-bit values. The two three-component integer streams have a fourth padding component for alignment. The four normalized `_SURFACE` bytes encode roughness, metalness, emissive intensity divided by eight, and a material ID divided by 255. Surface ID 7 applies the constructor colour to enamel stripes. IDs 8 and 9 follow the main and tail rotor shafts. If a print panel's topology changes, update the ID selection in the packer. [Trackside scenery](../../src/race/trackside-scenery.ts) places and animates the models and [venue print](../../src/race/venue-print.ts) draws the panels at runtime.
+
+The helicopter's glass, sill, paint and body panels use the same moulded cross sections. The rotor vertices carry separate surface codes for rotation in the aircraft draw. Inside 40 m the tour camera also draws a four-triangle shutter effect, using the same two angular speeds as the blades. Shared displays skip that pass.
 
 ### Trees
 
@@ -67,3 +70,15 @@ npm run compare:circuits -- artifacts/before artifacts/after
 The comparison checks each of the 24 views independently. It rejects mismatched camera sets, renderers, viewports and frame counts. It flags a drop of more than 0.1 fps, a rise of more than 0.2 ms in 99th-percentile frame time, additional frames over 25 ms or a decrease in render dimensions. Check the machine load and repeat a slow run before drawing conclusions. An unchanged rate at the display refresh limit does not measure spare GPU capacity.
 
 For the production three-window test on macOS, first run `npm run build`. Then run `PERF_HEADLESS=1 PERF_GPU_LOCKSTEP=1 RACE_CIRCUIT=monza npm run test:performance`, replacing the circuit ID for the other venues. This test waits for all three views to finish on the GPU before advancing. Its throughput can exceed display refresh rate.
+
+### Embedded race
+
+After `npm run build`, measure the production MCP app in its local host. Use a new output name for each run.
+
+```sh
+BENCH_CASE=monza-inline,monza-expanded,spa-inline,spa-expanded,vegas-inline,vegas-expanded,drive,lifecycle,silverstone-inline,silverstone-expanded,silverstone-manual,silverstone-wet,silverstone-pit,silverstone-drive-pit,silverstone-cuts \
+BENCH_SECONDS=15 BENCH_STILLS=0 BENCH_DRAW_ATTRIBUTION=0 \
+node --import tsx scripts/mcp-perf-bench.mjs after
+```
+
+Compare the JSON reports in `artifacts/perf-check/after` with the same cases from the base build. Check frame times and drawing buffer dimensions together. The lifecycle case checks that a hidden app releases its canvas and GPU resources and that a single canvas returns on resume. To diagnose a hitch, repeat the affected case with `BENCH_PROGRAM_TRACE=1` and inspect `latePrograms` for shaders linked during racing. Keep tracing off for timing runs.

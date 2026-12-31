@@ -45,6 +45,10 @@ priv struct Kit {
     wheel: bloodshot.MeshId
     clump: bloodshot.MeshId
     fuselage: bloodshot.MeshId
+    hull: bloodshot.MeshId
+    windows: bloodshot.MeshId
+    livery: bloodshot.MeshId
+    sill: bloodshot.MeshId
 }
 
 priv fn box(mut s: bloodshot.Scene3D, k: Kit, p: bloodshot.V3, d: bloodshot.V3, f: Finish) {
@@ -169,6 +173,72 @@ priv fn grass() -> bloodshot.Mesh3D {
     m
 }
 
+// Cross sections of the press moulding from the tail root to the nose.
+// Each station stores beam radius, vertical centre and longitudinal position.
+// Adjacent paint and glazing panels share the same vertices and normals.
+priv fn shell_station(i: u64) -> bloodshot.V3 {
+    match i {
+        0 => v(0.14, 0.33, -3.36)
+        1 => v(0.48, 0.20, -2.87)
+        2 => v(0.82, 0.14, -2.12)
+        3 => v(1.04, 0.10, -1.42)
+        4 => v(1.10, 0.08, -1.09)
+        5 => v(1.14, 0.065, -0.01)
+        6 => v(1.14, 0.06, 0.105)
+        7 => v(1.125, 0.038, 1.13)
+        8 => v(1.11, 0.029, 1.25)
+        9 => v(1.069, 0.006, 1.78)
+        10 => v(0.977, -0.028, 2.18)
+        11 => v(0.838, -0.085, 2.54)
+        12 => v(0.652, -0.138, 2.82)
+        13 => v(0.392, -0.196, 2.99)
+        14 => v(0.182, -0.218, 3.048)
+        _ => v(0.0, -0.223, 3.069)
+    }
+}
+priv fn shell_point(i: u64, x: f32, y: f32) -> bloodshot.V3 {
+    let r = shell_station(i)
+    let rake = if i >= 5 && i <= 9 { -0.302*y } else if i == 4 { y*0.164 } else { 0.0 }
+    v(x*r.x, y*r.x*0.948+r.y, r.z+rake)
+}
+priv fn cabin_skin(layer: u64) -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    for side in [-1.0f32,1.0f32] {
+        for i in 0..15 {
+            for j in 0..16 {
+                let cockpit = i >= 8 && i < 14 && j >= 1 && j < 10
+                let door = (i == 4 || i == 6) && j >= 4 && j < 9
+                let belt = j == 10 && i >= 2
+                let mask = if cockpit || door { 1 } else if belt || (j >= 11 && j < 14 && i >= 5) { 2 }
+                    else if j >= 14 || (j == 9 && i >= 4) || (i >= 8 && i < 14 && j == 0) { 3 } else { 0 }
+                if mask == layer {
+                    let start = m.positions.len()
+                    for corner in 0..4 {
+                        let a = i+if corner == 1 || corner == 2 { 1 } else { 0 }
+                        let b = j+corner/2
+                        let angle = if b == 1 { 0.056 } else { b.to_f32()*0.19634954 }
+                        let x = side*std.f32.sin(angle)
+                        let y = std.f32.cos(angle)
+                        let p = shell_point(a,x,y)
+                        let prev = shell_point(if a > 0 { a-1 } else { a },x,y)
+                        let next = shell_point(if a < 15 { a+1 } else { a },x,y)
+                        let n = next.sub(prev).cross(v(y,-x*0.948,0.0)).unit()
+                        m.vertex(p,n,a.to_f32()/15.0,b.to_f32()/16.0)
+                    }
+                    if side > 0.0 {
+                        if i < 14 { m.triangle(start,start+1,start+2) }
+                        m.triangle(start,start+2,start+3)
+                    } else {
+                        if i < 14 { m.triangle(start,start+2,start+1) }
+                        m.triangle(start,start+3,start+2)
+                    }
+                }
+            }
+        }
+    }
+    m
+}
+
 priv fn profile(r: f32, y: f32) -> bloodshot.Profile3D { bloodshot.profile3d(r, y) }
 priv fn geometry(mut g: bloodshot.Geometry3D) -> Kit {
     Kit {
@@ -178,6 +248,8 @@ priv fn geometry(mut g: bloodshot.Geometry3D) -> Kit {
         panel: g.add(bloodshot.Mesh3D.panel())
         tent: g.add(membrane()), sail: g.add(fabric(false)), curtain: g.add(fabric(true))
         clump: g.add(grass())
+        hull: g.add(cabin_skin(0)), windows: g.add(cabin_skin(1))
+        livery: g.add(cabin_skin(2)), sill: g.add(cabin_skin(3))
         fuselage: g.add(bloodshot.Mesh3D.lathe_profile([
             profile(0.0,-0.5), profile(0.12,-0.464), profile(0.26,-0.38), profile(0.46,-0.17)
             profile(0.50,0.02), profile(0.49,0.23), profile(0.455,0.34), profile(0.36,0.43)
@@ -1370,25 +1442,38 @@ priv fn cabaret(mut s: bloodshot.Scene3D, k: Kit) {
 // Television helicopter, +Z forward. The rotor shafts stay in fuselage space
 // so the renderer can spin both sets of blades without a second draw.
 priv fn aircraft(mut s: bloodshot.Scene3D, k: Kit) {
-    let fire = paint(232,43,19)
+    let fire = Finish { rgb: v(0.73,0.021,0.008), rough: 0.33, metal: 0.25 }
     let lens = Finish { rgb: v(0.019,0.046,0.068), rough: 0.21, metal: 0.68 }
     let main = Finish { rgb: v(0.049,0.055,0.064), rough: 0.58, metal: 0.32 }
     let tip = Finish { rgb: v(0.94,0.64,0.033), rough: 0.48, metal: 0.32 }
-    let tail = Finish { rgb: v(0.81,0.86,0.899), rough: 0.44, metal: 0.33 }
-    member(mut s,k.fuselage,v(0.0,0.26,-3.49),v(0.0,-0.1,3.11),2.08,2.32,porcelain())
-    member(mut s,k.fuselage,v(0.0,0.29,-1.71),v(0.0,0.09,3.156),1.89,2.338,lens)
-    member(mut s,k.fuselage,v(0.0,-0.38,-1.87),v(0.0,-0.49,2.91),1.185,2.304,fire)
+    let tail = Finish { rgb: v(0.51,0.55,0.59), rough: 0.44, metal: 0.33 }
+    let blade = Finish { rgb: v(0.07,0.086,0.11), rough: 0.51, metal: 0.33 }
+    let graphite = Finish { rgb: v(0.018,0.026,0.035), rough: 0.38, metal: 0.24 }
+    let white = Finish { rgb: v(0.55,0.6,0.63), rough: 0.32, metal: 0.22 }
+    part(mut s,k.hull,at(0.0,0.0,0.0),white)
+    part(mut s,k.windows,at(0.0,0.0,0.0),lens)
+    part(mut s,k.livery,at(0.0,0.0,0.0),fire)
+    part(mut s,k.sill,at(0.0,0.0,0.0),graphite)
     // Boom and stabilisers. A camera ball sits below the nose well clear
     // of the lower canopy, suspended from an offset black gimbal bracket.
-    member(mut s,k.fuselage,v(0.0,0.69,-7.36),v(0.0,0.15,-1.5),0.65,0.61,porcelain())
+    member(mut s,k.fuselage,v(0.0,0.69,-7.36),v(0.0,0.15,-1.5),0.65,0.61,white)
+    pipe(mut s,k,v(0.0,0.48,-4.94),v(0.0,0.461,-4.73),0.685,graphite)
+    pipe(mut s,k,v(0.0,0.457,-4.68),v(0.0,0.449,-4.58),0.685,fire)
+    pipe(mut s,k,v(0.0,0.773,-4.95),v(0.0,0.54,-2.04),0.077,steel())
     member(mut s,k.slab,v(0.0,0.12,-6.54),v(0.0,2.15,-7.31),0.19,0.89,fire)
     box(mut s,k,v(0.0,0.71,-5.28),v(3.04,0.15,0.66),porcelain())
     box(mut s,k,v(0.0,2.12,-7.26),v(0.28,0.19,0.95),porcelain())
     box(mut s,k,v(0.0,2.29,-7.31),v(0.13,0.15,0.17),luminous(v(1.0,0.014,0.023),5.31))
-    pipe(mut s,k,v(-0.24,1.43,-7.18),v(0.47,1.43,-7.18),0.133,steel())
-    box(mut s,k,v(0.0,-0.94,2.12),v(0.26,0.54,0.32),steel())
-    member(mut s,k.wheel,v(0.0,-1.11,1.96),v(0.0,-1.29,2.54),0.654,0.654,ink())
-    member(mut s,k.wheel,v(0.0,-1.315,2.51),v(0.0,-1.39,2.68),0.361,0.361,lens)
+    pipe(mut s,k,v(-0.24,1.43,-7.18),v(0.47,1.43,-7.18),0.184,steel())
+    pipe(mut s,k,v(0.395,1.43,-7.18),v(0.52,1.43,-7.18),0.262,graphite)
+    pipe(mut s,k,v(0.508,1.43,-7.18),v(0.542,1.43,-7.18),0.163,alloy())
+    member(mut s,k.slab,v(0.0,0.614,-5.80),v(0.0,1.04,-5.95),0.056,0.134,graphite)
+    pipe(mut s,k,v(0.0,0.864,-2.05),v(0.0,1.418,-2.26),0.041,steel())
+    box(mut s,k,v(0.0,-0.94,2.12),v(0.38,0.41,0.47),steel())
+    pipe(mut s,k,v(0.0,-0.986,2.12),v(0.0,-1.072,2.12),0.648,graphite)
+    member(mut s,k.fuselage,v(0.0,-1.235,1.82),v(0.0,-1.42,2.584),0.758,0.765,graphite)
+    member(mut s,k.wheel,v(0.0,-1.369,2.47),v(0.0,-1.513,2.695),0.471,0.471,steel())
+    member(mut s,k.wheel,v(0.0,-1.503,2.679),v(0.0,-1.548,2.732),0.399,0.399,lens)
     for side in [-1.0f32,1.0f32] {
         let x = side*0.974
         member(mut s,k.fuselage,v(x*0.46,0.93,-1.83),v(x*0.46,0.94,1.38),0.77,0.84,porcelain())
@@ -1397,31 +1482,65 @@ priv fn aircraft(mut s: bloodshot.Scene3D, k: Kit) {
             let z = 0.31-0.171*j.to_f32()
             box(mut s,k,v(x*0.867,1.05,z),v(0.064,0.33,0.08),steel())
         }
-        for z in [0.17f32,1.25f32] {
-            member(mut s,k.slab,v(1.17*x,0.05,z),v(0.663*x,0.884,z-0.223),0.095,0.116,porcelain())
-            member(mut s,k.slab,v(1.071*x,-0.56,z),v(1.17*x,0.05,z),0.11,0.13,porcelain())
+        // A raised broadcaster badge follows the tapered aft bulkhead.
+        let badge = at(side*1.012,0.171,-1.653).yaw(side*0.287)
+        part(mut s,k.slab,badge.scaled(0.046,0.433,0.783),graphite)
+        part(mut s,k.slab,badge.compose(at(0.024*side,0.099,0.185*side)).scaled(0.021,0.053,0.242),porcelain())
+        part(mut s,k.slab,badge.compose(at(0.024*side,-0.006,0.185*side)).scaled(0.021,0.255,0.066),porcelain())
+        for p in [-1.0f32,1.0f32] {
+            let stroke = badge.compose(at(0.024*side,0.0,(-0.132+p*0.052)*side)).pitch(side*p*0.405)
+            part(mut s,k.slab,stroke.scaled(0.021,0.276,0.063),porcelain())
         }
-        member(mut s,k.slab,v(1.12*x,-0.23,-0.26),v(1.12*x,-0.23,1.49),0.089,0.118,fire)
+        part(mut s,k.slab,badge.compose(at(0.024*side,0.089,-0.295*side)).scaled(0.021,0.077,0.077),fire)
+        // Flush door rails, latches, boarding steps and the gimbal yoke.
+        for z in [-0.325f32,0.39f32] {
+            box(mut s,k,v(1.14*x,-0.223,z),v(0.068,0.046,0.204),alloy())
+        }
+        pipe(mut s,k,v(1.156*x,-0.179,-1.13),v(1.162*x,-0.179,1.18),0.049,graphite)
+        for z in [-0.77f32,0.78f32] {
+            pipe(mut s,k,v(0.56*x,-0.81,z),v(1.205*x,-0.88,z),0.065,steel())
+        }
+        pipe(mut s,k,v(1.205*x,-0.88,-0.91),v(1.205*x,-0.88,1.15),0.078,graphite)
+        pipe(mut s,k,v(0.326*x,-1.05,2.09),v(0.399*x,-1.35,2.202),0.086,alloy())
+        pipe(mut s,k,v(0.279*x,-1.329,2.19),v(0.439*x,-1.329,2.19),0.224,white)
+        // Turbine intake, insulated outlet and twin undercarriage dampers.
+        pipe(mut s,k,v(x*0.48,1.051,-1.944),v(x*0.48,1.051,-1.892),0.468,graphite)
+        pipe(mut s,k,v(x*0.48,1.071,0.722),v(x*0.48,1.071,1.186),0.379,steel())
+        pipe(mut s,k,v(x*0.48,1.071,1.18),v(x*0.48,1.071,1.202),0.328,graphite)
         pipe(mut s,k,v(x,-1.46,-1.8),v(x,-1.46,1.97),0.117,steel())
         pipe(mut s,k,v(x,-1.46,1.97),v(x,-1.27,2.366),0.117,steel())
         for z in [-0.93f32,1.16f32] {
             pipe(mut s,k,v(0.49*x,-0.61,z),v(x,-1.45,z+0.21),0.125,alloy())
+            pipe(mut s,k,v(x,-1.46,z+0.095),v(x,-1.46,z+0.356),0.146,graphite)
+            box(mut s,k,v(x,-1.53,z+0.228),v(0.182,0.028,0.402),graphite)
         }
         box(mut s,k,v(x*1.52,0.74,-5.28),v(0.095,0.56,0.71),fire)
         box(mut s,k,v(1.191*x,-0.07,0.73),v(0.14,0.12,0.133),if side > 0.0 { luminous(v(0.01,1.0,0.21),4.31) } else { luminous(v(1.0,0.031,0.028),4.77) })
-        box(mut s,k,v(0.392,1.43+side*0.56,-7.18),v(0.059,1.084,0.164),tail)
+        box(mut s,k,v(0.392,1.43+side*0.52,-7.18),v(0.059,0.883,0.132),blade)
+        box(mut s,k,v(0.392,1.43+side*1.023,-7.18),v(0.059,0.126,0.136),tail)
+        box(mut s,k,v(x*1.566,0.74,-5.28),v(0.018,0.111,0.718),graphite)
     }
-    member(mut s,k.slab,v(0.0,0.93,1.37),v(0.0,0.04,3.16),0.091,0.09,porcelain())
+    pipe(mut s,k,v(0.0,1.445,0.0),v(0.0,1.548,0.0),0.562,graphite)
+    pipe(mut s,k,v(0.0,1.618,0.0),v(0.0,1.691,0.0),0.487,alloy())
     pipe(mut s,k,v(0.0,0.89,0.0),v(0.0,1.84,0.0),0.31,steel())
     member(mut s,k.wheel,v(0.0,1.72,0.0),v(0.0,1.98,0.0),0.74,0.74,alloy())
     for j in 0..3 {
         let pose = bloodshot.Transform3D {}.yaw(j.to_f32()*2.0943951)
-        part(mut s,k.slab,pose.compose(at(0.0,1.85,2.953)).scaled(0.237,0.046,5.59),main)
+        part(mut s,k.slab,pose.compose(at(0.0,1.848,0.53)).scaled(0.256,0.106,0.473),main)
+        part(mut s,k.slab,pose.compose(at(0.0,1.85,3.252)).scaled(0.237,0.046,4.995),main)
+        part(mut s,k.slab,pose.compose(at(0.0,1.85,0.81)).scaled(0.239,0.056,0.052),tip)
         part(mut s,k.slab,pose.compose(at(0.0,1.85,5.88)).scaled(0.237,0.053,0.289),tip)
     }
 }
 
 // Open-wheel timing model, viewed from above or from a chase camera.
+// Two shutter sweeps, one for each spinning assembly. Their material
+// integrates the exposure only for the close-up tour camera.
+priv fn rotors(mut s: bloodshot.Scene3D, k: Kit) {
+    part(mut s,k.panel,at(0.0,1.85,0.0).pitch(1.57079633).scaled(12.05,12.05,1.0),ink())
+    part(mut s,k.panel,at(0.392,1.43,-7.18).yaw(1.57079633).scaled(2.18,2.18,1.0),ink())
+}
+
 // Positive Z is the nose. Surface 7 is the constructor's removable paint.
 priv fn timing_car(mut s: bloodshot.Scene3D, k: Kit) {
     let coat = Finish { rgb: v(0.99,0.99,0.99), metal: 0.31, rough: 0.28 }
@@ -1626,7 +1745,8 @@ impl bloodshot.Painter for Kit {
                 29 => aircraft(mut stage.scene3d,k)
                 30 => timing_car(mut stage.scene3d,k)
                 31 => club(mut stage.scene3d,k)
-                _ => dock(mut stage.scene3d,k)
+                32 => dock(mut stage.scene3d,k)
+                _ => rotors(mut stage.scene3d,k)
             }
         }
     }
@@ -1637,9 +1757,9 @@ priv fn film() -> bloodshot.Scene<Kit> fails { bloodshot.Error } {
     let k = geometry(mut g)
     let seq = bloodshot.Seq.new()
     let _ = seq.beat("Circuit equipment")
-    seq.seek(bloodshot.ms(550))
+    seq.seek(bloodshot.ms(567))
     bloodshot.Scene<Kit> {
-        title: "Trackside", duration_ns: bloodshot.ms(550), rig: k, geometry: move g
+        title: "Trackside", duration_ns: bloodshot.ms(567), rig: k, geometry: move g
         spec: bloodshot.CanvasSpec.hd1080p60(), tl: seq.compile_timeline()?, audio: []
     }
 }

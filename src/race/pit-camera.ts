@@ -17,15 +17,17 @@ export class PitCameraRig {
   const approach=arriving?1-ramp(gap,-19,-.5):0;
   const exit=departing?ramp(gap,0,12):0;
   const swing=steady?.46:ramp(clock,0,2.54);
-  const laneOffset=offset-side*(5.3+1.75*swing+.9*approach);
-  const rail=box+5.85-3.35*swing+.95*approach;
+  // On a phone, raise the crane inside the wall to fit both jacks.
+  const lift=1-ramp(aspect,.46,.92);
+  const laneOffset=offset-side*(5.3+1.75*swing+.9*approach+2.85*lift);
+  const rail=box+5.85-3.35*swing+.95*approach+.9*lift;
   const lens=track.pointAt(rail,laneOffset,this.point);
-  this.position.set(lens.x,heightAt(rail)+2.76+.65*swing+.56*approach,lens.z);
+  this.position.set(lens.x,heightAt(rail)+2.76+.65*swing+.56*approach+2.65*lift,lens.z);
   const follow=arriving?gap*(.46+.19*approach):departing?gap*(.6+.38*exit):0;
   const aim=track.pointAt(box+follow,offset+MathUtils.clamp((car.offset??offset)-offset,-5,5)*(arriving?.62:1),this.point);
   this.target.set(aim.x,heightAt(box+follow)+.76+.13*swing,aim.z);
   const portrait=Math.max(0,1.48-aspect);
-  this.fov=Math.min(76,46-2.5*swing+7*approach+6*exit+portrait*27);
+  this.fov=Math.min(76,46-2.5*swing+7*approach+6*exit+portrait*27+lift*5);
   return this;
  }
 }

@@ -783,7 +783,13 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture,sharedDi
   }
   batchedActors?.finish();gearBatch?.finish();
  }
- return {update,loaded,warmMeshes(){
+ return {update,loaded,warmMeshes(embedded=false){
+  // The equipment can finish loading after the first scene scan. One
+  // mechanic and one set of tools cover the close-up and depth shaders.
+  if(embedded){
+   const group=kits.keys().next().value;
+   return group?[crews.get(group)![0].mesh,...kits.get(group)!.values()]:[];
+  }
   const meshes:T.Mesh[]=[];
   for(const [i,group] of freeGroups.entries()){
    const batch=suitBatches.get(group);
@@ -795,7 +801,8 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture,sharedDi
  },warmNextFabric(renderer:T.WebGLRenderer){
   const texture=fabricUploads.pop();if(texture)renderer.initTexture(texture);
   return fabricUploads.length>0;
- },setMirrorHidden(hidden:boolean){root.visible=!hidden;},get distantSuit(){return suitBatches.values().next().value?.mesh;},get ready(){return ready},get error(){return error},dispose(){
+ },setMirrorHidden(hidden:boolean){root.visible=!hidden;},
+ get distantSuit(){return suitBatches.values().next().value?.mesh;},get ready(){return ready},get error(){return error},dispose(){
   if(disposed)return;
   disposed=true;ready=false;loadingAssets.abort();build=undefined;batchedActors=undefined;freeGroups.length=0;fabricUploads.length=0;fabrics.clear();
   for(const display of displays.values())display.dispose();

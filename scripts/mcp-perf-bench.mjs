@@ -83,12 +83,25 @@ function observe(shortSuspend,startupDiagnostics,tracePrograms){
   const owners=new WeakMap();
   if(tracePrograms){
    const direct=r.renderBufferDirect;
+   const late=probe.latePrograms=[],keys=new WeakMap();
    r.renderBufferDirect=function(camera,scene,geometry,material,...rest){
+    const before=this.info.programs.length;
     const result=direct.call(this,camera,scene,geometry,material,...rest);
     const program=this.properties.get(material).currentProgram;
     if(program){
      if(!owners.has(program))owners.set(program,new Map());
-     owners.get(program).set(material.id,{type:material.type,name:material.name,ref:new WeakRef(material)});
+     const uses=owners.get(program);
+     if(!uses.has(material.id))uses.set(material.id,{type:material.type,name:material.name,ref:new WeakRef(material)});
+     const destination=this.getRenderTarget()?'texture':'screen';
+     const seen=keys.get(material)??{};
+     if(this.info.programs.length>before&&probe.visibleAt!==null){
+      const prior=seen[destination]?.split(','),key=program.cacheKey.split(',');
+      const changes=prior?.flatMap((old,i)=>old!==key[i]?[i+':'+old+'>'+key[i]]:[]);
+      late.push({at:performance.now(),camera:camera.name,mesh:rest[0]?.name,parent:rest[0]?.parent?.name,
+       type:material.type,name:material.name,program:program.name,pass:destination,changes,
+       geometry:geometry.type,instances:rest[0]?.count,attributes:Object.keys(geometry.attributes)});
+     }
+     seen[destination]=program.cacheKey;keys.set(material,seen);
     }
     return result;
    };
@@ -189,6 +202,7 @@ try{
   ['silverstone-manual','silverstone',1100,850,true,0],
   ['silverstone-wet','silverstone',1100,850,false,0,false,'wet'],
   ['silverstone-pit','silverstone',1100,850,false,0,false,'pit'],
+  ['silverstone-drive-pit','silverstone',1100,850,true,0,false,'pit'],
   ['silverstone-cuts','silverstone',1100,850,false,0,false,'cuts'],
   ['silverstone-motion-gap','silverstone',1100,850,false,0,false,'motion-gap'],
   ['silverstone-lifecycle','silverstone',420,840,false,20,false,'frozen'],
@@ -308,9 +322,13 @@ try{
    if(scenario&&scenario!=='cuts'){
     const race=await freeze();
     if(scenario==='wet'){setWetness(race,.6);await selectCamera('wing');}
-    if(scenario==='pit'){frozen.speed=1;stopAtBox(race);await selectCamera('pits');}
+    if(scenario==='pit'){frozen.speed=1;stopAtBox(race);if(!drive)await selectCamera('pits');}
     sendFrozen();
     await frame.waitForFunction(()=>window.__raceState.race.tick===10201);
+    if(drive&&scenario==='pit'){
+     await app.getByRole('region',{name:'Pit service'}).waitFor({state:'visible'});
+     await frame.waitForFunction(()=>window.__driveDebug.getMode().activeCamera==='pits');
+    }
    }
    const animatePit=async()=>{
     const race=frozen.race;
@@ -384,7 +402,8 @@ try{
     timeTo3DMs:await frame.evaluate(()=>bench.visibleAt),frame2Ms:times[1]-times[0],
     startupMaxFrameMs:pacing(times.slice(0,30)).maxFrameMs,...pacing(rendered),
    };
-   const result={name,control,profile,replayStress,deviceScaleFactor:stress?2:1,cpuRate:stress?4:1,
+   const latePrograms=process.env.BENCH_PROGRAM_TRACE==='1'?await frame.evaluate(()=>bench.latePrograms):undefined;
+   const result={name,control,profile,latePrograms,replayStress,deviceScaleFactor:stress?2:1,cpuRate:stress?4:1,
     circuit,width,height,duration,chromium:browser.version(),hardware,samples,...timing,...await metrics(),cycles:[]};
    for(let i=0;i<cycles;i++){
     await page.locator('#app-frame').evaluate(f=>f.style.transform='translateY(200vh)');

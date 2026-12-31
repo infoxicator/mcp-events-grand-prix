@@ -109,8 +109,12 @@ Each webhook carries a rich telemetry **summary** (`compound`, `tyreWear`, `avai
 ### 3. Pit stops, double-stacking & crash damage
 
 - **Pit commitment & traffic projection:** Strategy telemetry tracks `distanceToPitCommitmentM`, `estimatedRejoinPosition`, and nearby rejoin traffic so you can time undercuts and overcuts cleanly.
-- **Pit lane & service:** `80 km/h` pit speed limiter, `2.6 s` stationary tyre change, and **double-stack risk** when `teammateInPitLane` is true.
+- The **pit limiter** caps speed at 80 km/h. A normal tyre change takes 2.6 seconds. Each wheel has its own status light. Repairs, a teammate in the box or traffic in the fast lane can delay release.
+- With **Pit Assist** off, steer through the pit opening and follow the distance and braking cues. Cross the box marker straight, within 1.1 m of the centre and at 30 km/h or less. If you miss, continue to the exit on the same tyres.
+- In **Drive**, T-cam and chase cut to your crew while the car is stationary. The driving view returns before release. Press **C** to override the cut. Cockpit, nose and reduced-motion views stay with the driver.
 - **Collisions & wing damage:** Car-to-car contact and barrier impacts apply panel/wing damage that degrades aero performance and adds up to **`+8.0 s` pit repair time** (`estimatedRepairSeconds`).
+
+A heavy impact near the racing line triggers a local yellow. Check the marshal boards and minimap, lift on approach and wait for the zone to clear before using DRS or deploying battery power.
 
 ### 4. Dynamic weather & live Race Control
 
@@ -156,7 +160,8 @@ Configurable assists include **Steering & braking help** (`high` / `low` / `off`
 ### 6. Broadcast cameras, ChatGPT Radio & Event Log
 
 - **Cameras:** **44 Onboard**, **63 Onboard** (driver’s-eye view with physical halo, rear-view mirrors, live steering-wheel dash, and articulated gloves), **44 T-cam**, **63 T-cam**, **Broadcast** (stabilised auto-director), **Aerial**, **Side**, **Chase**, **Pits**, **Sphere / The Strip** (Las Vegas), **The Wing / Maggotts** (Silverstone), **Eau Rouge / Pouhon / Fan Zone / Weather Radar** (Spa), and **Showroom** (Colour / Clay / Wireframe turntable).
-- **Instant Replay:** Captures and replays the closest on-track lead change at `0.65×` speed.
+- After the flag in **Watch** or **Drive**, open **Replay** and switch between the race highlight and the last eight seconds. Use the markers to jump to a pass, pit stop, impact or finish. Pause, scrub, step with the arrow keys, or change speed from 0.25× to 2×. **Director** follows the action automatically. You can switch to the cable, aerial, trackside, pit or driver cameras at any point.
+- **Sound** and **Music** have separate controls. The mix follows the selected camera, with an original score for the grid, lights, race and finish. Wheel guns, seating, torque and release follow the service clock.
 - **ChatGPT Radio:** Pinned radio banner inside the race feed with car number, team waveform, progressive transcript, and optional browser speech readout when audio is unmuted.
 - **Event Log:** Open by default below the broadcast with filter pills (**All**, **Strategist**, **Radio**), unread counter / jump-to-latest button, preserved scroll position, and expandable formatted JSON payloads with one-click copy.
 
@@ -281,7 +286,7 @@ The Worker owner page at `/owner/live` accepts a pairing link from integrations 
 
 ### Historical Formula One replays
 
-The race picker includes 193 archived Grand Prix races from 2018 through November 2026, grouped by season. The 2024 Italian and British Grands Prix are bundled. Other races load from [F1Archive](https://f1archive.org/docs) on demand. Coverage varies by race, especially for GPS in older sessions. Select a driver in the timing tower for speed, gear, throttle, brake, and lap time. Use **2D telemetry** to switch off the 3D track. Playback supports lap jumps, scrubbing, and speeds from 1× to 64×.
+The race picker includes 193 archived Grand Prix races from 2018 through November 2026, grouped by season. The 2024 Italian and British Grands Prix are bundled. Other races load from [F1Archive](https://f1archive.org/docs) on demand. Coverage varies by race, especially for GPS in older sessions. Select a driver in the timing tower for speed, gear, throttle, brake, and lap time. On the 3D track, choose **Overview** for the field or **Follow** and **Chase** to track the selected car. Use **2D telemetry** to switch off the 3D track. Playback supports lap jumps, scrubbing, and speeds from 1× to 64×.
 
 To watch a replay in chat, call `open_grand_prix_replay` with a race name, circuit and year, or ID. Use `list_grand_prix_replays` with `year` or `query` to find matching IDs. For a benchmark, set `mode` to `benchmark`, for example `{"race":"Silverstone 2024","mode":"benchmark","driver":44}` for Lewis Hamilton. If you omit `driver`, the session uses the winner. Subscribe to `grand_prix.strategy_required` with the returned `event_filter`, then choose **Start benchmark** in the app. The same flow uses ChatGPT Work on `/mcp` or the configured bearer token on the Worker's `/mcp/sep-events`.
 
