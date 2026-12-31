@@ -50,18 +50,18 @@ if(process.argv.includes('--woodland')){
   'solar','plant',
   'cascina','control',
   'auberge','cabaret',
-  'aircraft'];
+  'aircraft','timing-car','club','dock'];
  copyFileSync(join(here,'trackside.blood'),join(cwd,'src/examples/flagship/trackside.blood'));
  run('./scripts/bloodshot',['verify','trackside']);
  for(const [index,name] of parts.entries()){
    run('./target/trackside',['--export-glb','target/'+name+'.glb','--at','f'+index]);
  }
- const kit=await pack(parts.map(name=>[name,readFileSync(join(cwd,'target',name+'.glb'))]),revision);
+ const scenery=parts.filter(name=>name!=='timing-car');
+ const kit=await pack(scenery.map(name=>[name,readFileSync(join(cwd,'target',name+'.glb'))]),revision);
  const archive=gzipSync(kit,{level:9});
  writeFileSync(resolve(here,'../../src/race/assets/circuits/trackside.glb.gz'),archive);
- console.log('Bloodshot scenery',parts.length,'castings,',archive.length,'bytes');
+ console.log('Bloodshot scenery',scenery.length,'castings,',archive.length,'bytes');
  // The archived-race map downloads only its own single instanced car.
- run('./target/trackside',['--export-glb','target/timing-car.glb','--at','f'+parts.length]);
  const replay=await pack([['timing-car',readFileSync(join(cwd,'target/timing-car.glb'))]],revision);
  const car=gzipSync(replay,{level:9});
  writeFileSync(resolve(here,'../../src/race/assets/circuits/timing-car.glb.gz'),car);

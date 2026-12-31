@@ -11,7 +11,7 @@ import {circuitSignals} from './circuit-signals';
 import {surveyLand} from './circuit-land';
 import {woodland} from './woodland';
 import {woodlandLight} from './woodland-light';
-import {installScenery,scenerySites,stripRoofs,tribunaSeats,tribunaSections} from './trackside-scenery';
+import {hospitalityRoofs,installScenery,scenerySites,stripRoofs,tribunaSeats,tribunaSections} from './trackside-scenery';
 import {neonSpill,nightLights} from './night-lights';
 import type {CircuitReflections} from './circuit-reflections';
 import {circuitTurf,gravelBed} from './circuit-ground';
@@ -313,7 +313,8 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
    land.reserve(x,z,68);
    land.reserve(britanniaCentre.x,britanniaCentre.z,74);
   }
-  const sites=scenerySites(track,land),roofs=track.night&&kit?stripRoofs(gltf.scene):[];
+  const sites=scenerySites(track,land);
+  const roofs=!kit?[]:track.night?stripRoofs(gltf.scene):track.id==='silverstone'?hospitalityRoofs(gltf.scene):[];
   if(track.night&&kit)stripLight=neonSpill(land.bounds,sites);
   const forest=track.night?null:woodland(track,land);
   if(forest)treeLight=woodlandLight(track,land,sites,gltf.scene,kit?.scene);

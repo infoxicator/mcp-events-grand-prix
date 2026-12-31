@@ -9,8 +9,9 @@ import {printAreas} from './venue-print';
 
 const footprints={portal:1,flag:.4,blade:.3,lift:4.4,marquee:7,gallery:14,rotunda:8,lodge:9,resort:52,spire:2.8,beacon:1.8,mast:2.3,
  hauler:8.6,estate:2.5,hangar:28,post:2.15,boulevard:21.5,tribuna:14.2,belvedere:11,rooftop:24,workshop:5.8,trolley:1.4,solar:11.8,plant:11.6,
- cascina:16.5,control:13,auberge:14,cabaret:26};
+ cascina:16.5,control:13,auberge:14,cabaret:26,club:8.3,dock:14.9};
 type Part=keyof typeof footprints;
+type RoofFitting={name:'rooftop'|'solar'|'plant';matrix:T.Matrix4};
 export type ScenerySite={name:Part;d:number;offset:number;matrix:T.Matrix4;tint?:string};
 
 const tribunaBays=[-96,-43,-16,11];
@@ -146,9 +147,43 @@ export function scenerySites(track:Track,land:CircuitLand){
  function garages(){
   const side=track.PIT_SIDE;
   const paint=new Map(Object.entries(garageBay).map(([name,index])=>[index,constructors[name as Constructor][0]]));
+  // Service-road facades and public terraces are visible from both
+  // directions on the aerial pass. The apron sits on the garage datum.
+  function rear(name:'dock'|'club',d:number,r:number,y:number,span=1,depth=1){
+   const p=track.pointAt(d,side*r),t=track.tangentAt(d);
+   const matrix=new T.Matrix4().makeRotationY(Math.atan2(-t.x,-t.z)-side*Math.PI/2);
+   matrix.scale(new T.Vector3(span,1,depth)).setPosition(p.x,y,p.z);
+   const tint=paint.get(Math.round((d+380)/28))??'#7292a5';
+   sites.push({name,d,offset:side*r,matrix,tint});
+   land.develop(p.x,p.z,footprints[name]*Math.max(span,depth));
+  }
+  if(track.id==='monza'){
+   // The 24 existing transporter cabins are 12 × 7 m on a 15 m pitch.
+   for(let i=0;i<24;i++){
+    const d=-370+i*15;
+    rear('club',d,53,circuitHeight(track.id,d));
+   }
+  }else if(track.id==='silverstone'){
+   // Leave the Wing's alternating two-storey units and access paths free.
+   for(const d of [-65,-41,-17])rear('club',d,69,circuitHeight(track.id,d)-1,1.38,1.28);
+  }
   for(let i=0;i<14;i++){
    const centre=garageStation(track,i),y=circuitHeight(track.id,centre)+.105;
    const tint=paint.get(i)??'#7292a5';
+   const d=centre-track.LENGTH;
+   rear('dock',d,43,y-.105);
+   if((track.night||track.id==='spa-francorchamps')&&i>0&&i<13){
+    // Height changes abruptly across the valley at Spa. Seat each
+    // terrace above the high corner and let its plinth absorb the grade.
+    const r=track.night?63:68,span=i%3===0?1.24:1.57;
+    let top=-Infinity,low=Infinity;
+    for(const a of [-6.6*span,0,6.6*span])for(const b of [-6,0,6]){
+     const p=track.pointAt(d+a,side*(r+b));
+     const h=land.ground(p.x,p.z)??circuitHeight(track.id,d+a);
+     top=Math.max(top,h);low=Math.min(low,h);
+    }
+    if(top-low<3.9)rear('club',d,r,top-.08,span,1.25);
+   }
    const bearing=track.tangentAt(centre),angle=Math.atan2(-bearing.x,-bearing.z)-side*Math.PI/2;
    const roof=new T.Matrix4().makeRotationY(angle);
    const wing=track.id==='silverstone',solar=wing||(!track.night&&i%4!==2);
@@ -370,10 +405,29 @@ function sceneryMaterial(print:T.Texture,time:{value:number},night:boolean,fligh
  return m;
 }
 
+// Silverstone has two streets of portable suites on different level pads.
+// Read their actual roof transforms before the survey instances are regrouped.
+export function hospitalityRoofs(root:T.Object3D){
+ const roofs:RoofFitting[]=[];
+ const size=new T.Vector3(),pose=new T.Matrix4(),turn=new T.Matrix4().makeRotationY(Math.PI/2);
+ root.traverse(mesh=>{
+  if(!(mesh instanceof T.InstancedMesh)||mesh.material.name!=='WingAluminium')return;
+  for(let i=0;i<mesh.count;i++){
+   mesh.getMatrixAt(i,pose);pose.premultiply(mesh.matrixWorld);
+   size.setFromMatrixScale(pose);
+   if(Math.abs(size.x-10.1)>.06||Math.abs(size.y-.5)>.04||Math.abs(size.z-25.5)>.06)continue;
+   const matrix=new T.Matrix4().extractRotation(pose).multiply(turn).copyPosition(pose);
+   matrix.elements[13]+=size.y*.5;
+   roofs.push({name:roofs.length%3===1?'plant':'solar',matrix});
+  }
+ });
+ return roofs;
+}
+
 // Locate the actual roof slabs in the incoming survey. Shops are displaced
 // off the course by different distances and several lots were left open.
 export function stripRoofs(root:T.Object3D){
- const roofs=new Map<string,{matrix:T.Matrix4}>();
+ const roofs=new Map<string,RoofFitting>();
  const p=[new T.Vector3(),new T.Vector3(),new T.Vector3()];
  const along=new T.Vector3(),across=new T.Vector3(),up=new T.Vector3(0,1,0);
  const centre=new T.Vector3();
@@ -401,7 +455,7 @@ export function stripRoofs(root:T.Object3D){
     if((along.x<0)!==(Math.sin(.407*centre.x+.68*centre.z)<0))along.negate();
     across.crossVectors(along,up);
     const matrix=new T.Matrix4().makeBasis(along.multiplyScalar(length/44),up,across).setPosition(centre);
-    roofs.set(key,{matrix});break;
+    roofs.set(key,{name:'rooftop',matrix});break;
    }
   }
  });
@@ -426,22 +480,24 @@ export function helicopterOrbit(track:Track){
  };
 }
 
-export function installScenery(track:Track,root:T.Object3D,kit:T.Object3D,sites:ScenerySite[],print:T.Texture,time:{value:number},night:boolean,roofs:{matrix:T.Matrix4}[]=[],sharedDisplay=false){
+export function installScenery(track:Track,root:T.Object3D,kit:T.Object3D,sites:ScenerySite[],print:T.Texture,time:{value:number},night:boolean,roofs:RoofFitting[]=[],sharedDisplay=false){
  const flight={value:0},material=sceneryMaterial(print,time,night,flight);
  const groups=[];
  for(const name of Object.keys(footprints) as Part[]){
-  const stations:{matrix:T.Matrix4;tint?:string}[]=name==='rooftop'?roofs:sites.filter(s=>s.name===name);
   const inside=name==='workshop'||name==='trolley';
+  const yard=name==='club'||name==='dock';
   const roof=name==='rooftop'||name==='solar'||name==='plant';
+  const stations:{matrix:T.Matrix4;tint?:string}[]=sites.filter(s=>s.name===name);
+  if(roof)stations.push(...roofs.filter(s=>s.name===name));
   if(!stations.length)continue;
   const source=kit.getObjectByName(name);
   if(!(source instanceof T.Mesh))throw new Error('Missing Bloodshot scenery • '+name);
   const mesh=new T.InstancedMesh(source.geometry,material,stations.length);
   mesh.name='Bloodshot '+name;
-  mesh.castShadow=!inside&&!night&&!roof&&name!=='flag'&&name!=='blade';
+  mesh.castShadow=!inside&&!night&&!roof&&!yard&&name!=='flag'&&name!=='blade';
   mesh.receiveShadow=!night;
   mesh.instanceMatrix.setUsage(T.DynamicDrawUsage);
-  const colors=inside?stations.map(s=>new T.Color(s.tint)):null;
+  const colors=inside||yard?stations.map(s=>new T.Color(s.tint)):null;
   stations.forEach(({matrix},i)=>{
    mesh.setMatrixAt(i,matrix);
    if(colors)mesh.setColorAt(i,colors[i]);
@@ -449,7 +505,7 @@ export function installScenery(track:Track,root:T.Object3D,kit:T.Object3D,sites:
   mesh.instanceColor?.setUsage(T.DynamicDrawUsage);
   mesh.computeBoundingSphere();
   const bounds=stations.map(({matrix})=>mesh.geometry.boundingSphere!.clone().applyMatrix4(matrix));
-  const range=inside?(sharedDisplay?38:56):roof?475:name==='resort'?2200:name==='estate'?540:name==='flag'||name==='blade'||name==='post'?480:850;
+  const range=inside?(sharedDisplay?38:56):roof||yard?475:name==='resort'?2200:name==='estate'?540:name==='flag'||name==='blade'||name==='post'?480:850;
   // Small vehicles, flags and rooftop fittings resolve fewer than four
   // pixels on the secondary displays beyond these distances.
   const limit=sharedDisplay&&/^(flag|blade|hauler|estate|post|rooftop|solar|plant)$/.test(name)?245:range;

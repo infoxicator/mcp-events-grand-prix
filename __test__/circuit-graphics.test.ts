@@ -13,7 +13,7 @@ import {startingRaceControl} from '../src/race/race-control';
 import {garageBay,pitBox,pitBoxOffset,type Constructor} from '../src/race/pit-service';
 import {constructors} from '../src/race/grid';
 import {getTrack} from '../src/race/track';
-import {helicopterOrbit,scenerySites,stripRoofs,tribunaSeats} from '../src/race/trackside-scenery';
+import {helicopterOrbit,hospitalityRoofs,scenerySites,stripRoofs,tribunaSeats} from '../src/race/trackside-scenery';
 import {vegetationTiles} from '../src/race/vegetation-tiles';
 
 const ids=['monza','silverstone','spa-francorchamps','las-vegas'] as const;
@@ -28,7 +28,7 @@ it('ships the Bloodshot meshes and the material channels used by the instanced s
   const track=getTrack(id);
   for(const site of scenerySites(track,surveyLand(new T.Group(),track)))required.add(site.name);
  }
- const finishes:Record<string,number>={portal:1,tribuna:1,beacon:2,flag:3,blade:4,hauler:6,estate:6,workshop:7,trolley:7,aircraft:8};
+ const finishes:Record<string,number>={portal:1,tribuna:1,beacon:2,flag:3,blade:4,hauler:6,estate:6,workshop:7,trolley:7,club:7,dock:7,aircraft:8};
  for(const name of required){
   const mesh=model.scene.getObjectByName(name) as T.Mesh;
   expect(mesh,name).toBeInstanceOf(T.Mesh);
@@ -69,6 +69,22 @@ it('fits a single mechanical deck to the top of each rotated Strip roof',()=>{
  expect(matrix.determinant()).toBeCloseTo(52.7/44);
  const end=new T.Vector3(22,0,0).applyMatrix4(matrix);
  expect(Math.abs(roof.worldToLocal(end).z)).toBeCloseTo(26.35);
+});
+
+it('aligns equipment to the top of the rotated Silverstone suites and skips the Wing itself',()=>{
+ const root=new T.Group();
+ const mesh=new T.InstancedMesh(new T.BoxGeometry(),new T.MeshBasicMaterial({name:'WingAluminium'}),2);
+ const m=new T.Matrix4().makeRotationY(.85).scale(new T.Vector3(10.1,.5,25.5)).setPosition(7,4,18);
+ mesh.setMatrixAt(0,m);mesh.setMatrixAt(1,new T.Matrix4().makeScale(27,.35,25.5));
+ root.position.set(13,2,-10);root.add(mesh);root.updateMatrixWorld(true);
+ const roofs=hospitalityRoofs(root);
+ expect(roofs).toHaveLength(1);
+ const {matrix}=roofs[0];
+ expect(new T.Vector3().setFromMatrixPosition(matrix).toArray()).toEqual([20,6.25,8]);
+ expect(matrix.determinant()).toBeCloseTo(1);
+ const end=new T.Vector3(11,0,0).applyMatrix4(matrix).applyMatrix4(root.matrixWorld.clone().multiply(m).invert());
+ expect(Math.abs(end.z)).toBeCloseTo(11/25.5);
+ expect(end.y).toBeCloseTo(.5);
 });
 
 it('seats the Monza crowd on the correct risers and leaves the central aisles open',()=>{
@@ -128,10 +144,23 @@ it.each(ids)('%s fits every crew to a clear garage door and seats its equipment 
  expect(doors).toHaveLength(42);
  expect(carts).toHaveLength(28);
  expect(sites.filter(s=>s.name==='solar'||s.name==='plant')).toHaveLength(14);
+ const docks=sites.filter(s=>s.name==='dock'),suites=sites.filter(s=>s.name==='club');
+ expect(docks).toHaveLength(14);
+ expect(suites.length).toBeGreaterThanOrEqual(3);
+ for(const {matrix,d,offset} of suites){
+  const p=track.pointAt(d,track.PIT_SIDE*48);
+  const local=new T.Vector3(p.x,0,p.z).applyMatrix4(matrix.clone().invert());
+  expect(offset*track.PIT_SIDE).toBeGreaterThanOrEqual(53);
+  expect(local.z).toBeGreaterThan(4.75);
+ }
  for(const team of Object.keys(garageBay) as Constructor[]){
   const box=pitBox(track,team),centre=track.pointAt(box,pitBoxOffset(track));
   const door=doors.find(s=>s.d===box)!;
   expect(door.tint).toBe(constructors[team][0]);
+  const dock=docks[garageBay[team]];
+  expect(dock.offset).toBe(track.PIT_SIDE*43);
+  expect(dock.tint).toBe(door.tint);
+  expect(dock.matrix.elements[13]).toBeCloseTo(door.matrix.elements[13]-.105,4);
   const local=new T.Vector3(centre.x,0,centre.z).applyMatrix4(door.matrix.clone().invert());
   expect(local.x).toBeCloseTo(0,3);
   expect(local.z).toBeCloseTo(1.7,3);

@@ -1468,6 +1468,120 @@ priv fn timing_car(mut s: bloodshot.Scene3D, k: Kit) {
     box(mut s,k,v(0.0,0.402,-2.391),v(0.126,0.176,0.056),luminous(v(1.0,0.021,0.004),4.0))
 }
 
+// Two transportable hospitality units bolted together on a stepped plinth.
+// The original Monza cabin fits inside the lower floor. All four edges get
+// the same treatment because the broadcast camera crosses behind the pits.
+priv fn club(mut s: bloodshot.Scene3D, k: Kit) {
+    let enamel = Finish { rgb: v(1.0,1.0,1.0), rough: 0.29, metal: 0.31, glow: 0.64 }
+    let timber = paint(153,105,72)
+    let rail = paint(190,196,197)
+    let paving = paint(90,94,96)
+    let pool = luminous(v(1.0,0.76,0.45),2.8)
+    box(mut s,k,v(0.0,-1.89,0.0),v(13.36,4.5,9.51),paving)
+    box(mut s,k,v(0.0,2.24,0.0),v(12.28,4.38,7.32),steel())
+    box(mut s,k,v(0.0,4.54,0.0),v(13.43,0.28,9.41),porcelain())
+    box(mut s,k,v(0.0,4.71,0.0),v(13.29,0.09,9.32),timber)
+    // Backlit vestibules, fritted glass and a pair of lift cores.
+    for side in [-1.0f32,1.0f32] {
+        let z = side*3.754
+        box(mut s,k,v(-1.36,2.36,z),v(9.64,2.97,0.23),glazing())
+        for i in 0..6 {
+            let x = i.to_f32()*1.917-6.14
+            box(mut s,k,v(x,2.35,z),v(0.092,3.13,0.34),rail)
+        }
+        box(mut s,k,v(4.78,2.33,z),v(2.68,4.1,0.34),porcelain())
+        box(mut s,k,v(4.79,1.79,side*3.965),v(1.83,2.91,0.13),glazing())
+        box(mut s,k,v(4.79,1.74,side*4.08),v(0.06,2.88,0.06),alloy())
+        box(mut s,k,v(4.79,3.26,side*4.2),v(2.45,0.13,1.36),enamel)
+        box(mut s,k,v(-1.33,3.82,side*3.98),v(9.57,0.045,0.11),pool)
+        box(mut s,k,v(0.0,4.16,side*3.92),v(12.49,0.44,0.26),enamel)
+        box(mut s,k,v(side*6.199,2.34,0.0),v(0.162,3.87,7.65),rail)
+        box(mut s,k,v(side*6.302,2.26,0.0),v(0.15,2.79,6.32),glazing())
+        box(mut s,k,v(side*6.402,2.34,0.0),v(0.12,3.33,0.17),steel())
+    }
+    // Pull-back upper storey. The exposed half carries a timber sun deck.
+    box(mut s,k,v(2.67,6.31,-0.38),v(6.96,3.12,6.39),glazing())
+    box(mut s,k,v(5.36,6.31,-2.46),v(1.73,3.17,2.57),porcelain())
+    box(mut s,k,v(2.58,7.89,-0.18),v(7.86,0.29,7.56),enamel)
+    box(mut s,k,v(2.58,8.08,-0.18),v(7.74,0.14,7.43),rail)
+    box(mut s,k,v(3.09,8.14,-0.18),v(5.62,0.16,5.96),steel())
+    for i in 0..3 {
+        let z = i.to_f32()*1.936-2.113
+        box(mut s,k,v(3.09,8.242,z),v(5.42,0.07,1.8),glazing())
+    }
+    for side in [-1.0f32,1.0f32] {
+        for i in 0..5 {
+            let x = i.to_f32()*1.735-0.8
+            box(mut s,k,v(x,6.29,-0.38+side*3.22),v(0.095,3.09,0.12),steel())
+        }
+        box(mut s,k,v(2.58,7.72,-0.38+side*3.301),v(7.28,0.064,0.092),pool)
+        box(mut s,k,v(0.0,5.89,side*4.48),v(12.99,0.073,0.08),rail)
+        box(mut s,k,v(0.0,5.21,side*4.48),v(12.99,0.96,0.077),steel())
+        box(mut s,k,v(side*6.48,5.89,0.0),v(0.083,0.083,8.97),rail)
+        for i in 0..5 {
+            box(mut s,k,v(side*6.48,5.32,4.46-i.to_f32()*2.23),v(0.09,1.15,0.086),rail)
+        }
+        box(mut s,k,v(-6.12,6.19,side*3.45),v(0.15,2.88,0.15),alloy())
+        box(mut s,k,v(-3.61,7.51,side*3.45),v(5.33,0.22,0.16),enamel)
+        // Benches, back cushions and a single long communal table.
+        box(mut s,k,v(-3.47+side*1.55,5.08,-0.15),v(0.71,0.64,4.63),ink())
+        box(mut s,k,v(-3.47+side*1.55,5.418,-0.15),v(0.73,0.14,4.63),porcelain())
+        box(mut s,k,v(-3.47+side*1.87,5.55,-0.15),v(0.11,0.65,4.63),porcelain())
+        box(mut s,k,v(-3.47,5.27,side*1.48),v(1.02,0.98,0.18),steel())
+    }
+    box(mut s,k,v(-3.47,5.78,0.0),v(1.32,0.13,4.32),timber)
+    for x in [-6.12f32,-1.13f32] {
+        box(mut s,k,v(x,7.596,0.0),v(0.19,0.21,7.27),alloy())
+    }
+    for i in 0..9 {
+        let z = i.to_f32()*0.831-3.318
+        member(mut s,k.slab,v(-3.61,7.83,z-0.28),v(-3.61,7.63,z+0.28),0.087,5.432,porcelain())
+    }
+}
+
+// The back of a 28 metre garage module. Origin is the service wall.
+// Recess the stripes into the apron and leave the outer stair towers clear.
+priv fn dock(mut s: bloodshot.Scene3D, k: Kit) {
+    let enamel = Finish { rgb: v(1.0,1.0,1.0), rough: 0.36, metal: 0.31, glow: 0.51 }
+    let worn = paint(112,117,120)
+    let door = paint(65,73,82)
+    let warm = luminous(v(1.0,0.82,0.61),3.1)
+    let ochre = paint(240,177,48)
+    box(mut s,k,v(0.0,-2.021,0.28),v(27.97,4.02,10.47),worn)
+    box(mut s,k,v(0.0,2.12,-0.12),v(17.49,4.31,0.37),steel())
+    box(mut s,k,v(0.0,4.067,-0.59),v(17.58,0.39,1.54),enamel)
+    box(mut s,k,v(0.0,5.91,-0.19),v(17.47,2.56,0.43),glazing())
+    box(mut s,k,v(0.0,7.29,-0.33),v(17.63,0.19,0.84),alloy())
+    for i in 0..8 {
+        let x = (i.to_f32()-3.5)*2.48
+        box(mut s,k,v(x,5.79,-0.42),v(0.11,2.96,0.42),alloy())
+    }
+    for side in [-1.0f32,1.0f32] {
+        let x = side*5.28
+        box(mut s,k,v(x,1.85,-0.32),v(5.53,3.71,0.22),door)
+        for j in 0..5 {
+            box(mut s,k,v(x,0.61+j.to_f32()*0.61,-0.458),v(5.51,0.047,0.061),steel())
+        }
+        box(mut s,k,v(x,2.435,-0.46),v(4.96,0.43,0.07),glazing())
+        box(mut s,k,v(x,3.79,-0.74),v(4.61,0.12,0.19),warm)
+        for pos in [-2.98f32,2.98f32] {
+            box(mut s,k,v(x+pos,0.59,-0.84),v(0.21,1.21,0.21),ochre)
+            box(mut s,k,v(x+pos,0.91,-0.84),v(0.23,0.25,0.23),ink())
+            box(mut s,k,v(x+pos,0.012,-2.38),v(0.14,0.05,3.54),porcelain())
+        }
+        box(mut s,k,v(side*0.67,1.38,-0.35),v(1.22,2.76,0.18),glazing())
+        box(mut s,k,v(side*0.14,1.45,-0.48),v(0.054,0.81,0.07),alloy())
+        for j in 0..3 {
+            box(mut s,k,v(side*1.73,2.72+j.to_f32()*0.18,-0.37),v(0.53,0.095,0.16),alloy())
+        }
+    }
+    box(mut s,k,v(0.0,0.009,-4.48),v(27.85,0.052,0.13),ochre)
+    for j in 0..6 {
+        let z = -1.26-j.to_f32()*0.52
+        box(mut s,k,v(0.0,0.012,z),v(2.44,0.05,0.253),porcelain())
+    }
+}
+
 impl bloodshot.Painter for Kit {
     fn draw(k: Kit, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut view: ui.View<bloodshot.PreviewMsg>) {
         view.stack("Survey", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
@@ -1510,7 +1624,9 @@ impl bloodshot.Painter for Kit {
                 27 => auberge(mut stage.scene3d,k)
                 28 => cabaret(mut stage.scene3d,k)
                 29 => aircraft(mut stage.scene3d,k)
-                _ => timing_car(mut stage.scene3d,k)
+                30 => timing_car(mut stage.scene3d,k)
+                31 => club(mut stage.scene3d,k)
+                _ => dock(mut stage.scene3d,k)
             }
         }
     }
@@ -1521,9 +1637,9 @@ priv fn film() -> bloodshot.Scene<Kit> fails { bloodshot.Error } {
     let k = geometry(mut g)
     let seq = bloodshot.Seq.new()
     let _ = seq.beat("Circuit equipment")
-    seq.seek(bloodshot.ms(534))
+    seq.seek(bloodshot.ms(550))
     bloodshot.Scene<Kit> {
-        title: "Trackside", duration_ns: bloodshot.ms(534), rig: k, geometry: move g
+        title: "Trackside", duration_ns: bloodshot.ms(550), rig: k, geometry: move g
         spec: bloodshot.CanvasSpec.hd1080p60(), tl: seq.compile_timeline()?, audio: []
     }
 }

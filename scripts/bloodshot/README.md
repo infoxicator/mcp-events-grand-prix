@@ -30,6 +30,7 @@ Set `BLOODSHOT_HOME` only if the installation is elsewhere. The [build script](b
 | 25–28 | Lombard villa, airfield tower, Ardennes hotel, Strip theatre |
 | 29 | Broadcast helicopter with separate main and tail rotor surfaces |
 | 30 | Historical replay car, packed independently in `timing-car.glb.gz` |
+| 31–32 | Hospitality suite with a sun deck, garage loading bay and apron |
 
 The script verifies the scene, exports each frame as glTF, then [packs](pack.mjs) each scenery model into one indexed primitive in `trackside.glb.gz`. The historical map draws the entire field with instances of its own model and applies team colours only to the painted bodywork. Positions retain floating-point precision. Normals use signed normalized bytes. UVs and linear vertex colours use normalized 16-bit values. The two three-component integer streams have a fourth padding component for alignment. The four normalized `_SURFACE` bytes encode roughness, metalness, emissive intensity divided by eight, and a material ID divided by 255. Surface ID 7 applies the constructor colour to enamel stripes. IDs 8 and 9 follow the main and tail rotor shafts. If a print panel's topology changes, update the ID selection in the packer. [Trackside scenery](../../src/race/trackside-scenery.ts) places and animates the models and [venue print](../../src/race/venue-print.ts) draws the panels at runtime.
 
