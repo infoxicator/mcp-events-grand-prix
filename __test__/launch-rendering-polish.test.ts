@@ -133,7 +133,7 @@ class FakeRenderer {
 
 function setDocument(){
  vi.stubGlobal('Path2D',FakePath);
- vi.stubGlobal('document',{createElement:()=>new FakeCanvas()});
+ vi.stubGlobal('document',{createElement:()=>new FakeCanvas(),createElementNS:()=>new EventTarget()});
 }
 function drivers(){
  return [1,2].map(number=>({number,code:'D'+number,name:'Driver '+number,team:'Team',color:'#ff0000',
@@ -481,6 +481,20 @@ describe('circuits and effects',()=>{
   camera.position.y=2;camera.updateMatrixWorld();
   map.update(renderer,world,camera,centre,32,1,true);
   expect(fake.render).toHaveBeenCalledOnce();
+ });
+
+ it('keeps projected puddles on the visible side of an uphill road',()=>{
+  const map=wetRoad(),world=new T.Scene(),camera=new T.PerspectiveCamera();
+  const renderer=new T.WebGLRenderer(),centre=new T.Vector3(0,1,0),normal=new T.Vector3(0,1,-.15).normalize();
+  // A following camera is lower than the car on an uphill, but above the road.
+  camera.position.set(0,.7,-7);camera.lookAt(centre);camera.updateMatrixWorld();
+  map.update(renderer,world,camera,centre,0,1,true,normal);
+  expect(map.width).toBe(512);
+  expect(map.matrix.value.elements.every(Number.isFinite)).toBe(true);
+  camera.position.set(0,1.4,7);camera.lookAt(centre);camera.updateMatrixWorld();
+  map.update(renderer,world,camera,centre,16,1,false,normal);
+  expect(map.width).toBe(0);
+  map.dispose();
  });
 
  it('preserves skid marks through a clock gap and replays barrier dust after a restart',()=>{

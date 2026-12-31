@@ -5,7 +5,20 @@ import {MeshResources} from './mesh-resources';
 import {constructors} from './grid';
 import {pitBox,type Constructor} from './pit-service';
 import {wetRoad} from './wet-road';
+import {roadFinish,rubberMap} from './rubber-map';
+import {wetWheelPaths} from './wet-wheel-paths';
 import {circuitSignals} from './circuit-signals';
+import {surveyLand} from './circuit-land';
+import {woodland} from './woodland';
+import {woodlandLight} from './woodland-light';
+import {installScenery,scenerySites,stripRoofs,tribunaSeats,tribunaSections} from './trackside-scenery';
+import {neonSpill,nightLights} from './night-lights';
+import type {CircuitReflections} from './circuit-reflections';
+import {circuitTurf,gravelBed} from './circuit-ground';
+import {circuitVerge} from './circuit-verge';
+import turfURL from './assets/circuits/circuit-turf.webp?url';
+import {pitWallPrint,timingBridgePrint,venuePrint} from './venue-print';
+import sceneryURL from './assets/circuits/trackside.glb.gz?url';
 import {createArdennesShow} from './ardennes-show';
 import {createBritishShow} from './british-show';
 import britishSurvey from './assets/circuits/silverstone-manifest.json';
@@ -71,9 +84,10 @@ function takeCircuit(circuit:CircuitId,signal:AbortSignal){
  return entry.loaded.finally(()=>signal.removeEventListener('abort',abort));
 }
 /** Reflect the actual resort and jets on the surface of the Blender lake. */
-function lakeReflection(bounds:T.Box3,cadence:()=>number){
+function lakeReflection(bounds:T.Box3,cadence:()=>number,sharedDisplay:boolean){
  const size=bounds.getSize(new T.Vector3()),centre=bounds.getCenter(new T.Vector3());
- const water=new Reflector(new T.CircleGeometry(1,96),{textureWidth:import.meta.env.MCP_APP==='true'?320:512,textureHeight:import.meta.env.MCP_APP==='true'?240:384,clipBias:.002,multisample:0});
+ const small=import.meta.env.MCP_APP==='true'||sharedDisplay;
+ const water=new Reflector(new T.CircleGeometry(1,96),{textureWidth:small?320:512,textureHeight:small?240:384,clipBias:.002,multisample:0});
  water.position.set(centre.x,centre.y+.018,centre.z);water.rotation.x=-Math.PI/2;water.scale.set(size.x/2,size.z/2,1);
  const reflected=water.getRenderTarget().texture;reflected.generateMipmaps=true;reflected.minFilter=T.LinearMipmapLinearFilter;
  const m=water.material as T.ShaderMaterial;m.transparent=true;m.depthWrite=false;
@@ -100,15 +114,17 @@ function lakeReflection(bounds:T.Box3,cadence:()=>number){
  };
  return water;
 }
-/** All geometry is authored/exported by Blender. This loader only configures PBR and culling. */
-export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,anisotropy:number,surfaceWater={value:0},multiDraw=false,printAnisotropy=anisotropy,batchCrowds=false){
+/** Assemble the surveyed circuit and its Bloodshot scenery in the same world frame. */
+export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,anisotropy:number,surfaceWater={value:0},multiDraw=false,printAnisotropy=anisotropy,batchCrowds=false,reflections?:CircuitReflections,sharedDisplay=false){
  const embedded=import.meta.env.MCP_APP==='true';
  const silverstone=track.id==='silverstone';
  const compactDaylight=!embedded&&batchCrowds&&!track.night;
+ const shareCrowds=batchCrowds||!track.night;
  let ready=false,error:string|undefined,disposed=false;
  const loadingAssets=new AbortController();
  const heightAt=(d:number)=>circuitHeight(track.id,d);
- const people=tracksideMotion(!!track.night,track.id,track.id==='silverstone'?britishSurvey.fanZones:track.id==='monza'?monzaSurvey.fanZones:track.id==='spa-francorchamps'?spaSurvey.fanZones:[]);
+ const people=tracksideMotion(!!track.night,track.id,track.id==='silverstone'?britishSurvey.fanZones:
+  track.id==='monza'?[...monzaSurvey.fanZones,...tribunaSections(track)]:track.id==='spa-francorchamps'?spaSurvey.fanZones:[]);
  const sp=track.project(-115.1621,36.1207),spherePosition=new T.Vector3(sp.x,32.9184,sp.z);
  let sphereShow:ReturnType<typeof createSphereShow>|undefined;
  const normal=new T.TextureLoader().load(asphaltNormal);normal.colorSpace=T.NoColorSpace;normal.flipY=false;normal.wrapS=normal.wrapT=T.RepeatWrapping;normal.anisotropy=anisotropy;
@@ -117,6 +133,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
   map.wrapS=map.wrapT=T.RepeatWrapping;map.anisotropy=anisotropy;return map;
  };
  const grit=track.night?null:tile(gritURL,T.NoColorSpace);
+ const turf=track.night?null:tile(turfURL,T.SRGBColorSpace);
  const litter=track.id==='monza'?tile(litterURL,T.SRGBColorSpace):null;
  const limestone=track.night?tile(limestoneURL,T.SRGBColorSpace):null;
  const venue=venueFiles[track.id];
@@ -149,7 +166,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
  bayProbe.mapping=T.EquirectangularReflectionMapping;bayProbe.magFilter=bayProbe.minFilter=T.LinearFilter;bayProbe.needsUpdate=true;
  let garageEnvironment:T.WebGLRenderTarget|undefined;
  const garageMaterials=new Set<T.MeshStandardMaterial>();
- const data=new Uint8Array(1024*4);
+ const data=new Uint8Array(1024*4),traces=rubberMap(track);
  for(let i=0;i<1024;i++){
   const d=track.LENGTH*i/1024;data[4*i]=Math.round((track.racingLineOffset(d)+16)*255/32);
   data[4*i+1]=255*Math.max(0,...track.CORNERS.map(c=>1-track.wrap(c.d-d)/Math.max(35,165-c.speed)));data[4*i+3]=255;
@@ -161,11 +178,23 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
   }
  }
  const lineMap=new T.DataTexture(data,1024,1);lineMap.wrapS=T.RepeatWrapping;lineMap.minFilter=lineMap.magFilter=T.LinearFilter;lineMap.needsUpdate=true;
- const waterUniform=spa?'uniform vec3 sectorWater;':'uniform float surfaceWater;';
- const localFilm=spa?`float station=mod(3.-stationMetres,${track.LENGTH.toFixed(3)});
+ const wheelPaths=embedded?null:wetWheelPaths(track);
+ const filmUniforms={...(spa?{sectorWater}:{standingWater:surfaceWater}),
+  ...(wheelPaths?{wheelPaths:{value:wheelPaths.texture}}:{})};
+ const waterUniform=(spa?'uniform vec3 sectorWater;':'uniform float standingWater;')
+  +(wheelPaths?'uniform sampler2D wheelPaths;':'');
+ const localFilm=(spa?`float station=mod(3.-stationMetres,${track.LENGTH.toFixed(3)});
   float surfaceWater=station<${track.SECTORS[1].toFixed(3)}?sectorWater.x:
-   station<${track.SECTORS[2].toFixed(3)}?sectorWater.y:sectorWater.z;`:'';
- const courseStation=silverstone||spa?`(3.-stationMetres)/${track.LENGTH.toFixed(3)}+.5/1024.`:`-stationMetres/${track.LENGTH.toFixed(3)}`;
+   station<${track.SECTORS[2].toFixed(3)}?sectorWater.y:sectorWater.z;`:'float surfaceWater=standingWater;')
+  +(wheelPaths?`
+  if(surfaceWater>.03){
+   vec2 tyreUV=vec2(lateralMetres/18.+.5,(3.-stationMetres)/${track.LENGTH.toFixed(4)}+.5/3072.);
+   float clearance=texture2D(wheelPaths,tyreUV).r;
+   float widthAA=1.-smoothstep(.10,.55,fwidth(lateralMetres));
+   float pores=smoothstep(.04,.17,texture2D(map,vMapUv*vec2(.71,.24)).g);
+   surfaceWater*=1.-(.26+.19*pores)*widthAA*clearance*(1.-smoothstep(7.9,8.9,abs(lateralMetres)));
+  }`:'');
+ const courseStation=`(3.-stationMetres)/${track.LENGTH.toFixed(3)}+.5/1024.`;
  const silverstoneFilm=`
   float film=0.,edgeWater=0.;
   if(surfaceWater>0.){
@@ -177,8 +206,12 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
    roughnessFactor=mix(roughnessFactor,.15,clamp(film*1.19,0.,1.));
   }
  `;
- let reflectionMs=embedded?50:batchCrowds?80:33.33;
+ let reflectionMs=embedded?50:sharedDisplay?105:batchCrowds?80:33.33;
  let circuitRoot:T.Group|undefined;
+ let updateWoodland:((view:T.PerspectiveCamera,compact:boolean)=>void)|undefined;
+ let treeLight:ReturnType<typeof woodlandLight>|undefined;
+ let stripLight:ReturnType<typeof neonSpill>|undefined;
+ let updateVerge:ReturnType<typeof circuitVerge>|undefined;
  let sourceResources:MeshResources|undefined;
  const mirrorObjects:T.Mesh[]=[];
  const metalPairs=new Map<string,{near?:T.Mesh;far?:T.Mesh;distant:boolean;errorMetres?:number}>();
@@ -210,11 +243,13 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
   return modelLoader().setDRACOLoader(draco!).parseAsync(bytes,'');
  });
  function disposeCircuitRoot(){
+  stripLight?.map.dispose();stripLight=undefined;
+  treeLight?.texture.dispose();treeLight=undefined;updateWoodland=undefined;updateVerge=undefined;
   if(!circuitRoot)return;
   circuitRoot.removeFromParent();
   const assets=(sourceResources??new MeshResources()).collect(circuitRoot);
   for(const batch of batches){assets.geometries.delete(batch.geometry);batch.dispose();}
-  for(const texture of [lineMap,terrainNormal,normal,grit,litter,limestone,canopyLight,...signals.textures])if(texture)assets.textures.delete(texture);
+  for(const texture of [lineMap,terrainNormal,normal,grit,turf,litter,limestone,canopyLight,...signals.textures])if(texture)assets.textures.delete(texture);
   assets.dispose();circuitRoot.clear();circuitRoot=undefined;sourceResources=undefined;
   batches=[];distantInstances=undefined;britishShow=undefined;sphereShow=undefined;
   distant.length=casters.length=highCasters.length=receivers.length=detailProps.length=surveyRanges.length=0;
@@ -250,7 +285,13 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
   }
  }
  const geometryReduction=compactDaylight?import('./distant-geometry').then(async m=>({reduce:await m.distanceGeometry(),sections:m.surveySections})).catch(()=>undefined):undefined;
- const loaded=Promise.all([source,geometryReduction]).then(([gltf,reduction])=>{
+ // The shared kit has no external textures. Keep the base venue usable if
+ // an older offline cache doesn't contain the new asset yet.
+ const kitBytes=gzipBytes(sceneryURL,loadingAssets.signal).catch(error=>{
+  if(!loadingAssets.signal.aborted)console.warn('Trackside scenery unavailable',error);
+  return null;
+ });
+ const loaded=Promise.all([source,geometryReduction,kitBytes]).then(async ([gltf,reduction,bytes])=>{
   const reduceGeometry=reduction?.reduce;
   const original=new MeshResources().collect(gltf.scene);
   if(disposed){original.dispose();return;}
@@ -258,6 +299,23 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
   circuitRoot=gltf.scene;
   // Partition Blender EXT_mesh_gpu_instancing by spatial tile for culling and shadows.
   gltf.scene.updateMatrixWorld(true);
+  const land=surveyLand(gltf.scene,track,!!bytes&&!embedded&&!sharedDisplay);
+  const kit=bytes?await modelLoader().parseAsync(bytes,''):null;
+  if(disposed){if(kit)new MeshResources().collect(kit.scene).dispose();return;}
+  if(kit)original.collect(kit.scene);
+  const print=venuePrint(track.id,printAnisotropy);
+  original.textures.add(print);
+  const publicAreas=spa?spaSurvey.fanZones:silverstone?britishSurvey.fanZones:track.night?[]:monzaSurvey.fanZones;
+  for(const [,x,z,u,v] of publicAreas)land.reserve((x+u)*.5,(z+v)*.5,.5*Math.hypot(x-u,z-v)+5);
+  if(silverstone){
+   const [x,,z]=britishSurvey.rollerCenter;
+   land.reserve(x,z,68);
+   land.reserve(britanniaCentre.x,britanniaCentre.z,74);
+  }
+  const sites=scenerySites(track,land),roofs=track.night&&kit?stripRoofs(gltf.scene):[];
+  if(track.night&&kit)stripLight=neonSpill(land.bounds,sites);
+  const forest=track.night?null:woodland(track,land);
+  if(forest)treeLight=woodlandLight(track,land,sites,gltf.scene,kit?.scene);
   if(reduceGeometry){
    const metal:T.Mesh[]=[];
    gltf.scene.traverse(o=>{
@@ -312,6 +370,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
   }
   const serviceLevels=new Map<T.BufferGeometry,string>(),garageLevels=new Map<T.BufferGeometry,string>();
   const buckets=new Map<string,{mesh:T.Mesh;matrix:T.Matrix4}[]>(),sources:T.Mesh[]=[];
+  const poses=new Map<number,{mesh:T.Mesh;prefix:string}>();
   gltf.scene.traverse(o=>{if(o instanceof T.Mesh&&(o instanceof T.InstancedMesh||o.name.startsWith('Instance_'))){sources.push(o);const count=o instanceof T.InstancedMesh?o.count:1;
    const name=(o.material as T.Material).name,tile=name==='Spectator0'?24:name==='GarageUniform'||name==='PitCrewUniform'||name==='PitWallEngineer'?56:name.startsWith('StandFinish')?27:name==='Bracken'?36:180;
    if(name==='ServiceFinishes'||name==='GarageUniform'){
@@ -329,17 +388,28 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
    const sharedLevel=name==='Spectator0'?spectatorLevel(o):name==='PitWallEngineer'?'LOD_PitWallEngineer':'';
    const geometryKey=farCrowns.has(sharedLevel)?sharedLevel:o.geometry.uuid;
    const prefix=geometryKey+':'+(o.material as T.Material).uuid+':';
+   if(name==='Spectator0'&&sharedLevel)poses.set(Number(sharedLevel.slice(-2)),{mesh:o,prefix});
    for(let i=0;i<count;i++){
     const matrix=new T.Matrix4();
     if(o instanceof T.InstancedMesh)o.getMatrixAt(i,matrix);
     matrix.premultiply(o.matrixWorld);
     const x=matrix.elements[12],z=matrix.elements[14];
+    if(forest&&/^(Trunk|Canopy[0-3]|Bracken)$/.test(name)&&land.developed(x,z,name==='Trunk'?3.3:3.8))continue;
+    if(spa&&name==='Canopy3'&&forest?.replaceSpruce(matrix))continue;
     const key=singleBatch?prefix:prefix+Math.floor(x/tile)+':'+Math.floor(z/tile);
     let group=buckets.get(key);
     if(!group){group=[];buckets.set(key,group);}
     group.push({mesh:o,matrix});
    }
   }});
+  if(kit&&track.id==='monza')tribunaSeats(sites,(pose,matrix)=>{
+   const fan=poses.get(pose);
+   if(!fan)return;
+   const key=fan.prefix+Math.floor(matrix.elements[12]/24)+':'+Math.floor(matrix.elements[14]/24);
+   let group=buckets.get(key);
+   if(!group){group=[];buckets.set(key,group);}
+   group.push({mesh:fan.mesh,matrix});
+  });
   for(const o of sources){let parent=o.parent;o.removeFromParent();while(parent&&parent!==gltf.scene&&parent.children.length===0){const next=parent.parent;parent.removeFromParent();parent=next;}}
   const garages=(Object.keys(constructors) as Constructor[]).map(team=>({
    position:track.pointAt(pitBox(track,team),26.3*track.PIT_SIDE),color:new T.Color(constructors[team][0]),
@@ -370,9 +440,9 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
     const far=new T.InstancedMesh(farGeometry,first.material,objects.length),lod=new T.LOD();
     const horizonGeometry=farCrowns.get(spectator?key.replace('Pose','Horizon'):staff?key.replace('LOD_Staff','LOD_Distant'):'LOD_Distant'+materialName);
     const horizon=horizonGeometry?new T.InstancedMesh(horizonGeometry,first.material,objects.length):null;
-    const smallGeometry=batchCrowds&&spectator?farCrowns.get(key.replace('Pose','Small')):null;
+    const smallGeometry=shareCrowds&&spectator?farCrowns.get(key.replace('Pose','Small')):null;
     const small=smallGeometry?new T.InstancedMesh(smallGeometry,first.material,objects.length):null;
-    const farSeatGeometry=batchCrowds&&spectator?farCrowns.get(key.replace('Pose','Far')):null;
+    const farSeatGeometry=shareCrowds&&spectator?farCrowns.get(key.replace('Pose','Far')):null;
     const farSeats=farSeatGeometry?new T.InstancedMesh(farSeatGeometry,first.material,objects.length):null;
     const distantPose=silverstone&&!embedded&&farSeats?farCrowns.get(key.replace('Pose','Distant')):undefined;
     const distantSeats=distantPose?new T.InstancedMesh(distantPose,first.material,objects.length):null;
@@ -752,6 +822,13 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
        mvPosition.xyz+=mat3(viewMatrix)*(w.xyz-wp);gl_Position=projectionMatrix*mvPosition;`);
      };m.customProgramCacheKey=()=>program+'-venue-'+(name.startsWith('Canopy')?'canopy':name);
     }
+    if(m.name==='Sign'){
+     m.map=timingBridgePrint(print);m.emissiveMap=m.map;
+     m.emissive.setScalar(track.night?1.55:.43);
+    }
+    if(m.map&&/^Sponsor[0-3]$/.test(m.name)){
+     m.emissiveMap=m.map;m.emissive.setScalar(.32);
+    }
     if(m.map){m.map.anisotropy=anisotropy;m.map.wrapS=m.map.wrapT=T.RepeatWrapping;}
     if(m.map&&/^(Brake\d+|BarrierPrint|StripBridge|Sign$|StandPrint|StandFinish|GarageFascia|TavernSign|InnBoard)/.test(m.name)){
      m.map.anisotropy=printAnisotropy;
@@ -773,11 +850,11 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
      m.roughness=m.name==='RepairCourse'?.68:track.night?.445:.88;m.metalness=.015;m.envMapIntensity=track.night?1.15:.74;
      // Physical aggregate at the original survey UV scale, plus broad,
      // non-repeating binder variation between the racing line and the verge.
-     if(embedded||((silverstone||spa)&&batchCrowds)){
+     if(embedded||sharedDisplay||((silverstone||spa)&&batchCrowds)){
       // The albedo and normal tiles resolve the chip bed in the adaptive
       // framebuffer. Keep a second aggregate footprint on the pit apron.
       m.onBeforeCompile=shader=>{
-       if(spa)shader.uniforms.sectorWater=sectorWater;else shader.uniforms.surfaceWater=surfaceWater;
+       Object.assign(shader.uniforms,filmUniforms);
        shader.uniforms.courseLine={value:lineMap};
        shader.vertexShader='varying vec2 roadMetres;\n'+shader.vertexShader.replace('#include <begin_vertex>','#include <begin_vertex>\nroadMetres=uv*3.;');
        shader.fragmentShader='varying vec2 roadMetres;uniform sampler2D courseLine;'+waterUniform+'\n'+shader.fragmentShader
@@ -811,7 +888,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
      }else m.onBeforeCompile=shader=>{
       const planar=import.meta.env.MCP_APP!=='true';
       if(planar)Object.assign(shader.uniforms,{puddleMatrix:puddles.matrix,puddleMap:puddles.image,puddleVisible:puddles.visible,puddleTime:puddles.clock});
-      if(spa)shader.uniforms.sectorWater=sectorWater;else shader.uniforms.surfaceWater=surfaceWater;
+      Object.assign(shader.uniforms,filmUniforms);
       shader.uniforms.courseLine={value:lineMap};
       shader.vertexShader=shader.vertexShader.replace('#include <common>','#include <common>\nuniform mat4 puddleMatrix;varying vec4 puddleClip;varying vec2 pavementUV;')
        .replace('#include <begin_vertex>','#include <begin_vertex>\npavementUV=uv;puddleClip=puddleMatrix*modelMatrix*vec4(transformed,1.);');
@@ -885,7 +962,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
         vec2 projected=puddleClip.xy/puddleClip.w+ripple+pores*vec2(.004,.008);
         float lod=.85+1.5*(1.-${silverstone?'edgeWater':'basin'})+1.4*smoothstep(8.,120.,vViewPosition.z);
         vec2 bounds=min(projected,1.-projected);
-        float coverage=smoothstep(0.,.035,min(bounds.x,bounds.y))*smoothstep(.45,.78,${silverstone?'edgeWater':'basin'}+.22*surfaceWater);
+        float coverage=smoothstep(0.,.135,min(bounds.x,bounds.y))*smoothstep(.45,.78,${silverstone?'edgeWater':'basin'}+.22*surfaceWater);
         float fresnel=.18+.68*pow(1.-abs(dot(normal,normalize(vViewPosition))),3.);
         outgoingLight=mix(outgoingLight,textureLod(puddleMap,projected,lod).rgb,film*coverage*fresnel);
        }`:''}
@@ -913,13 +990,17 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
        float pool=(station-45.*floor(station/45.+.5))/15.;
        float lane=pool*pool;
        float axial=exp(-lane);
-       float lateral=exp(-pow((abs(metres.x)-7.5)/10.,2.));
+       float toLamp=(abs(metres.x)-7.5)/10.;
+       float lateral=exp(-toLamp*toLamp);
        float streak=exp(-.15*abs(abs(metres.x)-5.9))*exp(-.23*lane);
        float glancing=pow(1.-abs(dot(normalize(vViewPosition),normalize(cross(dFdx(vViewPosition),dFdy(vViewPosition))))),3.);
-       vec3 signSpill=mix(vec3(.11,.018,.062),vec3(.013,.083,.12),.5+.5*sin(station*.024));
-       totalEmissiveRadiance+=signSpill*glancing*film*lateral*(.36+.64*axial);
-       totalEmissiveRadiance+=vec3(.048,.043,.039)*streak*glancing*(.38+film);
-       totalEmissiveRadiance+=diffuseColor.rgb*vec3(.52,.55,.59)*(.12+.88*axial)*lateral;
+       float edge=smoothstep(.1,6.9,abs(metres.x));
+       float side=smoothstep(-6.,6.,metres.x);
+       vec3 signSpill=mix(vec3(.117,.009,.062),vec3(.006,.073,.155),.5+.5*sin(station*.021+side*3.8));
+       float spill=glancing*(.19+.81*film)*(.13+.87*edge)*(.43+.57*axial);
+       totalEmissiveRadiance+=signSpill*spill;
+       totalEmissiveRadiance+=vec3(.031,.04,.061)*streak*glancing*(.26+film);
+       totalEmissiveRadiance+=diffuseColor.rgb*vec3(.82,.93,1.21)*(.56+.67*axial)*lateral;
       `);
       if(!silverstone)shader.fragmentShader=shader.fragmentShader.replace('#include <lights_physical_fragment>',`
        diffuseColor.rgb*=1.-film*.51;
@@ -927,6 +1008,8 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
       `);
      };
      m.customProgramCacheKey=()=>`pavement-${track.id}-${embedded?'embedded':'planar'}`;
+     roadFinish(m,track,traces,sharedDisplay);
+     reflections?.road(m);
     }
     if(m.name.startsWith('Canopy')){
      const wind=m.onBeforeCompile;
@@ -937,8 +1020,13 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
       shader.fragmentShader='varying float crownLight;\n'+shader.fragmentShader.replace('#include <color_fragment>',
        '#include <color_fragment>\ndiffuseColor.rgb*=mix(vec3(.56,.63,.54),vec3(1.02,1.04,.95),crownLight);');
       shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_end>',`#include <lights_fragment_end>
-       #if NUM_DIR_LIGHTS > 0
-        float wrap=clamp(.42-.58*dot(normal,directionalLights[0].direction),0.,1.);
+       #if NUM_SUN_LIGHTS > 0 || NUM_DIR_LIGHTS > 0
+        #if NUM_SUN_LIGHTS > 0
+         vec3 sunlightDirection=sunLights[0].direction;
+        #else
+         vec3 sunlightDirection=directionalLights[0].direction;
+        #endif
+        float wrap=clamp(.42-.58*dot(normal,sunlightDirection),0.,1.);
         reflectedLight.indirectDiffuse+=diffuseColor.rgb*vec3(.57,.44,.16)*wrap*(.42+.58*crownLight);
        #endif`);
      };
@@ -1075,7 +1163,16 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
     if(!embedded&&batchCrowds&&/^(AccessPath|BootContact|GarageContact|Fence|GridNumber|GravelMargin|PitHatch|Rubber)$/.test(m.name))m.forceSinglePass=true;
     if(m.name==='BootContact'){m.transparent=true;m.depthWrite=false;m.polygonOffset=true;m.polygonOffsetFactor=-2;}
     if(m.name==='Water'){m.envMapIntensity=.55;m.roughness=.24;m.metalness=.37;}
-    if(m.name==='FarDownland')m.color.set('#abb6a6');
+    if(m.name==='FarDownland'){
+     // The outer hills sit several kilometres away. Preserve their field
+     // texture through the haze instead of flattening the entire horizon.
+     m.color.set('#8c9a7e');
+     m.onBeforeCompile=shader=>{
+      shader.fragmentShader=shader.fragmentShader.replace('#include <fog_fragment>',
+       T.ShaderChunk.fog_fragment.replace('gl_FragColor.rgb = mix','fogFactor=min(.87,fogFactor*.83);\n gl_FragColor.rgb = mix'));
+     };
+     m.customProgramCacheKey=()=>'rolling-downland';
+    }
     if(m.name==='ParkHorizon'){m.color.set('#a5af9e');m.roughness=1;
      // Keep the distant tree line at eye level. From a helicopter the real
      // instanced crowns below already provide the overhead canopy.
@@ -1106,6 +1203,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
        }`);
      };
     }
+    if(kit&&m.name==='Concrete')pitWallPrint(m,track,print);
     if(m.name==='CobaltGlass'||m.name==='RubyGlass'){
      m.roughness=.81;m.metalness=.04;m.emissiveIntensity=.26;
      m.onBeforeCompile=shader=>{
@@ -1119,70 +1217,11 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
          +vec3(1.5,.59,.12)*exp(-5.4*abs(height-.11))*(.69+.31*seam);`);
      };
     }
-    if(!track.night&&['Grass','Gravel','GravelMargin'].includes(m.name)){
-     m.onBeforeCompile=shader=>{
-      shader.vertexShader='varying vec2 terrainMetres; varying vec2 vergeMetres;\n'+shader.vertexShader.replace('#include <project_vertex>',`#include <project_vertex>
-       terrainMetres=(modelMatrix*vec4(transformed,1.)).xz;
-       vergeMetres=vec2(uv.x-512.,1.-uv.y);
-       ${m.name==='Grass'?(track.id==='silverstone'?'vMapUv=terrainMetres/20.;':'if(uv.x>470.)vMapUv=terrainMetres/20.;'):''}`);
-      shader.fragmentShader='varying vec2 terrainMetres; varying vec2 vergeMetres;\n'+shader.fragmentShader.replace('#include <color_fragment>',`#include <color_fragment>
-       vec2 ground=terrainMetres;
-       float broad=sin(ground.x*.034+ground.y*.013)*sin(ground.y*.047-ground.x*.019);
-       ${m.name==='Grass'?`float shoulder=abs(vergeMetres.x)-vergeMetres.y-3.5-1.3*broad;
-       float wear=1.-smoothstep(.5,4.6,abs(shoulder));
-       float dry=smoothstep(.10,.82,broad+.24*sin(ground.x*.19+ground.y*.082));
-       diffuseColor.rgb*=mix(vec3(.94,1.01,.92),vec3(1.24,1.05,.74),dry);
-       diffuseColor.rgb*=mix(vec3(1.),vec3(.80,.68,.52),wear);
-       float blade=dot(ground,vec2(67.,31.))+2.7*sin(ground.y*29.+ground.x*13.);
-       diffuseColor.rgb*=1.+.11*sin(blade)*sin(ground.y*47.)*(1.-smoothstep(.2,2.,fwidth(blade)));
-       float pass=dot(ground,vec2(.89,.456))*.56+.29*sin(ground.y*.017);
-       float mow=smoothstep(-.28,.28,sin(pass))-.5;
-       diffuseColor.rgb*=1.+.205*mow*(1.-smoothstep(.35,2.,fwidth(pass)))+.048*broad;
-       ${track.id==='silverstone'?`vec2 pasture=mat2(.92,-.39,.39,.92)*ground;
-        pasture+=vec2(20.*sin(pasture.y*.005),14.*sin(pasture.x*.007));
-        vec2 parcel=pasture/vec2(190.,136.);
-        vec2 boundaries=abs(fract(parcel+.5)-.5)*vec2(190.,136.);
-        float verge=1.-smoothstep(3.,14.,min(boundaries.x,boundaries.y));
-        float field=sin(.009*ground.x+.004*ground.y)*.53+.31*cos(.015*ground.x-.008*ground.y);
-        diffuseColor.rgb*=mix(vec3(.87,.95,.87),vec3(1.19,1.07,.89),smoothstep(-.75,.8,field));
-        diffuseColor.rgb*=1.-verge*vec3(.078,.039,.065);
-        // Feather the mown field behind the Wing and the open Hangar pasture.
-        vec2 wingField=(mat2(.62,.78,-.78,.62)*(ground-vec2(-623.,960.)))/vec2(158.,48.);
-        vec2 hangarField=(mat2(-.47,-.88,.88,-.47)*(ground-vec2(315.,1175.)))/vec2(130.,40.);
-        float wingMown=1.-smoothstep(.43,1.,dot(wingField,wingField));
-        float hangarPasture=1.-smoothstep(.40,1.,dot(hangarField,hangarField));
-        diffuseColor.rgb*=1.+wingMown*vec3(.18,.12,-.035)+hangarPasture*vec3(.145,.105,-.06);`:''}`:`float sweep=dot(ground,vec2(.79,-.61))+.016*pow(19.*sin(ground.y*.026),2.);
-       float tracks=abs(fract(sweep/19.+.05*broad)-.5)*19.;
-       float rut=(1.-smoothstep(.11,.42,abs(tracks-.81)))*smoothstep(-.35,.7,broad);
-       float moisture=.55*sin(ground.x*.16+ground.y*.07+.81*sin(ground.y*.11))
-          +.45*cos(ground.y*.23-ground.x*.06);
-       diffuseColor.rgb*=1.+.095*moisture+.045*broad-.13*rut;`}
-      `);
-      if(litter&&m.name==='Grass'){
-       shader.uniforms.litterMap={value:litter};
-       shader.fragmentShader='uniform sampler2D litterMap;\n'+shader.fragmentShader.replace('#include <roughnessmap_fragment>',`
-        vec2 woodlandCover=texture2D(canopyLight,canopyUV).rg;
-        float shade=max(1.-woodlandCover.r,1.-woodlandCover.g);
-        float verge=vergeMetres.x> -42.?smoothstep(17.,34.,abs(vergeMetres.x)):1.;
-        float woodland=verge*smoothstep(.045,.59,shade+.12*broad);
-        vec3 loam=texture2D(litterMap,ground*.42).rgb;
-        diffuseColor.rgb=mix(diffuseColor.rgb,loam*vec3(.12,.15,.14)*(1.+.32*broad),woodland);
-        #include <roughnessmap_fragment>`);
-      }
-      if(m.name==='Grass'&&track.id==='silverstone')shader.fragmentShader=shader.fragmentShader.replace('#include <normal_fragment_maps>',`#include <normal_fragment_maps>
-       float nap=.0031*sin(blade)*cos(32.*ground.y)*(1.-smoothstep(.28,2.2,fwidth(blade)));
-       vec3 dx=dFdx(-vViewPosition),dy=dFdy(-vViewPosition),du=cross(dy,normal),dv=cross(normal,dx);
-       float area=dot(du,dx);
-       normal=normalize(max(abs(area),1e-8)*normal-sign(area)*(du*dFdx(nap)+dv*dFdy(nap)));`);
-      if(m.name==='Grass')shader.fragmentShader=shader.fragmentShader.replace('#include <roughnessmap_fragment>',
-       '#include <roughnessmap_fragment>\nroughnessFactor=clamp(.89+.06*dry+.025*broad,.85,.98);');
-     };
-     m.customProgramCacheKey=()=>'landscape-'+m.name;
-    }
+    if(m.name==='Grass'&&turf)circuitTurf(m,track.id,turf,litter);
+    if(!track.night&&(m.name==='Gravel'||m.name==='GravelMargin'))gravelBed(m);
     if(silverstone&&m.name==='RoofSheet'){
      m.side=T.DoubleSide;m.color.multiplyScalar(.82);m.roughness=.64;
     }
-    if(m.name==='Grass')m.color.set(track.id==='silverstone'?'#699252':'#708554');
     // The woodland floor uses the gravel scan for grain. Its neutral source
     // albedo needs the leaf-litter tint when it meets the grass in wide shots.
     if(m.name==='LeafLitter')m.color.set('#514a35');
@@ -1251,6 +1290,8 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
       m.userData.canopyBaked=true;
      }
     }
+    if(treeLight&&/^(Grass|Asphalt|Gravel|LeafLitter|RoughMeadow|RepairCourse|RunoffPaint|Astroturf)$/.test(m.name))treeLight.receive(m);
+    if(stripLight&&/^(Asphalt|RepairCourse|Concrete|BarrierPrint|Travertine|CityGround|StoreGlass|Armco|Steel)$/.test(m.name))stripLight.receive(m);
 
    }
    // Rear mirrors resolve the roadway, barriers and skyline. All survey LODs
@@ -1262,7 +1303,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
    // The venue matrices are frozen. Reuse these world bounds for the main
    // camera, rear mirrors and shadow cameras in both delivery formats.
    const worldBounds=new T.Sphere(o.userData.cullCenter,o.userData.cullRadius);
-   if(!track.night&&!embedded&&!(o instanceof T.InstancedMesh)&&materials.every(m=>!/^(Roller|UnionJack|FlagCloth|Windsock)/.test(m.name))){
+   if((!track.night||sharedDisplay)&&!embedded&&!(o instanceof T.InstancedMesh)&&materials.every(m=>!/^(Roller|UnionJack|FlagCloth|Windsock)/.test(m.name))){
     // A material tile may contain a long, narrow piece of the pit frontage.
     // Its sphere also reaches many cameras on the far side of the straight.
     if(!o.geometry.boundingBox)o.geometry.computeBoundingBox();
@@ -1332,7 +1373,7 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
    const kerb=['Red','White','Green'].includes(material.name);
    material.customProgramCacheKey=()=>`wet-${kerb?'kerb':material.name}`;
   }
-  if(track.night&&!embedded){
+  if(track.night&&!embedded&&!sharedDisplay){
    // Each local floodlight has finite reach. Outside it Three returns zero
    // radiance, so the GGX evaluation contributes nothing to either lobe.
    const lighting=T.ShaderChunk.lights_fragment_begin.replaceAll('RE_Direct( directLight,','if ( directLight.visible ) RE_Direct( directLight,');
@@ -1349,12 +1390,12 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
   if(multiDraw&&(embedded||batchCrowds||silverstone)){
    // Two or three survey tiles share most finishes along the Wing. A single
    // material submission still lets each tile pass its own frustum test.
-   batches=batchCircuit(gltf.scene,embedded?undefined:new Set([...casters,...highCasters]),compactDaylight&&!spa);
+   batches=batchCircuit(gltf.scene,embedded?undefined:new Set([...casters,...highCasters]),sharedDisplay||compactDaylight&&!spa);
    // Detached source receivers have no draw of their own. Their caster flags
    // still determine which ranges enter a shadow pass.
    receivers=receivers.filter(mesh=>mesh.parent!==null);
   }
-  if(embedded||!track.night||batchCrowds)distantInstances=batchDistantInstances(gltf.scene,batchCrowds,!embedded,compactDaylight&&!spa?people.packFan:undefined);
+  if(embedded||shareCrowds)distantInstances=batchDistantInstances(gltf.scene,shareCrowds,!embedded,(sharedDisplay||compactDaylight&&!spa)?people.packFan:undefined);
   // A tile may be a caster, receiver and distance-limited prop. Evaluate its
   // survey distance once, irrespective of how many flags need updating.
   const casting=new Set(casters),highCasting=new Set(highCasters),receiving=new Set(receivers),limited=new Set(distant);
@@ -1367,6 +1408,18 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
    if(embedded||(!Array.isArray(o.material)&&mirrorSurface.test(o.material.name)))mirrorObjects.push(o);
   });
   for(const pair of metalPairs.values())if(pair.far&&pair.near)pair.far.visible=false;
+  if(kit)detailProps.push(...installScenery(gltf.scene,kit.scene,sites,print,animation,!!track.night,roofs,sharedDisplay));
+  if(track.night)gltf.scene.add(nightLights(track,kit?sites:[],surfaceWater));
+  if(forest&&treeLight){
+   forest.seed();
+   for(const s of sites)if(s.name!=='portal'){
+    const p=s.matrix.elements;
+    const radius=s.name==='hangar'?25:s.name==='lift'||s.name==='hauler'?5:s.name==='gallery'||s.name==='tribuna'?13:/^(marquee|lodge|rotunda)$/.test(s.name)?8:1.2;
+    treeLight.contact(p[12],p[14],radius);
+   }
+   updateWoodland=forest.finish(gltf.scene,animation,surfaceWater,treeLight.shade);
+   if(kit&&!embedded&&!sharedDisplay)updateVerge=circuitVerge(gltf.scene,kit.scene,track,land,animation,surfaceWater,treeLight);
+  }
   const active=new MeshResources().collect(gltf.scene);
   original.dispose(active);
   sourceResources=undefined;
@@ -1375,13 +1428,13 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
   // its entire lifetime. Main, mirror and shadow renders can reuse these matrices.
   gltf.scene.updateMatrixWorld(true);
   gltf.scene.updateMatrixWorld=()=>{};
-  if(!lakeBounds.isEmpty()){reflection=lakeReflection(lakeBounds,()=>reflectionMs);scene.add(reflection);}
+  if(!lakeBounds.isEmpty()){reflection=lakeReflection(lakeBounds,()=>reflectionMs,sharedDisplay);scene.add(reflection);}
   previousCullCamera.x=Infinity;previousCamera=null;ready=true;
  }).catch(e=>{
   if(disposed)return;
-  disposeCircuitRoot();error=String(e);console.error('Blender circuit asset failed',e);
+  disposeCircuitRoot();error=String(e);console.error('Circuit asset failed',e);
  }).finally(()=>draco?.dispose());
- return {get root(){return circuitRoot;},mirrorObjects,setReflectionCadence(ms:number){reflectionMs=ms;},loaded,heightAt,spherePosition,people,signals,puddles,britanniaCentre,sectorWater,chaletFloor,radarCentre,get ardennesShow(){return ardennesShow;},get britishShow(){return britishShow;},get sphereShow(){return sphereShow;},get ready(){return ready;},get error(){return error;},
+ return {get root(){return circuitRoot;},mirrorObjects,setReflectionCadence(ms:number){reflectionMs=ms;},loaded,heightAt,spherePosition,people,signals,puddles,wheelPaths,britanniaCentre,sectorWater,chaletFloor,radarCentre,get ardennesShow(){return ardennesShow;},get britishShow(){return britishShow;},get sphereShow(){return sphereShow;},get ready(){return ready;},get error(){return error;},
  warmLake(renderer:T.WebGLRenderer,main:T.PerspectiveCamera,target:T.WebGLRenderTarget){
   if(!reflection)return;
   // Exercise the lake's half-float framebuffer, mip chain and reflected skyline
@@ -1491,8 +1544,9 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
     }
    }
   }else previousCamera=null;
-  distantInstances?.(embedded||surfaceWater.value===0?camera:null);
- },update(time:number,focus:T.Vector3,camera:T.Vector3,shadowExtent:number,balanced:boolean,highQuality:boolean){
+  distantInstances?.(camera);
+ },update(time:number,focus:T.Vector3,camera:T.Vector3,shadowExtent:number,balanced:boolean,highQuality:boolean,view?:T.PerspectiveCamera){
+  if(view){updateWoodland?.(view,embedded||sharedDisplay);updateVerge?.(view,highQuality);}
   if(!batchCrowds&&lastPropCamera.distanceToSquared(camera)>36){
    lastPropCamera.copy(camera);updateProps(camera);
   }
@@ -1523,6 +1577,6 @@ export function loadCircuit(scene:T.Scene,track:Track,pmrem:T.PMREMGenerator,ani
    }
   }
  },dispose:()=>{if(disposed)return;disposed=true;loadingAssets.abort();
-  ready=false;disposeCircuitRoot();
-  garageEnvironment?.dispose();garageMaterials.clear();bayProbe.dispose();people.dispose();puddles.dispose();signals.dispose();lineMap.dispose();terrainNormal.dispose();normal.dispose();grit?.dispose();litter?.dispose();limestone?.dispose();canopyLight?.dispose();if(reflection){reflection.removeFromParent();reflection.geometry.dispose();reflection.dispose();reflection=undefined;}}};
+  ready=false;disposeCircuitRoot();traces.dispose();wheelPaths?.dispose();
+  garageEnvironment?.dispose();garageMaterials.clear();bayProbe.dispose();people.dispose();puddles.dispose();signals.dispose();lineMap.dispose();terrainNormal.dispose();normal.dispose();grit?.dispose();turf?.dispose();litter?.dispose();limestone?.dispose();canopyLight?.dispose();if(reflection){reflection.removeFromParent();reflection.geometry.dispose();reflection.dispose();reflection=undefined;}}};
 }

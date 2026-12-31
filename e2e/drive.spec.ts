@@ -39,9 +39,15 @@ test.describe('Local-First Drive Mode with On-Demand Room Promotion', () => {
    {timeout: 15_000},
   ).toBe('racing');
   const radio = page.getByRole('region', {name: 'Race radio'});
+  // The manual start is quiet. Request a stop to bring up the engineer HUD.
+  await expect(radio).toBeHidden();
+  const pit = page.locator('#drive-pit-btn');
+  await pit.click();
   await expect(radio.getByRole('heading', {name: 'Hamilton'})).toBeVisible();
   await expect(radio.locator('canvas.radio-wave')).toBeVisible();
   await expect(radio.locator('.radio-speaker')).toHaveText('Engineer · Simulated');
+  await pit.click();
+  await expect(pit).not.toHaveClass(/\bactive\b/);
 
   const localRoom=await page.evaluate(()=>(window as Window&{__raceState?:{room:string}}).__raceState?.room);
   await page.getByRole('button',{name:/^Menu/}).click();

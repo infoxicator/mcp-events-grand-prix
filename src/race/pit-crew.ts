@@ -26,7 +26,7 @@ const jackPivotY=.09,jackReach=.475,jackArmRise=.015,jackPadRadius=.022;
 const jackRestAngle=Math.atan2(jackArmRise,jackReach),jackArmLength=Math.hypot(jackArmRise,jackReach);
 
 /** One instance batch per Blender part. All service poses are calculated in box-local metres. */
-export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
+export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture,sharedDisplay=false){
  const loadingAssets=new AbortController();
  const boxOffset=pitBoxOffset(track);
  const root=new T.Group();scene.add(root);
@@ -546,11 +546,13 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
   const distantCrew=suitBatches.get(group);
   if(distantCrew){
    const previous=distantCrew.active;
-   const distant=actorPixels<(previous?78:68);
+   // Multiple driver feeds can reach the pits together. Their batched
+   // suit still follows the same service clock, bones and tool positions.
+   const distant=sharedDisplay||actorPixels<(previous?78:68);
    // Keep the featured fabric and IK while smaller tools fall below the
    // pixel size at which their bevels, tread and visor fittings resolve.
    const wasCompact=compactTools.has(group);
-   compactHardware=actorPixels<(wasCompact?120:105);
+   compactHardware=sharedDisplay||actorPixels<(wasCompact?120:105);
    if(compactHardware!==wasCompact){
     if(compactHardware)compactTools.add(group);else compactTools.delete(group);
     for(const [name,geometry] of gearLods)kit.get(name)!.geometry=compactHardware?geometry.far:geometry.full;

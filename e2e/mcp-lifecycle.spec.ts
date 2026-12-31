@@ -58,7 +58,8 @@ for(const driver of ['autopilot','human'])test(`MCP ${driver} releases the rende
  await page.goto('http://127.0.0.1:5388/?driver='+driver);
  const host=page.locator('#app-frame');
  const app=page.frameLocator('#app-frame').frameLocator('iframe');
- await app.locator('#mcp-accept:enabled').waitFor();
+ // Setup enables this button when the host connects. It becomes visible on the Pit wall step.
+ await app.locator('#mcp-accept:enabled').waitFor({state:'attached'});
  await expect(app.locator('input[name=driver][value="'+driver+'"]')).toBeChecked();
  await app.getByRole('button',{name:'Pit wall',exact:true}).click();
  await app.locator('#mcp-accept').click();
@@ -111,7 +112,7 @@ test('MCP Silverstone reopens after host teardown during and after asset load',a
  const canvas=app.locator('canvas[aria-label="Live 3D Silverstone circuit"]');
  const open=async()=>{
   await page.goto(url);
-  await app.locator('#mcp-accept:enabled').waitFor();
+  await app.locator('#mcp-accept:enabled').waitFor({state:'attached'});
   await expect(app.locator('input[name=circuit][value=silverstone]')).toBeChecked();
   await app.getByRole('button',{name:'Pit wall',exact:true}).click();
   await app.locator('#mcp-accept').click();
@@ -187,7 +188,7 @@ test('MCP Silverstone keeps one canvas through camera cuts, first service and ci
  const canvas=app.locator('canvas[aria-label]');
  const open=async()=>{
   await page.goto('http://127.0.0.1:5388/?circuit=silverstone');
-  await app.locator('#mcp-accept:enabled').waitFor();
+  await app.locator('#mcp-accept:enabled').waitFor({state:'attached'});
   await expect(app.locator('input[name=circuit][value=silverstone]')).toBeChecked();
   await app.getByRole('button',{name:'Pit wall',exact:true}).click();
   await app.locator('#mcp-accept').click();

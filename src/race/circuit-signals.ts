@@ -19,9 +19,10 @@ export function circuitSignals(scene:T.Scene,track:Track,heightAt:(station:numbe
   mesh.position.set(x,heightAt(station)+8.7,z);mesh.rotation.y=heading;
   scene.add(mesh);towerFaces.push(mesh);
  }
- const centre=track.pointAt(station,18);
+ const towerOffset=-track.PIT_SIDE*18;
+ const centre=track.pointAt(station,towerOffset);
  for(const side of [-1,1]){
-  const q=track.pointAt(station,18-side*1.72);
+  const q=track.pointAt(station,towerOffset-side*1.72);
   display(q.x,q.z,3.62,13.8,yaw+side*Math.PI/2);
   display(centre.x+side*1.92*t.x,centre.z+side*1.92*t.z,3.24,13.8,yaw+(side<0?Math.PI:0));
  }

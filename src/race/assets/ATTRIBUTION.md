@@ -10,10 +10,23 @@ These files are bundled locally. No third-party asset request is made during a r
 | daylight.hdr | [Kloofendal 48d Partly Cloudy (Pure Sky), 1K HDR](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) | Greg Zaal; sky edits by Jarod Guest | CC0 1.0 |
 | circuits/british-summer.webp and circuits/british-sky-*.webp | [Kloofendal 48d](https://polyhaven.com/a/kloofendal_48d_partly_cloudy_puresky) and [Kloofendal 38d](https://polyhaven.com/a/kloofendal_38d_partly_cloudy_puresky), solar-aligned 4K composite | Greg Zaal, sky edits by Jarod Guest | CC0 1.0 |
 | circuits/woodland-litter.jpg | [Forest Floor](https://polyhaven.com/a/forest_floor), 2.1 m diffuse scan | eye-candy.xyz | CC0 1.0 |
+| circuits/circuit-turf.webp | [Grass Ground, 1K diffuse](https://polyhaven.com/a/grass_ground), 2.51 m ground scan | Charlotte Baglioni | CC0 1.0 |
+| circuits/monza-afternoon.webp | [Evening Road 01 (Pure Sky)](https://polyhaven.com/a/evening_road_01_puresky) | Sergej Majboroda, sky edits by Jarod Guest | CC0 1.0 |
+| circuits/spa-clouds.webp | [Kloppenheim 03 (Pure Sky)](https://polyhaven.com/a/kloppenheim_03_puresky) | Greg Zaal, sky edits by Jarod Guest | CC0 1.0 |
+| circuits/strip-night.webp | [Kloppenheim 07 (Pure Sky)](https://polyhaven.com/a/kloppenheim_07_puresky) | Greg Zaal, sky edits by Jarod Guest | CC0 1.0 |
+| circuits/storm-front.webp | [Overcast Soil (Pure Sky)](https://polyhaven.com/a/overcast_soil_puresky) | Sergej Majboroda, sky edits by Jarod Guest | CC0 1.0 |
 
 [Poly Haven licence](https://polyhaven.com/license) · [CC0 legal code](https://creativecommons.org/publicdomain/zero/1.0/legalcode)
 
-Downloaded 16 November 2026 through the public Poly Haven asset API. Meshes, team marks, carbon weave, gravel and foliage textures are original procedural work in this repository. The car is inspired by 2025 ground-effect proportions; it is not a licensed replica of any team's car. No team CAD, extracted racing-game models are included.
+The turf scan and last four sky textures were downloaded on 31 December 2026. The turf is encoded as WebP at quality 83. To rebuild the skies, put the four 4K HDR downloads in one directory with their original names and run `node scripts/pack-skies.mjs <directory>`. The packer encodes the upper hemisphere as cubic radiance. Earlier Poly Haven assets were downloaded on 16 November 2026.
+
+Meshes, team marks, carbon weave, gravel and foliage textures are original procedural work in this repository. The car is inspired by 2025 ground-effect proportions. No team CAD or extracted racing-game models are included.
+
+## Bloodshot scenery and circuit lighting
+
+The new models in `circuits/trackside.glb.gz` come from the original [Bloodshot circuit scene](../../../scripts/bloodshot/trackside.blood). The tree projections in `circuits/woodland.webp` and the canopy depth grids in `circuits/crowns.json` come from [four procedural tree models](../../../scripts/bloodshot/woodland.blood) rendered with Bloodshot on Metal.
+
+The four `circuits/*-light.webp` files contain reflection probes captured from the assembled game environments using the unbranded renderer. The light sources include the panoramas listed above. [Rebuild instructions](../../../scripts/bloodshot/README.md) cover the model pack, vegetation and lighting.
 
 ## JGP–26 car GLBs (realism v2)
 

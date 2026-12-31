@@ -269,6 +269,8 @@ Open any of these routes on `http://127.0.0.1:5277` (or `https://f1.mcp-events.w
 - `/?track&circuit=silverstone` — Circuit flythrough with a Back to cameras link
 - `/?spectate&camera=showroom` — Car showroom (`&angle=front|rear|side|wheel|steering|airbox|sidepod|halo`)
 
+Choose **Graphics → Auto** or **High** on the Circuit step of Race setup. Auto adjusts resolution, shadows and detail as frame time changes. High adds a higher pixel budget, bloom and a projected wet-road reflection. The browser remembers the setting. Add `&quality=auto` or `&quality=high` to a drive, watch or tour URL to override it for that visit. Embedded races use a separate performance budget.
+
 The Worker owner page at `/owner/live` accepts a pairing link from integrations that use `/api/live-pair`. Once the owner confirms the race, the page offers stop controls and a copyable spectator invitation. Ended races link to the archived feed.
 
 ### Historical Formula One replays
@@ -299,6 +301,9 @@ npm run test:mcp         # Playwright MCP Apps & host sandbox E2E tests
 npm run test:worker      # Playwright Cloudflare workerd + Durable Object + webhook E2E tests
 npm run test:e2e         # Playwright web and cockpit E2E tests
 npm run test:visual      # Opt-in car and circuit reference captures
+npm run test:circuits -- auto dry  # 1080p frame times across 12 camera and circuit combinations
+npm run test:circuits -- high wet  # Repeat in heavy rain with projected reflections
+npm run compare:circuits -- artifacts/before artifacts/after  # Compare matched runs for both presets
 npm run worker:check     # Wrangler dry-run bundle check
 ```
 
@@ -315,4 +320,5 @@ Production deploys to Cloudflare Workers (`f1` via [`wrangler.jsonc`](wrangler.j
 - **Las Vegas (`6,227.823 m`):** 17-turn night street circuit with animated Sphere, floodlights, Strip hotels, Bellagio fountains, and underfloor sparks ([`data/LAS-VEGAS-REFERENCES.md`](data/LAS-VEGAS-REFERENCES.md)).
 - **Silverstone (`5,884.036 m`)** follows the British Grand Prix layout through 18 turns. The Wing overlooks the Hamilton Straight pit lane, with a live Britannia screen, heritage airfield and Red Arrows flypast. Launch with `npm run demo:silverstone`. [Circuit sources](data/CIRCUITS-V2-SOURCES.md)
 - **Spa-Francorchamps (`6,985.717 m`)** follows all 19 turns over 103 m of measured relief. The Ardennes weather screen shows the shower arriving at Eau Rouge before Blanchimont. Launch with `npm run demo:spa`. [Circuit sources](data/CIRCUITS-V2-SOURCES.md)
-- **3D Models & Textures:** Original Blender 5.2.2 LTS GLB car geometry (`npm run model:build`) and spatially chunked circuits (`npm run circuit:build`) with baked Cycles AO, GPU-instanced trees and spectators, and CC0 Poly Haven asphalt and sky textures. Cars display real sponsor marks. See [asset attribution](src/race/assets/ATTRIBUTION.md) and [circuit sources](data/CIRCUITS-V2-SOURCES.md).
+- [Bloodshot scenery](scripts/bloodshot/README.md) supplies the trackside buildings, race equipment, vehicles, flags, close-up grass and woodland on all four circuits. Per-circuit reflection maps capture the assembled venues. Regular builds use the included game assets.
+- The existing GLB cars and base circuits retain their original geometry, baked ambient occlusion and animated spectators. Cars display real sponsor marks. See [asset attribution](src/race/assets/ATTRIBUTION.md) and [circuit sources](data/CIRCUITS-V2-SOURCES.md).

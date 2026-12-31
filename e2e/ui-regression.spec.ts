@@ -222,7 +222,7 @@ for(const [driver,mode] of [['Manual','human'],['Autopilot','autopilot']])test(`
  await expect(hud.locator('#drive-mfd')).toBeVisible();
  await expect(page.locator('.tcam-timing')).toBeHidden();
  const actions=hud.locator('.drive-quick-actions');
- const names=[...(mode==='human'?[/^Pit /]:[]),/^Cam /,/^Menu/,/^Sound/,/^Music/];
+ const names=[...(mode==='human'?[/^Rewind$/,/^Pit /]:[]),/^Cam /,/^Menu/,/^Sound/,/^Music/];
  await expect(actions.getByRole('button')).toHaveCount(names.length);
  for(const name of names)await expect(actions.getByRole('button',{name})).toBeVisible();
  await expect(hud.locator('#drive-mode-switcher,.dst-tag:visible')).toHaveCount(0);

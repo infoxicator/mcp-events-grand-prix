@@ -30,6 +30,7 @@ import {
 } from './feel-tuning';
 import {kerbHeight} from './suspension';
 import {createScene, type CameraMode} from './scene';
+import {graphicsQuality,saveGraphicsQuality,type GraphicsQuality} from './render-resolution';
 import {mountTcamTelemetry,updateHudGauge} from './tcam-telemetry';
 import {copyInvitation} from '../clipboard';
 import {connect, createInterpolator, type Connection} from './network';
@@ -111,6 +112,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  const initialDriverParam = embedded ? null : params.get('driver');
  const initialEngineerParam = embedded ? null : params.get('engineer');
  const webSetup = !embedded && !room.live;
+ let quality:GraphicsQuality = embedded ? 'auto' : graphicsQuality(params);
  const circuitIcon = webSetup ? '<svg class="drive-circuit-outline" aria-hidden="true"><path/><circle/></svg>' : '';
  const launchPad = webSetup && options.launchPad;
  const engineerControls = Boolean(params.has('engineer') || room.live) && !embedded;
@@ -467,6 +469,13 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
        <div class="drive-seg" id="lobby-laps-seg" role="group" aria-label="Number of laps">
         ${[3,5,10].map(laps=>`<button type="button" data-val="${laps}"${laps===room.local?.laps?' class="selected"':''}>${laps} laps</button>`).join('')}
        </div>
+      </div>
+      <div class="drive-group">
+       <div class="drive-group-label">Graphics</div>
+       <div class="drive-seg" id="lobby-quality-seg" role="group" aria-label="Graphics">
+        <button type="button" data-val="auto"${quality==='auto'?' class="selected"':''} title="Adjusts detail to keep motion smooth">Auto</button>
+        <button type="button" data-val="high"${quality==='high'?' class="selected"':''} title="Higher resolution, reflections and bloom. Requires a faster GPU.">High</button>
+       </div>
       </div>`:''}
      </section>
      <section${webSetup?' data-setup-panel hidden':''}>
@@ -792,7 +801,7 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
  const hidden=()=>embedded&&(document.hidden||document.documentElement.dataset.mcpHidden==='true');
  function makeScene(){
   try{
-   const view=createScene(viewport,track);
+   const view=createScene(viewport,track,quality);
    view.setMode(resolveSceneCamera());view.setRacingLine(racingLineMode,seat);
    return view;
   }catch(error){
@@ -1028,6 +1037,16 @@ export function mountDrive(room: HostedRoom, options: DriveMountOptions = {}): {
   if(isCircuit(val)&&!promotingRoom){
    conn.send({type:'circuit',circuit:val});
   }
+ });
+ if(webSetup)bindSeg('lobby-quality-seg', value=>{
+  if(value===quality||(value!=='auto'&&value!=='high'))return;
+  quality=value;
+  saveGraphicsQuality(quality);
+  // The render targets and reflection passes are allocated per scene.
+  scene?.dispose();
+  scene=undefined;
+  presentedScene=undefined;
+  sceneFailed=false;
  });
 
  // Driving assists (sync initial values from stored setup)

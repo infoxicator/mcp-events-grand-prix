@@ -773,7 +773,7 @@ export function mountRace(room:HostedRoom,options:EngineerRaceStart&{team?:Team|
    renderFailed=false;
    if(embeddedFeed){mapAfter=now+12_000;showFeed('loading');}
    if(!telemetryOnly)try{
-    scene=createScene(viewport,track,params.get('quality')==='high'?'high':'auto');
+    scene=createScene(viewport,track);
     scene.setStudioSeat(studioSeat);
     scene.setFinish(studioFinish);
     scene.setTurntable(spinning);

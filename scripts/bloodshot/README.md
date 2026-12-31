@@ -1,0 +1,64 @@
+# Bloodshot scenery
+
+The game ships the finished files in [the circuit asset folder](../../src/race/assets/circuits). Building or playing the game needs no graphics authoring tools. These steps rebuild the new scenery from source.
+
+## Build the assets
+
+Run the following from the game root after `npm ci`. The model and tree builds use a configured Bloodshot checkout. These assets were generated on Apple Silicon with Bloodshot revision `aab5d44ef140fdc6da2f0d75898d4f5e3f32561b` and its pinned Blood 0.0.23 compiler. If needed, run `./scripts/bloodshot setup` in the Bloodshot checkout first. The tree render needs Metal. The lighting build uses Playwright Chromium with WebGL2.
+
+```sh
+export BLOODSHOT_HOME="$HOME/Documents/tools/bloodshot"
+npm run scenery:build
+npm run woodland:build
+npm run lighting:build
+```
+
+Set `BLOODSHOT_HOME` only if the installation is elsewhere. The [build script](build.mjs) copies a Git snapshot and its packages into `artifacts/bloodshot/<revision>`. The default compiler cache lives in a private temporary folder. To reuse it between builds, set `BLOOD_CACHE_DIR` to a private folder with mode 0700 outside all source checkouts. You can override `BLOOD_BIN`, `BLOOD_STD_STORE`, `BLOOD_CACHE_DIR` and `CLANG_MODULE_CACHE_PATH`. The installed scenes and the rest of the artist's checkout stay untouched.
+
+### Trackside models
+
+[trackside.blood](trackside.blood) uses metres, with Y up. A frame selects one model. Keep the frame order in sync with the names in [build.mjs](build.mjs).
+
+| Frames | Models in order |
+| --- | --- |
+| 0–4 | Timing bridge, marquee, fabric flag, advertising sail, camera lift |
+| 5–9 | Hospitality gallery, Monza tower, Ardennes lodge, resort, neon spire |
+| 10–14 | Vertical display, light mast, grass, transporter, estate car |
+| 15–18 | Airfield hangar, marshal shelter, boulevard frontage, spectator stand |
+| 19–20 | Rooftop plant and lighting, Eau Rouge chalet balconies and windows |
+
+The script verifies the scene, exports each frame as glTF, then [packs](pack.mjs) each model into one indexed primitive in `trackside.glb.gz`. The vertex colours hold the linear base colour. The four normalized `_SURFACE` bytes encode roughness, metalness, emissive intensity divided by eight, and a material ID divided by 255. If a print panel's topology changes, update the ID selection in the packer. [Trackside scenery](../../src/race/trackside-scenery.ts) places and animates the models and [venue print](../../src/race/venue-print.ts) draws the panels at runtime.
+
+### Trees
+
+[woodland.blood](woodland.blood) grows spruce, oak, pine and poplar trees. Bloodshot renders each from the front, side and above at 1024 × 1024 with 64 samples per pixel. The [atlas packer](pack-woodland.mjs) combines the beauty pass and EXR coverage, then downsamples each view to 512 × 512. The packer also samples the overhead depth passes onto four 11 × 11 grids in `crowns.json`. The [forest renderer](../../src/race/woodland.ts) projects the crowns onto those grids for overhead views. Smaller live feeds reuse every other sample. Track-level cameras draw only the vertical profiles.
+
+### Sky and reflections
+
+If a sky changes, run `node scripts/pack-skies.mjs /path/to/hdrs` before baking lighting. Use the four 4K Pure Sky HDR files listed in the [asset credits](../../src/race/assets/ATTRIBUTION.md), keeping the original filenames. Silverstone uses its existing six-face sky.
+
+Rebuild lighting after changing models, placement, skies or lights. For one venue, use `npm run lighting:build -- spa-francorchamps`. Other IDs are `monza`, `silverstone` and `las-vegas`. [The bake](bake-probes.mjs) opens a local, unbranded copy of the race environment, blocks external requests and waits for the circuit textures. [The capture camera](probe-camera.mjs) samples 256 positions at car height around the lap. A 16 × 16 atlas holds 128 × 64 directional maps with four pixels of padding per side. The shaders recover linear radiance with `8 * rgb³` and blend adjacent views across the start line.
+
+## Check the result
+
+Run `npm test` and `npm run build`. In **Race setup → Circuit → Graphics**, try **Auto** and **High** in a chase view and from the cockpit. Check the rise at Eau Rouge in rain, the Silverstone Wing, Monza's main straight, and the lights along the Las Vegas Strip. `npm run test:e2e -- e2e/graphics-presets.spec.ts e2e/rain.spec.ts` checks quality persistence and the wet rendering path.
+
+### Measure frame pacing
+
+Use `npm run test:circuits -- auto dry` and `npm run test:circuits -- high wet` on an idle GPU. These runs use a 1920 × 1080 viewport, the game renderer, 22 cars travelling at 65 m/s, and the same stations on every lap. The test measures the chase camera, onboard camera and cockpit separately. After 30 warmup frames per camera it records 240 animation frames by default. Set `PERF_FRAMES` to change the sample count.
+
+Each JSON report in `artifacts/circuit-performance` includes the GPU name, startup time, actual render size, frame rate, 95th and 99th percentile frame times, longest frame and count of frames over 25 ms. Submission time measures how long the CPU spends in the render call. The browser can queue GPU work, so this number alone cannot establish frame rate.
+
+For an A/B run, set `PERF_SOURCE` to a second source tree with dependencies installed and `PERF_OUTPUT` to a separate report folder. Keep the viewport, hardware, weather, frame count and camera script identical. Run the builds sequentially.
+
+```sh
+PERF_SOURCE=/path/to/original PERF_OUTPUT=artifacts/before npm run test:circuits -- auto dry
+PERF_SOURCE=/path/to/original PERF_OUTPUT=artifacts/before npm run test:circuits -- high wet
+PERF_OUTPUT=artifacts/after npm run test:circuits -- auto dry
+PERF_OUTPUT=artifacts/after npm run test:circuits -- high wet
+npm run compare:circuits -- artifacts/before artifacts/after
+```
+
+The comparison checks each of the 24 views independently. It rejects mismatched camera sets, renderers, viewports and frame counts. It flags a drop of more than 0.1 fps, a rise of more than 0.2 ms in 99th-percentile frame time, additional frames over 25 ms or a decrease in render dimensions. Check the machine load and repeat a slow run before drawing conclusions. An unchanged rate at the display refresh limit does not measure spare GPU capacity.
+
+For the production three-window test on macOS, first run `npm run build`. Then run `PERF_HEADLESS=1 PERF_GPU_LOCKSTEP=1 RACE_CIRCUIT=monza npm run test:performance`, replacing the circuit ID for the other venues. This test waits for all three views to finish on the GPU before advancing. Its throughput can exceed display refresh rate.

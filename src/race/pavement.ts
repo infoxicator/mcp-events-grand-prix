@@ -1,4 +1,4 @@
-import profiles from '../../data/pavement.json';
+import profiles from '../../data/pavement.json' with {type:'json'};
 import type {Track} from './track';
 
 /** Metres above the smoothed DEM. The first two bands and the patch crowns

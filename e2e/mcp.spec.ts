@@ -288,6 +288,7 @@ test('MCP autopilot sends a driver question to chat and airs the strategist repl
 
 test('MCP manual cockpit sends the typed driver question to chat',async({page,baseURL})=>{
  const app=await openRadioTestHost(page,baseURL!);
+ await app.getByRole('button',{name:'Driver',exact:true}).click();
  await app.locator('input[name="driver"][value="human"]').check();
  await app.getByRole('button',{name:'Pit wall',exact:true}).click();
  await app.getByRole('button',{name:'Set up race',exact:true}).click();

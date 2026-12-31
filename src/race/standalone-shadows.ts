@@ -5,7 +5,7 @@ import type {SunLight} from 'three/addons/lights/SunLight.js';
 import {SunLightShadow} from 'three/addons/lights/SunLightShadow.js';
 import type {CameraMode,RenderRace} from './scene';
 
-const SHADOW_MAP_SIZE=[1024,512,512,256,256];
+const SHADOW_MAP_SIZE=[2048,1280,1024,768,512];
 
 type ArrayUniform<T>={setValue:(gl:WebGLRenderingContext,values:T[])=>void};
 const cachedArrays=new WeakSet<object>();
@@ -37,14 +37,19 @@ export function cacheCascadeUniforms(uniforms:unknown){
 // Back-facing paint and garage surfaces receive zero direct sunlight. Three
 // still evaluates the shadow kernel and both BRDF lobes there. Preserve the
 // independent clearcoat normal, which can face the sun on a grazing surface.
-export function prepareSunLighting(scene:Scene){
+export function prepareSunLighting(scene:Scene,localLights=false){
  const begin=ShaderChunk.lights_fragment_begin;
  const start=begin.indexOf('#if ( NUM_SUN_LIGHTS > 0 )'),end=begin.indexOf('#if ( NUM_DIR_LIGHTS > 0 )',start);
  const sunlight=begin.slice(start,end)
   .replace('getSunLightInfo( sunLight, directLight );',`getSunLightInfo( sunLight, directLight );
    if (dot(geometryNormal,directLight.direction)>0. || dot(geometryClearcoatNormal,directLight.direction)>0.) {`)
   .replace('#pragma unroll_loop_end','}\n #pragma unroll_loop_end');
- const lights=begin.slice(0,start)+sunlight+begin.slice(end);
+ // Venue surfaces already skip lights with zero attenuation. On the
+ // night feeds apply the same test to the moving cars and garages. Avoid
+ // evaluating two specular lobes for every distant resort or floodlight.
+ const lights=localLights
+  ?begin.replaceAll('RE_Direct( directLight,','if ( directLight.visible ) RE_Direct( directLight,')
+  :begin.slice(0,start)+sunlight+begin.slice(end);
  // All five PCF taps rotate by the same noise angle. Rotate constant disk
  // offsets once using the same radius and golden angle as Three's kernel.
  const kernel=ShaderChunk.shadowmap_pars_fragment
@@ -66,7 +71,7 @@ export function prepareSunLighting(scene:Scene){
     shader.fragmentShader=shader.fragmentShader.replace('#include <lights_fragment_begin>',lights)
      .replace('#include <shadowmap_pars_fragment>',kernel);
    };
-   m.customProgramCacheKey=()=>key+'-daylight';m.needsUpdate=true;
+   m.customProgramCacheKey=()=>key+(localLights?'-floodlights':'-daylight');m.needsUpdate=true;
   }
  });
 }
@@ -94,7 +99,7 @@ export class StandaloneSunShadow extends SunLightShadow {
 export function standaloneShadowQuality(tier:number,mode:CameraMode,onboard:boolean){
  const aerial=mode==='helicopter'||mode==='flythrough';
  const wide=aerial||mode==='maggotts'||mode==='wing'||mode==='fanzone';
- const cascades:1|2=tier>=2&&!wide?1:2;
+ const cascades:1|2=tier>=3&&!wide?1:2;
  const range=tier<2?(aerial?390:onboard?120:215):cascades===2?(wide?360:100):onboard?(tier===2?76:60):mode==='pits'?65:190;
  return {cascades,size:SHADOW_MAP_SIZE[tier],range};
 }
