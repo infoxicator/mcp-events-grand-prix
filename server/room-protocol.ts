@@ -54,10 +54,14 @@ export function asClientMessage(value:unknown):ClientMessage|null{
    return typeof msg.connected==='boolean'?value as ClientMessage:null;
   case 'voice-answer':
    return typeof msg.id==='string'&&(typeof msg.sdp==='string'||typeof msg.error==='string')?value as ClientMessage:null;
+  case 'replay':
+   return msg.clip===undefined||msg.clip==='recent'||msg.clip==='highlight'||msg.clip==='finish'?value as ClientMessage:null;
+  case 'grid-tyre':
+   return msg.tyre==='soft'||msg.tyre==='medium'||msg.tyre==='hard'?value as ClientMessage:null;
   case 'laps':
    return msg.laps===3||msg.laps===5||msg.laps===10?value as ClientMessage:null;
   case 'control':case 'driver-mode':case 'engineer-mode':case 'race-control':
-  case 'decide':case 'reset':case 'matchup':case 'circuit':case 'replay':case 'radio':
+  case 'decide':case 'reset':case 'matchup':case 'circuit':case 'radio':
    // These commands validate their action-specific fields before use.
    return value as ClientMessage;
   default:return null;

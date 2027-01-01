@@ -1,5 +1,6 @@
 import {readFile} from 'node:fs/promises';
 import {test,expect} from '@playwright/test';
+import {host} from './host';
 
 const v36Assets={
  'mcp-app.js':'mcp-app-DD77gtAB.js',
@@ -13,7 +14,7 @@ test('a cached v36 MCP widget loads its original models and paints Silverstone',
  page.on('response',response=>{
   if(response.url().includes('/mcp/assets/')&&!response.ok())assetErrors.push(response.status()+' '+response.url());
  });
- await page.route('http://127.0.0.1:8799/config',async route=>{
+ await page.route(host+'/config',async route=>{
   const response=await route.fetch();
   await route.fulfill({response,json:{...await response.json(),testStrategy:false}});
  });
@@ -41,7 +42,7 @@ test('a cached v36 MCP widget loads its original models and paints Silverstone',
   await route.fulfill({body:await readFile(legacy(file)),contentType:file.endsWith('.css')?'text/css':'text/javascript',
    headers:{'Access-Control-Allow-Origin':'*','Cross-Origin-Resource-Policy':'cross-origin'}});
  });
- await page.goto('http://127.0.0.1:8799/?circuit=silverstone');
+ await page.goto(host+'/?circuit=silverstone');
  const app=page.frameLocator('#app-frame').frameLocator('iframe'),feed=app.locator('#viewport');
  await expect(feed).toHaveAttribute('data-feed-view',/^(3d|map)$/,{timeout:25_000});
  expect(assetErrors).toEqual([]);

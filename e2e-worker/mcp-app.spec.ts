@@ -1,9 +1,9 @@
 import {expect,test,type APIRequestContext,type Page} from '@playwright/test';
 import {Client,StreamableHTTPClientTransport} from '@modelcontextprotocol/client';
 import {liveInvitation,type LiveInvitation} from '../src/race/live';
+import {host} from './host';
 
 const path='/mcp/app';
-const host='http://127.0.0.1:8799';
 const hostOrigin='https://independent.example';
 const protocol2026='2026-07-28';
 const methods=['events/list','events/subscribe','events/unsubscribe','events/poll','events/stream'];

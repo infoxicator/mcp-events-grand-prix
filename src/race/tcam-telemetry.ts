@@ -1,4 +1,5 @@
 import {setAttributeIfChanged,setTextIfChanged} from './hud-dom';
+import {visibleCompound} from './pit-service';
 import type {Car, Team} from './types';
 import type {GridEntry} from './grid';
 import './tcam-telemetry.css';
@@ -83,7 +84,8 @@ export function mountTcamTelemetry(viewport:HTMLElement){
   throttleLevel=updateLitSegments(throttle,throttleLevel,Math.round(car.throttle*throttle.length));
   set('driver',`${entry.number}  ${entry.code}`);set('corner',corner.split(' / ')[0]);
   set('position','P'+place);set('surname',entry.name.split(' ').at(-1)!.toUpperCase());
-  set('tyre',car.compound[0].toUpperCase());setAttributeIfChanged(values.get('tyre')!,'data-compound',car.compound);
+  const compound=visibleCompound(car);
+  set('tyre',compound[0].toUpperCase());setAttributeIfChanged(values.get('tyre')!,'data-compound',compound);
   set('lap',car.finishTime!==null?'FINAL LAP':`LAP ${lap}`);set('time',lapTime);
   if(best.hidden===Boolean(car.bestLap))best.hidden=!car.bestLap;
   if(car.bestLap)set('best',bestTime);

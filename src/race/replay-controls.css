@@ -1,0 +1,167 @@
+.viewport[data-instant] {
+ --rail-height: calc(var(--instant-height, 81px) + 12px) !important;
+}
+.viewport[data-instant] > .instant-controls {
+ inset: calc(100% + 6px) 0 auto 0;
+ border-radius: 8px;
+ box-shadow: none;
+}
+.viewport[data-instant] > :is(.camera-dock, #results-open, .corner-chip, .autopilot-radio),
+#drive-root[data-instant] .drive-hud > :not(.drive-topbar, .drive-timing),
+#drive-root[data-instant] .drive-mode-switcher,
+#drive-root[data-instant] .drive-quick-actions > :not(#drive-audio-btn, #drive-music-btn) {
+ display: none !important;
+}
+#drive-root[data-instant] > .pit-timing {
+ bottom: calc(max(16px, env(safe-area-inset-bottom)) + var(--instant-height, 81px));
+ z-index: 12;
+}
+.instant-controls {
+ --scrub: #ff535f;
+ position: absolute;
+ z-index: 35;
+ isolation: isolate;
+ inset: auto 0 max(10px, env(safe-area-inset-bottom)) 0;
+ width: min(640px, calc(100% - 16px));
+ margin-inline: auto;
+ padding: 8px 10px 10px;
+ box-sizing: border-box;
+ container: instant / inline-size;
+ border: 1px solid #ffffff30;
+ background: #0c1119f5;
+ color: #fff;
+ color-scheme: dark;
+ box-shadow: 0 6px 24px #0004;
+ border-radius: 12px;
+ font-family: 'Space Grotesk', sans-serif;
+ font-variant-numeric: tabular-nums;
+ pointer-events: auto;
+}
+.instant-track, .instant-actions, .instant-shuttle { display: flex; align-items: center; }
+.instant-track { gap: 12px; margin-bottom: 5px; }
+.instant-finish:not([hidden]) {
+ display: inline-flex;
+ align-items: center;
+ gap: 6px;
+ height: 26px;
+ padding: 0 7px;
+ background: #28343f;
+ color: #fbfcff;
+ border: 1px solid #ffffff25;
+ border-radius: 6px;
+ font: 700 11px/1 'Space Grotesk', sans-serif;
+ white-space: nowrap;
+ cursor: pointer;
+}
+.instant-finish::before {
+ content: "";
+ width: 12px;
+ height: 9px;
+ background: repeating-conic-gradient(#e7ecf3 0 25%,#141824 0 50%) 0 0/6px 6px;
+}
+.instant-finish:hover { background: #415264; }
+.instant-finish:focus-visible { outline: 2px solid #90dcff; outline-offset: 2px; }
+.instant-badge {
+ color: #fff;
+ border-left: 3px solid var(--scrub);
+ padding-left: 7px;
+ font: 700 10px/14px 'Space Grotesk', sans-serif;
+ letter-spacing: .11em;
+ text-transform: uppercase;
+}
+.instant-time {
+ min-width: 104px;
+ text-align: right;
+ color: #ebeff7;
+ font: 700 11px/1 'Space Mono', monospace;
+ white-space: nowrap;
+}
+.instant-rail { position: relative; min-width: 50px; flex: 1; height: 24px; margin: 0 7px; }
+.instant-rail input[type=range] {
+ display: block;
+ width: calc(100% + 14px);
+ height: 24px;
+ margin: 0 -7px;
+ padding: 0;
+ accent-color: var(--scrub);
+ background: transparent;
+ border: 0;
+ cursor: ew-resize;
+ touch-action: none;
+}
+.instant-rail i {
+ display: block;
+ pointer-events: none;
+ position: absolute;
+ top: 0;
+ width: 3px;
+ height: 5px;
+ margin-left: -2px;
+ border-radius: 1px;
+ background: #53dfd4;
+}
+.instant-rail [data-kind="Impact"] { background: #ffb354; }
+.instant-rail [data-kind="Pit stop"] { background: #c89aff; }
+.instant-rail [data-kind="Finish"] { background: #fff; width: 4px; }
+.instant-actions { gap: 6px; }
+.instant-shuttle { gap: 3px; }
+.instant-controls .instant-actions :is(button, select, #live-exit, #drive-live-exit) {
+ font: 700 12px/1 'Space Grotesk', sans-serif;
+ letter-spacing: 0;
+ text-transform: none;
+ position: static;
+ transform: none;
+ height: 32px;
+ min-height: 32px;
+ min-width: 0;
+ margin: 0;
+ border: 1px solid #ffffff1f;
+ border-radius: 6px;
+ color: #f6f9ff;
+ background-color: #212b39;
+ white-space: nowrap;
+ cursor: pointer;
+ padding: 0 8px;
+}
+.instant-controls .instant-actions :is(button, select):hover { background-color: #354359; }
+.instant-controls .instant-actions :is(button, select):focus-visible, .instant-rail input:focus-visible {
+ outline: 2px solid #90dcff;
+ outline-offset: 2px;
+}
+.instant-controls .instant-actions .instant-shuttle button {
+ display: grid;
+ place-items: center;
+ width: 33px;
+ padding: 0;
+}
+.instant-controls .instant-actions button.instant-play { background: #edf2f9; color: #101721; }
+.instant-controls .instant-actions button.instant-clip { margin-left: auto; }
+.instant-controls .instant-actions button.instant-event { color: #73ecdd; }
+.instant-controls .instant-actions button.instant-event[data-kind="Impact"] { color: #ffbf6c; }
+.instant-controls .instant-actions button.instant-event[data-kind="Pit stop"] { color: #dbb8ff; }
+.instant-controls .instant-actions button:is(#live-exit, #drive-live-exit) {
+ background: #bc2338;
+ color: white;
+}
+.instant-controls .instant-actions button:is(#live-exit, #drive-live-exit):hover { background: #d52b41; }
+@container instant (max-width: 538px) {
+ .instant-actions { display: grid; grid-template-columns: auto auto 1fr; gap: 5px; }
+ .instant-shuttle { justify-content: space-between; }
+ .instant-controls .instant-actions button.instant-clip { margin: 0; }
+ .instant-actions .instant-event[hidden] + .instant-clip { grid-column: 1 / 3; }
+ .instant-track { gap: 6px; }
+ .instant-badge { font-size: 9px; }
+ .instant-time { font-size: 10px; min-width: auto; }
+}
+@container instant (max-width: 355px) {
+ .instant-badge { display: none; }
+ .instant-finish:not([hidden]) { padding-inline: 4px; gap: 4px; font-size: 10px; }
+}
+@container instant (max-width: 295px) {
+ .instant-controls .instant-actions :is(select, button, #live-exit, #drive-live-exit) {
+  font-size: 11px;
+  padding-inline: 3px;
+ }
+ .instant-controls .instant-actions .instant-shuttle button { width: 28px; }
+ .instant-finish::before { display: none; }
+}

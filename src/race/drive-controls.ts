@@ -43,7 +43,7 @@ export interface DriveControlOptions {
 }
 
 export interface DriveControls {
- poll(dt: number, active: boolean): DriveControlState;
+ poll(dt: number, active: boolean, onGrid?: boolean): DriveControlState;
  rumble(strong: number, weak: number, durationMs?: number, priority?: number): void;
  haptic(kind: HapticEventKind, intensity?: number): void;
  setOptions(opts: Partial<DriveControlOptions>): void;
@@ -294,7 +294,7 @@ export function createDriveControls(callbacks: DriveActionCallbacks, initialOpti
   return down && !was;
  }
 
- function poll(dt: number, active: boolean): DriveControlState {
+ function poll(dt: number, active: boolean, onGrid = false): DriveControlState {
   const step = clamp(dt, 0.001, 0.05);
   const pad = findGamepad();
   const typing=isTypingTarget(document.activeElement);
@@ -384,7 +384,11 @@ export function createDriveControls(callbacks: DriveActionCallbacks, initialOpti
   if (Math.abs(keySteer - rawSteer) < 0.01) keySteer = rawSteer;
 
   const autoTouchThrottle = touchAutoGas && touch.brake < 0.05 && rawBrake < 0.05 ? 1 : 0;
-  const throttle = clamp(Math.max(keyThrottle, padThrottle, touch.throttle, autoTouchThrottle), 0, 1);
+  // A button has no intermediate position. Hold 10,400 rpm on the grid,
+  // then use the full pedal as soon as the lights go out. Analogue triggers
+  // still let the driver balance revs and risk wheelspin.
+  const digital = Math.max(keyThrottle, touch.throttle, autoTouchThrottle);
+  const throttle = clamp(Math.max(onGrid && FEEL.switches.interactiveLaunch ? Math.min(.72, digital) : digital, padThrottle), 0, 1);
   const brake = clamp(Math.max(keyBrake, padBrake, touch.brake), 0, 1);
 
   const analogActive = Math.abs(padSteer) > 0.01 || Math.abs(touch.steer) > 0.01;
@@ -467,7 +471,8 @@ export function createDriveControls(callbacks: DriveActionCallbacks, initialOpti
   if (!FEEL.switches.haptics) return;
   const recipe = HAPTIC_RECIPES[kind];
   const scale = clamp(intensity, 0.2, 1);
-  rumble(recipe.strong * scale, recipe.weak * scale, recipe.durationMs, recipe.priority);
+  const duration = kind === 'impact' ? Math.round(recipe.durationMs * Math.max(.23, scale)) : recipe.durationMs;
+  rumble(recipe.strong * scale, recipe.weak * scale, duration, recipe.priority);
  }
 
  function setOptions(opts: Partial<DriveControlOptions>) {

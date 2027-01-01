@@ -1,4 +1,7 @@
 import {test,expect} from '@playwright/test';
+import {createRace} from '../src/race/physics';
+import {getTrack} from '../src/race/track';
+import {applyHazard} from '../src/race/race-control';
 import type {RaceState} from '../src/race/types';
 
 test('default private watch runs 100% locally at 1x with zero server rooms or WebSockets',async({page})=>{
@@ -18,6 +21,52 @@ test('default private watch runs 100% locally at 1x with zero server rooms or We
  await page.keyboard.press('Escape');
  expect(roomPosts).toBe(0);
  expect(wsOpens).toBe(0);
+});
+
+test('the tracking camera follows the deployed safety car and hands back to Broadcast at the restart',async({page,request})=>{
+ const links=await request.get('/api/default').then(r=>r.json());
+ const state=await request.get('/api/rooms/'+links.room+'/status').then(r=>r.json()) as RaceState;
+ const track=getTrack('las-vegas');
+ const race=state.race=createRace(3,track.id);
+ Object.assign(race,{phase:'racing',tick:1200,time:10});
+ state.connected={a:true,b:true};
+ let send=()=>{};
+ await page.routeWebSocket('**/api/rooms/*/ws',socket=>socket.onMessage(raw=>{
+  if(JSON.parse(String(raw)).type!=='join')return;
+  socket.send(JSON.stringify({type:'joined',team:null,canReset:true}));
+  send=()=>socket.send(JSON.stringify(state));
+  send();
+ }));
+ await page.goto(links.owner);
+ const viewport=page.locator('#viewport');
+ const view=viewport.locator('button[data-camera="safety"]');
+ await expect(view).toHaveCount(1);
+ await expect(view).toBeHidden();
+ applyHazard(race,track,{kind:'safety-car',when:'now'});
+ const safety=race.control!.safetyCar!;
+ race.tick+=120;race.time++;send();
+ await page.getByText('More cameras',{exact:true}).click();
+ await view.click({timeout:20000});
+ await expect(viewport).toHaveAttribute('data-camera-label','SAFETY CAR / TRACKING',{timeout:15000});
+ await expect(view).toHaveAttribute('aria-pressed','true');
+ await expect(page.locator('#battle')).toBeHidden();
+ await expect(page.locator('#gear')).toBeHidden();
+ await expect(page.locator('#sc-speed')).toHaveText('110');
+ await expect(page.locator('#sc-lamps')).toHaveText('AMBER');
+ await expect(page.locator('#sc-limit')).toHaveText('145');
+ Object.assign(safety,{speed:track.PIT_LIMIT,distance:track.PIT_ENTRY+95,offset:track.PIT_SIDE*18,pitEntry:track.PIT_ENTRY});
+ race.tick+=120;race.time++;send();
+ await expect(viewport).toHaveAttribute('data-camera-label','SAFETY CAR / PIT ENTRY');
+ await expect(page.locator('#map-safety-car')).toHaveAttribute('style',/62f59a/);
+ await expect(page.locator('#sc-speed')).toHaveText('80');
+ await expect(page.locator('#sc-lamps')).toHaveText('GREEN');
+ await expect(page.locator('#corner')).toHaveText('Pit lane');
+ delete race.control!.safetyCar;
+ race.tick+=120;race.time++;send();
+ await expect(viewport).toHaveAttribute('data-camera','broadcast');
+ await expect(view).toHaveAttribute('hidden','');
+ await expect(page.locator('#sc-speed')).toBeHidden();
+ await expect(page.locator('#gear')).toBeVisible();
 });
 
 test('the standalone spectator owner can apply Race Control in a non-drive room',async({page,request,baseURL})=>{

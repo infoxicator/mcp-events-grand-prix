@@ -438,7 +438,7 @@ export function batchCarHardware(model:T.Group,plainFinishes:ReadonlySet<T.Mater
     o.children.length||!o.visible||!o.geometry.index||Object.keys(o.geometry.morphAttributes).length||o.geometry.groups.length)return;
   const m=o.material;
   if(!(m instanceof T.MeshPhysicalMaterial)||m.transparent||m.alphaTest||!m.depthWrite||
-    m.emissive.getHex()||o.geometry.hasAttribute('scrape')||o.matrixWorld.determinant()<=0||!(o.layers.mask&1))return;
+    m.emissive.getHex()||o.geometry.hasAttribute('scrape')||o.matrixWorld.determinant()<=0||!(o.layers.mask&3))return;
   const paint=plainFinishes.has(m)&&!m.map&&!m.roughnessMap&&!m.bumpMap&&!m.normalMap&&!m.clearcoatNormalMap&&!m.sheen&&m.name!=='Mirror';
   const shared=/^(Carbon|Sleeve|GlovePanel|GloveStitch|GloveSuede|Upper flap laminate)$/.test(m.name);
   if(!paint&&!shared)return;
@@ -496,7 +496,8 @@ export function batchCarHardware(model:T.Group,plainFinishes:ReadonlySet<T.Mater
   material.customProgramCacheKey=()=>program+'-rigid-palette';
   const shapes:T.BufferGeometry[]=[];
   let cursor=0;
-  // Canonical float attributes support both quantized and unquantized GLBs.
+  // Keep native packed normals and UVs when the parts agree. Rebuilding
+  // every attribute as floats on both cars made loading slower in the iframe.
   const attributes:[string,number][]=[['position',3],['normal',3],['uv',2],['uv1',2]];
   if(!mixed){
    for(const name of ['liveryPoint','liveryNormal','tangent','scrape','color']){
@@ -504,14 +505,25 @@ export function batchCarHardware(model:T.Group,plainFinishes:ReadonlySet<T.Mater
     if(template)attributes.push([name,template.itemSize]);
    }
   }
+  const native=new Set<string>();
+  for(const [name,size] of attributes){
+   const first=ref.geometry.getAttribute(name);
+   if(first&&first.itemSize===size&&pieces.every(p=>{
+    const a=p.geometry.getAttribute(name);
+    return a?.constructor===first.constructor&&a.array.constructor===first.array.constructor&&
+     a.itemSize===size&&a.normalized===first.normalized;
+   }))native.add(name);
+  }
   const slots=pieces.map((piece,id)=>{
    const src=piece.geometry,m=piece.material,count=src.attributes.position.count;
    const shape=new T.BufferGeometry();
    for(const [name,size] of attributes){
-    const attr=src.getAttribute(name),values=new Float32Array(count*size);
+    const attr=src.getAttribute(name);
+    if(native.has(name)){shape.setAttribute(name,attr);continue;}
+    const values=new Float32Array(count*size);
     if(attr)for(let i=0;i<count;i++)for(let k=0;k<size;k++)values[i*size+k]=attr.getComponent(i,k);
     else if(name==='color')values.fill(1);
-    shape.setAttribute(name,new T.Float32BufferAttribute(values,size));
+    shape.setAttribute(name,new T.BufferAttribute(values,size));
    }
    if(mixed){
     const colors=new Float32Array(count*3),finish=new Float32Array(count*2),coat=new Float32Array(count*3),color=src.getAttribute('color');
@@ -522,12 +534,12 @@ export function batchCarHardware(model:T.Group,plainFinishes:ReadonlySet<T.Mater
      finish[i*2]=m.roughness;finish[i*2+1]=m.metalness;
      coat[i*3]=m.clearcoat;coat[i*3+1]=m.clearcoatRoughness;coat[i*3+2]=m.specularIntensity;
     }
-    shape.setAttribute('color',new T.Float32BufferAttribute(colors,3));
-    shape.setAttribute('partFinish',new T.Float32BufferAttribute(finish,2));
-    shape.setAttribute('partCoat',new T.Float32BufferAttribute(coat,3));
+    shape.setAttribute('color',new T.BufferAttribute(colors,3));
+    shape.setAttribute('partFinish',new T.BufferAttribute(finish,2));
+    shape.setAttribute('partCoat',new T.BufferAttribute(coat,3));
    }
    shape.setIndex(src.index);
-   shape.setAttribute('rigidSlot',new T.Uint8BufferAttribute(new Uint8Array(count).fill(id),1));
+   shape.setAttribute('rigidSlot',new T.BufferAttribute(new Uint8Array(count).fill(id),1));
    shapes.push(shape);
    const parents:T.Object3D[]=[];
    for(let node:T.Object3D|null=piece;node&&node!==model;node=node.parent)parents.push(node);
@@ -584,7 +596,7 @@ export function batchCarHardware(model:T.Group,plainFinishes:ReadonlySet<T.Mater
 // visible instance ranges together, using the original world transforms.
 export function batchDistantInstances(root:T.Group,batchCrowds=false,crowdShadow=false,packFan?:(matrix:T.Matrix4,out:Float32Array,offset:number)=>void){
  type Chunk={bounds:T.Box3;matrices:Float32Array;colors:Float32Array|null;fans:Float32Array|null};
- type Tile={source:T.InstancedMesh;level:T.Object3D;layers:number;chunks:Chunk[];bounds:T.Box3};
+ type Tile={source:T.InstancedMesh;level:T.Object3D;single?:T.LOD;layers:number;chunks:Chunk[];bounds:T.Box3};
  const groups=new Map<string,T.InstancedMesh[]>();
  root.traverse(o=>{
   if(!(o instanceof T.InstancedMesh)||o.morphTexture||Array.isArray(o.material))return;
@@ -661,7 +673,10 @@ export function batchDistantInstances(root:T.Group,batchCrowds=false,crowdShadow
    const cell=level.parent?.parent??root;
    let tiles=cells.get(cell);
    if(!tiles){tiles=[];cells.set(cell,tiles);}
-   tiles.push({source,level,layers:source.layers.mask,bounds,chunks});
+   // Only a level made of this one mesh can delegate the entire draw.
+   // Groups may also contain unbatched siblings or separate shadow casters.
+   const single=!source.children.length&&source.parent instanceof T.LOD?source.parent:undefined;
+   tiles.push({source,level,single,layers:source.layers.mask,bounds,chunks});
   }
   sets.push({batch,fanData,cells:[...cells],last:[],next:[]});
  }
@@ -673,10 +688,15 @@ export function batchDistantInstances(root:T.Group,batchCrowds=false,crowdShadow
    next.length=0;
    for(const [cell,tiles] of cells){
     if(camera&&!cell.visible)continue;
-    for(const {source,level,layers,bounds,chunks} of tiles){
+    for(const {source,level,single,layers,bounds,chunks} of tiles){
+     if(camera&&!level.visible)continue;
      const useBatch=camera&&!source.castShadow&&(!source.receiveShadow||batch.receiveShadow);
+     // viewDetail selects levels independently of Three's object traversal.
+     // Keep their selection intact for hysteresis, but skip walking all the
+     // other levels again on each colour and shadow pass.
+     if(single&&!single.autoUpdate)single.visible=!useBatch;
      source.layers.mask=useBatch?8:layers;
-     if(!useBatch||!source.visible||!level.visible||!frustum.intersectsBox(bounds))continue;
+     if(!useBatch||!source.visible||!frustum.intersectsBox(bounds))continue;
      // A single chunk already passed the same bounds test at tile level.
      if(chunks.length===1)next.push(chunks[0]);
      else for(const chunk of chunks)if(frustum.intersectsBox(chunk.bounds))next.push(chunk);

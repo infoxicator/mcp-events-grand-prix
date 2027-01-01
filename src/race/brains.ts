@@ -22,6 +22,20 @@ function pickDryCompound(c:Race['cars'][Team],lapsLeft:number,preferred:Compound
  return unused??ordered.find(available)??preferred;
 }
 
+/** A crossover or a final-lap stop is not an undercut. Only call one
+ * when there is a runner ahead who has yet to make the matching stop. */
+export function outLapRadio(s:Race,team:Team){
+ const car=s.cars[team];
+ if(isWetTyre(car.compound))return 'Bring the tyres in. Build the rhythm.';
+ const other=s.cars[team==='a'?'b':'a'];
+ const ahead=(x:ReturnType<typeof nearbyRival>)=>x.distance>car.distance&&activeRival(x);
+ const pending=(x:ReturnType<typeof nearbyRival>)=>ahead(x)&&(x.stops??0)<car.stops;
+ if(!s.wetRace&&car.lap<s.laps-1&&(pending(other)||s.field.some(pending)))
+  return 'Pit exit clear. Push now. This is the undercut lap.';
+ if(!(ahead(other)||s.field.some(ahead)))return 'You have clear air. Keep the pressure on.';
+ return car.ers>=15?'Push now. Full deploy. Attack the car ahead.':'Bring the tyres in. Build the rhythm.';
+}
+
 export function mockEngineer(s:Race,team:Team,planAtLapStart=false, history:ReturnType<typeof sectorGaps>[] = []):Instruction{
  const c=s.cars[team],rival=nearbyRival(s,team);
  const gap=activeRival(rival)?(rival.distance-c.distance)/Math.max(30,c.speed):Infinity;
@@ -83,7 +97,7 @@ export function mockEngineer(s:Race,team:Team,planAtLapStart=false, history:Retu
    line:priority==='defend'?'Hold the boost for defence on the main straight.':'Use the boost when the gap opens on the back straight.',
    energy:{priority,budgetKJ:Math.min(1000,Math.floor(c.ers*40)),expiresLap:s.laps,startJoules:c.ersDeployed??0}};
  }
- if(c.stops>0&&c.tyreAge<.6)return {pace:'push',ers:'deploy',box:false,tyre:c.compound,tactic:'attack',line:'Pit exit clear. Push now. This is the undercut lap.'};
+ if(c.stops>0&&c.tyreAge<.6)return {pace:'push',ers:'deploy',box:false,tyre:c.compound,tactic:'attack',line:outLapRadio(s,team)};
  if(c.wear>.62)return {pace:'manage',ers:'harvest',box:false,tyre:c.compound,tactic:'hold',line:'Tyres are dropping. Manage the rears. Harvest on entry.'};
  if(gap>0&&gap<1.4)return {pace:'push',ers:'deploy',box:false,tyre:c.compound,tactic:'attack',line:isDrsZone(c.distance)?'DRS zone. Use it if the dash is green. Attack.':'Within one second. Charge the battery. Set up the pass.'};
  if(gap<0&&gap>-1)return {pace:team==='b'?'push':'balanced',ers:'balanced',box:false,tyre:c.compound,tactic:'defend',line:'Car behind is close. Cover the inside. Keep it clean.'};

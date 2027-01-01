@@ -1,0 +1,75 @@
+.pit-timing {
+ --lamp:#ff5461;
+ position:absolute;
+ z-index:5;
+ inset:auto auto 14px 50%;
+ transform:translateX(-50%);
+ display:flex;
+ align-items:center;
+ gap:9px;
+ padding:7px 11px 7px 9px;
+ background:linear-gradient(105deg,rgba(10,13,19,.96),rgba(18,23,32,.94));
+ border-inline-start:4px solid var(--constructor);
+ border-radius:3px 8px 3px 3px;
+ box-shadow:0 3px 16px #0006;
+ color:#f9fafb;
+ font:700 12px/1 'Space Grotesk',sans-serif;
+ white-space:nowrap;
+ text-transform:uppercase;
+ pointer-events:none;
+}
+.pit-timing[hidden],.clean-feed .pit-timing { display:none }
+.pit-timing[data-signal="green"] { --lamp:#6cf699 }
+.pit-timing[data-signal="amber"] { --lamp:#ffc14d }
+.pit-timing b {font-size:14px;letter-spacing:.035em}
+.pit-timing span {display:grid;place-items:center;box-sizing:border-box;width:18px;height:18px;font-size:10px;border:2px solid;border-radius:50%}
+.pit-timing strong {display:flex;align-items:center;min-width:8.5em;gap:6px;letter-spacing:.04em}
+.pit-timing strong::before {content:'';height:7px;width:7px;background:var(--lamp);box-shadow:0 0 8px var(--lamp);border-radius:50%}
+.pit-timing time {font:700 17px/1 var(--numeric,monospace);font-variant-numeric:tabular-nums}
+.pit-timing time::after {content:'s';text-transform:none;font:500 11px/1 'Space Grotesk',sans-serif;color:#b4c1cd;margin-left:2px}
+.wheel-status {display:flex;gap:3px}
+.wheel-status i {font:700 9px/1 'Space Grotesk',sans-serif;padding:3px 1px;border-top:3px solid #546273;color:#d2d9e2}
+.wheel-status i:is([data-stage="loose"],[data-stage="seated"]) {border-color:#ffbe54}
+.wheel-status i[data-stage="off"] {border-color:#f8434b}
+.wheel-status i[data-stage="locked"] {border-color:#6cf699}
+@media(max-width:780px),(max-height:520px){
+ .pit-timing {bottom:7px;gap:6px;padding:5px 7px;font-size:10px}
+ .pit-timing b,.pit-timing time {font-size:12px}
+ .pit-timing span {width:15px;height:15px;font-size:9px}
+ .pit-timing strong {min-width:0}
+ .wheel-status {display:grid;grid-template-columns:repeat(2,9px);gap:3px}
+ .wheel-status i {font-size:0;padding:0}
+}
+@media(max-width:500px){
+ .pit-timing span,.pit-timing b {display:none}
+ .pit-timing {bottom:5px}
+}
+/* Keep the centreline clear on the way out of the box. */
+.drive-radio-stack:has(> .pit-timing:not([hidden])) .drive-pit-card {display:none}
+.drive-radio-stack > .pit-timing {
+ position:static;
+ transform:none;
+ order:-1;
+ display:grid;
+ grid-template-columns:auto 1fr auto;
+ box-sizing:border-box;
+ width:min(248px,100%);
+ gap:8px;
+ padding:9px;
+}
+.drive-radio-stack > .pit-timing[hidden],.drive-radio-stack > .pit-timing b {display:none}
+.drive-radio-stack > .pit-timing strong {min-width:0;font-size:11px}
+.drive-radio-stack > .pit-timing .wheel-status {
+ grid-row:2;
+ grid-column:1/-1;
+ display:grid;
+ grid-template-columns:repeat(4,1fr);
+ gap:5px;
+ text-align:center;
+}
+.drive-radio-stack > .pit-timing i {font-size:9px;padding:4px 0 0}
+@media(max-width:700px){
+ .drive-radio-stack > .pit-timing {grid-template-columns:1fr auto;padding:6px;gap:5px}
+ .drive-radio-stack > .pit-timing strong {font-size:9px;letter-spacing:0}
+ .drive-radio-stack > .pit-timing span {display:none}
+}

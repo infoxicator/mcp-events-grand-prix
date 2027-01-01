@@ -3,6 +3,8 @@ import {dryCompoundRuleSatisfied} from './physics';
 import {pitCommitmentPoint} from './strategy-calls';
 import {observeStrategy} from './strategy-observation';
 import {getTrack} from './track';
+import {BOX_SPEED,boxGap,pitBox,pitRoute,servicePhase,teammateInBox} from './pit-service';
+import {playerEntry} from './grid';
 import type {Car,Compound,Instruction,Race,Team} from './types';
 
 /** What the driver asked for from the cockpit. */
@@ -42,9 +44,26 @@ export function pitCard(race:Race,team:Team,{next,queued,declined=false,manual=t
  const car=race.cars[team],track=getTrack(race.circuit);
  if(race.phase!=='racing'||car.finishTime!==null)return null;
  const fitted=compoundName(car.instruction.tyre);
- if(car.pit!=='none')return {state:'lane',
-  title:car.pit==='stopped'?`Fitting ${fitted} tyres`:car.pit==='entry'?`In the pit lane · ${fitted}`:'Leaving the pits',
-  detail:car.pit==='stopped'?'Hold the car still.':manual&&!pitAssist?'Limiter on. You steer.':'Limiter on. The car drives itself.'};
+ if(car.pit==='stopped')return {state:'lane',title:`${servicePhase(car)} · ${fitted}`,
+  detail:car.releaseDelay!==undefined?'Fast lane occupied. Wait for green.':`${car.pitTime.toFixed(1)} s · Hold for the release light.`};
+ if(car.pit==='entry'){
+  const box=pitBox(track,team),gap=Math.max(0,-boxGap(track,car.distance,box));
+  const title=`In the pit lane · ${fitted}`;
+  if(teammateInBox(race,track,playerEntry(team),car.distance,box)){
+   return {state:'lane',title:'Box occupied',detail:'Hold behind your teammate.'};
+  }
+  let tip='Limiter on.';
+  if(manual&&!pitAssist){
+   const offset=pitRoute(track,car.distance+Math.min(9,gap),box)-car.offset;
+   const brake=car.speed>BOX_SPEED&&car.speed*car.speed>=14*Math.max(0,gap-6);
+   const line=Math.abs(offset)>.8?(offset<0?'Move left':'Move right'):'Hold line';
+   tip=(brake?'Brake · ':'')+line+'.';
+  }
+  return {state:'lane',title,detail:`Box in ${Math.ceil(gap)} m · ${tip}`};
+ }
+ if(car.pit==='exit')return {state:'lane',
+  title:car.pitTime===0?'Missed box · No tyre change':'Leaving the pits',
+  detail:manual&&!pitAssist?'Limiter on. You steer.':'Limiter on. The car drives itself.'};
  const past=car.distance>=0&&track.wrap(car.distance)>pitCommitmentPoint(track.PIT_ENTRY);
  const entry=Math.round(track.wrap(track.PIT_ENTRY-car.distance)/10)*10;
  if(car.instruction.box)return {state:'ordered',title:`Box this lap · ${fitted}`,

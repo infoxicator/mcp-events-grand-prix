@@ -1,6 +1,39 @@
 import {expect,it} from 'vitest';
 import * as T from 'three';
-import {batchCircuit,batchDistantInstances,rigidCarParts} from '../src/race/embedded-batches';
+import {batchCarHardware,batchCircuit,batchDistantInstances,rigidCarParts} from '../src/race/embedded-batches';
+
+it('keeps close cockpit parts out of mirrors and retains compatible packed attributes',()=>{
+ const model=new T.Group(),paint=new T.MeshPhysicalMaterial();
+ const parts=[0,0,1,1].map((layer,i)=>{
+  const g=new T.BoxGeometry();g.clearGroups();
+  if(i!==0){
+   const uv=g.getAttribute('uv');
+   g.setAttribute('uv',new T.Uint16BufferAttribute(uv.array.map(n=>n*65535),2,true));
+  }
+  const mesh=new T.Mesh(g,paint);mesh.layers.set(layer);model.add(mesh);
+  return mesh;
+ });
+ model.updateMatrixWorld(true);
+ const hardware=batchCarHardware(model,new Set([paint]));
+ hardware.setActive(true);
+ const batches=model.children.filter((o):o is T.Mesh=>o.name==='Race hardware');
+ const camera=new T.OrthographicCamera(-2,2,2,-2,.1,10);camera.position.z=5;camera.updateMatrixWorld();
+ expect(batches).toHaveLength(2);
+ const cockpit=batches.find(o=>!camera.layers.test(o.layers))!,body=batches.find(o=>camera.layers.test(o.layers))!;
+ expect(parts.map(o=>o.layers.mask)).toEqual([4,4,4,4]);
+ expect(body.geometry.getAttribute('uv').array).toBeInstanceOf(Float32Array);
+ const uv=cockpit.geometry.getAttribute('uv');
+ expect(uv.array).toBeInstanceOf(Uint16Array);expect(uv.normalized).toBe(true);
+ expect(uv.getY(0)).toBe(parts[2].geometry.getAttribute('uv').getY(0));
+ camera.layers.enable(1);
+ const draw=()=>cockpit.onBeforeRender({} as T.WebGLRenderer,new T.Scene(),camera,cockpit.geometry,paint,model);
+ draw();expect(cockpit.geometry.drawRange.count).toBe(72);
+ parts[2].visible=false;draw();expect(cockpit.geometry.drawRange.count).toBe(36);
+ hardware.setActive(false);
+ expect(parts.map(o=>o.layers.mask)).toEqual([1,1,2,2]);
+ expect(batches.every(o=>!o.visible)).toBe(true);
+ hardware.dispose();for(const part of parts)part.geometry.dispose();paint.dispose();
+});
 
 it('submits only intersecting authored index ranges and keeps independent caster visibility',()=>{
  const root=new T.Group(),material=new T.MeshStandardMaterial();material.name='Steel';
@@ -70,6 +103,33 @@ it('batches visible far instances in world space and restores tiles receiving sh
  sources[0].receiveShadow=true;update(cam);expect(batch.visible).toBe(false);expect(sources[0].layers.mask).toBe(2);
  update(null);expect(sources.every(tile=>tile.layers.mask===2)).toBe(true);
  for(const tile of [...sources,batch])tile.dispose();geometry.dispose();material.dispose();
+});
+
+it('prunes only a manually selected, fully batched level and restores its original for shadows',()=>{
+ const root=new T.Group(),geometry=new T.BoxGeometry(),paint=new T.MeshStandardMaterial();paint.name='Spectator0';
+ const rows=[-1,0,1].map(x=>{
+  const lod=new T.LOD(),near=new T.Group(),far=new T.InstancedMesh(geometry,paint,1);
+  const fan=new T.InstancedMesh(geometry,paint,1);
+  near.add(fan,new T.Mesh(geometry,paint));near.visible=false;
+  lod.position.x=x;lod.addLevel(near,0);lod.addLevel(far,5,.1);lod.autoUpdate=false;root.add(lod);
+  return {lod,near,fan,far};
+ });
+ root.updateMatrixWorld(true);
+ const update=batchDistantInstances(root,true),batch=root.getObjectByName('Distant Spectator0') as T.InstancedMesh;
+ const camera=new T.OrthographicCamera(-4,4,4,-4,.1,30);camera.position.z=10;camera.updateMatrixWorld();
+ const {lod,near,far}=rows[0];
+ update(camera);
+ expect(batch.count).toBe(3);expect(lod.visible).toBe(false);expect(far.visible).toBe(true);
+ far.castShadow=true;update(camera);
+ expect(lod.visible).toBe(true);expect(far.layers.mask).toBe(1);expect(batch.count).toBe(2);
+ far.castShadow=false;far.visible=false;near.visible=true;update(camera);
+ expect(lod.visible).toBe(true);expect(batch.count).toBe(3);
+ rows[1].lod.autoUpdate=true;rows[1].lod.visible=true;update(camera);
+ expect(rows[1].lod.visible).toBe(true);
+ update(null);
+ expect(rows.every(r=>r.lod.visible&&r.far.layers.mask===1&&r.fan.layers.mask===1)).toBe(true);
+ for(const row of rows){row.fan.dispose();row.far.dispose();}
+ batch.dispose();geometry.dispose();paint.dispose();
 });
 
 it('merges rigid body sections only when their UV storage agrees',()=>{

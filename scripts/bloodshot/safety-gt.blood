@@ -1,0 +1,325 @@
+/// Race control conversion for the existing GT shell. Local +Z is forwards.
+/// Frame zero is fixed equipment, frame one is the vinyl cutting pattern,
+/// and frame two attaches to the outward face of the rotating wheel.
+namespace bloodshot.safety_gt
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x,y,z) }
+priv fn at(x: f32, y: f32, z: f32) -> bloodshot.Transform3D { bloodshot.Transform3D.at(v(x,y,z)) }
+
+@derive(Copy)
+priv struct Finish {
+    rgb: bloodshot.V3
+    rough: f32 = 0.38
+    metal: f32 = 0.22
+    glow: f32 = 0.0
+}
+
+priv fn tint(r: u8,g: u8,b: u8) -> Finish { Finish { rgb: bloodshot.V3.srgb(r,g,b) } }
+priv fn carbon() -> Finish { tint(27,33,37) }
+priv fn rubber() -> Finish { tint(10,13,17) }
+priv fn alloy() -> Finish { Finish { rgb: v(0.39,0.44,0.49), metal: 0.78, rough: 0.30 } }
+priv fn dark_metal() -> Finish { Finish { rgb: v(0.048,0.058,0.069), metal: 0.72, rough: 0.33 } }
+priv fn ivory() -> Finish { tint(241,244,229) }
+priv fn lime() -> Finish { tint(206,246,43) }
+priv fn amber() -> Finish { Finish { rgb: v(1.0,0.28,0.008), glow: 5.1 } }
+priv fn white_led() -> Finish { Finish { rgb: v(0.8,0.95,1.0), glow: 2.5 } }
+priv fn red_led() -> Finish { Finish { rgb: v(1.0,0.012,0.007), glow: 1.8 } }
+
+@derive(Copy)
+priv struct Kit {
+    slab: bloodshot.MeshId
+    soft: bloodshot.MeshId
+    pipe: bloodshot.MeshId
+    shell: bloodshot.MeshId
+    button: bloodshot.MeshId
+    helmet: bloodshot.MeshId
+    visor: bloodshot.MeshId
+    panel: bloodshot.MeshId
+}
+
+priv fn face(mut m: bloodshot.Mesh3D, a: bloodshot.V3, b: bloodshot.V3, c: bloodshot.V3, d: bloodshot.V3) {
+    let n = b.sub(a).cross(d.sub(a)).unit()
+    let i = m.positions.len()
+    m.vertex(a, n, 0.0, 0.0)
+    m.vertex(b, n, 1.0, 0.0)
+    m.vertex(c, n, 1.0, 1.0)
+    m.vertex(d, n, 0.0, 1.0)
+    m.triangle(i, i + 1, i + 2)
+    m.triangle(i, i + 2, i + 3)
+}
+
+priv fn profile(r: f32,y: f32) -> bloodshot.Profile3D { bloodshot.profile3d(r,y) }
+priv fn radius_box() -> bloodshot.Mesh3D {
+    let m = bloodshot.Mesh3D {}
+    for i in 0..4 {
+        let rot = bloodshot.Transform3D {}.yaw(i.to_f32()*1.57079633)
+        let a = rot.x.mul(-0.447).add(rot.z.mul(0.5))
+        let b = rot.x.mul(0.447).add(rot.z.mul(0.5))
+        let c = rot.x.mul(0.5).add(rot.z.mul(0.447))
+        let h = v(0.0,0.5,0.0)
+        face(mut m,a.sub(h),b.sub(h),b.add(h),a.add(h))
+        face(mut m,b.sub(h),c.sub(h),c.add(h),b.add(h))
+        face(mut m,h,c.add(h),b.add(h),a.add(h))
+        face(mut m,h.mul(-1.0),a.sub(h),b.sub(h),c.sub(h))
+    }
+    m
+}
+
+priv fn kit(mut g: bloodshot.Geometry3D) -> Kit {
+    Kit {
+        slab: g.add(bloodshot.Mesh3D.slab(v(1.0,1.0,1.0),0.0))
+        soft: g.add(radius_box())
+        pipe: g.add(bloodshot.Mesh3D.lathe_profile([bloodshot.profile3d(0.5,-0.5),bloodshot.profile3d(0.5,0.5)], bloodshot.LatheOptions { segments: 8u32 }))
+        shell: g.add(bloodshot.Mesh3D.lathe_profile([
+            profile(0.0,-1.0),profile(0.45,-0.895),profile(0.75,-0.665),profile(0.94,-0.34),profile(1.0,0.0),
+            profile(0.94,0.34),profile(0.75,0.665),profile(0.45,0.895),profile(0.0,1.0)
+        ],bloodshot.LatheOptions { segments:16u32 }))
+        // The chin and brow sit almost flush with the full-face shell.
+        helmet: g.add(bloodshot.Mesh3D.lathe_profile([
+            profile(0.0,-0.126),profile(0.103,-0.126),profile(0.123,-0.102),profile(0.127,-0.062)
+            profile(0.133,0.008),profile(0.128,0.056),profile(0.108,0.093),profile(0.075,0.122)
+            profile(0.046,0.131),profile(0.0,0.135)
+        ],bloodshot.LatheOptions { segments:18u32 }))
+        visor: g.add(bloodshot.Mesh3D.lathe_profile([
+            profile(0.112,-0.04),profile(0.13,-0.036),profile(0.137,-0.025),
+            profile(0.139,0.005),profile(0.134,0.031),profile(0.126,0.038)
+        ],bloodshot.LatheOptions { segments:20u32 }))
+        button: g.add(bloodshot.Mesh3D.lathe_profile([
+            profile(0.0,-1.0),profile(0.7,-0.72),profile(1.0,0.0),profile(0.7,0.72),profile(0.0,1.0)
+        ],bloodshot.LatheOptions { segments:8u32 }))
+        panel: g.add(bloodshot.Mesh3D.panel())
+    }
+}
+
+priv fn part(mut s: bloodshot.Scene3D,id: bloodshot.MeshId,pose: bloodshot.Transform3D,f: Finish) {
+    s.instance(id,pose,bloodshot.Material3D { albedo: f.rgb, roughness: f.rough, metallic: f.metal, emission: f.rgb.mul(f.glow) })
+}
+priv fn box(mut s: bloodshot.Scene3D,k: Kit,p: bloodshot.V3,d: bloodshot.V3,f: Finish) {
+    part(mut s,k.slab,bloodshot.Transform3D.at(p).scaled(d.x,d.y,d.z),f)
+}
+priv fn bar(mut s: bloodshot.Scene3D,id: bloodshot.MeshId,a: bloodshot.V3,b: bloodshot.V3,w: f32,depth: f32,f: Finish) {
+    let axis = b.sub(a)
+    let ref = if std.f32.abs(axis.z) < 0.94 * axis.length() { v(0.0,0.0,1.0) } else { v(1.0,0.0,0.0) }
+    let x = axis.cross(ref).unit()
+    part(mut s,id,bloodshot.Transform3D { x: x.mul(w), y: axis, z: x.cross(axis).unit().mul(depth), origin: a.add(b).mul(0.5) },f)
+}
+
+// Helmeted crew, six-point shoulder belts, gloves and an event console.
+priv fn cabin(mut s: bloodshot.Scene3D,k: Kit) {
+    let suit = tint(31,43,44)
+    for side in [-1.0f32,1.0f32] {
+        let x = side*0.35
+        let stripe = if side < 0.0 { lime() } else { tint(245,96,28) }
+        part(mut s,k.shell,at(x,0.915,-0.153).pitch(-0.22).scaled(0.194,0.168,0.114),suit)
+        part(mut s,k.helmet,at(x,1.135,-0.143).pitch(-0.073).scaled(1.0,1.0,1.16),ivory())
+        part(mut s,k.visor,at(x,1.14,-0.104).scaled(0.978,1.0,0.971),dark_metal())
+        part(mut s,k.visor,at(x,1.179,-0.11).scaled(0.971,0.23,0.977),stripe)
+        part(mut s,k.visor,at(x,1.061,-0.115).scaled(0.948,0.68,1.066),stripe)
+        for j in 0..4 {
+            box(mut s,k,v(x-0.026+0.017*j.to_f32(),1.062,0.027),v(0.009,0.017,0.009),rubber())
+        }
+        for arm in [-1.0f32,1.0f32] {
+            let shoulder = v(x+arm*0.163,0.995,-0.17)
+            let elbow = v(x+arm*0.202,0.877,0.006)
+            let grip = if side < 0.0 { v(x+arm*0.142,0.993,0.219) } else { v(x+arm*0.11,0.883,0.195) }
+            bar(mut s,k.pipe,shoulder,elbow,0.108,0.108,suit)
+            bar(mut s,k.pipe,elbow,grip,0.094,0.094,suit)
+            part(mut s,k.button,bloodshot.Transform3D.at(shoulder).scaled(0.066,0.057,0.055),suit)
+            part(mut s,k.button,bloodshot.Transform3D.at(grip).scaled(0.043,0.062,0.047),ivory())
+            part(mut s,k.button,bloodshot.Transform3D.at(grip.add(v(-arm*0.021,0.025,0.026))).scaled(0.021,0.042,0.026),suit)
+            bar(mut s,k.slab,v(x+arm*0.104,1.037,-0.192),v(x+arm*0.102,0.994,-0.055),0.049,0.012,stripe)
+            bar(mut s,k.slab,v(x+arm*0.102,0.994,-0.055),v(x+arm*0.067,0.842,-0.025),0.049,0.012,stripe)
+            box(mut s,k,v(x+arm*0.090,0.931,-0.030),v(0.057,0.041,0.014),alloy())
+            part(mut s,k.button,at(x+arm*0.136,1.125,-0.146).scaled(0.016,0.035,0.035),dark_metal())
+        }
+    }
+    bar(mut s,k.pipe,v(0.0,1.266,0.27),v(0.0,1.19,0.249),0.022,0.022,carbon())
+    part(mut s,k.soft,at(0.0,1.177,0.249).scaled(0.232,0.068,0.036),carbon())
+    part(mut s,k.soft,at(0.0,0.965,0.356).scaled(0.25,0.146,0.051),carbon())
+    box(mut s,k,v(0.0,0.968,0.327),v(0.219,0.119,0.013),tint(48,94,112))
+    for i in 0..2 {
+        let x = -0.63+i.to_f32()*0.633
+        bar(mut s,k.pipe,v(x,0.854,0.875),v(x+0.223,0.88,0.85),0.012,0.012,carbon())
+        bar(mut s,k.slab,v(x+0.06,0.872,0.853),v(x+0.612,0.90,0.819),0.014,0.017,rubber())
+    }
+}
+
+// Twin optical banks, an aft-facing incident camera, radio whip, grille
+// repeaters and a high-mounted tail signal inside the aerofoil supports.
+priv fn equipment(mut s: bloodshot.Scene3D,k: Kit) {
+    let smoke = tint(39,39,37)
+    let lens = tint(112,64,12)
+    part(mut s,k.soft,at(0.0,1.375,-0.19).scaled(0.958,0.046,0.246),rubber())
+    part(mut s,k.soft,at(0.0,1.402,-0.19).scaled(1.117,0.039,0.264),dark_metal())
+    part(mut s,k.soft,at(0.0,1.449,-0.19).scaled(1.078,0.069,0.230),smoke)
+    part(mut s,k.soft,at(0.0,1.49,-0.19).scaled(1.101,0.016,0.249),carbon())
+    box(mut s,k,v(0.0,1.50,-0.19),v(0.923,0.005,0.028),lime())
+    part(mut s,k.soft,at(0.0,1.442,-0.19).scaled(0.129,0.081,0.276),rubber())
+    for end in [-1.0f32,1.0f32] {
+        part(mut s,k.button,at(0.0,1.445,-0.19+end*0.141).scaled(0.039,0.037,0.017),dark_metal())
+        part(mut s,k.button,at(0.0,1.445,-0.19+end*0.155).scaled(0.025,0.025,0.012),tint(27,63,83))
+    }
+    part(mut s,k.soft,at(0.0,1.334,-0.538).scaled(0.109,0.054,0.176),carbon())
+    // A pair of upward-facing identification modules for the helicopter camera.
+    for side in [-1.0f32,1.0f32] {
+        box(mut s,k,v(side*0.299,1.500,-0.255),v(0.397,0.005,0.039),amber())
+        box(mut s,k,v(side*0.299,1.500,-0.125),v(0.397,0.005,0.039),amber())
+    }
+    bar(mut s,k.pipe,v(0.0,1.352,-0.535),v(0.0,1.642,-0.658),0.009,0.009,carbon())
+    for side in [-1.0f32,1.0f32] {
+        for i in 0..7 {
+            let x = side*(0.106+0.064*i.to_f32())
+            box(mut s,k,v(x,1.45,-0.19),v(0.059,0.063,0.24),lens)
+            box(mut s,k,v(x,1.45,-0.19),v(0.052,0.048,0.247),amber())
+        }
+        box(mut s,k,v(side*0.539,1.448,-0.19),v(0.031,0.054,0.206),amber())
+        let mount = at(side*0.445,0.427,2.276).yaw(side*0.151)
+        part(mut s,k.soft,mount.scaled(0.267,0.077,0.044),carbon())
+        for i in 0..4 {
+            let rel = i.to_f32()*0.058-0.087
+            part(mut s,k.slab,mount.compose(at(rel,0.0,0.024)).scaled(0.049,0.033,0.009),amber())
+        }
+        let tail = at(side*0.303,1.018,-2.231)
+        part(mut s,k.soft,tail.scaled(0.383,0.068,0.088),rubber())
+        for i in 0..6 {
+            let rel = i.to_f32()*0.057-0.1425
+            part(mut s,k.slab,tail.compose(at(rel,0.0,-0.046)).scaled(0.048,0.037,0.009),amber())
+        }
+        // Bladed wing ends and a trailing edge picked out in fluorescent foil.
+        bar(mut s,k.slab,v(0.0,1.104,-2.333),v(side*0.431,1.106,-2.345),0.012,0.011,lime())
+        bar(mut s,k.slab,v(side*0.431,1.106,-2.345),v(side*0.871,1.124,-2.377),0.012,0.011,lime())
+        box(mut s,k,v(side*0.891,1.104,-2.236),v(0.007,0.042,0.153),lime())
+        part(mut s,k.button,at(side*1.083,0.966,0.395).scaled(0.061,0.008,0.072),white_led())
+    }
+    // Rain lamp recessed between the diffuser strakes.
+    box(mut s,k,v(0.0,0.295,-2.386),v(0.205,0.083,0.019),rubber())
+    for i in 0..7 {
+        for j in 0..2 {
+            box(mut s,k,v((i.to_f32()-3.0)*0.026,0.281+j.to_f32()*0.028,-2.399),v(0.020,0.021,0.009),red_led())
+        }
+    }
+}
+
+// Cut the film in metres from overhead, from either door and from the
+// bumper faces. The packer drapes each sheet over the corresponding panel.
+priv fn cut(mut s: bloodshot.Scene3D,k: Kit,o: bloodshot.V3,u: bloodshot.V3,w: bloodshot.V3,f: Finish,layer: f32) {
+    part(mut s,k.panel,bloodshot.Transform3D { x:u, y:w, z:u.cross(w).unit(), origin:o },
+        Finish { rgb:f.rgb, metal:0.31, rough:0.22+layer*0.05 })
+}
+priv fn bonnet(mut s: bloodshot.Scene3D,k: Kit,x: f32,z: f32,w: f32,h: f32,f: Finish,layer: f32) {
+    cut(mut s,k,v(x,2.0,z),v(w,0.0,0.0),v(-0.17*h,0.0,h),f,layer)
+}
+priv fn wrap(mut s: bloodshot.Scene3D,k: Kit) {
+    let ink = tint(12,35,36)
+    let jade = tint(40,155,130)
+    // Wide central saddle and paired safety stripes across the bonnet.
+    cut(mut s,k,v(0.0,2.0,1.55),v(0.628,0.0,0.0),v(0.0,0.0,1.17),ink,0.0)
+    for side in [-1.0f32,1.0f32] {
+        for end in [0.0f32,1.0f32] {
+            let z = if end==0.0 { 1.55 } else { -1.99 }
+            let span = if end==0.0 { 1.17 } else { 0.485 }
+            cut(mut s,k,v(side*0.345,2.0,z),v(0.044,0.0,0.0),v(0.0,0.0,span),lime(),0.0)
+            cut(mut s,k,v(side*0.393,2.0,z),v(0.012,0.0,0.0),v(0.0,0.0,span),ivory(),0.0)
+        }
+        cut(mut s,k,v(side*0.417,2.0,-0.253),v(0.081,0.0,0.0),v(0.0,0.0,0.908),lime(),0.0)
+        cut(mut s,k,v(side*0.493,2.0,-0.253),v(0.019,0.0,0.0),v(0.0,0.0,0.908),ivory(),0.0)
+        // Sill paint, pinstripe and a broken chequer that rises into the
+        // rear quarter. Keep the existing door lettering uncovered.
+        cut(mut s,k,v(1.45*side,0.33,-0.017),v(0.0,0.0,2.066),v(0.0,0.182,-0.12),ink,0.0)
+        cut(mut s,k,v(1.45*side,0.412,-0.017),v(0.0,0.0,2.063),v(0.0,0.014,0.0),ivory(),1.0)
+        cut(mut s,k,v(1.45*side,0.246,-0.017),v(0.0,0.0,2.06),v(0.0,0.022,0.0),lime(),1.0)
+        for j in 0..13 {
+            let z = -0.918+j.to_f32()*0.147
+            let shade = if j<3 { ivory() } else if j<6 { jade } else { tint(23,87,75) }
+            cut(mut s,k,v(1.45*side,0.302,z),v(0.0,0.0,0.071),v(0.0,0.061,-0.044),shade,1.0)
+            cut(mut s,k,v(1.45*side,0.365,z+0.028),v(0.0,0.0,0.071),v(0.0,0.061,-0.044),shade,1.0)
+        }
+        for j in 0..3 {
+            let z = -0.852-j.to_f32()*0.122
+            cut(mut s,k,v(1.45*side,0.581,z),v(0.0,0.0,0.077),v(0.0,0.335,-0.187),if j==0 { lime() } else if j==1 { ivory() } else { jade },1.0)
+        }
+        // Recessed corner intakes and pairs of small carbon turning vanes.
+        cut(mut s,k,v(side*0.86,0.439,3.0),v(0.11,0.0,0.0),v(-0.062*side,0.26,0.0),rubber(),0.0)
+        for j in 0..3 {
+            cut(mut s,k,v(side*(0.874-0.014*j.to_f32()),0.375+0.061*j.to_f32(),3.0),
+                v(0.086,0.001*side,0.0),v(0.0,0.009,0.0),alloy(),1.0)
+        }
+        for j in 0..4 {
+            let x = 0.491+j.to_f32()*0.091
+            cut(mut s,k,v(side*x,0.527,-3.0),v(0.058,0.0,0.0),v(side*0.085,0.159,0.0),if j==3 { ivory() } else { lime() },0.0)
+        }
+    }
+    // Forward-leaning SC monogram read from in front of the car.
+    for glyph in [-1.0f32,1.0f32] {
+        let x = glyph*0.131
+        bonnet(mut s,k,x+0.033,1.369,0.219,0.076,ivory(),1.0)
+        bonnet(mut s,k,x-0.030,1.729,0.219,0.076,ivory(),1.0)
+    }
+    bonnet(mut s,k,-0.189,1.462,0.072,0.127,ivory(),1.0)
+    bonnet(mut s,k,-0.130,1.549,0.219,0.069,ivory(),1.0)
+    bonnet(mut s,k,-0.071,1.639,0.072,0.125,ivory(),1.0)
+    bonnet(mut s,k,0.061,1.548,0.073,0.294,ivory(),1.0)
+    bonnet(mut s,k,-0.052,1.88,0.356,0.023,lime(),1.0)
+    for j in 0..5 {
+        bonnet(mut s,k,0.165+j.to_f32()*0.024,1.88,0.014,0.023,ivory(),1.0)
+    }
+}
+
+priv fn wheel(mut s: bloodshot.Scene3D,k: Kit) {
+    for j in 0..40 {
+        let a = 6.2831853*j.to_f32()/40.0
+        let b = a+6.2831853/40.0
+        let p = v(0.127,0.240*std.f32.cos(a),0.240*std.f32.sin(a))
+        let q = v(0.127,0.240*std.f32.cos(b),0.240*std.f32.sin(b))
+        bar(mut s,k.slab,p,q,0.006,0.006,alloy())
+    }
+    for j in 0..16 {
+        let a = j.to_f32()*0.39269908
+        for r in [0.16f32,0.187f32] {
+            part(mut s,k.panel,at(0.070,r*std.f32.cos(a),r*std.f32.sin(a)).yaw(1.5707963).scaled(0.008,0.008,1.0),rubber())
+        }
+    }
+    for j in 0..5 {
+        let a = 6.2831853*j.to_f32()/5.0
+        part(mut s,k.button,at(0.135,0.040*std.f32.cos(a),0.040*std.f32.sin(a)).scaled(0.008,0.009,0.009),dark_metal())
+    }
+    part(mut s,k.button,at(0.138,0.0,0.0).scaled(0.004,0.027,0.027),carbon())
+    box(mut s,k,v(0.143,0.0,0.0),v(0.003,0.009,0.036),lime())
+}
+
+impl bloodshot.Painter for Kit {
+    fn draw(k: Kit,sample: bloodshot.Sample,mut stage: bloodshot.Stage,mut view: ui.View<bloodshot.PreviewMsg>) {
+        view.stack("Control",ui.Box { w: ui.Sizing.Fill,h: ui.Sizing.Fill }) { mut _v =>
+            let camera = bloodshot.Camera3D { eye:v(-4.3,2.1,5.8),target:v(0.0,0.72,0.0),fov_y_deg:33.0,focus_distance:7.0 }
+            stage.scene3d.begin(camera,bloodshot.Trace3D {
+                spp: 8u32,bounces: 3u32,sample_key:.Some(44u64),environment:v(0.85,0.9,1.0)
+            })
+            if sample.frame==0 {
+                equipment(mut stage.scene3d,k)
+                cabin(mut stage.scene3d,k)
+            } else if sample.frame==1 {
+                wrap(mut stage.scene3d,k)
+            } else { wheel(mut stage.scene3d,k) }
+        }
+    }
+}
+
+priv fn film() -> bloodshot.Scene<Kit> fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let k = kit(mut g)
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Race control")
+    seq.seek(bloodshot.ms(50))
+    bloodshot.Scene<Kit> {
+        title:"Safety GT",duration_ns:bloodshot.ms(50),rig:k,geometry:move g
+        spec:bloodshot.CanvasSpec.hd1080p60(),tl:seq.compile_timeline()?,audio:[]
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        try { bloodshot.run_cli(film()?) } catch {
+            e => { std.sys.Stdio.eprintln("Safety GT: ${e.detail}"); 1u8 }
+        }
+    }
+}

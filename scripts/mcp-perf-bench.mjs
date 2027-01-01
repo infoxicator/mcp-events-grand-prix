@@ -5,6 +5,8 @@
 // BENCH_AUDIT_STILLS=1 uses the original audit's positions and HUD timing.
 // BENCH_VISUAL_CHECKS=1 captures fixed audit checks with the live pit lens.
 // BENCH_DRAW_ATTRIBUTION=0 keeps frame and pass totals without per-draw timing.
+// BENCH_CASE=silverstone-late-pit holds back the pit kit and checks live draws
+// for shader creation from safety car deployment through garage approach.
 import {profileHost,installProfile} from './mcp-render-profile.mjs';
 import {chromium} from '@playwright/test';
 import {spawn} from 'node:child_process';
@@ -12,9 +14,10 @@ import {mkdir,writeFile,rm} from 'node:fs/promises';
 import {createWriteStream} from 'node:fs';
 import {finished} from 'node:stream/promises';
 import {setTimeout as delay} from 'node:timers/promises';
-import {createRace} from '../src/race/physics.ts';
+import {createRace,stepRace} from '../src/race/physics.ts';
+import {applyHazard} from '../src/race/race-control.ts';
 import {getTrack} from '../src/race/track.ts';
-import {BOX_OFFSET,pitBox} from '../src/race/pit-service.ts';
+import {pitBoxOffset,pitBox} from '../src/race/pit-service.ts';
 import {circuitHeight} from '../src/race/elevation.ts';
 
 const folder='artifacts/perf-check/'+(process.argv[2]??'local');
@@ -83,12 +86,31 @@ function observe(shortSuspend,startupDiagnostics,tracePrograms){
   const owners=new WeakMap();
   if(tracePrograms){
    const direct=r.renderBufferDirect;
+   const late=probe.latePrograms=[],keys=new WeakMap();
+   const draws=probe.trackedDraws={safety:0,crew:0,suits:0};
    r.renderBufferDirect=function(camera,scene,geometry,material,...rest){
+    const before=this.info.programs.length,calls=this.info.render.calls;
     const result=direct.call(this,camera,scene,geometry,material,...rest);
+    if(camera.name==='Race camera'&&!this.getRenderTarget()&&this.info.render.calls>calls){
+     if(rest[0]?.name==='Podium_green')draws.safety++;
+     if(rest[0]?.name?.endsWith(' pit SpareWheel'))draws.crew++;
+     if(rest[0]?.name==='Service suits'||rest[0]?.isSkinnedMesh&&material.name.startsWith('Crew kit'))draws.suits++;
+    }
     const program=this.properties.get(material).currentProgram;
     if(program){
      if(!owners.has(program))owners.set(program,new Map());
-     owners.get(program).set(material.id,{type:material.type,name:material.name,ref:new WeakRef(material)});
+     const uses=owners.get(program);
+     if(!uses.has(material.id))uses.set(material.id,{type:material.type,name:material.name,ref:new WeakRef(material)});
+     const destination=this.getRenderTarget()?'texture':'screen';
+     const seen=keys.get(material)??{};
+     if(this.info.programs.length>before&&probe.visibleAt!==null){
+      const prior=seen[destination]?.split(','),key=program.cacheKey.split(',');
+      const changes=prior?.flatMap((old,i)=>old!==key[i]?[i+':'+old+'>'+key[i]]:[]);
+      late.push({at:performance.now(),camera:camera.name,mesh:rest[0]?.name,parent:rest[0]?.parent?.name,
+       type:material.type,name:material.name,program:program.name,pass:destination,changes,
+       geometry:geometry.type,instances:rest[0]?.count,attributes:Object.keys(geometry.attributes)});
+     }
+     seen[destination]=program.cacheKey;keys.set(material,seen);
     }
     return result;
    };
@@ -140,7 +162,8 @@ function pacing(times){
  const dt=times.slice(1).map((v,i)=>v-times[i]).sort((a,b)=>a-b);
  if(dt.length<2)throw Error('Missing presented 3D frames');
  const p=q=>dt[Math.ceil(dt.length*q)-1];
- return {avgFps:1000*dt.length/(times.at(-1)-times[0]),minFps:1000/p(1),p95FrameMs:p(.95),p99FrameMs:p(.99),maxFrameMs:p(1)};
+ return {avgFps:1000*dt.length/(times.at(-1)-times[0]),minFps:1000/p(1),p95FrameMs:p(.95),p99FrameMs:p(.99),maxFrameMs:p(1),
+  over25Ms:dt.filter(ms=>ms>25).length};
 }
 async function saveHeap(cdp,path){
  const stream=createWriteStream(path);
@@ -179,6 +202,7 @@ try{
  const hardware=(await (await browser.newBrowserCDPSession()).send('SystemInfo.getInfo')).gpu.devices;
  for(const [name,circuit,width,height,drive,cycles,stress,scenario] of [
   ['monza-inline','monza',420,840,false,0],['monza-expanded','monza',1100,850,false,0],
+  ['spa-inline','spa-francorchamps',420,840,false,0],['spa-expanded','spa-francorchamps',1100,850,false,0],
   ['vegas-inline','las-vegas',420,840,false,0],['vegas-expanded','las-vegas',1100,850,false,0],
   ['drive','monza',1100,850,true,1],['lifecycle','monza',420,840,false,5],
   ['monza-inline-stress','monza',420,840,false,0,true],['vegas-expanded-stress','las-vegas',1100,850,false,0,true],
@@ -188,12 +212,18 @@ try{
   ['silverstone-manual','silverstone',1100,850,true,0],
   ['silverstone-wet','silverstone',1100,850,false,0,false,'wet'],
   ['silverstone-pit','silverstone',1100,850,false,0,false,'pit'],
+  ['silverstone-drive-pit','silverstone',1100,850,true,0,false,'pit'],
   ['silverstone-cuts','silverstone',1100,850,false,0,false,'cuts'],
   ['silverstone-motion-gap','silverstone',1100,850,false,0,false,'motion-gap'],
   ['silverstone-lifecycle','silverstone',420,840,false,20,false,'frozen'],
   ['silverstone-lifecycle-40','silverstone',420,840,false,40,false,'frozen'],
   ['silverstone-lifecycle-real','silverstone',420,840,false,1,false,'frozen'],
-  ['silverstone-inline-stress','silverstone',420,840,false,0,true]]){
+  ['silverstone-inline-stress','silverstone',420,840,false,0,true],
+  ['silverstone-safety','silverstone',1100,850,false,0,false,'safety'],
+  ['silverstone-late-pit','silverstone',1100,850,false,0,false,'safety'],
+  ['vegas-safety-inline','las-vegas',420,840,false,0,false,'safety']]){
+  // The tracking shot is absent from earlier bundles used for comparison.
+  if(scenario==='safety'&&!process.env.BENCH_CASE)continue;
   if(control&&!cycles)continue;
   const shortSuspend=cycles>1;
   if(cycles===40&&!process.env.BENCH_CASE)continue;
@@ -203,7 +233,8 @@ try{
    viewport:{width,height},deviceScaleFactor:stress?2:1,
    ...(motion?{recordVideo:{dir:folder,size:{width,height}}}:{}),
   });
-  let video;
+  const latePit=name==='silverstone-late-pit',tracePrograms=latePit||process.env.BENCH_PROGRAM_TRACE==='1';
+  let video,releaseKit;
   try{
    // Init script order across registrations is unspecified.
    if(control&&shortSuspend)await ctx.addInitScript(()=>{
@@ -211,12 +242,19 @@ try{
     window.setTimeout=(fn,ms,...args)=>timeout(fn,ms===20000?350:ms,...args);
    });
    if(!control){
-    const flags=[shortSuspend,process.env.BENCH_STARTUP_PROFILE==='1',process.env.BENCH_PROGRAM_TRACE==='1'];
+    const flags=[shortSuspend,process.env.BENCH_STARTUP_PROFILE==='1',tracePrograms];
     const drawAttribution=process.env.BENCH_DRAW_ATTRIBUTION!=='0';
     const content='('+observe.toString()+')('+flags.join(',')+');('+installProfile.toString()+')('+drawAttribution+');';
     await ctx.addInitScript({content:content+(scenario==='motion-gap'?'('+recordPresentation.toString()+')();':'')});
    }
    const page=await ctx.newPage(),cdp=await ctx.newCDPSession(page);
+   let kitRequested=false,deployment;
+   if(latePit){
+    const held=new Promise(resolve=>{releaseKit=resolve;});
+    await page.route('**/mcp/assets/pit-equipment.glb-*.gz',async route=>{
+     kitRequested=true;await held;await route.continue();
+    });
+   }
    if(motion)video=page.video();
    const errors=[];
    page.on('pageerror',error=>{errors.push(String(error));console.error(error);});
@@ -232,15 +270,19 @@ try{
    });
    await page.goto('http://127.0.0.1:'+(port+1)+'/?circuit='+circuit+'&driver='+(drive?'human':'autopilot'));
    const app=page.frameLocator('#app-frame').frameLocator('iframe');
-   await app.locator('#mcp-accept:enabled').waitFor();
+   // Select each item in its visible setup step, as a player would.
+   await app.locator('#mcp-accept:enabled').waitFor({state:'attached'});
    await app.locator('input[name=circuit][value="'+circuit+'"]').evaluate(input=>input.click());
+   await app.getByRole('button',{name:'Driver',exact:true}).click();
    await app.locator('input[name=driver][value="'+(drive?'human':'autopilot')+'"]').evaluate(input=>input.click());
    await app.getByRole('button',{name:'Pit wall',exact:true}).click();
    await app.locator('#mcp-accept').click();
+   await app.getByRole('button',{name:'Start without engineer',exact:true}).click();
    if(width===1100)await app.locator('#mcp-fullscreen').evaluate(b=>b.click());
    const frame=page.frames().find(f=>f.parentFrame()?.parentFrame());
    const ready=()=>frame.waitForFunction(()=>document.querySelector('canvas[aria-label]')?.style.visibility===''&&(!window.bench||window.bench.frames.length>=2),null,{timeout:45000});
    await ready();
+   if(latePit&&!kitRequested)throw Error('Pit kit was not intercepted');
    if(startupProfile){
     await frame.waitForFunction(()=>bench.frames.length>=30);
     const {profile}=await cdp.send('Profiler.stop');
@@ -271,7 +313,7 @@ try{
     rain:wetness?'light':'dry',wetness,sectorWetness:[wetness,wetness,wetness],
    });
    const stopAtBox=race=>Object.assign(race.cars.a,{
-    distance:pitBox(getTrack(circuit),'a'),offset:BOX_OFFSET,pit:'stopped',pitTime:1.2,totalStop:2.6,
+    distance:pitBox(getTrack(circuit),'a'),offset:pitBoxOffset(getTrack(circuit)),pit:'stopped',pitTime:1.2,totalStop:2.6,
    });
    if(scenario==='motion-gap'){
     const race=await freeze(),cars=[race.cars.a,race.cars.b,...race.field];
@@ -303,11 +345,47 @@ try{
    }
    if(scenario&&scenario!=='cuts'){
     const race=await freeze();
+    if(scenario==='safety'){
+     if(latePit)deployment=await frame.evaluate(()=>{
+      bench.trackedDraws.safety=bench.trackedDraws.crew=bench.trackedDraws.suits=0;
+      return performance.now();
+     });
+     // Give the lead pack a rolling start. Reserve the last six seconds for
+     // the turn-in, so a timed pass covers both signals and both camera heights.
+     frozen.speed=1;
+     const track=getTrack(circuit),pace=110/3.6;
+     const leader=track.PIT_ENTRY-65-Math.max(7,duration/1000-6)*pace;
+     for(const [slot,car] of [race.cars.a,race.cars.b,...race.field].entries()){
+      const distance=leader-11*slot;
+      Object.assign(car,{distance,offset:track.racingLineOffset(distance),speed:pace,gear:2});
+     }
+     applyHazard(race,track,{kind:'safety-car',when:'now'});
+     applyHazard(race,track,{kind:'safety-car-in'});
+    }
     if(scenario==='wet'){setWetness(race,.6);await selectCamera('wing');}
-    if(scenario==='pit'){frozen.speed=1;stopAtBox(race);await selectCamera('pits');}
+    if(scenario==='pit'){frozen.speed=1;stopAtBox(race);if(!drive)await selectCamera('pits');}
     sendFrozen();
     await frame.waitForFunction(()=>window.__raceState.race.tick===10201);
+    if(scenario==='safety'){
+     await frame.waitForFunction(()=>document.querySelector('button[data-camera=safety]')?.hidden===false);
+     await selectCamera('safety');
+     await frame.waitForFunction(()=>document.querySelector('.telemetry-strip')?.dataset.escort==='amber');
+    }
+    if(drive&&scenario==='pit'){
+     await app.getByRole('region',{name:'Pit service'}).waitFor({state:'visible'});
+     await frame.waitForFunction(()=>window.__driveDebug.getMode().activeCamera==='pits');
+    }
    }
+   const animateSafety=async()=>{
+    const start=performance.now();
+    for(let packet=1;packet<=Math.floor(duration*30/1000);packet++){
+     await delay(Math.max(0,start+packet*1000/30-performance.now()));
+     // Finish the equipment request with the camera already tracking the GT.
+     if(packet===30)releaseKit?.();
+     for(let i=0;i<4;i++)stepRace(frozen.race);
+     lastSocket.send(JSON.stringify(frozen));
+    }
+   };
    const animatePit=async()=>{
     const race=frozen.race;
     const start=performance.now();
@@ -344,7 +422,7 @@ try{
    const start=await frame.evaluate(()=>{window.bench?.begin();return performance.now();});
    const runtimeProfile=process.env.BENCH_RUNTIME_PROFILE==='1';
    if(runtimeProfile){await cdp.send('Profiler.enable');await cdp.send('Profiler.start');}
-   const pitMotion=scenario==='pit'?animatePit():null;
+   const pitMotion=scenario==='pit'?animatePit():scenario==='safety'?animateSafety():null;
    const samples=[];
    const deadline=Date.now()+duration;
    do{
@@ -362,6 +440,10 @@ try{
     window.bench?.end();
     return window.bench?.frames??[];
    });
+   if(scenario==='safety'&&duration>=12000){
+    await frame.waitForFunction(()=>document.querySelector('.telemetry-strip')?.dataset.escort==='green'
+     &&document.getElementById('sc-speed')?.textContent==='80'&&document.getElementById('corner')?.textContent==='Pit lane');
+   }
    const rendered=times.filter(t=>t>=start);
    const metrics=async(inspectDOM=false)=>{
     await cdp.send('HeapProfiler.collectGarbage');
@@ -380,7 +462,18 @@ try{
     timeTo3DMs:await frame.evaluate(()=>bench.visibleAt),frame2Ms:times[1]-times[0],
     startupMaxFrameMs:pacing(times.slice(0,30)).maxFrameMs,...pacing(rendered),
    };
-   const result={name,control,profile,replayStress,deviceScaleFactor:stress?2:1,cpuRate:stress?4:1,
+   const latePrograms=tracePrograms?await frame.evaluate(()=>bench.latePrograms):undefined;
+   const trackedDraws=latePit?await frame.evaluate(()=>bench.trackedDraws):undefined;
+   let deploymentPacing;
+   if(latePit){
+    // Include the last frame before the request. A hitch while the GT loads
+    // would be missed by the timed run, which starts on the amber shot.
+    deploymentPacing=pacing(times.slice(times.findLastIndex(t=>t<=deployment)));
+    if(!trackedDraws.safety||!trackedDraws.crew||!trackedDraws.suits)errors.push('Expected the safety GT, mechanics and spare wheels in the shot');
+    const linked=latePrograms.filter(event=>event.at>=deployment);
+    if(linked.length)errors.push('Programs created during the safety shot: '+linked.map(p=>p.mesh||p.name||p.type).join(', '));
+   }
+   const result={name,control,profile,latePrograms,trackedDraws,deployment,deploymentPacing,replayStress,deviceScaleFactor:stress?2:1,cpuRate:stress?4:1,
     circuit,width,height,duration,chromium:browser.version(),hardware,samples,...timing,...await metrics(),cycles:[]};
    for(let i=0;i<cycles;i++){
     await page.locator('#app-frame').evaluate(f=>f.style.transform='translateY(200vh)');
@@ -444,7 +537,7 @@ try{
       let fixedCamera=null;
       if(camera==='pits'){
        const track=getTrack(circuit),box=pitBox(track,'a'),floor=circuitHeight(circuit,box);
-       const eye=track.pointAt(box+5.9,BOX_OFFSET+4.4),target=track.pointAt(box,BOX_OFFSET);
+       const eye=track.pointAt(box+5.9,pitBoxOffset(track)-track.PIT_SIDE*4.4),target=track.pointAt(box,pitBoxOffset(track));
        fixedCamera={eye:[eye.x,floor+2.75,eye.z],target:[target.x,floor+.65,target.z],fov:52};
       }
       await frame.evaluate(pose=>{window.bench.fixedCamera=pose;},fixedCamera);
@@ -471,7 +564,7 @@ try{
       await delay(350);
       if(visualChecks)await frame.locator('#chatgpt-radio:visible').waitFor();
       await page.screenshot({path:folder+'/'+name+'-'+label+'-clean.png'});
-      await frame.locator('.return-wall').evaluate(button=>button.click());
+      await frame.locator('#exit-fullscreen').evaluate(button=>button.click());
      }
     }
    }
@@ -546,6 +639,7 @@ try{
    if(errors.length)throw Error(errors.join('\n'));
    console.log(name,result.avgFps,result.cycles.length);
   }finally{
+   releaseKit?.();
    await ctx.close();
    if(video){await video.saveAs(folder+'/'+name+'-motion.webm');await video.delete();}
   }

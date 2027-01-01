@@ -3,6 +3,7 @@ import type {RainLevel} from './race-control';
 import type {RenderRace} from './scene';
 import {safetyWheelStations} from './safety-car-model';
 import {wheelStations} from './suspension';
+import {climateFor} from './circuit-sky';
 import type {Track} from './track';
 
 const precipitation:Record<RainLevel,number>={dry:0,light:.16,moderate:.48,heavy:1};
@@ -44,25 +45,25 @@ function rainfall(scene:T.Scene,budget:number,night:boolean){
     vec3 velocity=vec3(1.5+size*.8,-(6.8+3.8*size),-.8);
     vec3 offset=mod(drop.xyz*box+velocity*clock-cameraPosition+.5*box,box)-.5*box;
     vec4 head=viewMatrix*vec4(cameraPosition+offset,1.);
-    float shutter=mix(.014,.023,size)/(1.+.75*smoothstep(12.,70.,length(travel)));
+    float shutter=mix(.011,.019,size)/(1.+1.2*smoothstep(12.,70.,length(travel)));
     vec3 streak=mat3(viewMatrix)*(velocity-travel)*shutter;
     vec3 middle=head.xyz-streak*.5;
     vec2 axis=streak.xy*max(.05,-middle.z)+middle.xy*streak.z;
     vec2 normal=normalize(vec2(-axis.y,axis.x)+vec2(1.e-6));
     // Keep the integrated exposure legible even in a small embedded viewport.
     float pixel=2.*max(.05,-middle.z)/(projectionMatrix[1][1]*pixelsHigh);
-    float radius=mix(.0016,.0040,size);
+    float radius=mix(.0010,.0027,size);
     // A fast close pass spreads the same light over a longer exposure.
     // Taper its faint extremities and defocus it close to the glass.
     float depth=max(.1,-middle.z);
     float apparent=length(axis)*projectionMatrix[1][1]/(depth*depth);
     float brightFraction=inversesqrt(1.+pow(apparent/.085,2.));
     vec3 vertex=middle+position.y*streak*(.5*brightFraction);
-    vertex.xy+=position.x*normal*(radius+pixel*mix(.78,1.28,size));
+    vertex.xy+=position.x*normal*(radius+pixel*mix(.63,1.04,size));
     gl_Position=projectionMatrix*vec4(vertex,1.);
     shape=position.xy;
     float boundary=max(max(abs(offset.x)/box.x,abs(offset.y)/box.y),abs(offset.z)/box.z);
-    opacity=brightFraction*mix(.36,.77,size)*mix(.82,1.,strength)*smoothstep(.52,1.1,-head.z)
+    opacity=brightFraction*mix(.19,.46,size)*mix(.74,1.,strength)*smoothstep(.52,1.1,-head.z)
       *(1.-smoothstep(.39,.50,boundary));
     ${night?`float lit=0.;
      for(int i=0;i<6;i++){
@@ -79,7 +80,7 @@ function rainfall(scene:T.Scene,budget:number,night:boolean){
     // A drop catches skylight on one edge and bends darker surroundings
     // through the other, so rain remains visible over a light sky as well.
     float width=1.-shape.x*shape.x;
-    float cap=1.-smoothstep(.62,1.,abs(shape.y));
+    float cap=(1.-smoothstep(.32,1.,abs(shape.y)))*(.86+.14*shape.y);
     float shine=smoothstep(-.75,.25,shape.x);
     gl_FragColor=vec4(mix(tint*.16,tint*1.45,shine),opacity*width*cap);
     #include <tonemapping_fragment>
@@ -283,15 +284,54 @@ function rainLightReflections(scene:T.Scene){
    float fade=sin(glowUV.y*3.14159)*exp(-2.*glowUV.y);
    gl_FragColor=vec4(1.,.014,.006,core*fade*water*.84);
   }`});
+ // The wet plume catches the flashing rear light above the reflection.
+ // Keep the scatter depth tested, and invisible from the front of the car.
+ const lens=new T.ShaderMaterial({uniforms:material.uniforms,transparent:true,depthWrite:false,blending:T.AdditiveBlending,
+  vertexShader:`
+   varying vec2 radial;
+   varying float visibility;
+   void main(){
+    vec3 world=instanceMatrix[3].xyz;
+    vec4 eye=viewMatrix*vec4(world,1.);
+    float d=-eye.z;
+    float facing=dot(normalize(world-cameraPosition),normalize(instanceMatrix[2].xyz));
+    visibility=smoothstep(.06,.77,facing)*smoothstep(.7,3.5,d)*(1.-smoothstep(47.,171.,d));
+    radial=position.xy;
+    eye.xy+=radial*vec2(1.,.77)*(.48+min(1.45,d*.011));
+    gl_Position=projectionMatrix*eye;
+   }`,
+  fragmentShader:`
+   varying vec2 radial;
+   varying float visibility;
+   uniform float water;
+   void main(){
+    float radius=length(radial);
+    float halo=exp(-5.7*radius)*(1.-smoothstep(.64,1.,radius));
+    float core=exp(-112.*dot(radial,radial));
+    float glow=(.46*halo+.32*core)*visibility*water;
+    gl_FragColor=vec4(1.7,.018,.002,glow);
+   }`});
  const mesh=new T.InstancedMesh(geometry,material,24),pose=new T.Object3D();
- mesh.frustumCulled=false;mesh.visible=false;mesh.count=0;scene.add(mesh);
- return {begin(water:number){mesh.count=0;mesh.visible=false;material.uniforms.water.value=water;},
-  add(x:number,y:number,z:number,yaw:number){
+ const lamps=new T.InstancedMesh(new T.PlaneGeometry(2,2),lens,24);
+ lamps.name='Rain lamp scatter';lamps.renderOrder=5;
+ for(const batch of [mesh,lamps]){
+  batch.frustumCulled=false;batch.visible=false;batch.count=0;scene.add(batch);
+ }
+ return {begin(water:number){
+   mesh.count=lamps.count=0;mesh.visible=lamps.visible=false;material.uniforms.water.value=water;
+  },
+  add(x:number,y:number,z:number,yaw:number,lampHeight:number){
    if(mesh.count>=24)return;
    pose.position.set(x,y+.064,z);pose.rotation.y=yaw;pose.scale.set(.96,1,3.5);
    pose.updateMatrix();mesh.setMatrixAt(mesh.count++,pose.matrix);
-   mesh.visible=true;mesh.instanceMatrix.needsUpdate=true;
-  },dispose(){mesh.dispose();mesh.removeFromParent();material.dispose();geometry.dispose();}};
+   pose.position.set(x+1.37*Math.sin(yaw),lampHeight,z+1.37*Math.cos(yaw));
+   pose.updateMatrix();lamps.setMatrixAt(lamps.count++,pose.matrix);
+   mesh.visible=lamps.visible=true;mesh.instanceMatrix.needsUpdate=lamps.instanceMatrix.needsUpdate=true;
+  },dispose(){
+   for(const batch of [mesh,lamps]){
+    batch.dispose();batch.removeFromParent();batch.material.dispose();batch.geometry.dispose();
+   }
+  }};
 }
 
 function tyreSpray(scene:T.Scene,track:Track,heightAt:(station:number)=>number,night:boolean,budget:number,lights:readonly T.SpotLight[]){
@@ -300,8 +340,22 @@ function tyreSpray(scene:T.Scene,track:Track,heightAt:(station:number)=>number,n
  const geometry=billboards();
  const centers=new T.InstancedBufferAttribute(new Float32Array(budget*4),4).setUsage(T.DynamicDrawUsage);
  const profiles=new T.InstancedBufferAttribute(new Float32Array(budget*4),4).setUsage(T.DynamicDrawUsage);
+ // A chase camera can look through dozens of overlapping spray sheets.
+ // Sample the same seeded noise lattice with hardware bilinear filtering.
+ const grain=new Uint8Array(256*256);
+ for(let i=0;i<grain.length;i++){
+  const value=Math.sin((i&255)*71.17+(i>>>8)*39.73)*4375.54;
+  grain[i]=Math.round(255*(value-Math.floor(value)));
+ }
+ const noiseTile=new T.DataTexture(grain,256,256,T.RedFormat);
+ noiseTile.wrapS=noiseTile.wrapT=T.RepeatWrapping;
+ noiseTile.magFilter=noiseTile.minFilter=T.LinearFilter;
+ noiseTile.needsUpdate=true;
  geometry.setAttribute('centreRadius',centers);geometry.setAttribute('profile',profiles);
- const material=new T.ShaderMaterial({transparent:true,depthWrite:false,uniforms:{mist:{value:new T.Color(night?'#a4b3c6':'#d0d4d5')},lamp:{value:lights[0]?.position??new T.Vector3()}},
+ const material=new T.ShaderMaterial({transparent:true,depthWrite:false,uniforms:{
+   noiseTile:{value:noiseTile},mist:{value:new T.Color(night?'#a4b3c6':'#c6d0d8')},
+   lamp:{value:lights[0]?.position??new T.Vector3(...climateFor(track.id).sun).normalize()}
+  },
   vertexShader:`
    attribute vec4 centreRadius,profile;
    varying float scatter;uniform vec3 lamp;
@@ -309,8 +363,10 @@ function tyreSpray(scene:T.Scene,track:Track,heightAt:(station:number)=>number,n
    varying vec3 density;
    void main(){
     vec4 eye=viewMatrix*vec4(centreRadius.xyz,1.);
-    float fade=smoothstep(.25,1.3,-eye.z);
-    vec3 lightDir=${night?'normalize(lamp-centreRadius.xyz)':'normalize(vec3(-80.,89.,-50.))'};
+    // Never rasterise an invisible screen-sized puff crossing the eye.
+    if(-eye.z<=.98||profile.y<=0.){gl_Position=vec4(2.,2.,2.,1.);return;}
+    float fade=smoothstep(.98,5.66,-eye.z);
+    vec3 lightDir=${night?'normalize(lamp-centreRadius.xyz)':'lamp'};
     scatter=pow(max(0.,dot(normalize(centreRadius.xyz-cameraPosition),lightDir)),3.);
     eye.xy+=position.xy*centreRadius.w*vec2(1.,profile.x);
     gl_Position=projectionMatrix*eye;
@@ -321,10 +377,10 @@ function tyreSpray(scene:T.Scene,track:Track,heightAt:(station:number)=>number,n
    uniform vec3 mist;varying float scatter;
    varying vec2 patchUV;
    varying vec3 density;
-   float hash(vec2 p){return fract(sin(dot(p,vec2(71.17,39.73)))*4375.54);}
+   uniform sampler2D noiseTile;
    float noise(vec2 p){
-    vec2 i=floor(p),f=fract(p);f=f*f*(3.-2.*f);
-    return mix(mix(hash(i),hash(i+vec2(1,0)),f.x),mix(hash(i+vec2(0,1)),hash(i+1.),f.x),f.y);
+    vec2 f=fract(p);
+    return texture2D(noiseTile,(floor(p)+f*f*(3.-2.*f)+.5)/256.).r;
    }
    void main(){
     vec2 p=patchUV*2.1+density.y;
@@ -332,7 +388,8 @@ function tyreSpray(scene:T.Scene,track:Track,heightAt:(station:number)=>number,n
     float falloff=max(0.,1.-dot(patchUV,patchUV));
     float alpha=density.x*falloff*smoothstep(.12,.84,billow+falloff*.25);
     float glow=max(0.,-density.z);
-    gl_FragColor=vec4(mist*(.82+.26*billow)+vec3(.49,.39,.22)*scatter+vec3(.29,.009,.004)*glow,alpha*smoothstep(-1.,-.24,patchUV.y));
+    gl_FragColor=vec4(mist*(.56+.24*billow)+vec3(.208,.213,.219)*scatter+
+      vec3(.14,.006,.003)*glow,alpha*smoothstep(-1.,-.24,patchUV.y));
     #include <tonemapping_fragment>
     #include <colorspace_fragment>
    }`});
@@ -362,7 +419,10 @@ function tyreSpray(scene:T.Scene,track:Track,heightAt:(station:number)=>number,n
    const tangent=track.tangentAt(car.distance),yaw=Math.atan2(tangent.x,tangent.z)+heading;
    const flashing=id<0?seconds%.25<.115:(time*4+id*.373)%1<.46;
    if(stations===wheelStations&&water>.08&&flashing){
-    glows.add(p.x-4.14*Math.sin(yaw),heightAt(car.distance-4.14),p.z-4.14*Math.cos(yaw),yaw);
+    // The two player chassis carry the low 15-cell optic. The field cars
+    // have a single lens higher up the rear crash structure.
+    const height=heightAt(car.distance-2.77)+(id<0?.271:.418);
+    glows.add(p.x-4.14*Math.sin(yaw),heightAt(car.distance-4.14),p.z-4.14*Math.cos(yaw),yaw,height);
    }
    if(car.speed<2||car.pit==='stopped'){sources.delete(id);return;}
    if(stations===wheelStations&&Math.hypot(camera.x-p.x,camera.z-p.z)<55){
@@ -395,10 +455,12 @@ function tyreSpray(scene:T.Scene,track:Track,heightAt:(station:number)=>number,n
      packet.forwardX=sn;packet.forwardZ=cs;
      packet.kick=car.speed*(.36+.30*random());
      packet.out=side*(rear?.55:1.15)*(1+drive)*(random()+.65);
-     packet.lift=(central?4.5:rear?2.25:1.15)*(.65+drive)*(.52+random())*(.65+.65*water);
+     // The diffuser carries the wake over the rear wing. The streams
+     // thrown by the wheels stay flatter and spread out along the tarmac.
+     packet.lift=(central?3.32:rear?1.74:1.02)*(.52+drive)*(.71+.64*random())*(.66+.49*water);
      packet.born=time-age;packet.life=life;packet.width=(central?.26:.075)+.08*random();
-     packet.spread=(rear?1.72:.60)*(.62+random())*(.65+water)*(.6+.5*drive);
-     packet.alpha=(central?.28:rear?.29:.38)*(.38+.62*water)*(.65+random()*.5);
+     packet.spread=(rear?1.64:.6)*(.7+.8*random())*(.65+water)*(.6+.5*drive);
+     packet.alpha=(central?.103:rear?.154:.215)*(.33+.67*water)*(.62+random()*.5);
      packet.seed=random()*94;
      if(rear&&Math.floor((time-age)*4)%2===0)packet.seed=-packet.seed;
      live.push(packet);
@@ -408,7 +470,7 @@ function tyreSpray(scene:T.Scene,track:Track,heightAt:(station:number)=>number,n
    prev.x=p.x;prev.z=p.z;prev.y=y;prev.yaw=yaw;
   }
   emit(-1,race.cars.a,race.cars.a.heading??0);emit(-2,race.cars.b,race.cars.b.heading??0);
-  race.field?.forEach((car,i)=>emit(i,car,car.pitHeading??0));
+  race.field?.forEach((car,i)=>emit(i,car,(car.pitHeading??0)+(car.impactYaw??0)));
   const safety=race.control?.safetyCar;
   if(safety)emit(-3,safety,0,safetyWheelStations);else sources.delete(-3);
   sheets.finish();immersion=0;
@@ -418,18 +480,18 @@ function tyreSpray(scene:T.Scene,track:Track,heightAt:(station:number)=>number,n
    const travel=q.kick*entrained,side=q.out*age;
    const radius=q.width+q.spread*age;
    const x=q.x+q.forwardX*travel+q.forwardZ*side+.70*age*age;
-   const y=q.y+q.lift*entrained*2.1+.13*age,z=q.z+q.forwardZ*travel-q.forwardX*side;
+   const y=q.y+q.lift*entrained*1.35+.1*age,z=q.z+q.forwardZ*travel-q.forwardX*side;
    centers.setXYZW(i,x,y,z,radius);
    const distanceSq=(x-camera.x)**2+(y-camera.y)**2+(z-camera.z)**2;
    if(distanceSq<radius*radius)immersion+=q.alpha*(1-phase)*(1-distanceSq/(radius*radius));
-   profiles.setXYZW(i,.68+.28*phase,q.alpha*Math.min(1,age/.018)*(1-phase)**1.2,q.seed,q.seed<0?-(1.-phase)*(1.-phase):phase*.6);
+   profiles.setXYZW(i,.68+.28*phase,q.alpha*Math.min(1,age/.018)*(1-phase)**1.65,q.seed,q.seed<0?-(1.-phase)*(1.-phase):phase*.6);
   }
   geometry.instanceCount=live.length;mesh.visible=live.length>0;
   if(mesh.visible){
    for(const a of [centers,profiles]){a.clearUpdateRanges();a.addUpdateRange(0,live.length*4);a.needsUpdate=true;}
   }
  }
- return {update,clear,get immersion(){return immersion;},get count(){return geometry.instanceCount;},dispose(){glows.dispose();sheets.dispose();mesh.removeFromParent();geometry.dispose();material.dispose();}};
+ return {update,clear,get immersion(){return immersion;},get count(){return geometry.instanceCount;},dispose(){glows.dispose();sheets.dispose();noiseTile.dispose();mesh.removeFromParent();geometry.dispose();material.dispose();}};
 }
 
 export function createRaceWeather(scene:T.Scene,track:Track,heightAt:(d:number)=>number,embedded:boolean,lights:readonly T.SpotLight[]){

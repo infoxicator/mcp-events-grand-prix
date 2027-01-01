@@ -5,7 +5,9 @@ import {brandHtml} from '../src/race/branding';
 import {pitBox,pitBoxOffset} from '../src/race/pit-service';
 import type {RaceState} from '../src/race/types';
 
-const output='artifacts/circuits-v2/spa-francorchamps';
+const output=process.env.CIRCUIT_REVIEW_DIR
+ ?`artifacts/${process.env.CIRCUIT_REVIEW_DIR}/spa-francorchamps`
+ :'artifacts/circuits-v2/spa-francorchamps';
 const shots=[
  ['eau-rouge','eau-rouge',810],['pouhon','pouhon',3610],
  ['main-straight','chase',6820],['pits','pits',6810],['aerial','helicopter',1000],

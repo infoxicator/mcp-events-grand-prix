@@ -1,6 +1,6 @@
 import {FEEL} from '../feel-tuning';
-import type {FieldCar} from '../grid';
-import {serviceClock} from '../pit-service';
+import {contactNames, type FieldCar} from '../grid';
+import {cornerOffsets, serviceClock} from '../pit-service';
 import type {Track} from '../track';
 import type {Car, Race, Team} from '../types';
 import {automaticGear, engineRpm, VEHICLE} from '../vehicle';
@@ -9,7 +9,7 @@ import {cameraProfile, clamp, engineBands, kerbFrequency, spatialMix, startLight
 import {createMusic} from './music';
 import {createPowerUnit, type PositionMix} from './power-unit';
 import {createRadioVoice, type RadioSpeech} from './radio';
-import {createSampleBank, fallbackMotor, gain, loopLayer, retireSource, source, target, type EffectSample, type LoopSample, type Sample} from './samples';
+import {createSampleBank, fallbackMotor, gain, loopLayer, retireSource, source, target, type EffectSample, type LoopSample} from './samples';
 import {carAudioSample, type DriveAudioSample} from './telemetry';
 
 export type CockpitTone = 'drs-ready' | 'shift' | 'ui-click' | 'deny' | 'pb' | 'warning' | 'chequered';
@@ -51,11 +51,15 @@ export interface AudioFrame {
 }
 
 const near: PositionMix = {distance: 0, gain: 1, pitch: 1, cutoff: 16000, pan: 0};
-const effects: EffectSample[] = ['impact', 'kerb', 'pit-gun', 'pit-jack', 'pit-release',
+const effects: EffectSample[] = ['impact', 'contact', 'shift-up', 'shift-down', 'kerb', 'pit-gun', 'pit-jack', 'pit-release',
  'red-light', 'lights-out', 'radio-on', 'radio-off', 'drs', 'tyre-pickup', 'rewind'];
 const layers: LoopSample[] = ['engine-body', 'gearbox', 'turbo', 'inverter', 'tyre', 'tyre-roll', 'brakes', 'gravel', 'grass', 'skid',
  'wind', 'crowd', 'rain', 'spray', 'radio-static'];
-const cues: Sample[] = ['music-grid', 'music-race', 'music-lights', 'music-finish'];
+// Trigger once when the simulation crosses the same cues that drive the hands
+// and centre locks. A seek into a repair hold must not replay every wheel gun.
+const wheelCues: readonly [number, EffectSample, number, number][] = [
+ [.17, 'pit-gun', .24, 1], [.49, 'pit-socket', .16, 1], [1.62, 'pit-seat', .28, 1], [1.71, 'pit-torque', .23, 1.36],
+];
 
 export function createRaceMixer(context: AudioContext, volume: number, musicEnabled: boolean, drive: boolean) {
  const mix = createMastering(context, volume);
@@ -69,6 +73,11 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
   index: -1,
   engine: createPowerUnit(context, samples, mix, fallback, seed, false),
  }));
+ // Only two or three opponent voices can sound. Keep a bounded nearest
+ // list instead of sorting and slicing the whole field on every audio tick.
+ type FieldVoice = {index: number; position: Vector; metres: number; order: number};
+ const closest: FieldVoice[] = [];
+ const locations: FieldVoice[] = [];
  const surfacePan = context.createStereoPanner();
  surfacePan.connect(mix.buses.surface);
  const tyre = loopLayer(context, samples, 'tyre', surfacePan, 2);
@@ -79,6 +88,10 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
  const gravel = loopLayer(context, samples, 'gravel', runoffPan, 6);
  const grass = loopLayer(context, samples, 'grass', runoffPan, 7);
  const skid = loopLayer(context, samples, 'skid', surfacePan, 8);
+ // Only the airborne microphone carries the turbine and blade noise.
+ // Leaving the camera retires the source rather than playing a silent loop.
+ const rotor = loopLayer(context, samples, 'rotor', mix.buses.aeroWeather);
+ let safetyVoice: {pan: StereoPannerNode; engine: ReturnType<typeof loopLayer>} | undefined;
  const wind = loopLayer(context, samples, 'wind', mix.buses.aeroWeather);
  const windFilter = context.createBiquadFilter();
  windFilter.type = 'lowpass';
@@ -91,18 +104,19 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
 
  let drs = false, pit: Car['pit'] = 'none';
  let service = -1, lights = -1, lastPhase: Race['phase'] | undefined, previousTeam: Team | undefined;
- let previousTick = -1, wasReplay = false, previousTime = 0;
+ let previousTick = -1, wasReplay = false, wasPaused = false, previousTime = 0;
  let wheelPhase = 0, previousSurfaceTime = 0;
  let roughTrack: {since: number; side: number} | undefined;
- let duckUntil = 0, transientDuck = 0, radio = false, disposed = false, musicReady = musicEnabled;
+ let duckUntil = 0, transientDuck = 0, radio = false, disposed = false, scoring = musicEnabled;
  const kerbNext = [0, 0];
- const heard: Record<Team, number> = {a: -1, b: -1};
+ const heard = new Float64Array(contactNames.length).fill(-1);
+ let lastBrush = -1;
+ const railTime = new Float64Array(2).fill(-10), railSide = new Int8Array(2);
  const flatSpots: Record<Team, number> = {a: 0, b: 0};
  let previousListener: {position: Vector; time: number; camera: string} | undefined;
  let visibility = volume > 0, cueGeneration = 0;
  const oneShots = new Map<AudioBufferSourceNode, GainNode>();
 
- if (musicEnabled) for (const id of cues) void samples.load(id);
  for (const band of engineBands) void samples.load(band.id);
  for (const id of [...effects, ...layers]) void samples.load(id);
 
@@ -217,19 +231,27 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
  function carEffects(sample: DriveAudioSample, position: PositionMix, pitClock: number) {
   const {gain: level, pan} = position;
   if (sample.drs && !drs && drive) cue('drs', .18, 'radioUi');
+  if (sample.pit === 'entry' && pit !== 'entry') {
+   for (const [, id] of wheelCues) void samples.load(id);
+  }
   if (sample.pit === 'stopped') {
-   const next = pitClock < .31 ? 0 : pitClock < 1.50 ? 1 : pitClock < 2.17 ? 2 : 3;
-   if (next !== service) {
-    if (next === 0) cue('pit-jack', .31 * level, 'fx', 1.13, pan);
-    if (next === 1 || next === 2) {
-     for (let corner = 0; corner < 4; corner++) {
-      cue('pit-gun', .25 * level, 'fx', .89 + corner * .081, pan + (corner % 2 ? .53 : -.53), corner * .084);
+   const previous = Math.max(service, pitClock - .19);
+   if (previous < .08 && pitClock >= .08) cue('pit-jack', .31 * level, 'fx', 1.13, pan);
+   if (pitClock > previous && level > .01) {
+    let tools = false;
+    for (let i = 0; i < 4; i++) {
+     const offset = cornerOffsets[i];
+     for (const [at, id, amount, rate] of wheelCues) {
+      if (previous >= at + offset || pitClock < at + offset) continue;
+      const side = i % 2 ? .46 : -.46;
+      cue(id, amount * level * (i < 2 ? 1 : .83), 'fx', rate * (.93 + .047 * i), pan + side);
+      tools = true;
      }
-     if (level > .12) duck(.53, .58);
     }
-    if (next === 3) cue('pit-jack', .42 * level, 'fx', .81, pan);
-    service = next;
+    if (tools && level > .12) duck(.50, .40);
    }
+   if (previous < 2.34 && pitClock >= 2.34) cue('pit-jack', .42 * level, 'fx', .81, pan);
+   service = pitClock;
   } else {
    if (pit === 'stopped' && sample.pit === 'exit') cue('pit-release', .30 * level, 'fx', 1, pan);
    service = -1;
@@ -239,6 +261,7 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
  }
 
  function quietCars() {
+  safetyVoice?.engine.stop();
   own.quiet();
   rival.quiet();
   for (const slot of field) {
@@ -266,7 +289,7 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
   visibility = on;
   if (on) return;
   score.update({phase: 'lobby', visible: false, finalLap: false, replay: false});
-  quietCars(); crowd.stop(); rain.stop(); staticBed.stop();
+  quietCars(); rotor.stop(); crowd.stop(); rain.stop(); staticBed.stop();
   retireEffects();
   voiceover.stop();
   duckUntil = 0;
@@ -278,14 +301,23 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
   if (disposed) return;
   setVisible(frame.visible && frame.connected && volume > 0);
   const playing = visibility && !frame.paused && (race.phase === 'racing' || race.phase === 'lights' || frame.replay);
+  const paused=!!frame.paused;
+  if(paused&&!wasPaused){
+   retireEffects();staticBed.stop();
+   duckUntil=0;
+  }
+  wasPaused=paused;
   const timelineChanged = race.tick < previousTick || frame.replay !== wasReplay;
   if (timelineChanged) {
+   if(frame.replay)voiceover.stop();
    retireEffects();
    duckUntil = 0;
-   heard.a = heard.b = -1;
+   heard.fill(-1);
+   lastBrush = -1;
+   railTime.fill(-10);
    flatSpots.a = flatSpots.b = 0;
    lights = -1;
-   if (frame.replay && !wasReplay && visibility) cue('rewind', .30, 'radioUi');
+   if (frame.replay && !wasReplay && visibility && !paused) cue('rewind', .30, 'radioUi');
   }
   if (timelineChanged || team !== previousTeam) {
    quietCars();
@@ -295,12 +327,26 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
   previousTeam = team;
   previousTick = race.tick;
   wasReplay = frame.replay;
+  // Stay with the driver in Drive and the leader in the broadcast. Camera
+  // cuts between cars on different laps must not restart the music.
+  const car = race.cars[team];
+  let distance = car.distance;
+  if (!drive && race.phase === 'racing' && !frame.replay) {
+   distance = Math.max(race.cars.a.distance, race.cars.b.distance);
+   for (const entry of race.field) if (entry.distance > distance) distance = entry.distance;
+  }
+  const finish = race.laps * track.LENGTH;
+  const flag = race.phase === 'racing' && (drive ? car.finishTime !== null : distance >= finish);
+  const finalLap = distance >= finish - track.LENGTH || (drive && car.lap + 1 >= race.laps);
+  // Pre-roll only the next start cue. Other scores load at their own cut.
+  if (visibility && scoring && race.phase === 'lights' && lastPhase !== 'lights')
+   void samples.load(race.laps === 1 ? 'music-last-lap' : 'music-race');
   score.update({
-   phase: race.phase, finalLap: race.cars[team].lap + 1 >= race.laps,
+   phase: flag ? 'finished' : race.phase, finalLap,
    visible: visibility, paused: frame.paused, replay: frame.replay,
   });
   applyDuck();
-  if (radio && visibility) staticBed(.040, 1, .02);
+  if (radio && visibility && !frame.paused) staticBed(.040, 1, .02);
   if (!frame.replay && race.phase === 'lights') {
    const count = startLights(race.countdown);
    if (visibility && count > Math.max(0, lights)) cue('red-light', .29, 'radioUi');
@@ -310,14 +356,26 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
    duck(.54, .38);
   } else lights = -1;
   lastPhase = race.phase;
-  const car = race.cars[team], sample = carAudioSample(car, race, track);
+  if(paused&&frame.replay){
+   rotor.stop();rain.stop();crowd.stop();quietCars();previousListener=undefined;
+   // Silent seeking establishes a new baseline. A previously heard impact
+   // or torque pulse behind the playhead must not fire on resume.
+   heard[0]=race.cars.a.lastImpact?.time??-1;heard[1]=race.cars.b.lastImpact?.time??-1;
+   for(let i=0;i<race.field.length;i++)heard[i+2]=race.field[i].lastImpact?.time??-1;
+   pit=race.cars[team].pit;service=serviceClock(race.cars[team]);drs=race.cars[team].drs;
+   previousTime=race.time;
+   return;
+  }
+  const sample = carAudioSample(car, race, track);
   const profile = cameraProfile(frame.camera);
-  rain(visibility ? sample.rain * (profile.spatial ? .27 : .19) : 0, .91 + .14 * sample.rain);
+  if (playing && frame.camera === 'helicopter') rotor(.16, 1, .18);
+  else rotor.stop();
+  rain(visibility && !frame.paused ? sample.rain * (profile.spatial ? .27 : .19) : 0, .91 + .14 * sample.rain);
   const station = track.wrap(car.distance);
   const pitStraight = Math.min(station, track.LENGTH - station);
   const grandstand = clamp(1 - pitStraight / 460);
   const crowdLevel = profile.spatial ? .045 + .13 * grandstand : .018 + .065 * grandstand;
-  crowd(visibility ? crowdLevel * (race.phase === 'finished' ? 1.35 : 1) : 0, 1, .24);
+  crowd(visibility && !frame.paused ? crowdLevel * (flag || race.phase === 'finished' ? 1.35 : 1) : 0, 1, .24);
   if (!playing) { quietCars(); previousListener = undefined; return; }
 
   const elevation = frame.elevation;
@@ -356,59 +414,143 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
   function positionFor(c: FieldCar, position = location(c)) {
    return spatialMix(listener, position, velocityOf(c), listenerVelocity);
   }
+  // A separate low-register GT recording. No sample request or Web Audio
+  // nodes until the listener is within earshot of an active safety car.
+  const gt = race.phase === 'racing' ? race.control?.safetyCar : undefined;
+  if (gt) {
+   const source = positionFor({...gt, finishTime: null, lateralVelocity: -Math.tan(gt.heading ?? 0) * gt.speed});
+   const level = source.gain * clamp((125 - source.distance) / 45);
+   if (level > .005) {
+    if (!safetyVoice) {
+     const pan = context.createStereoPanner();
+     pan.connect(mix.buses.engine);
+     safetyVoice = {pan, engine: loopLayer(context, samples, 'safety-v8', pan)};
+    }
+    target(safetyVoice.pan.pan, source.pan, now);
+    const rate = clamp(gt.speed / (110 / 3.6), .58, 1.2);
+    safetyVoice.engine((onboard ? .33 : .68) * level, rate * source.pitch, .09, .08);
+   } else safetyVoice?.engine.stop();
+  } else safetyVoice?.engine.stop();
   const spatial = profile.spatial ? positionFor(car, carPosition) : near;
   const street = track.id === 'las-vegas';
-  own.update(sample, profile, spatial, street);
+  const parked = car.finishTime !== null && car.speed < 3;
+  const shift = parked ? own.quiet() : own.update(sample, profile, spatial, street);
+  if (shift && !profile.spatial) {
+   // The rev-match blip leads on the way down. A sequence of full-volume
+   // dog-ring hits on heavy braking was easy to mistake for contact.
+   const gain = shift === 'shift-up' ? .14 + .15 * sample.throttle : .075 + .095 * sample.brake;
+   cue(shift, gain * profile.drivetrain, 'drivetrain', .91 + sample.gear * .023);
+  }
   surface(sample, profile, spatial, team);
   carEffects(sample, spatial, serviceClock(car));
 
-  function impact(car: Car, position: PositionMix) {
-   const time = car.lastImpact?.time ?? -1;
-   if (time < 0 || time === heard[car.team] || time > race.time) return;
-   heard[car.team] = time;
+  // A collision appears on both cars in the simulation. Give the listener's
+  // own car priority, then suppress the matching stamp on the other driver.
+  function impact(car: FieldCar, index: number, position: PositionMix) {
+   const hit = car.lastImpact;
+   if (!hit || hit.time === heard[index] || hit.time > race.time) return;
+   const time = heard[index] = hit.time;
    if (race.time - time > Math.min(.95, Math.max(.29, (race.time - previousTime) * 1.2))) return;
-   const severity = clamp(Math.max(...(car.damage ?? [.18])) * 1.35, .22, 1);
-   cue('impact', (.41 + severity * .63) * position.gain, 'fx', .98 - severity * .16, position.pan);
-   if (position.gain > .1) duck(.51 + severity * .28, .58);
+   const wall = hit.source === 'BARRIER';
+   if (!wall) {
+    const peer = contactNames.indexOf(hit.source);
+    const other = peer === 0 ? race.cars.a : peer === 1 ? race.cars.b : race.field[peer - 2];
+    if (other?.lastImpact?.time === time && other.lastImpact.source === contactNames[index]) heard[peer] = time;
+   }
+   const severity = clamp(hit.strength ?? .18, .025, 1);
+   const hard = severity >= .18;
+   const close = index === (team === 'a' ? 0 : 1);
+   if (position.gain < .055 || (!close && !hard && (position.distance > 46 || time - lastBrush < .14))) return;
+   if (!hard) lastBrush = time;
+   if (wall && index < 2) {
+    // A sustained slide can refresh the damage stamp several times before
+    // the first steel tail ends. Let it ring unless a new hard blow lands.
+    const rubbing = hit.side === railSide[index] && time - railTime[index] < 1.55;
+    railTime[index] = time;
+    railSide[index] = hit.side ?? 0;
+    if (rubbing && severity < .09 && !hit.headOn) return;
+   }
+   const speed = hit.speed ?? car.speed;
+   const pan = position.pan + (hit.side ?? 0) * (profile.spatial || !close ? -.08 : -.38);
+   const level = position.gain * (close ? 1 : .80);
+   // Small deterministic variations keep repeat contacts distinct and give
+   // a replay the same material and pitch, with Doppler at the new camera.
+   const variation = Math.sin(time * 67 + (hit.station ?? 0) * .83) * .065;
+   const pitch = (1 + variation) * clamp(position.pitch, .83, 1.21);
+   if (severity < .11 && !hit.headOn) {
+    cue('contact', (.22 + severity * 2.40) * level, 'fx', pitch * (1.11 - severity), pan);
+   } else {
+    cue('impact', (.17 + .72 * Math.sqrt(severity)) * level, 'fx', pitch * (1.08 - severity * .30), pan);
+   }
+   if (wall && !hit.headOn && speed > 8) {
+    cue('guardrail', (.21 + .44 * Math.sqrt(severity)) * level, 'fx', pitch * (1.30 - severity * .41), pan, .018);
+   } else if (hit.lateral && speed > 12) {
+    cue('sideswipe', (.18 + .23 * clamp(speed / 67)) * level, 'fx', pitch * (1.21 - severity * .32), pan, .012);
+   }
+   if (hard) {
+    cue('carbon', .64 * Math.sqrt(severity) * level, 'fx', pitch * (1.08 - severity * .14), pan * .65, .042);
+    if (level > .16) duck((.47 + severity * .33) * Math.sqrt(level), .23 + severity * .36);
+   }
   }
-  impact(car, spatial);
+  impact(car, team === 'a' ? 0 : 1, spatial);
   const otherCar = race.cars[team === 'a' ? 'b' : 'a'];
   const otherSpatial = positionFor(otherCar);
   const neighbourRange = drive ? 95 : 170;
   const externalProfile = onboard ? {...profile, spatial: true, exhaust: .91, drivetrain: .43,
    cutoff: Math.min(9300, profile.cutoff * 1.35), cabin: profile.cabin * .52, world: .16} : profile;
-  if (otherSpatial.distance < neighbourRange) {
+  if (otherSpatial.distance < neighbourRange && (otherCar.finishTime === null || otherCar.speed >= 3)) {
    const weight = (drive ? .53 : .65) * clamp((neighbourRange - otherSpatial.distance) / 24);
    rival.update(carAudioSample(otherCar, race, track), externalProfile, otherSpatial, street, weight);
   } else rival.quiet();
-  impact(otherCar, otherSpatial);
-  previousTime = race.time;
-  type FieldVoice = {index: number; car: FieldCar; position: Vector; metres: number; order: number};
-  const candidates: FieldVoice[] = [];
-  for (const [index, car] of race.field.entries()) {
+  impact(otherCar, team === 'a' ? 1 : 0, otherSpatial);
+  closest.length = 0;
+  const radiusSquared = neighbourRange * neighbourRange;
+  for (let index = 0; index < race.field.length; index++) {
+   const car = race.field[index];
    if (car.finishTime !== null && car.speed < 3) continue;
-   const position = location(car);
-   const metres = Math.hypot(position.x - listener.position.x, position.y - listener.position.y, position.z - listener.position.z);
-   if (metres > neighbourRange) continue;
-   // Keep an audible car on its own voice when two cars briefly exchange distance order.
-   const order = metres - (field.some(slot => slot.index === index) ? 9 : 0);
-   candidates.push({index, car, position, metres, order});
+   const entry = locations[index] ??= {index, position: {x: 0, y: 0, z: 0}, metres: 0, order: 0};
+   const p = entry.position;
+   track.pointAt(car.distance, car.offset, p);
+   const dx = p.x - listener.position.x, dz = p.z - listener.position.z;
+   const horizontal2 = dx * dx + dz * dz;
+   if (horizontal2 > radiusSquared) continue;
+   p.y = (elevation?.(car.distance) ?? 0) + .58;
+   const dy = p.y - listener.position.y;
+   const metres2 = horizontal2 + dy * dy;
+   if (metres2 > radiusSquared) continue;
+   if (car.lastImpact && car.lastImpact.time !== heard[index + 2])
+    impact(car, index + 2, positionFor(car, p));
+   entry.metres = Math.sqrt(metres2);
+   // Preserve a voice through a short crossover so its engine never restarts.
+   entry.order = entry.metres;
+   for (const slot of field) if (slot.index === index) { entry.order -= 9; break; }
+   let place = closest.length;
+   while (place && closest[place - 1].order > entry.order) place--;
+   if (place >= field.length) continue;
+   for (let i = Math.min(closest.length, field.length - 1); i > place; i--) closest[i] = closest[i - 1];
+   closest[place] = entry;
   }
-  const closest = candidates.sort((a, b) => a.order - b.order).slice(0, field.length);
+  previousTime = race.time;
   function updateField(slot: typeof field[number], entry: FieldVoice) {
    slot.index = entry.index;
-   const {speed, harvesting, pit} = entry.car;
+   const car = race.field[entry.index];
+   const {speed, harvesting, pit} = car;
    const gear = automaticGear(speed);
    const waiting = race.phase === 'lights';
    const rpm = waiting ? 5250 + (entry.index % 5) * 420 : engineRpm(speed, gear);
    const throttle = waiting ? .8 : pit === 'stopped' ? .04 : harvesting ? .2 : .73;
    const weight = (drive ? .57 : .69) * clamp((neighbourRange - entry.metres) / 24);
    slot.engine.update({speed, gear, rpm, throttle, ersPower: 0, onRevLimiter: false, pitLimit: false},
-    externalProfile, positionFor(entry.car, entry.position), street, weight);
+    externalProfile, positionFor(car, entry.position), street, weight);
   }
   for (const slot of field) {
-   const match = closest.findIndex(entry => entry.index === slot.index);
-   if (match >= 0) updateField(slot, closest.splice(match, 1)[0]);
+   let match = -1;
+   for (let i = 0; i < closest.length; i++) if (closest[i].index === slot.index) { match = i; break; }
+   if (match >= 0) {
+    updateField(slot, closest[match]);
+    for (let i = match + 1; i < closest.length; i++) closest[i - 1] = closest[i];
+    closest.pop();
+   }
    else if (slot.index >= 0) {
     slot.engine.quiet();
     slot.index = -1;
@@ -453,7 +595,7 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
    if (!value) setVisible(false);
   },
   setMusic(enabled: boolean) {
-   if (enabled && !musicReady) { musicReady = true; for (const id of cues) void samples.load(id); }
+   scoring = enabled;
    score.enable(enabled);
   },
   setVisible,
@@ -463,6 +605,7 @@ export function createRaceMixer(context: AudioContext, volume: number, musicEnab
    setVisible(false);
    disposed = true;
    score.dispose();
+   safetyVoice?.pan.disconnect();
    samples.dispose();
   },
  };

@@ -69,6 +69,70 @@ describe('local browser physics & single-WS watch optimizations', () => {
   expect(fetchSpy).not.toHaveBeenCalled();
  });
 
+ it('stays at the wheel through a suspended animation loop without stalling spectators or AI',()=>{
+  const config={room:crypto.randomUUID(),token:'',links:null,
+   local:{circuit:'spa-francorchamps' as const,laps:3,speed:1,solo:true,drive:true,watch:false}};
+  const driver=connect('a',config,{role:'driver'});
+  const watch=connect(null,{...config,local:{...config.local,drive:false,solo:false,watch:true}});
+  try{
+   for(const c of [driver,watch]){
+    c.send({type:'start'});
+    c.stepLocal!();
+   }
+   // A browser can stop delivering frames during the countdown even
+   // though the document still reports that it is visible.
+   vi.advanceTimersByTime(6000);
+   expect(driver.state!.race.phase).toBe('lights');
+   expect(watch.state!.race.phase).toBe('racing');
+   for(let i=0;i<65;i++){
+    vi.advanceTimersByTime(100);
+    driver.send({type:'control',input:{throttle:1,brake:0,steer:0,help:'high'}});
+    driver.stepLocal!();
+   }
+   const before=driver.state!.race;
+   expect(before.cars.a.speed).toBeGreaterThan(10);
+   vi.advanceTimersByTime(12000);
+   expect(driver.state!.race.tick).toBe(before.tick);
+   driver.send({type:'control',input:{throttle:1,brake:0,steer:0,help:'high'}});
+   const after=driver.stepLocal!()!;
+   expect(after.tick-before.tick).toBeLessThanOrEqual(3);
+   expect(after.cars.a.distance-before.cars.a.distance).toBeLessThan(1);
+   expect(after.cars.a.throttle).toBeGreaterThan(.8);
+   driver.send({type:'driver-mode',mode:'autopilot'});
+   vi.advanceTimersByTime(1000);
+   expect(driver.state!.race.tick).toBeGreaterThan(before.tick+95);
+  }finally{driver.close();watch.close();}
+ });
+
+ it('clears repairs, release holds and pit state from reused local Drive frames',()=>{
+  const conn=connect('a',{room:crypto.randomUUID(),token:'',links:null,
+   local:{circuit:'monza',laps:3,speed:1,solo:true,drive:true,watch:false}},{role:'driver'});
+  try{
+   conn.send({type:'start'});
+   vi.advanceTimersByTime(5100);
+   const old=conn.stepLocal!()!;
+   expect(old.phase).toBe('racing');
+   // Seed the scratch frame like a previous visit to the box. The next
+   // frame must reflect the live simulation even for deleted properties.
+   const oldDamage={totalStop:9,damage:[.6,0,0,0],releaseDelay:1,lastImpact:{source:'BARRIER',time:1}};
+   Object.assign(old.cars.a,oldDamage);
+   Object.assign(old.cars.b,oldDamage);
+   Object.assign(old.field[0],{...oldDamage,pit:'exit',pitHeading:.3,impactYaw:.2});
+   const next=conn.stepLocal!()!;
+   expect(next).toBe(old);
+   for(const car of Object.values(next.cars)){
+    expect(car.totalStop).toBeUndefined();
+    expect(car.damage).toBeUndefined();
+    expect(car.lastImpact).toBeUndefined();
+    expect(car.releaseDelay).toBeUndefined();
+   }
+   const field=next.field[0];
+   expect(field.pit).toBeUndefined();expect(field.pitHeading).toBeUndefined();
+   expect(field.lastImpact).toBeUndefined();expect(field.impactYaw).toBeUndefined();
+   expect(field.releaseDelay).toBeUndefined();
+  }finally{conn.close();}
+ });
+
  it('applies Race Control hazards in a local watch once racing', async () => {
   const conn = connect(null, {
    room: crypto.randomUUID(),

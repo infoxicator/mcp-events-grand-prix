@@ -3,14 +3,14 @@ import {contactNames} from './grid';
 import {FEEL} from './feel-tuning';
 import {kerbHeight} from './suspension';
 import {boostJoulesLeft,remainingOrderJoules} from './strategy-radio';
-import {applyImpact,damageLevel,hitBarrier,resolveTraffic,type Impact} from './crashes';
+import {applyImpact,damagedTurnIn,damageLevel,damageRepairSeconds,hitBarrier,resolveTraffic,type Impact} from './crashes';
 import {FIELD_STEP_TICKS, classification, opponents, gridSlot, playerEntry, startingField, teammateEntry, type FieldCar} from './grid';
 import {advanceField,clearRacingLine,trafficAhead} from './field-physics';
-import {pitBox,pitRoute,teammateInBox,STACK_GAP} from './pit-service';
+import {abortedPitEntry,arriveAtBox,boxApproachSpeed,giveMergeRoom,manualPitEntry,pitApproachSpeed,pitBox,pitQueueSpeed,pitRoute,serviceComplete,teammateInBox,STACK_GAP} from './pit-service';
 import {getTrack,type Track,type CircuitId} from './track';
 import {VEHICLE,automaticGear,brakeCapacity,cornerLimit,drivetrain,engineRpm} from './vehicle';
-import {dryCompounds,followNeutralisedQueue,neutralisedQueue,sectorWetnessOf,speedRestriction,startingRaceControl,stepRaceControl,wetGrip} from './race-control';
-import { TEAMS,type Team,type Race,type Car,type Instruction,type DriverIntent,type Compound,type PanelDamage,type ErsMode,type HumanControlInput } from './types';
+import {dryCompounds,followNeutralisedQueue,incidentGap,incidentPace,neutralisedQueue,reportIncident,sectorWetnessOf,speedRestriction,startingRaceControl,stepRaceControl,wetGrip} from './race-control';
+import { TEAMS,type Team,type Race,type Car,type Instruction,type DriverIntent,type Compound,type ErsMode,type HumanControlInput } from './types';
 import {AI_LANES,type AiControl,type AiPedal} from './ai-controls';
 export const DT=1/120;
 export const clamp=(v:number,a:number,b:number)=>Math.max(a,Math.min(b,v));
@@ -43,16 +43,32 @@ export function tyreCompoundsMeta(laps:number,trackLength:number){
  return {soft:entry('soft'),medium:entry('medium'),hard:entry('hard'),intermediate:entry('intermediate'),wet:entry('wet')};
 }
 
-/** Heavy wing/body damage requires extra pit box time (up to +8 s) to repair. */
-export function damageRepairSeconds(damage?:PanelDamage){
- const level=damageLevel(damage);
- return level<=.15?0:Math.round(level*8*10)/10;
-}
+export {damageRepairSeconds} from './crashes';
 
 export function defaultTyreSets(starting:Compound):Record<Compound,number>{
  const sets:Record<Compound,number>={soft:3,medium:2,hard:2,intermediate:3,wet:2};
  sets[starting]=Math.max(0,sets[starting]-1);
  return sets;
+}
+
+/** A grid change returns the unused set to the garage. It never counts
+ * as a stop or a second race compound. Race starts are on a dry grid. */
+export function selectGridTyre(race:Race,team:Team,tyre:Compound){
+ const car=race.cars[team];
+ if(race.phase!=='lobby'||car.compound===tyre||!(dryCompounds as readonly Compound[]).includes(tyre))return false;
+ car.compound=tyre;
+ car.compoundsUsed=[tyre];
+ car.tyreSets=defaultTyreSets(tyre);
+ return true;
+}
+
+export function restartGrid(previous:Race){
+ const race=createRace(previous.laps,previous.circuit);
+ for(const t of TEAMS){
+  const chosen=previous.cars[t].compoundsUsed?.[0];
+  if(chosen)selectGridTyre(race,t,chosen);
+ }
+ return race;
 }
 
 export function dryCompoundRuleSatisfied(race:Race,car:Car){
@@ -110,6 +126,8 @@ export function surfaceAt(track: Track, distance: number, offset: number, pit: C
  const halfW = track.trackHalfWidth(distance);
  const verge = Math.abs(offset) - halfW;
  if (verge <= 0) return 'track';
+ if(offset*track.PIT_SIDE>0&&track.inZone(distance,track.pitOpenings[1][0],track.PIT_WALL_START)
+  && Math.abs(offset)<=Math.abs(track.pitOffset(distance))+3.4)return 'track';
  const onKerb = Math.max(
   kerbHeight(track, distance, offset - .82),
   kerbHeight(track, distance, offset + .82),
@@ -237,14 +255,18 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
  const restriction=speedRestriction(s.control),neutralised=Number.isFinite(restriction),queue=neutralisedQueue(s);
  // Read a stable pair to prevent team iteration order influencing aerodynamics.
  const prior={a:trafficSnapshot(s.cars.a),b:trafficSnapshot(s.cars.b)};
- function crash(car:Car,hit:Impact){
-  const applied=applyImpact(car,hit,s.time);
-  if(applied)event(s,'collision',car.team,`${playerEntry(car.team).code} · ${hit.source} CONTACT · ${Math.round(damageLevel(car.damage)*100)}% DAMAGE`);
+ function crash(car:Car,hit:Impact,manual:boolean){
+  const applied=applyImpact(car,hit,s.time,manual);
+  if(applied){
+   reportIncident(s,track,car);
+   event(s,'collision',car.team,`${playerEntry(car.team).code} · ${hit.source} CONTACT · ${Math.round(damageLevel(car.damage)*100)}% DAMAGE`);
+  }
   return applied;
  }
  const cars=[s.cars.a,s.cars.b,...s.field];
  const notify=(car:Car,hit:Impact)=>event(s,'collision',car.team,`${playerEntry(car.team).code} · ${hit.source} CONTACT · ${Math.round(damageLevel(car.damage)*100)}% DAMAGE`);
- resolveTraffic(cars,contactNames,track,s.time,DT,notify);
+ const fieldAge=((s.tick-1)%FIELD_STEP_TICKS)*DT;
+ resolveTraffic(cars,contactNames,track,s.time,DT,notify,s,fieldAge);
  for(const team of TEAMS){const c=s.cars[team],rival=prior[other(team)];
   c.ersPowerKw=0;
   c.wheelspin=0;
@@ -256,7 +278,7 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
    c.pitTime+=DT;c.speed=0;c.throttle=0;c.brake=1;c.drs=false;
    const repairExtra=damageRepairSeconds(c.damage);
    const totalStop=c.totalStop??(PIT_STOP_SECONDS+repairExtra);c.totalStop=totalStop;
-   if(c.pitTime+1e-8>=totalStop){
+   if(serviceComplete(s,track,c,totalStop)){
     delete c.totalStop;
     const repaired=!!c.damage;delete c.damage;delete c.lastImpact;
     let fitted:Compound=c.instruction.tyre;
@@ -264,13 +286,13 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
      const fallback=(['hard','medium','soft','intermediate','wet'] as Compound[]).find(k=>c.tyreSets![k]>0);
      if(fallback)fitted=fallback;
     }
-    c.compound=fitted;
+    c.previousCompound=c.compound;c.compound=fitted;
     if(fitted==='intermediate'||fitted==='wet')s.wetRace=true;
     if(c.tyreSets)c.tyreSets[fitted]=Math.max(0,c.tyreSets[fitted]-1);
     const used=c.compoundsUsed??=[fitted];
     if(!used.includes(fitted))used.push(fitted);
     c.wear=0;c.temperature=75;c.tyreAge=0;c.stops++;c.instruction.box=false;c.pit='exit';
-    event(s,'pit',team,`${team.toUpperCase()} · ${totalStop.toFixed(1)}s STOP · ${c.compound.toUpperCase()}${repaired?' · DAMAGE REPAIRED':''}`);
+    event(s,'pit',team,`${team.toUpperCase()} · ${c.pitTime.toFixed(1)}s STOP · ${c.compound.toUpperCase()}${repaired?' · DAMAGE REPAIRED':''}`);
    }continue;
   }
   // Conditional boost auto-release (e.g., "Release boost for attack if P4 drops out of range").
@@ -294,10 +316,12 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
   const surface=FEEL.switches.distinctSurfaces?surfaceAt(track,c.distance,c.offset,c.pit):'track';
   const rawInput=controls?.[team];
   const aiControl=aiControls?.[team],pit=c.pit!=='none';
+  const caution=s.control?.localYellow?incidentGap(s.control,s.time,track,c):Infinity;
   const toEntry=wrap(PIT_ENTRY-c.distance),boxing=c.instruction.box&&toEntry<260;
   const aiUnassisted=Boolean(aiControl&&!neutralised&&!pit&&!boxing);
   const hybrid=aiUnassisted&&aiControl?.style==='no-assist'?aiControl:undefined;
-  const inputs=!neutralised&&!(pit&&rawInput?.pitAssist!==false)&&!(boxing&&aiControl&&rawInput?.pitAssist)?rawInput:undefined;
+  const assistedApproach=boxing&&rawInput?.pitAssist===true;
+  const inputs=!neutralised&&!(pit&&rawInput?.pitAssist!==false)&&!assistedApproach?rawInput:undefined;
   const help=inputs?.help;
   const surfaceGripMul=inputs&&FEEL.switches.distinctSurfaces
    ?(surface==='gravel'?FEEL.surfaces.gravelGrip
@@ -307,7 +331,7 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
    :1;
   const g=grip(c,sectorWet)*surfaceGripMul;
   const drsRequested=inputs?.drs!==undefined?inputs.drs:c.intent.drs;
-  c.drs=!neutralised&&sectorWet<.3&&drsRequested&&drsAllowed(c,track)&&s.time>20&&Math.abs(pathCurvature(c.distance,track))<.004;
+  c.drs=!neutralised&&caution===Infinity&&sectorWet<.3&&drsRequested&&drsAllowed(c,track)&&s.time>20&&Math.abs(pathCurvature(c.distance,track))<.004;
   const fuelOrder=c.instruction.fuelSave;
   const saveFuel=c.pit==='none'&&fuelOrder&&c.lap<fuelOrder.expiresLap&&c.sector===fuelOrder.sector&&!track.isDrsZone(c.distance);
   // Single-car yield (with optional target_car) + teammate swap-back yield.
@@ -347,7 +371,7 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
   const boostRequested=humanErs
    ? (!neutralised&&c.pit==='none'&&c.ers>1&&(Boolean(inputs.ersOvertake)||(effectiveErsMode==='deploy'&&inputs.throttle>.7&&c.speed>42)))
    : (!neutralised&&!saveFuel&&!yieldRival&&c.intent.ers&&c.pit==='none'&&c.ers>1&&c.instruction.ers!=='harvest');
-  const boostAvailable=boostRequested
+  const boostAvailable=boostRequested&&caution===Infinity
    ? Math.min(VEHICLE.ersPower*DT,(c.ers-1)*VEHICLE.batteryJoules/100,4000000-c.ersUsed,boostJoulesLeft(c,track))
    : 0;
   const boostPower=boostAvailable>1?boostAvailable/DT:0;
@@ -363,35 +387,67 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
    }
   }
   const neutralisedLeader=queue?.get(c);
-  target=Math.min(target,restriction);
+  target=Math.min(target,restriction,incidentPace(caution));
   if(neutralisedLeader)target=Math.min(target,neutralisedLeader.speed+Math.max(0,neutralisedLeader.distance-before-9)*.8);
   const damage=damageLevel(c.damage);
   target*=1-.23*damage;
   if(c.wear>.75)target*=1-(c.wear-.75)*.16;
   const outOfFuel=c.fuel<=.01;
   if(outOfFuel)target=Math.min(target,40);
-  if(c.pit!=='none')target=Math.min(target,PIT_LIMIT);
-  if(boxing&&!pit)target=Math.min(target,Math.sqrt(PIT_LIMIT**2+2*28*toEntry));
+  if(pit)target=Math.min(target,PIT_LIMIT,pitQueueSpeed(s,track,c,false,g));
+  if(c.pit==='exit'&&!inputs){
+   // An inside pit lane has a tighter radius than the racing line.
+   // Brake for that radius before turn-in, leaving grip to steer through it.
+   for(let ahead=0;ahead<=56;ahead+=8){
+    const d=c.distance+ahead,k=signedCurvatureAt(d),inside=k*track.pitOffset(d);
+    if(inside<.2)continue;
+    const corner=.88*cornerLimit(k/Math.max(.65,1-inside),mass,g,air.dirtyAir);
+    target=Math.min(target,Math.sqrt(corner**2+14*g*Math.max(0,ahead-12)));
+   }
+  }
+  if(boxing&&!pit&&!inputs){
+   // Allow for brake pressure build-up and the speed controller's 0.28 s
+   // response. Reach the limiter on the approach, before the detection line.
+   target=Math.min(target,pitApproachSpeed(track,toEntry),pitQueueSpeed(s,track,c,true,g));
+  }
   const waiting=c.pit==='entry'&&teammateInBox(s,track,playerEntry(team),before,PIT_STOP);
   const remaining=wrap(PIT_STOP-before);
-  if(c.pit==='entry'){const toBox=Math.max(0,remaining-(waiting?STACK_GAP:0));if(toBox<35)target=Math.min(target,Math.sqrt(2*7*toBox));}
+  if(c.pit==='entry'){
+   const toBox=remaining-(waiting?STACK_GAP:0);
+   target=Math.min(target,boxApproachSpeed(toBox,c.speed));
+  }
   if(yieldRival&&!inputs&&c.pit==='none')target=Math.min(target,Math.max(20,yieldRival.speed-4));
   let steerTarget=inputs?.steering;
   if(steerTarget===undefined||help&&!pit){
    const lookahead=clamp(c.speed*.25,7,24);
-   const base=pit?pitRoute(track,c.distance+lookahead,PIT_STOP):racingLineOffset(c.distance+lookahead);
+   const liningUp=boxing&&toEntry<95&&!inputs;
+   const base=pit||liningUp?pitRoute(track,c.distance+lookahead,PIT_STOP):racingLineOffset(c.distance+lookahead);
    const margin=trackHalfWidth(c.distance)-1.05;
    const yieldOffset=yieldRival&&!pit?(yieldRival.offset>=0?-2.6:2.6):0;
    const wheel=inputs?.wheel??0;
    // High help lets the wheel pick any lane on a straight, and less of the road the tighter the corner is.
-   const lanes=help==='high'&&wheel?1-clamp(sharpestCurve(c.distance,c.speed*1.6,track)/HELP_CORNER_CURVE,0,.85):1;
+   const approach=help==='high'?clamp(sharpestCurve(c.distance,c.speed*1.6,track)/HELP_CORNER_CURVE,0,1):0;
+   const lanes=1-Math.min(.85,approach);
+   // On easy, lift before reaching a slower car's gearbox in the braking
+   // zone. Once the tyres are loaded there's little grip left to change lane.
+   if(approach&&wake.finishTime===null&&wake.distance>c.distance&&wake.distance-c.distance<28&&Math.abs(wake.offset-c.offset)<3.15){
+    const room=wake.distance-c.distance-6.5-c.speed*.12*approach;
+    target=Math.min(target,Math.max(0,wake.speed+room*.9));
+   }
+   // A driver can pick a side on the straight, but cannot jump six metres
+   // across the apex when a rival changes sides between two decisions.
+   const racing=!pit&&!help&&!neutralised&&!hybrid&&fixedLine!==team&&Math.abs(c.intent.offset)<=8;
+   const bend=racing?clamp((Math.abs(pathCurvature(c.distance+lookahead,track))-.0015)*130,0,1):0;
+   if(bend>0)target*=1-.025*bend*clamp(Math.abs(c.offset-racingLineOffset(c.distance))-1,0,3);
    const desired=pit||fixedLine===team||neutralised?base
-    :help?clearRacingLine(c,clamp(help==='high'?base-wheel*lanes*(margin+Math.abs(base)):base,-margin,margin),margin,s.field,rival)
+    :liningUp?clearRacingLine(c,base,margin,s.field,rival)
+    :help?clearRacingLine(c,clamp(help==='high'?base-wheel*lanes*(margin+Math.abs(base)):base,-margin,margin),margin,s.field,rival,0,s.field.length,help==='high')
     :hybrid?base+AI_LANES[hybrid.lane]
     :yieldRival?clamp(base+yieldOffset,-margin,margin)
     :Math.abs(c.intent.offset)>8?c.intent.offset
-    :clearRacingLine(c,clamp(base+c.intent.offset,-margin,margin),margin,s.field,rival);
-   const aim=help?c.offset+clamp(desired-c.offset,-HELP_MAX_SHIFT,HELP_MAX_SHIFT):desired;
+    :clearRacingLine(c,clamp(giveMergeRoom(s,track,c,base+c.intent.offset*(1-.8*bend)),-margin,margin),margin,s.field,rival);
+   const shift=racing?clamp(lookahead*.14,1.3,2.6):HELP_MAX_SHIFT;
+   const aim=help||racing?c.offset+clamp(desired-c.offset,-shift,shift):desired;
    const guided=steeringTo(track,c.distance,c.offset,c.heading,lookahead,aim);
    // Low help fades as the driver turns the wheel, so it never fights a deliberate line.
    steerTarget=help==='low'?steerTarget!+guided*LOW_HELP_STEERING*(1-Math.abs(wheel)):guided;
@@ -422,7 +478,7 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
    else if(inputs.tc==='medium')requestedThrottle=Math.min(requestedThrottle,clamp(1-(Math.abs(c.lateralG)-2.2)*.14,.55,1));
   }
   let requestedBrake=inputs?.brake??directBrake??(dv<0?clamp(-dv*3.5/Math.max(5,brakeMax),0,1):0);
-  if(help){
+  if(help&&!pit){
    const margin=(help==='low'?target*LOW_HELP_SPEED:target*(1-HELP_OFF_LINE_SPEED*clamp(Math.abs(c.offset-racingLineOffset(c.distance))-1,0,4)))-c.speed;
    requestedThrottle=Math.min(requestedThrottle,clamp(margin*.65,0,1));
    if(margin<0)requestedBrake=Math.max(requestedBrake,clamp(-margin*3.5/Math.max(5,brakeMax),0,1));
@@ -453,7 +509,8 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
   const tyreLong=mass*acceleration+drive.drag+drive.rolling;
   const availableLateral=Math.sqrt(Math.max(0,drive.tyreForce**2-tyreLong**2))/mass;
   const yawLimit=Math.min(5.5*9.81,availableLateral*(1-lockup*.22))/Math.max(2,c.speed);
-  const actualYaw=clamp(demandedYaw,-yawLimit,yawLimit);
+  const manual=Boolean(inputs&&!help&&!aiControl);
+  const actualYaw=clamp(manual?demandedYaw*damagedTurnIn(c):demandedYaw,-yawLimit,yawLimit);
   c.lateralG=-actualYaw*c.speed/9.81;
   const roadCurve=signedCurvatureAt(c.distance),pathScale=Math.max(.65,1-roadCurve*c.offset);
   const progress=c.speed*Math.cos(c.heading)/pathScale;
@@ -462,7 +519,7 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
   c.distance+=Math.max(0,progress)*DT;
   followNeutralisedQueue(c,before,neutralisedLeader);
   if(traffic&&!aiUnassisted){
-   const trafficEnd=traffic.distance+traffic.speed*(((s.tick-1)%FIELD_STEP_TICKS)+1)*DT;
+   const trafficEnd=traffic.distance+traffic.speed*(fieldAge+DT);
    if(trafficEnd-before>=5.62&&c.distance>trafficEnd-5.62){
     c.distance=trafficEnd-5.62;c.speed=Math.min(c.speed,traffic.speed);
    }
@@ -470,7 +527,7 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
   if(waiting&&c.distance-before>=Math.max(0,remaining-STACK_GAP)){
    c.distance=before+Math.max(0,remaining-STACK_GAP);c.speed=0;
   }
-  const wall=hitBarrier(c,track,before);if(wall)crash(c,wall);
+  const wall=hitBarrier(c,track,before);if(wall)crash(c,wall,manual);
   if(inputs&&FEEL.switches.distinctSurfaces&&surface!=='track'&&surface!=='kerb'){
    // Scrub high speed dramatically on gravel/grass while keeping low-speed recovery (~50 km/h) clean.
    const over=Math.max(0,c.speed-14);
@@ -504,10 +561,36 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
   c.temperature+=(baseTemp+dryOverheat+driverHeat+c.throttle*9+c.brake*12+Math.abs(c.lateralG)*2-(mode==='manage'?9:0)-c.temperature)*DT*.08;
   const driverFuelFactor=1+driverAttack*.06;
   c.fuel=Math.max(0,c.fuel-(FUEL_IDLE_BURN+FUEL_THROTTLE_BURN*c.throttle)*driverFuelFactor*DT);
-  if(c.instruction.box&&c.pit==='none'&&crossed(before,c.distance,PIT_ENTRY)){c.pit='entry';event(s,'pit',team,'BOX BOX · pit limiter on');}
-  if(c.pit==='entry'&&!waiting&&crossed(before,c.distance,PIT_STOP)){c.distance=Math.floor((c.distance-PIT_STOP)/LENGTH)*LENGTH+PIT_STOP;c.pit='stopped';c.pitTime=0;c.totalStop=PIT_STOP_SECONDS+damageRepairSeconds(c.damage);c.speed=0;}
-  if(c.pit==='exit'&&crossed(before,c.distance,PIT_EXIT)){c.pit='none';event(s,'pit',team,'Pit exit clear. Push now.');}
-  if(c.pit==='none'&&Math.abs(c.offset)>trackHalfWidth(c.distance)+.8&&s.time-c.lastLimit>5){c.lastLimit=s.time;c.warnings++;if(c.warnings%3===0)c.penalty+=5;event(s,'limits',team,`TRACK LIMITS · warning ${c.warnings}${c.warnings%3===0?' / +5s':''}`);}
+  const bySplitter=track.inZone(c.distance,track.pitOpenings[1][0],track.PIT_WALL_START);
+  if(inputs?.pitAssist===false&&abortedPitEntry(c,track)){
+   c.pit='none';c.instruction.box=false;
+   event(s,'pit',team,'PIT ENTRY ABORTED · Limiter off');
+  }
+  if(c.pit==='none'&&((inputs?.pitAssist!==false&&c.instruction.box&&crossed(before,c.distance,PIT_ENTRY))||
+   (inputs&&manualPitEntry(c,track)))){
+   c.pit='entry';c.drs=false;
+   c.speed=Math.min(c.speed,PIT_LIMIT);
+   event(s,'pit',team,'BOX BOX · pit limiter on');
+  }
+  if(c.pit==='entry'&&!waiting&&crossed(before,c.distance,PIT_STOP)){
+   if(!arriveAtBox(c,track,PIT_STOP,PIT_STOP_SECONDS+damageRepairSeconds(c.damage),inputs?.pitAssist===false)){
+    event(s,'pit',team,'MISSED BOX · Continue through the pit lane.');
+   }
+  }
+  if(c.pit==='exit'&&crossed(before,c.distance,PIT_EXIT)){c.pit='none';delete c.previousCompound;event(s,'pit',team,neutralised?'Pit exit. Hold position.':'Pit exit clear. Push now.');}
+  // Count excursions, not seconds spent recovering in the gravel. Re-arm
+  // inside the white line so riding the same kerb can't retrigger a warning.
+  const edge=Math.abs(c.offset)-trackHalfWidth(c.distance);
+  const enteringPits=c.offset*track.PIT_SIDE>0&&bySplitter;
+  if(c.pit!=='none'||edge<=0){if(c.outsideTrack)delete c.outsideTrack;}
+  else if(edge>.8&&!c.outsideTrack&&!enteringPits){
+   c.outsideTrack=true;
+   if(s.time-c.lastLimit>5){
+    c.lastLimit=s.time;c.warnings++;
+    if(c.warnings%3===0)c.penalty+=5;
+    event(s,'limits',team,`TRACK LIMITS · warning ${c.warnings}${c.warnings%3===0?' / +5s':''}`);
+   }
+  }
   for(let i=0;i<DRS_ZONES.length;i++)if(crossed(before,c.distance,DRS_ZONES[i].detection)){const delta=wake.distance-c.distance;c.eligible[i]=delta>0&&delta/Math.max(wake.speed,25)<=1&&wake.finishTime===null&&(wake!==rival||rival.pit==='none');}
   const lap=Math.max(0,Math.floor(c.distance/LENGTH));
   const sec=wrap(c.distance)<SECTORS[1]?0:wrap(c.distance)<SECTORS[2]?1:2;
@@ -529,7 +612,7 @@ export function stepRace(s:Race, controls?: Partial<Record<Team, DriverControls>
  }
  const {a,b}=s.cars;
  if(s.tick%FIELD_STEP_TICKS===0&&s.field.length)advanceField(s,track,FIELD_STEP_TICKS*DT,queue,options);
- resolveTraffic(cars,contactNames,track,s.time,0,notify);
+ resolveTraffic(cars,contactNames,track,s.time,0,notify,s,(s.tick%FIELD_STEP_TICKS)*DT);
  const leader=a.distance>=b.distance?'a':'b';if(leader!==s.leader){s.leader=leader;if(a.finishTime===null&&b.finishTime===null&&a.pit==='none'&&b.pit==='none')event(s,'overtake',leader,`${playerEntry(leader).name.toUpperCase()} LEADS THE PLAYER DUEL`);}
  if(a.finishTime!==null&&b.finishTime!==null&&s.field.every(c=>c.finishTime!==null)){s.phase='finished';const first=classification(s)[0].entry;s.winner=first.seat??first.code;}
 }

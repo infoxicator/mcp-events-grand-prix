@@ -8,12 +8,17 @@ import {SIDE_CAMERA,TrackingCameraRig} from '../src/race/tracking-camera';
 import {tracksideMotion} from '../src/race/trackside-motion';
 import {createInterpolator} from '../src/race/presentation-motion';
 import {createRace} from '../src/race/physics';
+import {applyHazard} from '../src/race/race-control';
+import {InstantReplay} from '../src/race/instant-replay';
 import {getTrack} from '../src/race/track';
 import type {RaceState} from '../src/race/types';
 import {batchCircuit} from '../src/race/embedded-batches';
 import {surfaceEffects} from '../src/race/surface-effects';
 import {createSparks,sparkContact} from '../src/race/sparks';
 import {pitHoses} from '../src/race/pit-hoses';
+import {pitDisplays} from '../src/race/pit-display';
+import {pitCrew} from '../src/race/pit-crew';
+import {MeshResources} from '../src/race/mesh-resources';
 import {wetRoad} from '../src/race/wet-road';
 import {wheelStations} from '../src/race/suspension';
 import {createRedArrows} from '../src/race/red-arrows';
@@ -64,7 +69,7 @@ vi.mock('../src/race/constructor-trim',async importOriginal=>{
 vi.mock('../src/race/field-model',()=>({createField:()=>({
  root:new T.Group(),signage:new T.Group(),inkMap:new T.Texture(),loaded:Promise.resolve(),ready:true,update:gpu.fieldUpdates,dispose(){},
 })}));
-vi.mock('../src/race/pit-crew',()=>({pitCrew:()=>({ready:true,loaded:Promise.resolve(),update:gpu.crewUpdates,dispose(){},warmMeshes(){return [];},warmNextFabric(){},setMirrorHidden(){}})}));
+vi.mock('../src/race/pit-crew',()=>({pitCrew:vi.fn(()=>({ready:true,loaded:Promise.resolve(),update:gpu.crewUpdates,dispose(){},warmMeshes(){return [];},warmNextFabric(){},setVisible(){}}))}));
 vi.mock('../src/race/liveries',async importOriginal=>{
  const actual=await importOriginal<typeof import('../src/race/liveries')>();
  return {...actual,liveryAtlas:()=>new T.Texture(),helmetLivery:()=>new T.Texture()};
@@ -133,7 +138,7 @@ class FakeRenderer {
 
 function setDocument(){
  vi.stubGlobal('Path2D',FakePath);
- vi.stubGlobal('document',{createElement:()=>new FakeCanvas()});
+ vi.stubGlobal('document',{createElement:()=>new FakeCanvas(),createElementNS:()=>new EventTarget()});
 }
 function drivers(){
  return [1,2].map(number=>({number,code:'D'+number,name:'Driver '+number,team:'Team',color:'#ff0000',
@@ -222,7 +227,7 @@ describe('camera cuts and presentation',()=>{
 });
 
 describe('rendering lifecycles',()=>{
- it.each(['standalone','embedded'])('rebuilds the %s venue after context loss and disposes its observers and renderer once',async mode=>{
+ function raceScene(mode:string){
   vi.stubEnv('MCP_APP',mode==='embedded'?'true':'false');
   setDocument();
   vi.stubGlobal('devicePixelRatio',1);vi.stubGlobal('location',{search:''});vi.stubGlobal('matchMedia',()=>({matches:false}));
@@ -238,7 +243,7 @@ describe('rendering lifecycles',()=>{
    return {root,chassis,ready:true,loaded:Promise.resolve(),error:null,setFinish(){},setMirror(){},setMirrorVisible(){},setLodRange(){},update(){},dispose(){}} as ReturnType<typeof createCar>;
   });
   const reset=vi.fn(),dispose=vi.fn(),restoreEnvironment=vi.fn();
-  vi.mocked(loadCircuit).mockReturnValue({ready:true,loaded:Promise.resolve(),heightAt:()=>0,update(){},viewDetail(){},dispose,restoreEnvironment,mirrorObjects:[],
+  vi.mocked(loadCircuit).mockReturnValue({ready:true,loaded:Promise.resolve(),heightAt:()=>0,update(){},viewDetail(){},shadowSamples(){return [];},dispose,restoreEnvironment,mirrorObjects:[],
    puddles:{visible:{value:0},reset},people:{update(){}},signals:{update:()=>'GREEN'},
   } as unknown as ReturnType<typeof loadCircuit>);
   const container={clientWidth:800,clientHeight:450,append(){},classList:{toggle(){},remove(){}}} as unknown as HTMLElement;
@@ -253,6 +258,10 @@ describe('rendering lifecycles',()=>{
     view.render(race,now);
    }
   }
+  return {view,renderer,race,frames,cancel,reset,restoreEnvironment,disconnect,dispose,present};
+ }
+ it.each(['standalone','embedded'])('rebuilds the %s venue after context loss and disposes its observers and renderer once',async mode=>{
+  const {view,renderer,race,frames,cancel,reset,restoreEnvironment,disconnect,dispose,present}=raceScene(mode);
   await settle();
   renderer.info.programs=[{program:{},getUniforms(){},getAttributes(){}}];
   renderer.context.getExtension=vi.fn(()=>({COMPLETION_STATUS_KHR:1}));
@@ -296,6 +305,106 @@ describe('rendering lifecycles',()=>{
   expect(renderer.dispose).toHaveBeenCalledOnce();expect(renderer.forceContextLoss).toHaveBeenCalledOnce();
  });
 
+ it('never uploads a temporary circuit board after the real kit has replaced it',async()=>{
+  vi.spyOn(FakeRenderer.prototype,'getContext').mockImplementation(function(this:FakeRenderer){
+   this.context.getExtension=()=>({COMPLETION_STATUS_KHR:1});return this.context;
+  });
+  const {view,renderer,race,present}=raceScene('embedded');
+  const circuit=vi.mocked(loadCircuit),scene=circuit.mock.calls.at(-1)![0];
+  let ready=false;
+  Object.defineProperty(circuit.mock.results.at(-1)!.value,'ready',{get:()=>ready});
+  const fallback=new T.Mesh(new T.PlaneGeometry(),new T.MeshBasicMaterial());
+  scene.add(fallback);
+  await settle();view.render(race,1000);
+  expect(renderer.compile.mock.calls.some(([frame])=>frame.children.includes(fallback))).toBe(true);
+  fallback.removeFromParent();fallback.geometry.dispose();fallback.material.dispose();
+  const wall=new T.Mesh(new T.PlaneGeometry(),new T.MeshBasicMaterial());
+  scene.add(wall);ready=true;
+  const submitted=new Set<T.Object3D>();
+  renderer.render.mockImplementation((frame,camera)=>{
+   if(camera.name==='Shader warmup')for(const mesh of frame.children)submitted.add(mesh);
+  });
+  await present(1000);expect(view.ready).toBe(true);
+  expect(submitted.has(wall)).toBe(true);
+  expect(submitted.has(fallback)).toBe(false);
+  view.dispose();
+ });
+
+ it('stages a late pit rig across frames before displaying it, including during a pause',async()=>{
+  const parts=Array.from({length:18},(_,i)=>new T.InstancedMesh(
+   i===0?new T.BoxGeometry():new T.PlaneGeometry(),new T.MeshStandardMaterial(),2));
+  const kit={ready:false,loaded:Promise.resolve(),update:vi.fn(),dispose(){},setVisible:vi.fn(),
+   warmMeshes(){return this.ready?parts:[];},warmNextFabric(){}};
+  vi.mocked(pitCrew).mockReturnValueOnce(kit as unknown as ReturnType<typeof pitCrew>);
+  const {view,renderer,race,present}=raceScene('embedded');
+  await settle();await present(1000);expect(view.ready).toBe(true);
+  const replay=new InstantReplay([race],1300);replay.paused=true;
+  view.render(race,1300,replay);
+  const uploaded=new Set<T.Object3D>(),compiled=new Set<T.Object3D>();
+  renderer.compile.mockImplementation((group:T.Group)=>{
+   for(const part of parts)if(group.children.includes(part))compiled.add(part);
+  });
+  renderer.render.mockImplementation((group,camera)=>{
+   for(const part of parts)if(group.children.includes(part)){
+    expect(camera.name).toBe('Shader warmup');
+    expect(compiled.has(part)).toBe(true);
+    expect(part.count).toBe(1);
+    // A multi-group mesh keeps its original ranges for every material.
+    expect(part.geometry.drawRange.count).toBe(part===parts[0]?Infinity:3);
+    uploaded.add(part);
+   }
+  });
+  kit.ready=true;kit.update.mockClear();
+  for(let step=1;step<=24;step++){
+   view.render(race,1300+step*16,replay);
+   if(step===1)expect(compiled.size).toBeLessThan(parts.length);
+   if(kit.setVisible.mock.lastCall?.[0]===true)break;
+   expect(kit.setVisible).toHaveBeenLastCalledWith(false);
+   expect(kit.update).not.toHaveBeenCalled();
+  }
+  expect(uploaded.size).toBe(parts.length);
+  expect(kit.setVisible).toHaveBeenLastCalledWith(true);
+  expect(kit.update).toHaveBeenCalled();
+  const calls=renderer.render.mock.calls.length;
+  view.render(race,1800,replay);expect(renderer.render.mock.calls).toHaveLength(calls);
+  for(const part of parts){
+   expect(part.count).toBe(2);expect(part.geometry.drawRange.count).toBe(Infinity);
+   part.dispose();part.geometry.dispose();part.material.dispose();
+  }
+  view.dispose();
+ });
+
+ it.each(['standalone','embedded'])('finishes loading a safety car in a paused %s shot and then stops redrawing',async mode=>{
+  const {view,renderer,race,present}=raceScene(mode);
+  view.setMode('chase-a');
+  await settle();await present(1000);expect(view.ready).toBe(true);
+  vi.mocked(embeddedGLB).mockResolvedValueOnce(gltf(new T.Group()));
+  applyHazard(race,getTrack('monza'),{kind:'safety-car',when:'now'});
+  const replay=new InstantReplay([race],1300);replay.paused=true;
+  view.setMode('safety');view.render(race,1300,replay);
+  expect(view.activeCamera).toBe('chase-a');
+  expect(view.info.safetyCarOnTrack).toBe(false);
+  await settle();
+  const shader={program:{},getUniforms:vi.fn(),getAttributes:vi.fn()};
+  renderer.context.getExtension=()=>({COMPLETION_STATUS_KHR:1});
+  renderer.context.getProgramParameter=()=>false;
+  renderer.compile.mockImplementationOnce(()=>renderer.info.programs.push(shader));
+  view.render(race,1316,replay);
+  expect(view.activeCamera).toBe('chase-a');
+  expect(shader.getUniforms).not.toHaveBeenCalled();
+  expect(view.info.safetyCarReady).toBe(false);
+  expect(view.info.safetyCarOnTrack).toBe(false);
+  renderer.context.getProgramParameter=()=>true;
+  view.render(race,1332,replay);
+  expect(shader.getUniforms).toHaveBeenCalledOnce();
+  expect(view.info.safetyCarReady).toBe(true);
+  expect(view.info.safetyCarOnTrack).toBe(true);expect(view.activeCamera).toBe('safety');
+  const calls=renderer.render.mock.calls.length;
+  view.render(race,1348,replay);
+  expect(renderer.render.mock.calls).toHaveLength(calls);
+  view.dispose();
+ });
+
  it('never draws unbound showroom contact shadows and disposes the reflector geometry',async()=>{
   let complete:Parameters<T.TextureLoader['load']>[1];
   const initUniforms=vi.spyOn(RectAreaLightUniformsLib,'init');
@@ -331,7 +440,7 @@ describe('rendering lifecycles',()=>{
   });
   vi.mocked(createCar).mockImplementation(team=>cars[team==='a'?0:1] as ReturnType<typeof createCar>);
   const venue=vi.fn(),crowd=vi.fn(),puddles=vi.fn();
-  vi.mocked(loadCircuit).mockReturnValue({ready:true,loaded:Promise.resolve(),heightAt:()=>0,update:venue,viewDetail(){},dispose(){},
+  vi.mocked(loadCircuit).mockReturnValue({ready:true,loaded:Promise.resolve(),heightAt:()=>0,update:venue,viewDetail(){},shadowSamples(){return [];},dispose(){},
    puddles:{visible:{value:0},update:puddles},people:{update:crowd},signals:{update:()=>'GREEN'},
   } as unknown as ReturnType<typeof loadCircuit>);
   const container={clientWidth:800,clientHeight:450,append(){},classList:{toggle(){},remove(){}}} as unknown as HTMLElement;
@@ -483,6 +592,20 @@ describe('circuits and effects',()=>{
   expect(fake.render).toHaveBeenCalledOnce();
  });
 
+ it('keeps projected puddles on the visible side of an uphill road',()=>{
+  const map=wetRoad(),world=new T.Scene(),camera=new T.PerspectiveCamera();
+  const renderer=new T.WebGLRenderer(),centre=new T.Vector3(0,1,0),normal=new T.Vector3(0,1,-.15).normalize();
+  // A following camera is lower than the car on an uphill, but above the road.
+  camera.position.set(0,.7,-7);camera.lookAt(centre);camera.updateMatrixWorld();
+  map.update(renderer,world,camera,centre,0,1,true,normal);
+  expect(map.width).toBe(512);
+  expect(map.matrix.value.elements.every(Number.isFinite)).toBe(true);
+  camera.position.set(0,1.4,7);camera.lookAt(centre);camera.updateMatrixWorld();
+  map.update(renderer,world,camera,centre,16,1,false,normal);
+  expect(map.width).toBe(0);
+  map.dispose();
+ });
+
  it('preserves skid marks through a clock gap and replays barrier dust after a restart',()=>{
   const scene=new T.Scene(),track=getTrack('monza'),effects=surfaceEffects(scene,track,()=>0);
   const race=snapshot(1,false).race,car=race.cars.a;
@@ -563,6 +686,66 @@ describe('circuits and effects',()=>{
   jets.dispose();
  });
 
+ it('shares one clock texture across the eleven teams through holds, release and replay',()=>{
+  setDocument();
+  const root=new T.Group(),clocks=pitDisplays(root,getTrack('spa-francorchamps'));
+  const {mesh}=clocks,cam=new T.Vector3(),map=mesh.material.map!;
+  const state=mesh.geometry.getAttribute('pitState') as T.InstancedBufferAttribute;
+  expect(mesh.count).toBe(11);
+  const version=map.version,car=snapshot(1,false).race.cars.a;
+  Object.assign(car,{pit:'stopped',pitTime:2.95,releaseDelay:.35});
+  clocks.update('Ferrari',cam,car,'HAM');
+  const i=Array.from({length:mesh.count},(_,j)=>j).find(j=>state.getX(j)===295)!;
+  expect(state.getZ(i)).toBe(15);
+  const held=state.getY(i),upload=state.version;
+  clocks.update('Ferrari',cam,car,'HAM');
+  expect(state.version).toBe(upload);
+  car.pit='exit';delete car.releaseDelay;clocks.update('Ferrari',cam,car,'HAM');
+  expect(state.getY(i)).not.toBe(held);
+  expect(state.getX(i)).toBe(295);
+  car.pit='stopped';car.pitTime=.54;clocks.update('Ferrari',cam,car,'HAM');
+  expect(state.getX(i)).toBe(54);expect(state.getZ(i)).toBe(0);
+  clocks.update('Ferrari',cam);
+  expect(state.getX(i)).toBe(-1);
+  expect(map.version).toBe(version);
+  new MeshResources().collect(root).dispose();
+ });
+
+ it('keeps the timing bridge cached and awards a corrected finish inside a single second',()=>{
+  setDocument();
+  const scene=new T.Scene(),kit=new T.Group(),root=new T.Group(),track=getTrack('monza');
+  const signals=circuitSignals(scene,track,()=>0);
+  for(const name of ['timing','video-wall']){
+   const mesh=new T.Mesh(new T.BoxGeometry(),new T.MeshStandardMaterial());
+   mesh.name=name;kit.add(mesh);
+  }
+  signals.install(root,kit,{ground:()=>0,develop(){}} as unknown as Parameters<typeof signals.install>[2]);
+  const race=snapshot(100,false).race,cam=new T.Vector3(),finish=race.laps*track.LENGTH;
+  const [,live,tower,,bridge]=signals.textures;
+  const write=vi.fn();
+  Object.assign(bridge.image.getContext('2d')!,{fillText:write});
+  race.cars.a.distance=finish-100;race.cars.b.distance=finish-104;
+  signals.update(race,cam,0);
+  expect(write).toHaveBeenCalledWith('LAST LAP',384,48,232);
+  const version=bridge.version;
+  race.time=100.15;signals.update(race,cam,160);
+  expect(bridge.version).toBe(version);
+  Object.assign(race.cars.a,{distance:finish+5,finishTime:105,penalty:5});
+  signals.update(race,cam,200,true);
+  expect(write).toHaveBeenLastCalledWith('P1 HAM',384,48,230);
+  const placed=tower.version;
+  Object.assign(race.cars.b,{distance:finish,finishTime:100.25});
+  race.time=100.25;signals.update(race,cam,250,true);
+  expect(write).toHaveBeenLastCalledWith('P1 RUS',384,48,230);
+  expect(tower.version).toBe(placed+1);
+  const final=bridge.version,screen=live.version;
+  race.time=101;signals.update(race,new T.Vector3(50_000,0,0),1000,true);
+  expect(bridge.version).toBe(final);
+  expect(live.version).toBe(screen);
+  expect(root.children.every(o=>!o.visible)).toBe(true);
+  signals.dispose();
+ });
+
  it('refreshes the pit exit signal on a same-second phase change and a missed television on approach',()=>{
   setDocument();vi.stubEnv('MCP_APP','true');
   const scene=new T.Scene(),track=getTrack('monza'),signals=circuitSignals(scene,track,()=>0);
@@ -612,22 +795,27 @@ describe('historical replay rendering',()=>{
   const renderer=gpu.renderers[0];
   map.draw(400,1);
   const [world,camera]=renderer.render.mock.calls[0];
-  const car=world.children.find(o=>o instanceof T.Mesh&&o.geometry.parameters?.width===.29)!;
-  expect(car.rotation.y).toBeCloseTo(-Math.PI/2);
+  const car=world.getObjectByName('Historical field') as T.InstancedMesh;
+  expect(car.count).toBe(2);
+  const heading=()=>{
+   const transform=new T.Matrix4();car.getMatrixAt(car.count-1,transform);
+   return new T.Vector3(0,0,1).transformDirection(transform);
+  };
+  expect(heading().z).toBeCloseTo(-1);
   map.draw(500,1);map.draw(560,1);
-  expect(car.rotation.y).toBeCloseTo(-Math.PI/2);
-  map.draw(2400,1);expect(car.rotation.y).toBeCloseTo(0);
-  map.draw(420,1);expect(car.rotation.y).toBeCloseTo(-Math.PI/2);
+  expect(heading().z).toBeCloseTo(-1);
+  map.draw(2400,1);expect(heading().x).toBeCloseTo(1);
+  map.draw(420,1);expect(heading().z).toBeCloseTo(-1);
   canvas.clientWidth=8;map.draw(430,1);
   expect((camera as T.PerspectiveCamera).far).toBeGreaterThan(camera.position.length());
   const geometry=(car as T.Mesh).geometry,release=vi.spyOn(geometry,'dispose');
   const count=renderer.render.mock.calls.length;
   expect(renderer.lose().defaultPrevented).toBe(true);map.draw(440,1);
   expect(renderer.render.mock.calls).toHaveLength(count);
-  renderer.restore();map.draw(440,1);
-  expect(renderer.render.mock.calls).toHaveLength(count+1);
+  renderer.restore();expect(renderer.render.mock.calls).toHaveLength(count+1);
+  map.draw(440,1);expect(renderer.render.mock.calls).toHaveLength(count+2);
   map.dispose();map.dispose();map.draw(460,1);
-  expect(renderer.render.mock.calls).toHaveLength(count+1);
+  expect(renderer.render.mock.calls).toHaveLength(count+2);
   expect(release).toHaveBeenCalledOnce();
   expect(renderer.dispose).toHaveBeenCalledOnce();expect(renderer.forceContextLoss).toHaveBeenCalledOnce();
  });

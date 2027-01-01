@@ -36,7 +36,7 @@ async function acquireRoom(route:ReturnType<typeof parseRoute>,params:URLSearchP
  if(!url)throw new Error('Invalid race room link.');
  if(view==='drive'||view==='watch')url.searchParams.set(view,'');
  if(view!=='watch')url.searchParams.set('team',view==='drive'&&params.get('team')==='b'?'b':'a');
- for(const key of ['driver','engineer','autostart','camera','view','broadcast','intro']){
+ for(const key of ['driver','engineer','autostart','camera','view','broadcast','intro','quality']){
   if(params.has(key))url.searchParams.set(key,params.get(key)??'');
  }
  history.replaceState(null,'',url.pathname+url.search+url.hash);
@@ -60,7 +60,7 @@ async function mount(signal:AbortSignal){
   }
   case 'home':
   case 'drive':{
-   const {mountDrive}=await import('./race/drive-view');
+   const [{mountDrive}]=await Promise.all([import('./race/drive-view'),import('./race/circuit-cards.css')]);
    const room=await acquireRoom(route,params,signal);
    signal.throwIfAborted();return mountDrive(room,{launchPad:route.view==='home'}).dispose;
   }

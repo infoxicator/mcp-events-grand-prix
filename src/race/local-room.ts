@@ -1,11 +1,13 @@
-import {autopilotIntent, mockDriver, mockEngineer, nextTyre} from './brains';
+import {autopilotIntent, mockDriver, mockEngineer, nextTyre, outLapRadio} from './brains';
+import {newRecording,recordReplay,recordedFrames,rewindRecording} from './replay-recording';
 import {damageLevel} from './crashes';
 import type {RaceLogData, RaceLogEntry, RaceLogKind, RaceLogUpdate} from './event-log';
 import {FEEL, type DriveDifficulty} from './feel-tuning';
 import {FIELD_STEP_TICKS} from './grid';
+import {copyOpponentFrame,copyPlayerFrame} from './presentation-motion';
 import {isMatchup, type DriverInfo, type Matchup} from './matchup';
 import type {ConnectOptions, Connection} from './network';
-import {createRace, dryCompoundRuleSatisfied, DT, event, FIA_MIN_FUEL_KG, humanInputToControls, stepRace, type DriverControls, type StepRaceOptions} from './physics';
+import {createRace, dryCompoundRuleSatisfied, restartGrid, selectGridTyre, DT, event, FIA_MIN_FUEL_KG, humanInputToControls, stepRace, type DriverControls, type StepRaceOptions} from './physics';
 import {applyHazard, compounds, parseHazard, raceControlTelemetry, weatherTyre, wetnessBand} from './race-control';
 import {pitCommitmentPoint} from './strategy-calls';
 import {canOrderPit,compoundName,driverCallStands,keepDriverCall,pitOrder,type DriverPitCall} from './pit-call';
@@ -36,54 +38,6 @@ function makePlayers(matchup: Matchup): Record<Team, DriverInfo> {
   b: matchup === 'jev-vs-luna'
    ? {name: 'Luna', engine: 'luna', provider: 'mock', model: 'mock', mock: true, intervalMs: 200}
    : {name: 'Jev', engine: 'jev', provider: 'mock', model: 'mock', mock: true, intervalMs: 200},
- };
-}
-
-function replayFrame(r: Race): Race {
- const copyCar = (c: Race['cars']['a']) => ({
-  ...c,
-  distance: +c.distance.toFixed(3),
-  speed: +c.speed.toFixed(2),
-  offset: +c.offset.toFixed(3),
-  steering: +c.steering.toFixed(4),
-  heading: +c.heading.toFixed(4),
-  lateralVelocity: +c.lateralVelocity.toFixed(3),
-  acceleration: +c.acceleration.toFixed(2),
-  lateralG: +c.lateralG.toFixed(3),
-  wear: +c.wear.toFixed(4),
-  temperature: +c.temperature.toFixed(1),
-  fuel: +c.fuel.toFixed(2),
-  ers: +c.ers.toFixed(1),
-  eligible: [...c.eligible],
-  lapTimes: [...c.lapTimes],
-  splits: [...c.splits],
-  bestSectors: [...c.bestSectors],
-  splitColours: [...c.splitColours],
-  intent: {...c.intent},
-  instruction: {...c.instruction},
-  ...(c.damage ? {damage: [...c.damage] as [number, number, number, number]} : {}),
- });
- return {
-  ...r,
-  cars: {a: copyCar(r.cars.a), b: copyCar(r.cars.b)},
-  field: r.field.map(f => ({
-   distance: +f.distance.toFixed(3),
-   offset: +f.offset.toFixed(3),
-   speed: +f.speed.toFixed(2),
-   finishTime: f.finishTime === null ? null : +f.finishTime.toFixed(3),
-   service: +f.service.toFixed(2),
-   compound: f.compound,
-   ...(f.pit && f.pit !== 'none' ? {pit: f.pit} : {}),
-   ...(f.pitHeading ? {pitHeading: +f.pitHeading.toFixed(3)} : {}),
-  }) as Race['field'][number]),
-  control: r.control ? {
-   ...r.control,
-   safetyCar: r.control.safetyCar ? {...r.control.safetyCar} : undefined,
-   ...(r.control.sectorWetness ? {sectorWetness: [...r.control.sectorWetness] as [number, number, number]} : {}),
-  } : undefined,
-  fastest: r.fastest ? {...r.fastest} : null,
-  events: [],
-  radio: [],
  };
 }
 
@@ -131,10 +85,7 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
  let logSequence = 0;
  const eventLog: Record<RaceLogKind, RaceLogEntry[]> = {strategy: [], driver: [], radio: []};
  let eventLogSubscribed = false;
- let history: Race[] = [];
- let replay: Race[] = [];
- let bestReplayScore = 0;
- let captureUntil = 0;
+ let recording=newRecording();
  let flashbackSnaps: Race[] = [];
  let lastFlashbackTick = -999;
  let difficulty: DriveDifficulty = 'pro';
@@ -145,7 +96,9 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
  let prev = clockNow();
  let accumulator = 0;
  let closed = false;
- let lastExternalStepAt = 0;
+ let lastExternalStepAt = -Infinity;
+ const drivingLocally=()=>cfg.drive&&cfg.solo&&localTeam&&role!=='engineer'&&
+  driverMode[localTeam]==='human'&&race.cars[localTeam].finishTime===null;
  let lastPublishAt = 0;
  let lastPublishedPhase: Race['phase'] = race.phase;
  let lastPublishedEventId = 0;
@@ -161,6 +114,11 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
  const viewField: NonNullable<Race['field']> = [];
  const viewFieldSlots: NonNullable<Race['field']> = [];
 
+ function resetPresentation() {
+  viewRace = viewCarA = viewCarB = viewCars = viewControl = viewSafety = undefined;
+  viewFieldSlots.length = 0;
+ }
+
  function presentRace(): Race {
   if (race.phase !== 'racing') return race;
   const rem = Math.max(0, Math.min(DT, accumulator));
@@ -168,7 +126,7 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
   const dtField = fieldAge + rem;
 
   const projectCar = (src: Race['cars']['a'], dst: Race['cars']['a'] | undefined) => {
-   const out = dst ? Object.assign(dst, src) : {...src};
+   const out = copyPlayerFrame(dst, src);
    if (src.finishTime === null && src.pit !== 'stopped' && rem > 0) {
     out.distance = src.distance + src.speed * Math.cos(src.heading) * rem;
     out.offset = src.offset + src.lateralVelocity * rem;
@@ -184,9 +142,7 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
   viewField.length = race.field.length;
   for (let i = 0; i < race.field.length; i++) {
    const src = race.field[i];
-   let slot = viewFieldSlots[i];
-   if (!slot) slot = viewFieldSlots[i] = {...src};
-   else Object.assign(slot, src);
+   const slot = viewFieldSlots[i] = copyOpponentFrame(viewFieldSlots[i], src);
    if (src.finishTime === null && src.pit !== 'stopped' && dtField > 0) {
     slot.distance = src.distance + src.speed * dtField;
     const recentHit = src.lastImpact && race.time - src.lastImpact.time < 0.25;
@@ -235,7 +191,7 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
   type: 'state',
   room: room.room,
   race: structuredClone(race),
-  replayAvailable:history.length>0,
+  replayAvailable:recording.history.length>0,
   connected: {a: true, b: true},
   decisions: {a: decisions.a ? structuredClone(decisions.a) : null, b: decisions.b ? structuredClone(decisions.b) : null},
   intents: {...intents},
@@ -371,7 +327,7 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
    st.pitExitStops = car.stops;
    st.damageWarned = false;
    st.wearWarned = false;
-   advise('Pit exit clear. Push now. This is the undercut lap.', true);
+   if(flag==='green')advise(outLapRadio(race,t), true);
    return;
   }
   if (car.pit !== 'none') return;
@@ -483,7 +439,8 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
 
  const reset = () => {
   stopClock();
-  race = createRace(race.laps, race.circuit);
+  resetPresentation();
+  race = cfg.drive ? restartGrid(race) : createRace(race.laps, race.circuit);
   decisions = {a: null, b: null};
   intents = {a: 0, b: 0};
   engineerCalls = {a: 0, b: 0};
@@ -494,10 +451,7 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
   driverPit = {};
   manualUntil = {a: 0, b: 0};
   soloRadio = {a: emptySoloState(), b: emptySoloState()};
-  history = [];
-  replay = [];
-  bestReplayScore = 0;
-  captureUntil = 0;
+  recording=newRecording();
   flashbackSnaps = [];
   lastFlashbackTick = -999;
   delete humanInputs.a;
@@ -528,6 +482,7 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
       }
     : undefined;
    stepRace(race, controls, undefined, undefined, stepOptions);
+   recordReplay(recording,race,oldLeader);
    if ((race.phase as Race['phase']) === 'finished') break;
    if (race.phase === 'racing') {
     if (cfg.drive && cfg.solo && FEEL.switches.flashback && race.tick - lastFlashbackTick >= 30) {
@@ -551,29 +506,18 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
     }
     for (const t of TEAMS) updateStrategy(t);
    }
-   if (race.phase === 'racing' && race.tick % 8 === 0) {
-    history.push(replayFrame(race));
-    if (history.length > 120) history.shift();
-   }
-   if (race.phase === 'racing' && race.cars.a.finishTime === null && race.cars.b.finishTime === null && oldLeader !== race.leader && race.cars.a.pit === 'none' && race.cars.b.pit === 'none') {
-    const score = 100 - Math.abs(race.cars.a.distance - race.cars.b.distance);
-    if (score > bestReplayScore) {
-     bestReplayScore = score;
-     replay = history.slice();
-     captureUntil = race.time + 3;
-    }
-   }
-   if (race.phase === 'racing' && captureUntil > race.time && race.tick % 8 === 0 && replay.at(-1)?.tick !== race.tick) {
-    replay.push(replayFrame(race));
-    if (replay.length > 165) replay.shift();
-   }
   }
  };
 
  const pump = (now = clockNow(), external = false) => {
   if (closed || race.phase === 'lobby' || race.phase === 'finished') return;
   if (isHidden()) { prev = now; return; }
-  accumulator += Math.min(0.25, Math.max(0, (now - prev) / 1000)) * cfg.speed;
+  const elapsed=Math.max(0,(now-prev)/1000);
+  // Some embedded browsers leave document.visible true while parking
+  // requestAnimationFrame. Resume with one control sample, never a quarter
+  // second of blind steering or a jump down the road.
+  const dt=external&&elapsed>.25&&drivingLocally()?1/60:Math.min(.25,elapsed);
+  accumulator += dt * cfg.speed;
   prev = now;
   const steps = Math.min(120, Math.floor(accumulator * 120));
   accumulator -= steps / 120;
@@ -597,8 +541,10 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
   timer = setInterval(() => {
    if (closed) { stopClock(); return; }
    const now = clockNow();
-   // Yield to requestAnimationFrame while stepLocal() is actively driving the clock.
-   if (lastExternalStepAt > 0 && now - lastExternalStepAt < 100) return;
+   // A human driver polls the wheel in stepLocal's animation frame. Once
+   // that loop is active the timer must never race ahead of its inputs.
+   // Watch, AI and timer-only connections still have an independent clock.
+   if (now-lastExternalStepAt<100 || lastExternalStepAt!==-Infinity&&drivingLocally()) return;
    pump(now, false);
   }, 33);
  };
@@ -642,6 +588,8 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
    const snap = flashbackSnaps[targetIdx];
    flashbackSnaps.length = targetIdx + 1;
    race = structuredClone(snap);
+   resetPresentation();
+   rewindRecording(recording,race);
    lastFlashbackTick = race.tick;
    accumulator = 0;
    prev = clockNow();
@@ -673,7 +621,7 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
    if (msg.type === 'circuit' && isCircuit(msg.circuit)) { race.circuit = msg.circuit; reset(); return; }
    if (msg.type === 'laps' && cfg.drive && race.phase === 'lobby') { race.laps = msg.laps; reset(); return; }
    if (msg.type === 'matchup' && !cfg.solo && isMatchup(msg.matchup)) { matchup = msg.matchup; players = makePlayers(matchup); reset(); return; }
-   if (msg.type === 'replay') { c.onReplay(structuredClone(replay.length ? replay : history)); return; }
+   if (msg.type === 'replay') { c.onReplay(structuredClone(recordedFrames(recording,msg.clip))); return; }
    if (msg.type === 'race-control') {
     const hazard = parseHazard(msg.hazard);
     if (hazard && applyHazard(race, getTrack(race.circuit), hazard)) {
@@ -712,6 +660,10 @@ export function createLocalConnection(team: Team | null, room: HostedRoom, optio
      [input.throttle,input.brake,input.steer].every(Number.isFinite)){
      humanInputs[localTeam] = {input:{...input}, at: Date.now()};
     }
+    return;
+   }
+   if (msg.type === 'grid-tyre') {
+    if(cfg.drive&&localTeam&&role!=='engineer'&&selectGridTyre(race,localTeam,msg.tyre))publish();
     return;
    }
    if (msg.type === 'pit-call') {

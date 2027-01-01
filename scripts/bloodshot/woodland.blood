@@ -1,0 +1,197 @@
+/// Four species, grown in metres. Frames 0..3 are broadside, 4..7 profile,
+/// and 8..11 overhead. Render the coverage pass with BLOODSHOT_AOV=matte.
+namespace bloodshot.woodland
+
+priv fn v(x: f32, y: f32, z: f32) -> bloodshot.V3 { bloodshot.v3(x,y,z) }
+priv fn radial(angle: f32, r: f32, y: f32) -> bloodshot.V3 {
+    v(std.f32.cos(angle)*r, y, std.f32.sin(angle)*r)
+}
+
+@overflow(wrap)
+priv fn noise(k: u64) -> f32 {
+    let h = k.to_u32()*747796405u32 + 277803737u32
+    h = (h ^ (h >> 15u32))*2246822519u32
+    h = (h ^ (h >> 13u32))*3266489917u32
+    h = h ^ (h >> 16u32)
+    (h >> 8u32).to_f32() * (1.0 / 16777216.0)
+}
+
+@derive(Copy)
+priv struct Tree {
+    wood: bloodshot.MeshId
+    leaves: bloodshot.MeshId
+    young: bloodshot.MeshId
+    tint: bloodshot.V3
+}
+@derive(Copy)
+priv struct Nursery {
+    fir: Tree
+    oak: Tree
+    pine: Tree
+    poplar: Tree
+    panel: bloodshot.MeshId
+}
+
+// The lower whorls droop toward the ground. Woody branches taper and turn
+// up at the tip. Hanging secondary sprays overlap the next tier.
+priv fn spruce(mut g: bloodshot.Geometry3D) -> Tree {
+    let stem = bloodshot.Mesh3D {}
+    let leaves = bloodshot.Mesh3D {}
+    let young = bloodshot.Mesh3D {}
+    stem.shoot(v(0.0,-0.24,0.0),v(0.0,19.9,0.0),0.32,0.034,0.3,12)
+    for j in 0..24 {
+        let level = j.to_f32()/24.0
+        let h = 2.18+level*17.8
+        let spread = 4.92*(1.0-level*level*0.59-level*0.41)
+        for i in 0..9 {
+            let k = 800000*j+8000*i+2
+            let a = i.to_f32()*0.69813+j.to_f32()*0.743+noise(k)*0.42
+            let reach = spread*(0.67+noise(k+1)*0.46)
+            let y = h+0.47*noise(k+2)
+            let rise = level*0.67-reach*0.21+noise(k+3)*0.44
+            let origin = v(0.0,y,0.0)
+            let bend = radial(a,reach*0.61,y+rise*0.82-0.19)
+            let tip = radial(a,reach,y+rise)
+            stem.shoot(origin,bend,0.021+spread*0.013,0.033,0.32,5)
+            stem.shoot(bend,tip,0.034,0.013,0.35,4)
+            for t in 0..26 {
+                let seed = k+t*200+8
+                let f = 0.12+0.87*t.to_f32()/25.0
+                let left = if t%2 == 0 { 1.0f32 } else { -1.0f32 }
+                let base = radial(a,f*reach,y+f*rise-0.22*std.f32.sin(f*3.1416))
+                let length = (0.39+0.73*noise(seed))*(0.54+0.13*reach)*(1.0-0.41*f)
+                let branch = radial(a+left*(0.76+noise(seed+1)*0.60),length,
+                    length*(0.06+level*0.47-noise(seed+2)*0.85))
+                stem.shoot(base,base.add(branch),0.017,0.004,0.37,3)
+                for l in 0..9 {
+                    let bud = seed+12*l+6
+                    let q = l.to_f32()/8.0
+                    let p = base.add(branch.mul(q))
+                    let heading = a+left*1.14+3.91*(noise(bud)-0.5)
+                    let twig = radial(heading,0.19+0.34*noise(bud+1),level*0.32-0.76*noise(bud+2))
+                    let len = (0.36+noise(bud+3)*0.43)*(0.70+0.10*reach)
+                    if noise(bud+4)>0.78 && f>0.47 {
+                        young.leaf(p,twig,len,bud,0.73)
+                    } else {
+                        leaves.leaf(p,twig,len,bud,0.31)
+                    }
+                }
+            }
+        }
+    }
+    for j in 0..46 {
+        let d = j.to_f32()/46.0
+        young.leaf(v(0.0,18.9+d,0.0),radial(2.40*j.to_f32(),0.4,0.66),0.53,j,0.81)
+    }
+    Tree { wood:g.add(move stem), leaves:g.add(move leaves), young:g.add(move young), tint:v(0.086,0.175,0.093) }
+}
+
+// Each main scaffold splits into fans, then forks again into individual
+// growth tips. Southern pines carry wider, flatter crowns on a clear stem.
+priv fn broad(mut g: bloodshot.Geometry3D, shape: u64) -> Tree {
+    let pine = shape == 1
+    let tall = shape == 2
+    let stem = bloodshot.Mesh3D {}
+    let leaves = bloodshot.Mesh3D {}
+    let young = bloodshot.Mesh3D {}
+    let foot = v(0.0,-0.29,0.0)
+    let fork = v(-0.21,if pine { 8.96 } else { 3.42 },0.14)
+    let top = v(0.43,if pine { 15.96 } else if tall { 19.1 } else { 14.9 },-0.17)
+    stem.shoot(foot,fork,if tall { 0.29 } else { 0.56 },0.274,0.26,14)
+    stem.shoot(fork,top,0.286,0.057,0.36,9)
+    for j in 0..26 {
+        let k = shape*10000000+j*100000
+        let level = j.to_f32()/26.0
+        let a = j.to_f32()*2.39996+0.47*noise(k)
+        let root = fork.add(top.sub(fork).mul(level))
+        let width = if tall { 2.2 } else if pine { 7.1 } else { 6.28 }
+        let fraction = if tall { 0.88-0.63*level*level } else if pine { 1.0-0.71*level } else { 1.0-0.72*level*level }
+        let reach = width*fraction*(0.62+0.48*noise(k+1))
+        let rise = if pine { 4.5-level*3.2+noise(k+2)*1.29 } else if tall { 2.8-1.91*level } else { 1.49+2.24*noise(k+2) }
+        let bend = root.add(radial(a-0.21,reach*0.48,rise*0.7))
+        let tip = root.add(radial(a,reach,rise))
+        let radius = 0.139-0.08*level
+        stem.shoot(root,bend,radius*1.34,radius,0.27,6)
+        stem.shoot(bend,tip,radius,0.046,0.31,5)
+        for f in 0..7 {
+            let seed = k+13000*f+4
+            let q = 0.18+0.13*f.to_f32()
+            let base = bend.add(tip.sub(bend).mul(q))
+            let angle = a+if f%2 == 0 { 0.72+noise(seed) } else { -0.72-noise(seed) }
+            let radius2 = if tall { 0.47+0.50*noise(seed+1) } else { 1.38+1.15*noise(seed+1) }
+            let point = base.add(radial(angle,radius2, 0.33+noise(seed+2)*1.78))
+            stem.shoot(base,point,0.056,0.018,0.44,5)
+            for i in 0..10 {
+                let branch = seed+1100*i+7
+                let axis = i.to_f32()*2.3999+noise(branch)*2.6
+                let distance = (0.48+1.05*noise(branch+1))*(if tall { 0.68 } else { 1.0 })
+                let height = (noise(branch+2)-0.35)*(if pine { 1.5 } else { 2.18 })
+                let twig = radial(axis,distance,height)
+                let origin = point.sub(point.sub(base).mul(noise(branch+3)*0.48))
+                stem.shoot(origin,origin.add(twig),0.026,0.008,0.49,4)
+                for b in 0..31 {
+                    let bud = branch+32*b+5
+                    let s = noise(bud)
+                    let u = 6.2832*noise(bud+1)
+                    let thickness = if tall { 0.35 } else { 0.58 }
+                    let local = radial(u,thickness*noise(bud+2),thickness*(noise(bud+3)-0.45))
+                    let p = origin.add(twig.mul(s)).add(local)
+                    let dir = radial(u,0.64,noise(bud+4)*1.85-0.89)
+                    let len = (0.195+0.24*noise(bud+5))*(if tall { 0.76 } else { 1.0 })
+                    if s>0.51 && noise(bud+6)>0.57 {
+                        young.leaf_ovate(p,dir,len,bud,0.82)
+                    } else {
+                        leaves.leaf_ovate(p,dir,len,bud,0.46)
+                    }
+                }
+            }
+        }
+    }
+    let tint = if pine { v(0.086,0.168,0.049) } else if tall { v(0.145,0.23,0.066) } else { v(0.146,0.242,0.056) }
+    Tree { wood:g.add(move stem), leaves:g.add(move leaves), young:g.add(move young), tint }
+}
+
+impl bloodshot.Painter for Nursery {
+    fn draw(n: Nursery, sample: bloodshot.Sample, mut stage: bloodshot.Stage, mut view: ui.View<bloodshot.PreviewMsg>) {
+        view.stack("Tree", ui.Box { w: ui.Sizing.Fill, h: ui.Sizing.Fill }) { mut _v =>
+            let tree = match sample.frame%4 { 0 => n.fir, 1 => n.oak, 2 => n.pine, _ => n.poplar }
+            let target = v(0.0,10.7,0.0)
+            let eye = if sample.frame<4 { v(0.0,10.7,160.0) } else if sample.frame<8 { v(160.0,10.7,0.0) } else { v(0.0,170.7,0.001) }
+            let camera = bloodshot.Camera3D { eye,target,fov_y_deg:9.12,focus_distance:160.0 }
+            stage.scene3d.begin(camera,bloodshot.Trace3D { spp: 20u32, bounces: 3u32 })
+            let t = bloodshot.Transform3D {}
+            stage.scene3d.instance(tree.wood,t,bloodshot.Material3D {
+                albedo:v(0.148,0.083,0.04),roughness:0.92,matte_group:1u8
+            })
+            stage.scene3d.instance(tree.leaves,t,bloodshot.Material3D {
+                albedo:tree.tint,roughness:0.89,diffuse_transmission:0.27,matte_group:1u8
+            })
+            stage.scene3d.instance(tree.young,t,bloodshot.Material3D {
+                albedo:tree.tint.mul(1.57),roughness:0.86,diffuse_transmission:0.4,matte_group:1u8
+            })
+            stage.scene3d.studio_light(n.panel,v(-11.0,35.0,13.0),v(17.0,0.0,0.0),v(0.0,0.0,18.0),v(8.9,8.7,8.3))
+            stage.scene3d.studio_light(n.panel,v(18.0,22.0,-14.0),v(29.0,0.0,0.0),v(0.0,0.0,29.0),v(2.25,2.53,3.12))
+            stage.scene3d.studio_light(n.panel,v(24.0,11.0,18.0),v(0.0,27.0,0.0),v(0.0,0.0,32.0),v(0.92,1.1,1.24))
+        }
+    }
+}
+
+priv fn film() -> bloodshot.Scene<Nursery> fails { bloodshot.Error } {
+    let g = bloodshot.Geometry3D {}
+    let n = Nursery { fir:spruce(mut g), oak:broad(mut g,0), pine:broad(mut g,1), poplar:broad(mut g,2), panel:g.add(bloodshot.Mesh3D.panel()) }
+    let seq = bloodshot.Seq.new()
+    let _ = seq.beat("Woodland")
+    seq.seek(bloodshot.ms(200))
+    bloodshot.Scene<Nursery> {
+        title:"Woodland", duration_ns:bloodshot.ms(200), rig:n, geometry:move g
+        spec:bloodshot.CanvasSpec.hd1080p60(),tl:seq.compile_timeline()?,audio:[]
+    }
+}
+
+pub fn main() -> u8 {
+    provide { bloodshot.FilmHost } {
+        try { bloodshot.run_cli(film()?) } catch {
+            e => { std.sys.Stdio.eprintln("Woodland: ${e.detail}"); 1u8 }
+        }
+    }
+}

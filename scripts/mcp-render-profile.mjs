@@ -8,6 +8,9 @@ export async function profileHost(source,dist=resolve(source,'dist'),instrument=
  const cwd=await mkdtemp(join(tmpdir(),'mcp-frame-profile-'));
  try{
   for(const name of ['scripts','server','node_modules'])await symlink(resolve(source,name),join(cwd,name));
+  // The host and sandbox are emitted alongside dist by vite.mcp-host.config.
+  // The temporary host reads both roots relative to its working directory.
+  await symlink(resolve(source,'dist-mcp-host'),join(cwd,'dist-mcp-host'));
   await cp(dist,join(cwd,'dist'),{recursive:true,dereference:true});
   if(!instrument)return cwd;
   const dir=join(cwd,'dist/mcp/assets');
@@ -18,8 +21,8 @@ export async function profileHost(source,dist=resolve(source,'dist'),instrument=
   for(const name of modules){
    const file=join(dir,name),code=await readFile(file,'utf8');
    for(const [,dependency] of code.matchAll(/["']\.\/([\w-]+\.js)["']/g))modules.add(dependency);
-   const result=code.replace(/\{render:([\w$]+),get activeCamera\(\)\{/g,(_match,fn)=>{
-    instrumented++;return '{render:window.bench.wrap('+fn+'),get activeCamera(){';
+   const result=code.replace(/\{render:([\w$]+),(?:canvas:[\w$]+,)?get activeCamera\(\)\{/g,(match,fn)=>{
+    instrumented++;return match.replace('render:'+fn+',','render:window.bench.wrap('+fn+'),');
    });
    if(result!==code)await writeFile(file,result);
   }

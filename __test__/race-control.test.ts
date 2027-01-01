@@ -1,13 +1,56 @@
 import {expect,test} from 'vitest';
 import {RaceRoom} from '../server/race-room';
 import {radioInput} from '../server/strategy-events';
-import {applyHazard,stepRaceControl,weatherTyre,wetGrip,type Hazard} from '../src/race/race-control';
+import {applyHazard,safetyReleaseSignal,stepRaceControl,weatherTyre,wetGrip,type Hazard} from '../src/race/race-control';
 import {createRace,DT,stepRace} from '../src/race/physics';
-import {mockEngineer} from '../src/race/brains';
+import {mockEngineer,outLapRadio} from '../src/race/brains';
 import {observeStrategy} from '../src/race/strategy-observation';
 import {getTrack} from '../src/race/track';
 
 const track=getTrack('monza');
+
+test('pit exit radio only calls an undercut when the cars ahead still have a stop to make',()=>{
+ const s=createRace(3),a=s.cars.a,b=s.cars.b;
+ s.field=[];
+ Object.assign(a,{lap:1,compound:'hard',distance:6200,ers:60,stops:1});
+ Object.assign(b,{lap:1,distance:6700,stops:0});
+ expect(outLapRadio(s,'a')).toContain('undercut');
+ a.lap=2;
+ expect(outLapRadio(s,'a')).toContain('Attack the car ahead');
+ a.lap=1;b.stops=1;
+ expect(outLapRadio(s,'a')).not.toContain('undercut');
+ b.pit='entry';
+ expect(outLapRadio(s,'a')).toContain('clear air');
+ a.compound='intermediate';
+ expect(outLapRadio(s,'a')).toContain('Bring the tyres in');
+});
+
+test.each(['monza','silverstone','spa-francorchamps','las-vegas'] as const)('recalls the safety car through the pit opening on %s',id=>{
+ const t=getTrack(id),r=createRace(3,id),leader=r.cars.a;
+ r.phase='racing';r.field=[];r.cars.b.finishTime=0;
+ Object.assign(leader,{distance:t.PIT_ENTRY-390,speed:30,offset:0});
+ applyHazard(r,t,{kind:'safety-car',when:'now'});
+ applyHazard(r,t,{kind:'safety-car-in'});
+ const sc=r.control!.safetyCar!;
+ expect(sc.pitEntry).toBeCloseTo(t.PIT_ENTRY);
+ expect(safetyReleaseSignal(sc)).toBe(false);
+ let minClearance=Infinity,peak=0,maxAngle=0;
+ for(let tick=0;tick<5200&&r.control?.safetyCar;tick++){
+  stepRace(r);
+  maxAngle=Math.max(maxAngle,Math.abs(sc.heading??0));
+  if(sc.distance>=t.PIT_WALL_START-2.5){
+   if(minClearance===Infinity)expect(safetyReleaseSignal(sc)).toBe(true);
+   minClearance=Math.min(minClearance,sc.offset*t.PIT_SIDE-13.6);
+   peak=Math.max(peak,sc.speed);
+  }
+ }
+ expect(peak).toBeCloseTo(t.PIT_LIMIT);
+ expect(maxAngle).toBeLessThan(.35);
+ expect(minClearance).toBeGreaterThan(2);
+ expect(leader.distance).toBeGreaterThanOrEqual(t.LENGTH);
+ expect(r.control?.safetyCar).toBeUndefined();
+ expect(leader.lastImpact).toBeUndefined();
+});
 function onTrack(){
  const race=createRace(5,track.id);
  race.phase='racing';
@@ -28,6 +71,23 @@ test('a physical safety car enters ahead of the leader and reduces pit loss',()=
  expect(race.cars.a.distance).toBeLessThan(safety.distance);
  expect(race.cars.b.distance).toBeLessThan(race.cars.a.distance);
  expect(observeStrategy(race,'a').pit.pitLossSeconds).toBeLessThan(green.pit.pitLossSeconds);
+});
+
+test.each([.2,.8])('a deployment at %s laps automatically returns via a real pit entry',fraction=>{
+ const race=onTrack();
+ race.cars.a.distance=track.LENGTH*fraction;
+ applyHazard(race,track,{kind:'safety-car',when:'now'});
+ const gt=race.control!.safetyCar!;
+ const line=track.LENGTH*(fraction<.5?1:2);
+ expect(gt.releaseDistance).toBeCloseTo(line);
+ expect(gt.pitEntry).toBeCloseTo(line-track.LENGTH+track.PIT_ENTRY);
+ expect(gt.pitEntry).toBeGreaterThan(gt.distance);
+ race.cars.a.distance=line-.2;
+ stepRaceControl(race,track,DT);
+ expect(race.control!.safetyCar).toBe(gt);
+ race.cars.a.distance=line;
+ stepRaceControl(race,track,DT);
+ expect(race.control!.safetyCar).toBeUndefined();
 });
 
 test('queued second safety car deploys as the leader starts the next lap',()=>{

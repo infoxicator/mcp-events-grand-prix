@@ -15,7 +15,15 @@ export class BroadcastDirector {
  private incidentUntil=-Infinity;
  private lastIncident=-Infinity;
  private lastTime=-Infinity;
- reset(){this.index=0;this.since=null;this.lastTime=this.incidentUntil=this.lastIncident=-Infinity;}
+ private deployed:number|null=null;
+ reset(){this.index=0;this.since=this.deployed=null;this.lastTime=this.incidentUntil=this.lastIncident=-Infinity;}
+ safetyShot(now:number,visible:boolean){
+  if(!visible){this.deployed=null;return false;}
+  if(this.deployed===null||now<this.deployed)this.deployed=now;
+  // One low rolling shot at the head of the queue, then give the race
+  // back to the drivers. The hold is independent of simulation speed.
+  return (now-this.deployed)%32000<5300;
+ }
  update(now:number,incident=false){
   if(now<this.lastTime)this.reset();
   this.lastTime=now;

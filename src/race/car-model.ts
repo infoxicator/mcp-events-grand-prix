@@ -1,4 +1,5 @@
 import {unbranded} from './branding';
+import type {CarReflections} from './circuit-reflections';
 import {exposedRim} from './wheel-exposure';
 import {batchCarHardware,rigidCarParts} from './embedded-batches';
 import {MeshResources} from './mesh-resources';
@@ -18,7 +19,7 @@ import {shapeBody} from './constructor-form';
 import {constructorKit,trimMesh} from './constructor-trim';
 import {clone as cloneSkeleton} from 'three/addons/utils/SkeletonUtils.js';
 import {fingerCurl,poseForearms,bindGloveCompression} from './grip';
-import {jackLift,cornerService} from './pit-service';
+import {jackLift,cornerService,repairEnd,repairFit,TYRE_REFIT_S} from './pit-service';
 import {Suspension,wheelStations} from './suspension';
 import type {Track} from './track';
 import {embeddedGLB,gzipBytes} from './embedded-glb';
@@ -182,7 +183,7 @@ function cullRigidCarPart(mesh:T.Mesh){
   return true;
  };
 }
-export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMorph:(source:T.BufferGeometry)=>T.BufferGeometry,surfaceWater={value:0},reviewPose?:string,progress=1,batchHardware=false,viewHeight=()=>0){
+export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMorph:(source:T.BufferGeometry)=>T.BufferGeometry,surfaceWater={value:0},reviewPose?:string,progress=1,batchHardware=false,viewHeight=()=>0,reflections?:CarReflections,sharedDisplay=false){
  const lift={front:0,rear:0,dropBounce:0};
  const suspension=new Suspension(),inverseBody=new T.Quaternion();
  const root=new T.Group(),chassis=new T.Group(),lod=new T.LOD();root.add(chassis);chassis.add(lod);
@@ -412,7 +413,7 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
   setFinish(finish);
  }
  const bodyGroups=new Set(['Chassis','Floor','ConformalDecals','NumberA','NumberB','DRS']);
- const detail=batchHardware&&!reviewPose?import('./distant-geometry').then(async m=>(await m.distanceGeometry())?m:undefined):undefined;
+ const detail=import.meta.env.MCP_APP!=='true'&&batchHardware&&!reviewPose?import('./distant-geometry').then(async m=>(await m.distanceGeometry())?m:undefined):undefined;
  const loaded=Promise.all([detail,assets(!!reviewPose),constructorKit(),team==='a'&&reviewPose?loadWireShell():undefined,reviewPose?gzipBytes(posesURL).then(b=>JSON.parse(new TextDecoder().decode(b)) as InspectionPoses):undefined]).then(([detail,models,kit,inspection,poseData])=>{if(dead)return;shell=inspection;poses=poseData;tyreContacts=trimMesh(kit,'Contact','#ffffff');root.add(tyreContacts);models.forEach((template,index)=>{
   const model=cloneSkeleton(template) as T.Group;const materials=new Map<T.Material,T.Material>();
   const hand=model.getObjectByName('HandR');
@@ -673,6 +674,7 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
      transformed.x+=sign(position.x)*tyreLoad*.4*contactWeight;
     `);};p.customProgramCacheKey=()=> 'loaded-slick-shutter';
    }
+   reflections?.bind(p);
    p.aoMap=['HelmetVisor','Mirror','MarkWhite','BankInk','BodyInk','FlapInk','VisorInk','GloveFabric','GlovePanel','GloveSuede','GloveStitch','Sleeve'].includes(p.name)?null:aoMap;p.aoMapIntensity=p.name==='HelmetPaint'?.10:p.name==='WheelDish'||wheelRubber||wheelRotor?.22:p.name==='PortRecess'||p.name==='Cockpit liner'||p.name==='SeatFoam'?.26:.65;p.side=T.DoubleSide;m=p;owned.material(p);if(!wheelRubber&&!wheelRotor)materials.set(original,m);
   }return m;};o.material=Array.isArray(o.material)?o.material.map(m=>make(m as T.MeshStandardMaterial)):make(o.material as T.MeshStandardMaterial);o.castShadow=!(Array.isArray(o.material)?o.material:[o.material]).every(m=>bakedDetailShadow.has(m.name));o.receiveShadow=!(o.name==='Helmet_HelmetPaint');originals.set(o,o.material);}});
   model.updateMatrixWorld(true);
@@ -884,12 +886,21 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
    });
   }
   if(!reviewPose){
-   rigidUpdates.push(rigidCarParts(model,changing,owned.geometries,track.id==='silverstone'?detail?.simplifyShadowIndices:undefined));
-   if(batchHardware)hardware.push(batchCarHardware(model,plainFinishes));
-   if(detail)shellDetails[index]=detail.shellDetail(model,owned.geometries,track.id==='silverstone');
+   // The compact shadow and exact cockpit frustum tests also suit the
+   // small dedicated team and broadcast canvases at a live event.
+   const compactRig=sharedDisplay||track.id==='silverstone';
+   rigidUpdates.push(rigidCarParts(model,changing,owned.geometries,compactRig?detail?.simplifyShadowIndices:undefined));
+   if(batchHardware){
+    const batch=batchCarHardware(model,plainFinishes);
+    // The iframe can scan for mirror materials before the first pose.
+    // Keep shadow-only originals out of that colour pass from the start.
+    if(import.meta.env.MCP_APP==='true')batch.setActive(true);
+    hardware.push(batch);
+   }
+   if(detail)shellDetails[index]=detail.shellDetail(model,owned.geometries,compactRig);
    model.traverse(o=>{
     if(!(o instanceof T.Mesh))return;
-    if(track.id==='silverstone'&&import.meta.env.MCP_APP!=='true'&&o.frustumCulled&&!changing.has(o)&&o.name!=='Rigid car shadow'&&o.name!=='Race hardware'&&
+    if(compactRig&&import.meta.env.MCP_APP!=='true'&&o.frustumCulled&&!changing.has(o)&&o.name!=='Rigid car shadow'&&o.name!=='Race hardware'&&
       !(o.material instanceof T.Material&&o.material.name==='SlickRubber')&&
       !(o instanceof T.SkinnedMesh||o instanceof T.InstancedMesh)&&!Object.keys(o.geometry.morphAttributes).length)cullRigidCarPart(o);
     if(index>0&&!Array.isArray(o.material)&&/^(GloveStitch|VisorInk|FoilInk|BankInk|FlapInk)$/.test(o.material.name)&&o.visible)lowTransfers.push(o);
@@ -1000,6 +1011,7 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
  return {root,chassis,loaded,setLodRange(range:number){if(lod.levels[1])lod.levels[1].distance=range;},get ready(){return ready;},get error(){return error;},setFinish,setMirrorVisible(visible:boolean){for(const mirror of mirrorFaces)mirror.visible=visible;},setMirror(texture:T.Texture|null){for(const m of mirrors){const map=texture??mirrorFallback;if(m.map!==map){m.map=map;m.emissiveMap=map;m.emissive.set(texture?'#ffffff':'#000000');m.emissiveIntensity=.7;m.roughness=texture?.16:.08;m.metalness=texture?.40:.9;m.clearcoat=.72;m.ior=1.47;}}},
  update(c:CarTelemetry,onboard=false,studio=false,now=performance.now(),showDash=onboard||studio,flag=c.flag,highQuality=true){
   if(dead)return;
+  reflections?.update(c.distance,c.offset??0,studio);
   const compact=!studio&&(!highQuality||import.meta.env.MCP_APP==='true');
   if(ready&&compact!==compactRace){
    compactRace=compact;
@@ -1018,7 +1030,7 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
   }
   jackLift(c,lift);
   const liftHeight=(lift.front+lift.rear)*.5;
-  if(contact){contact.visible=!studio&&highQuality;contact.material.uniforms.strength.value=.80*(1.-T.MathUtils.clamp(liftHeight/.12,0,1));}
+  if(contact){contact.visible=!studio;contact.material.uniforms.strength.value=.89*(1.-T.MathUtils.clamp(liftHeight/.12,0,1));}
   setInspection(studio);
   const flashing=!studio&&(surfaceWater.value>.08||c.instruction?.ers==='harvest'||(c.ersPowerKw??0)<0||(c.ers??90)<1||(c.pit&&c.pit!=='none')||(c.acceleration??0)<-10);
   for(const light of rainLights)light.emissiveIntensity=flashing?(now%250<115?4.6:.06):light.name==='TailOptic'?.90:.26;
@@ -1041,15 +1053,19 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
   const showInstruments=showDash;
   for(const mesh of instruments)mesh.visible=showInstruments;
   if(tyreContacts)tyreContacts.visible=!studio&&liftHeight<.025;
-  const panels=studio?intact:c.damage??intact;
+  // Refit the visible panels at the latch, before the jack drops. Race
+  // damage and official repair time still belong to the simulation.
+  const restored=!!c.damage&&repairEnd(c)!==0&&repairFit(c)===1;
+  const panels=studio||restored?intact:c.damage??intact;
   if(ready&&panels.some((value,index)=>value!==currentPanels[index])){
    currentPanels=[...panels];damageRevision++;
   }
   // Both shadow meshes follow the deformed vertices through contact and repair.
   for(const update of rigidUpdates)update(studio,!highQuality&&!studio);
-  tyreWear.value=studio?0:T.MathUtils.clamp(c.wear??0,0,1);
   const service=c.pit==='stopped'&&!studio,seconds=c.pitTime??0;
-  const compound=service&&seconds>1.66?(c.instruction?.tyre??c.compound):c.compound;
+  const refitted=service&&seconds>=TYRE_REFIT_S;
+  tyreWear.value=studio||refitted?0:T.MathUtils.clamp(c.wear??0,0,1);
+  const compound=refitted?(c.instruction?.tyre??c.compound):c.compound;
   const ink=studio?'#b7b4a9':(compoundColors[compound??'hard']??compoundColors[compound?.toLowerCase()??'hard']??compoundColors.hard);
   if(ink!==lastInk){compoundInk.value.set(ink);lastInk=ink;}
   suspension.update(track,c,now,studio);
@@ -1064,7 +1080,7 @@ export function createCar(team:'a'|'b',track:Track,paintSheet:T.Texture,sceneMor
   for(const node of frontFlaps){
    node.rotation.x=node.userData.restPitch+(studio?0:suspension.flap*.38);
    placeAtHinge(node);
-   const left=node.name.includes('Left');node.visible=studio||(c.damage?.[left?1:0]??0)<.92;
+   const left=node.name.includes('Left');node.visible=panels[left?1:0]<.92;
   }
   if(c.gear!==undefined&&c.gear!==lastGear){shiftSide=c.gear>lastGear?1:-1;shiftTime=now;lastGear=c.gear;}
   for(const paddle of paddles){paddle.rotation.y=paddle.userData.restYaw+(studio?0:(paddle.name.includes('Left')?-1:1)===shiftSide?shiftSide*.18*Math.max(0,1-(now-shiftTime)/120):0);placeAtHinge(paddle);}

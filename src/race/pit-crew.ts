@@ -2,7 +2,7 @@ import {unbranded,teamName} from './branding';
 import {mergeGeometries} from 'three/addons/utils/BufferGeometryUtils.js';
 import {MeshResources} from './mesh-resources';
 import {pitHoses} from './pit-hoses';
-import {pitDisplay} from './pit-display';
+import {pitDisplays} from './pit-display';
 import * as T from 'three';
 import {embeddedGLB} from './embedded-glb';
 import {batchedServiceSuits,serviceSuit,suitFabric} from './service-suit';
@@ -12,7 +12,7 @@ import library from './assets/pit-equipment.glb.gz?url';
 import type {Track} from './track';
 import {circuitHeight} from './elevation';
 import {pavementHeight} from './pavement';
-import {cornerLocked,cornerService,frontJackPose,jackLift,pitBox,canRelease,serviceClock,ramp,type PitTelemetry} from './pit-service';
+import {cornerLocked,cornerOffsets,cornerService,frontJackPose,jackLift,pitBox,canRelease,repairEnd,repairFit,serviceClock,ramp,type PitTelemetry} from './pit-service';
 import {pitBoxOffset,garageBay,type Constructor} from './pit-service';
 import {compoundColors,constructors,grid} from './grid';
 import {wheelStations} from './suspension';
@@ -26,9 +26,12 @@ const jackPivotY=.09,jackReach=.475,jackArmRise=.015,jackPadRadius=.022;
 const jackRestAngle=Math.atan2(jackArmRise,jackReach),jackArmLength=Math.hypot(jackArmRise,jackReach);
 
 /** One instance batch per Blender part. All service poses are calculated in box-local metres. */
-export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
+export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture,sharedDisplay=false){
  const loadingAssets=new AbortController();
  const boxOffset=pitBoxOffset(track);
+ // The boxes in Belgium are on the opposite side. Transform foot
+ // placement into garage coordinates before testing the raised sill.
+ const garageSide=-track.PIT_SIDE;
  const root=new T.Group();scene.add(root);
  const resources=new MeshResources();
  const groups=new Map<Constructor,T.Group>(),kits=new Map<T.Group,Map<string,T.InstancedMesh>>();
@@ -43,7 +46,7 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
    })}];
  }));
  const hoses=new Map<T.Group,ReturnType<typeof pitHoses>>();
- const displays=new Map<Constructor,ReturnType<typeof pitDisplay>>();
+ let displays:ReturnType<typeof pitDisplays>|undefined;
  const freeGroups:T.Group[]=[];
  const fabrics=new Map<Constructor,T.MeshStandardMaterial>();
  const fabricUploads:T.Texture[]=[];
@@ -105,10 +108,7 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
   const sign=new T.Mesh(mergeGeometries(panels),new T.MeshStandardMaterial({map,emissiveMap:map,emissive:'#ffffff',emissiveIntensity:track.night?.54:.16,roughness:.48}));
   sign.name='Garage fascia signs';root.add(sign);
   for(const panel of panels)panel.dispose();
-  for(const name of Object.keys(garageBay) as Constructor[]){
-   const d=pitBox(track,name),t=track.tangentAt(d);
-   displays.set(name,pitDisplay(scene,track.pointAt(d,20.84*track.PIT_SIDE),circuitHeight(track.id,d)+2.9,Math.atan2(t.x,t.z)+track.PIT_SIDE*Math.PI/2,teamName(name)));
-  }
+  displays=pitDisplays(root,track);
   for(const team of Object.keys(garageBay) as Constructor[]){
    const {fabric,patch}=suitFabric(source.material as T.MeshStandardMaterial,team);
    fabrics.set(team,fabric);resources.material(fabric);fabricUploads.push(patch);
@@ -210,10 +210,17 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
    for(const name of ['Helmet','Boot','Glove','SocketGun','JackFoot','JackHandle','SpareWheel','CompoundBand','SoleContact'])
     if(!kit.has(name))throw Error('Missing Blender service part '+name);
    const people=Array.from({length:20},(_,i)=>serviceSuit(source,fabrics.get(team)!,.96+.08*((i*13)%20)/19,suitLod));
-   crews.set(group,people);for(const actor of people)group.add(actor.mesh);
+   crews.set(group,people);
+   // The compact feed uses the full suit in a single draw. Bones and shape
+   // weights go straight into the shared pose textures, with no extra GLB.
+   if(suitLod)for(const actor of people)group.add(actor.mesh);
+   else for(const actor of people)resources.skeletons.add(actor.mesh.skeleton);
+   if(farSuit||!suitLod){
+    const batch=batchedServiceSuits(farSuit??source.geometry,people,fabrics.get(team)!);
+    if(!suitLod)batch.reset(false);
+    suitBatches.set(group,batch);group.add(batch.mesh);
+   }
    if(farSuit){
-    const distant=batchedServiceSuits(farSuit,people,fabrics.get(team)!);
-    suitBatches.set(group,distant);group.add(distant.mesh);
     const gear=batchDistantGear(kit);group.add(gear.mesh);distantGear.set(group,gear);
    }
    const lines=pitHoses();group.add(lines.mesh);hoses.set(group,lines);
@@ -226,7 +233,7 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
   ready=true;
  }).catch(e=>{error=String(e);console.error('Blender pit equipment failed',e)});
  const m=new T.Matrix4(),boxInverse=new T.Matrix4(),tint=new T.Color(),oldTyre:Partial<Record<Constructor,string>>={};
- const lastStop:Partial<Record<Constructor,{offset:number;yaw:number;repair:boolean}>>={};
+ const lastStop:Partial<Record<Constructor,{offset:number;yaw:number;repair:number}>>={};
  const vectors=Array.from({length:176},()=>new T.Vector3());
  const rotations=Array.from({length:32},()=>new T.Quaternion());
  const valveTint=new T.Color();
@@ -436,9 +443,9 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
     const resting=scratch(side*width,0,side*.045).applyQuaternion(dir).add(hips);
     foot.lerp(resting,standby);
    }
-   if(stance.x>0&&Math.abs(stance.z)<3.45){
-    if(role==='gun'||role==='carrier')foot.x=Math.max(2.04,foot.x);
-    else if(role==='steady'&&Math.abs(stance.z)<1)foot.x=Math.min(1.25,foot.x);
+   if(stance.x*garageSide>0&&Math.abs(stance.z)<3.45){
+    if(role==='gun'||role==='carrier')foot.x=garageSide*Math.max(2.04,foot.x*garageSide);
+    else if(role==='steady'&&Math.abs(stance.z)<1)foot.x=garageSide*Math.min(1.25,foot.x*garageSide);
    }
    foot.y=.060+.075*Math.sin(Math.PI*stepping);
    // A long withdrawal step must still land under the pelvis. Shorten its
@@ -450,7 +457,8 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
    // The shutter threshold is raised above the apron. Roll the ankle with
    // the boot about the planted toe before solving the shin.
    const apron=Math.abs(foot.x)>1.89||Math.abs(foot.z)>3.5?-.019:0;
-   const floor=apron+(.145-apron)*ramp(foot.x,1.37,1.43)-.093*ramp(foot.x,1.87,1.95);
+   const across=foot.x*garageSide;
+   const floor=apron+(.145-apron)*ramp(across,1.37,1.43)-.093*ramp(across,1.87,1.95);
    foot.y+=floor;
    const toe=kneeling&&trail?.57*(1-standby):0;
    const boot=rotation().copy(footDir).multiply(rotation().setFromAxisAngle(scratch(1,0,0),toe));
@@ -491,9 +499,8 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
  function update(team:Constructor,car:(PitTelemetry&{steering?:number})|undefined,time:number,camera:T.Vector3,driver?:string,actorPixels=Infinity,frustum?:T.Frustum,poseTime?:number,holdInView=false){
   if(disposed||!ready)return;
   vectorIndex=0;rotationIndex=0;
-  displays.get(team)?.setCameraRange(camera);
+  displays?.update(team,camera,car,driver);
   if(!car&&!groups.has(team))return;
-  displays.get(team)?.update(car,driver);
   let release=releases.get(team);
   const idle=!car;
   if(!car){
@@ -531,26 +538,30 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
   if(!stopped&&!exit)delete lastStop[team];
   if(!stopped&&!entry&&!exit){group.visible=false;return;}
   if(stopped){
-   const pose=lastStop[team]??={offset:boxOffset,yaw:0,repair:false};
+   const pose=lastStop[team]??={offset:boxOffset,yaw:0,repair:0};
    pose.offset=Math.abs((car.offset??boxOffset)-boxOffset)<1?(car.offset??boxOffset):boxOffset;
-   pose.yaw=car.heading??0;pose.repair=(car.totalStop??2.6)>2.7;
+   pose.yaw=car.heading??0;pose.repair=repairEnd(car);
   }
   const parked=lastStop[team],bay=bays.get(team)!,box=bay.box,wasVisible=group.visible;
   const gap=track.wrap(car.distance-box+track.LENGTH/2)-track.LENGTH/2;
   // garageVisits already clips the approach and departure to the active bay.
   group.visible=(entry&&gap<=2)||stopped||(exit&&gap>=-2);
   if(!group.visible)return;
-  if(entry||(!oldTyre[team]&&stopped))oldTyre[team]=(stopped?car.previousCompound:undefined)??car.compound??oldTyre[team];
+  if(!exit||car.previousCompound)oldTyre[team]=car.previousCompound??car.compound;
   const kit=kits.get(group)!,people=crews.get(group)!;
   batchedActors=undefined;compactHardware=false;
   const distantCrew=suitBatches.get(group);
-  if(distantCrew){
+  if(distantCrew&&!suitLod){
+   distantCrew.reset(false);batchedActors=distantCrew;
+  }else if(distantCrew){
    const previous=distantCrew.active;
+   // Multiple driver feeds can reach the pits together. Their batched
+   // suit still follows the same service clock, bones and tool positions.
    const distant=actorPixels<(previous?78:68);
    // Keep the featured fabric and IK while smaller tools fall below the
    // pixel size at which their bevels, tread and visor fittings resolve.
    const wasCompact=compactTools.has(group);
-   compactHardware=actorPixels<(wasCompact?120:105);
+   compactHardware=sharedDisplay||actorPixels<(wasCompact?120:105);
    if(compactHardware!==wasCompact){
     if(compactHardware)compactTools.add(group);else compactTools.delete(group);
     for(const [name,geometry] of gearLods)kit.get(name)!.geometry=compactHardware?geometry.far:geometry.full;
@@ -559,13 +570,13 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
    if(poseTime!==undefined){
     // Alternate the pose slots of neighbouring 28 m bays. Keep the tools,
     // wheel and bones on the same sample and refresh state transitions immediately.
-    const slot=Math.floor((poseTime+Math.round(box/28)*1000/60)*(distant?(actorPixels<18?12:24):60)/1000);
+    const slot=Math.floor((poseTime+Math.round(box/28)*1000/60)*(distant?(actorPixels<18?12:24):sharedDisplay?30:60)/1000);
     const held=heldPoses.get(group);
     if(wasVisible&&previous===distant&&wasCompact===compactHardware&&held?.slot===slot&&held.team===team&&held.driver===driver&&held.phase===car.pit&&time>=held.time)return;
     if(held)Object.assign(held,{slot,time,team,phase:car.pit,driver});
     else heldPoses.set(group,{slot,time,team,phase:car.pit,driver});
    }else heldPoses.delete(group);
-   distantCrew.reset(distant);batchedActors=distantCrew;
+   distantCrew.reset(distant,sharedDisplay);batchedActors=distantCrew;
   }
   const farGear=distantGear.get(group);
   gearBatch=compactHardware?farGear:undefined;
@@ -603,34 +614,49 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
    put(kit,'ReleaseLens',scratch(-.24+i*.16,-.068,-.055).applyQuaternion(pod).add(lamp),pod,scratch(.52,.52,.52),locked?'#65ff83':'#4d2d21');
    put(kit,'ReleaseLens',scratch(-.24+i*.16,-.068,.055).applyQuaternion(pod).add(lamp),reversePod,scratch(.52,.52,.52),locked?'#65ff83':'#4d2d21');
   }
+  // The jacks stay loaded during a repair. Wheel guns still withdraw,
+  // and the carriers settle the removed tyres while the adjusters work.
+  const wheelTime=stopped?car.pitTime??seconds:seconds;
+  const rest=entry?0:standby+(1-standby)*.15*ramp(car.pitTime??0,2.64,3.58);
+  poseFrame.standby=rest;
   for(let i=0;i<wheelStations.length;i++){
+   const standby=rest;
    const w=wheelStations[i];
    const vectorStart=vectorIndex,rotationStart=rotationIndex;
-   const side=Math.sign(w.x),stage=cornerService(seconds,i,corner),front=w.z>0;
+   const side=Math.sign(w.x),stage=cornerService(wheelTime,i,corner),front=w.z>0;
    const tyreY=hero?.353+pavementHeight(track,box+w.z,lateral-w.x):.36;
    const hub=scratch(w.x,tyreY,w.z).applyQuaternion(wheelBase);hub.y+=bodyHeight;
    const {x,y,z}=hub;
    const steer=hero&&stopped&&front?(car.steering??0):0;
    const wheelQ=rotation().copy(wheelBase).multiply(rotation().setFromAxisAngle(up,steer));
-   const clear=exit?1:ramp(seconds,2.0,2.42);
+   const clear=exit?1:ramp(wheelTime,2.0,2.42);
    const yaw=-side*Math.PI/2,gunDir=rotation().copy(wheelQ).multiply(rotation().setFromAxisAngle(up,yaw));
    const back=1-stage.gun,ready=entry?ramp(gap,-38,-3):1;
    // Align the socket with the centrelock and lift it clear of the tyre transfer.
    const lockDepth=hero?(front?.144:.194):(front?.160:.210);
    const gun=scratch(side*(lockDepth+.23*back+.27*back*(1-clear)+.29*clear),0,0).applyQuaternion(wheelQ).add(hub);
-   gun.y+=.50*back+.095*clear-.13*standby;gun.z-=.10*back;
-   gun.x+=side*.11*standby;
-   const gunQ=rotation().copy(gunDir).multiply(rotation().setFromEuler(euler.set(.18*back+.76*standby,0,.045*stage.gun*Math.sin(seconds*79+i),'XYZ')));
+   const handoff=ramp(wheelTime,.60,.78)*(1-ramp(wheelTime,1.46,1.65));
+   const leanAway=.155*handoff*(1-ramp(wheelTime,.98,1.18));
+   gun.y+=.50*back+.095*clear-.13*standby-.10*handoff;gun.z-=.10*back;
+   gun.x+=side*(.11*standby+.155*handoff);
+   // Centre-lock hammer pulses twist the operator's wrist under load. The
+   // reaction is around the shaft, never a sideways jump off the wheel.
+   const local=wheelTime-cornerOffsets[i];
+   const tightening=local>=1.71;
+   const pulse=local-(tightening?1.71:.17);
+   const torque=pulse>0&&pulse<.3?Math.sin(Math.PI*pulse/.3)*(tightening?-1:1):0;
+   const twist=torque*(.052+.031*Math.sin(113*pulse));
+   const gunQ=rotation().copy(gunDir).multiply(rotation().setFromEuler(euler.set(.18*back+.76*standby,0,twist,'XYZ')));
    gun.addScaledVector(scratch(0,0,1).applyQuaternion(gunQ),-socketLength);
    put(kit,'SocketGun',gun,gunQ,unit,cornerLocked(seconds,i)?'#53ff70':'#f92b18');
    const outlet=scratch().copy(bay.outlets[i]).applyMatrix4(boxInverse);
    if(lines.mesh.visible)lines.connect(i,outlet,scratch(0,-.145,.018).applyQuaternion(gunQ).add(gun),side,time);
-   const gunHome=scratch(side*1.92,0,z-.10);
+   const gunHome=scratch(side*(1.92+.09*handoff),0,z-.10+leanAway);
    const gunHands=handsAt(scratch(-.039,-.078,.018).applyQuaternion(gunQ).add(gun),scratch(.040,-.013,.109).applyQuaternion(gunQ).add(gun));
    // A short free-hand signal follows the final torque pulse at each corner.
-   const signal=ramp(seconds,1.99+i*.039,2.19+i*.043);
+   const signal=ramp(local,1.99,2.19);
    gunHands[1].lerp(scratch(gunHome.x+side*.24,1.10,z+.12),signal*(1-standby));
-   person(people[personIndex++],kit,scratch(gunHome.x+side*(.18*back+.24*clear),.56+.13*clear-.050*ready+.245*standby,z-.12),
+   person(people[personIndex++],kit,scratch(gunHome.x+side*(.18*back+.24*clear),.56+.13*clear-.050*ready+.245*standby,z-.12+leanAway),
     yaw,.77+.12*stage.gun-.22*clear-.47*standby,gunHands,'gun',i+1,clear,side*.19,gunHome);
 
    // Pull straight off the stub axle before turning away; the replacement
@@ -639,7 +665,7 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
    const align=ramp(stage.fit,0,.68),seat=ramp(stage.fit,.57,1);
    const old=scratch(side*(.46*pull+.48*carry),0,0).applyQuaternion(wheelQ).add(hub);
    old.y+=.27*carry+.04*Math.sin(carry*Math.PI)-.075*standby;old.z-=.74*carry+.44*standby;
-   old.x+=side*(side>0?.01:-.15)*standby;
+   old.x+=side*(side===garageSide?.01:-.15)*standby;
    const fresh=scratch(side*(.48*(1-seat)+.47*(1-align)),0,0).applyQuaternion(wheelQ).add(hub);
    fresh.y+=.31*(1-align);fresh.z+=.83*(1-align);
    const oldQ=rotation().setFromEuler(euler.set(.16*carry*(1-standby),side*.31*carry*(1-standby),.09*side*carry*(1-standby),'XYZ')).premultiply(wheelQ);
@@ -650,13 +676,13 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
    for(const k of sides){
     const removing=k<0,held=removing?old:fresh,q=removing?oldQ:newQ;
     const shift=removing?carry:1-align,transfer=removing?carry:align;
-    const handFree=removing?0:ramp(seconds,1.73+i*.015,2.16);
+    const handFree=removing?0:ramp(local,1.72,2.10);
     const spread=.34;
     const home=scratch(side*(1.38+.28*(removing?0:1)),0,z+k*(.86+(removing?0:spread)));
-    const brace=removing?ramp(seconds,.17+i*.021,.47+i*.021)*(1-carry):align*(1-seat);
+    const brace=removing?ramp(local,.17,.47)*(1-carry):align*(1-seat);
     const hips=scratch(side*(1.38+.40*shift+.31*handFree-.075*brace),.61+.25*shift+.18*handFree-.065*brace,z+k*(.78+(spread+.11)*shift+.20*handFree));
-    hips.y=T.MathUtils.lerp(hips.y,.90+(side>0?.05:0),standby);
-    if(side>0)hips.x=T.MathUtils.lerp(hips.x,2.08,standby);
+    hips.y=T.MathUtils.lerp(hips.y,.90+(side===garageSide?.05:0),standby);
+    if(side===garageSide)hips.x=T.MathUtils.lerp(hips.x,2.08*garageSide,standby);
     hips.z+=k*(.058*Math.sin(transfer*Math.PI)+(removing?0:.14*align*(1-seat)));
     const look=Math.atan2(held.x-hips.x,held.z-hips.z);
     const right=scratch(Math.cos(look),0,-Math.sin(look));
@@ -684,6 +710,7 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
    }
    vectorIndex=vectorStart;rotationIndex=rotationStart;
   }
+  poseFrame.standby=standby;
   // Stabilisers steady the chassis beside the cockpit during the lift.
   for(const side of sides){
    const hold=ramp(seconds,-.06,.22)*(1-ramp(seconds,2.08,2.38));
@@ -697,6 +724,12 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
   }
   for(const side of sides){
    const sweep=frontJackPose(seconds,jackPose);
+   // Leave a clear aisle for the nose carriers. The operator swings
+   // out only after they have lowered the replacement onto its mounts.
+   if(stopped&&(parked?.repair??0)>0){
+    const toDrop=(car.totalStop??2.6)-(car.pitTime??0);
+    sweep.handleYaw*=1-ramp(toDrop,.33,1.01);
+   }
    const front=side>0,rearClear=ramp(seconds,2.33,2.55);
    const pull=front?sweep.withdraw:(entry?1:Math.max(rearClear,1-ramp(seconds,-.1,.20)));
    const x=front?-sweep.x:pull*1.48,yaw=front?Math.PI:0;
@@ -729,32 +762,38 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
    person(people[personIndex++],kit,scratch(stance.x,.78+.10*standby,stance.z),yaw+(front?-sweep.handleYaw:0),
     .39+.14*ramp(seconds,.04,.27)-.12*pull-.32*standby,hands,'jack',side,0,0,stance);
   }
-  // Two adjusters follow the front-wing repair, with a spotter and reserve jack behind the box.
-  const repair=parked?.repair??false;
-  const repairTime=car.pitTime??0;
-  const reach=stopped&&repair?ramp(repairTime,.45,1.25)*(1-ramp(repairTime,(car.totalStop??2.6)-.85,(car.totalStop??2.6)-.42)):0;
-  const fit=ramp(repairTime,.60,Math.max(1.4,(car.totalStop??2.6)-1));
-  const noseZ=3.42-.49*fit;
-  if(stopped&&repair&&fit>0&&fit<1)put(kit,'ServiceNose',scratch(0,.23*(1-fit),noseZ),identity,unit,constructors[team][0]);
+  // Follow the damaged end. Rear service works at endplate height and
+  // leaves the nose in place. The new front wing seats before the drop.
+  const repair=parked?.repair??0;
+  const repairTime=car.pitTime??0,duration=car.totalStop??2.6;
+  const reach=stopped&&repair?ramp(repairTime,.45,1.25)*(1-ramp(repairTime,duration-.85,duration-.42)):0;
+  const fit=repairFit(car),noseZ=3.46-.53*fit;
+  if(stopped&&repair>0&&fit>0&&fit<1)put(kit,'ServiceNose',scratch(0,.25*(1-fit)+bodyHeight,noseZ),identity,unit,constructors[team][0]);
   for(const side of sides){
    const actor=people[personIndex++];
    if(!repair){actor.mesh.visible=false;continue;}
    const clear=exit?1:ramp(repairTime,(car.totalStop??2.6)-.90,(car.totalStop??2.6)-.43);
-   const home=scratch(side*(1.09+.28*clear),0,3.11+.15*clear);
-   const hip=scratch().copy(home).add(scratch(side*(.55*clear-.08*reach),.68-.13*reach+.21*standby,0));
-   person(actor,kit,hip,-side*Math.PI/2,.54+.28*reach-.45*standby,handsAt(scratch(hip.x-side*(.38+.22*reach),.53-.19*reach+.29*standby,home.z-.14),scratch(hip.x-side*(.38+.22*reach),.53-.19*reach+.29*standby,home.z+.14)),'steady',side+21,clear,side*.55,home);
+   const rear=repair<0,work=reach*(1-clear);
+   const stroke=work*Math.sin(repairTime*12.6+side);
+   const station=rear?-3.23:Math.max(3.14,noseZ-.22);
+   const home=scratch(side*(rear?.78:1.16+.28*clear),0,station+(rear?-1.91:.09)*clear);
+   const hip=scratch().copy(home).add(scratch(side*(rear?0:.48*clear-.08*reach),.70-(rear?.015:.13)*reach+.21*standby,0));
+   const x=hip.x-side*(rear?.23:.36+.12*reach),y=rear?.64+.26*reach:.55-.19*reach+.17*work*(1-fit);
+   const hands=rear?handsAt(scratch(x-.12,y+.026*stroke,home.z+.42+.23*reach),scratch(x+.12,y,home.z+.42+.23*reach)):
+    handsAt(scratch(x,y+.026*stroke+.28*standby,home.z-.14),scratch(x-.038*side*stroke,y+.28*standby,home.z+.14));
+   person(actor,kit,hip,rear?-side*.3:-side*Math.PI/2,.54+(rear?.05:.28)*reach-.45*standby,hands,'steady',side+21,clear,rear?0:side*.48,home);
   }
   for(let j=0;j<reserveStations.length;j++){
    const z=reserveStations[j];
-   const home=scratch(j===0?2.66:2.83,0,z),hip=scratch().copy(home).add(scratch(0,.91,0));
+   const home=scratch(garageSide*(j===0?2.66:2.83),0,z),hip=scratch().copy(home).add(scratch(0,.91,0));
    if(j===0){
     const controller=scratch(home.x+.13,.99,z+.28);
     put(kit,'ReleaseController',controller);
     person(people[personIndex++],kit,hip,0,.045,handsAt(scratch(home.x-.19,1.03,z+.22),controller),'steady',25,0,0,home);
    }else{
-    const origin=scratch(home.x,0,z-.88),face=rotation().setFromAxisAngle(up,Math.PI);
+    const origin=scratch(home.x,.052,z-.88),face=rotation().setFromAxisAngle(up,Math.PI);
     const axle=scratch(0,jackPivotY,-.13).applyQuaternion(face).add(origin);
-    put(kit,'SoleContact',scratch(origin.x,.006,origin.z),face,scratch(1.76,1,1.95));
+    put(kit,'SoleContact',scratch(origin.x,.058,origin.z),face,scratch(1.76,1,1.95));
     put(kit,'JackFoot',origin,face);put(kit,'JackHandle',axle,face,unit,valveTint.setRGB(0,1,1));
     put(kit,'JackLiftArm',axle,face);put(kit,'JackCradle',scratch(0,jackArmRise,jackReach).applyQuaternion(face).add(axle),face);
     person(people[personIndex++],kit,hip,Math.PI,.07,handsAt(scratch(-.17,.8,-.67).applyQuaternion(face).add(axle),scratch(.17,.8,-.67).applyQuaternion(face).add(axle)),'steady',26,0,0,home);
@@ -774,7 +813,16 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
   }
   batchedActors?.finish();gearBatch?.finish();
  }
- return {update,loaded,warmMeshes(){
+ return {update,loaded,warmMeshes(embedded=false){
+  // The equipment can finish loading after the first scene scan. Use the
+  // same suit and tool buffers that the first working garage will draw.
+  if(embedded){
+   const group=freeGroups.at(-1)??kits.keys().next().value;
+   // The clocks and fascia sit outside each team's movable rig. They can
+   // enter the shot several seconds before the first mechanic.
+   return group?[...root.children.filter(o=>o instanceof T.Mesh),suitBatches.get(group)?.mesh??crews.get(group)![0].mesh,
+    ...kits.get(group)!.values(),hoses.get(group)!.mesh]:[];
+  }
   const meshes:T.Mesh[]=[];
   for(const [i,group] of freeGroups.entries()){
    const batch=suitBatches.get(group);
@@ -786,14 +834,15 @@ export function pitCrew(scene:T.Scene,track:Track,sidewallInk:T.Texture){
  },warmNextFabric(renderer:T.WebGLRenderer){
   const texture=fabricUploads.pop();if(texture)renderer.initTexture(texture);
   return fabricUploads.length>0;
- },setMirrorHidden(hidden:boolean){root.visible=!hidden;},get distantSuit(){return suitBatches.values().next().value?.mesh;},get ready(){return ready},get error(){return error},dispose(){
+ },setVisible(visible:boolean){root.visible=visible;},
+ get distantSuit(){return suitBatches.values().next().value?.mesh;},get ready(){return ready},get error(){return error},dispose(){
   if(disposed)return;
   disposed=true;ready=false;loadingAssets.abort();build=undefined;batchedActors=undefined;freeGroups.length=0;fabricUploads.length=0;fabrics.clear();
-  for(const display of displays.values())display.dispose();
+  displays=undefined;
   root.removeFromParent();resources.collect(root).dispose();root.clear();
   for(const batch of suitBatches.values())batch.dispose();
   for(const gear of distantGear.values())gear.dispose();
   distantGear.clear();toolSurface=undefined;gearBatch=undefined;
-  groups.clear();releases.clear();kits.clear();crews.clear();suitBatches.clear();gearLods.clear();hoses.clear();displays.clear();
+  groups.clear();releases.clear();kits.clear();crews.clear();suitBatches.clear();gearLods.clear();hoses.clear();
  }};
 }

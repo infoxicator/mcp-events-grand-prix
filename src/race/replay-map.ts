@@ -1,7 +1,9 @@
 import type {ReplayDriver,ReplayPoint,ReplayTiming} from './replay';
 import type {ReplayMotion} from './replay-motion';
 
+export type ReplayCamera='overview'|'follow'|'chase';
 export interface ReplayMap {
+ setCamera?(next:ReplayCamera):void;
  draw(time:number,selected:number):void;
  dispose():void;
 }

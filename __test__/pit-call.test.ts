@@ -3,7 +3,7 @@ import {RaceRoom} from '../server/race-room';
 import {asClientMessage} from '../server/room-protocol';
 import {nextTyre} from '../src/race/brains';
 import {connect} from '../src/race/network';
-import {createRace} from '../src/race/physics';
+import {createRace,defaultTyreSets,dryCompoundRuleSatisfied} from '../src/race/physics';
 import {pitCard} from '../src/race/pit-call';
 import {pitCommitmentPoint} from '../src/race/strategy-calls';
 import {getTrack} from '../src/race/track';
@@ -26,6 +26,49 @@ async function race({chat=false,before=1500}={}){
  const call=(box:boolean,tyre:'soft'|'medium'|'hard'='hard')=>room.message(driver,{type:'pit-call',box,tyre});
  return {room,car,driver,call};
 }
+
+describe('tyres on the grid',()=>{
+ it('fits only the chosen set, keeps its inventory across a restart and locks at lights',async()=>{
+  const conn=connect('a',{room:crypto.randomUUID(),token:'',links:null,
+   local:{circuit:'monza',laps:3,speed:1,solo:true,drive:true,watch:false}},{role:'driver'});
+  try{
+   await Promise.resolve();
+   for(const tyre of ['hard','medium','soft','medium'] as const){
+    conn.send({type:'grid-tyre',tyre});
+    const r=conn.state!.race;
+    expect(r.cars.a).toMatchObject({compound:tyre,tyreSets:defaultTyreSets(tyre),compoundsUsed:[tyre],stops:0});
+    expect(dryCompoundRuleSatisfied(r,r.cars.a)).toBe(false);
+    expect(nextTyre(r,'a')).not.toBe(tyre);
+   }
+   conn.send({type:'laps',laps:10});
+   conn.send({type:'circuit',circuit:'silverstone'});
+   conn.send({type:'start'});
+   conn.send({type:'grid-tyre',tyre:'soft'});
+   expect(conn.state!.race.cars.a.compound).toBe('medium');
+   conn.quickRestart!();
+   expect(conn.state!.race.cars.a.tyreSets).toEqual(defaultTyreSets('medium'));
+  }finally{conn.close();}
+ });
+
+ it('keeps each hosted driving seat separate and rejects spectators, engineers and invalid choices',async()=>{
+  const room=new RaceRoom(crypto.randomUUID(),'http://127.0.0.1:5277',{JEV_MOCK:'1'},1,'jev-vs-jev',{},'monza',false,5,true);
+  const a=room.add(()=>{}),b=room.add(()=>{}),engineer=room.add(()=>{}),viewer=room.add(()=>{});
+  await room.message(a,{type:'join',team:'a',token:room.tokens.owner,role:'driver'});
+  await room.message(b,{type:'join',team:'b',token:room.tokens.b,role:'driver'});
+  await room.message(engineer,{type:'join',team:'a',token:room.tokens.a,role:'engineer'});
+  await room.message(viewer,{type:'join',team:null,token:''});
+  await room.message(a,{type:'grid-tyre',tyre:'hard'});
+  await room.message(b,{type:'grid-tyre',tyre:'soft'});
+  for(const peer of [engineer,viewer])await room.message(peer,{type:'grid-tyre',tyre:'medium'});
+  expect(room.race.cars.a.compoundsUsed).toEqual(['hard']);
+  expect(room.race.cars.b.compoundsUsed).toEqual(['soft']);
+  expect(asClientMessage({type:'grid-tyre',tyre:'medium'})).toBeTruthy();
+  for(const tyre of [0,'wet','intermediate','__proto__'])expect(asClientMessage({type:'grid-tyre',tyre})).toBeNull();
+  expect(room.start()).toBe(true);
+  await room.message(a,{type:'grid-tyre',tyre:'soft'});
+  expect(room.race.cars.a.compound).toBe('hard');
+ });
+});
 
 describe('the pit call of the person who drives',()=>{
  beforeEach(()=>{vi.useFakeTimers();});

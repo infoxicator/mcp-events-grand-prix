@@ -61,10 +61,28 @@ ENGINES = {
 RECORDINGS = {
     "rain": Recording("Heavy_rain_in_Glenshaw,_PA.ogg", 33, 8, "96k", overlap=.25,
                       filters="highpass=f=520,lowpass=f=11600"),
-    "music-grid": Recording("Undaunted_(ISRC_USUAN1400025).mp3", 11.6, 47, "128k", 2, .40),
-    "music-lights": Recording("Volatile_Reaction_(ISRC_USUAN1400039).mp3", 14, 12.5, "128k", 2),
-    "music-race": Recording("Movement_Proposition_(ISRC_USUAN1100778).mp3", 13.6, 55, "128k", 2, .40),
-    "music-finish": Recording("Heroic_Age_(ISRC_USUAN1100848).mp3", 0, 21.5, "128k", 2),
+}
+# Local Codex Sound masters. Keep a whole number of bars after overlap-add.
+RACEDAY = {
+    "music-grid": Recording("grid.wav", .10, 38.5, "128k", 2, .5, rms_db=-18.5),
+    "music-race": Recording("race.wav", .05, 25 * 240 / 140, "128k", 2, 240 / 140, rms_db=-17.5),
+    "music-lights": Recording("lights.wav", 0, 9.80, "128k", 2, rms_db=-19.5),
+    "music-finish": Recording("finish.wav", 0, 14.50, "128k", 2, rms_db=-17.5),
+    "pit-torque": Recording("wrench.wav", .994, .46, "104k", filters="highpass=f=120,lowpass=f=9500", rms_db=-20.5),
+    "pit-socket": Recording("pitwork.wav", .297, .43, "104k", filters="highpass=f=140,lowpass=f=11000", rms_db=-23.5),
+    "pit-seat": Recording("pitwork.wav", 2.490, .55, "104k", filters="highpass=f=47,lowpass=f=9000", rms_db=-21.5),
+    "carbon": Recording("carbon.wav", .177, .79, "112k", filters="highpass=f=110", rms_db=-21.5),
+    "guardrail": Recording("scrape.wav", .123, 1.83, "112k", filters="highpass=f=62", rms_db=-20.5),
+    "rotor": Recording("rotor.wav", .51, 6.12, "80k", overlap=.48, filters="highpass=f=52,lowpass=f=7100", rms_db=-20.5),
+}
+# The final-lap cue is a twenty-bar phrase at 140 BPM. The last half-second
+# is a tail. Blend it across the downbeat without losing any of the phrase.
+FINISH = {
+    "music-last-lap": Recording("last-lap.wav", 0, 20 * 240 / 140 + .36, "128k", 2, .36, rms_db=-17.5),
+    "contact": Recording("contact.wav", 5.613, .38, "112k", filters="highpass=f=42,lowpass=f=7200", rms_db=-22.5),
+    "sideswipe": Recording("scrub.wav", .214, 1.38, "112k", filters="highpass=f=96,lowpass=f=10800", rms_db=-21.0),
+    "shift-up": Recording("transmission.wav", 1.251, .22, "96k", filters="highpass=f=80,lowpass=f=9200", rms_db=-20.5),
+    "shift-down": Recording("transmission.wav", 2.086, .27, "96k", filters="highpass=f=65,lowpass=f=9200", rms_db=-20.5),
 }
 SOUND = {
     "crowd": Recording("crowd.wav", .75, 7.1, "96k", overlap=.36, filters="highpass=f=125,lowpass=f=6500"),
@@ -83,14 +101,16 @@ SOUND = {
     "tyre-pickup": Recording("tyre-pickup.wav", .472, .55, "112k", filters="highpass=f=155,lowpass=f=11500"),
 }
 ENGINE_SAMPLES = {f"engine-{name}" for name in ENGINES}
-GENERATED_SAMPLES = ENGINE_SAMPLES | SOUND.keys()
+GT_LOOP = "safety-v8"
+GENERATED_SAMPLES = ENGINE_SAMPLES | SOUND.keys() | RACEDAY.keys() | FINISH.keys() | {GT_LOOP}
 EXTERNAL_SOURCES = {
     name: f"https://commons.wikimedia.org/wiki/File:{recording.file}" for name, recording in RECORDINGS.items()
 }
-LOOPS = ENGINE_SAMPLES | set(MACHINES) | set(BACKGROUND) | {
-    name for name, recording in (RECORDINGS | SOUND).items() if recording.overlap
+CLIPS = RECORDINGS | SOUND | RACEDAY | FINISH
+LOOPS = ENGINE_SAMPLES | {GT_LOOP} | set(MACHINES) | set(BACKGROUND) | {
+    name for name, recording in CLIPS.items() if recording.overlap
 }
-STEREO = {"wind"} | {name for name, recording in (RECORDINGS | SOUND).items() if recording.channels == 2}
+STEREO = {"wind"} | {name for name, recording in CLIPS.items() if recording.channels == 2}
 
 
 def run(*args, **kwargs):
@@ -292,6 +312,19 @@ def engine_loop(raw, name, capture):
     return master_level(seam(x[:start + n], .105), -15.15 if name == "body" else -13.05)
 
 
+def gt_loop(raw):
+    """Mix the GT's low exhaust and higher induction rasp into one spatial voice."""
+    exhaust = decode(raw / "safety-v8.wav", 1, .92, 4.65,
+                     "highpass=f=52,highshelf=f=220:g=10,lowpass=f=1100")
+    # Keep the settled dyno note. Align the upper order to the 100 Hz
+    # exhaust resonance and leave the irregular low pulses intact.
+    intake = decode(raw / "gt-intake.wav", 1, 2.18, 2.59, "highpass=f=115,lowpass=f=6200")
+    rasp = level_engine(tune_engine(intake, (760, 820), 400))[:len(exhaust)]
+    low = level_engine(exhaust)
+    voice = .72 * low / rms(low) + .69 * rasp / rms(rasp)
+    return master_level(seam(voice, .21), -14.8)
+
+
 def encode(path, x, peak, bitrate):
     x = x - np.mean(x, axis=0)
     if peak is not None:
@@ -433,7 +466,9 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--verify", action="store_true", help="verify the bank and attribution without writing any files")
-    mode.add_argument("--raw-dir", type=Path, help="rebuild the rain and score from local Wikimedia originals")
+    mode.add_argument("--raw-dir", type=Path, help="rebuild the rain from the local Wikimedia recording")
+    mode.add_argument("--finish-dir", type=Path, help="master the last-lap, contact and gearbox cues from Codex Sound WAVs")
+    mode.add_argument("--raceday-dir", type=Path, help="master original music, pit, helicopter and impact cues from Codex Sound WAVs")
     mode.add_argument("--engine-dir", type=Path, help="rebuild the engine bank from the original Codex Sound WAVs")
     mode.add_argument("--sound-dir", type=Path, help="rebuild only the Sound effects from local original WAVs")
     parser.add_argument("--output-dir", type=Path, default=OUT, help="alternate output or verification directory")
@@ -452,6 +487,15 @@ def main():
             names = RECORDINGS
             require_sources(args.raw_dir, (clip.file for clip in RECORDINGS.values()))
             render_clips(staging, args.raw_dir, RECORDINGS)
+        elif args.finish_dir:
+            names = set(FINISH) | {GT_LOOP}
+            require_sources(args.finish_dir, ["safety-v8.wav", "gt-intake.wav", *(clip.file for clip in FINISH.values())])
+            encode(staging / f"{GT_LOOP}.mp3", gt_loop(args.finish_dir), None, "112k")
+            render_clips(staging, args.finish_dir, FINISH)
+        elif args.raceday_dir:
+            names = RACEDAY
+            require_sources(args.raceday_dir, (clip.file for clip in RACEDAY.values()))
+            render_clips(staging, args.raceday_dir, RACEDAY)
         elif args.sound_dir:
             names = SOUND
             require_sources(args.sound_dir, (clip.file for clip in SOUND.values()))
